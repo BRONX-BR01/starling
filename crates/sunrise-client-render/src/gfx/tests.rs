@@ -847,10 +847,17 @@ fn shaders_translate_to_hlsl_for_directx_12_and_glsl_for_opengl() {
     for path in files {
         let text = std::fs::read_to_string(&path).unwrap();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name == "oit.wgsl" || name == "gpu_occlusion.wgsl" || name == "hdr_light.wgsl" {
+        if name == "oit.wgsl"
+            || name == "gpu_occlusion.wgsl"
+            || name == "hdr_light.wgsl"
+            || name == "map_tiles.wgsl"
+        {
             // The shared maths: it needs the file it is appended to. GPU culling's
-            // occlusion test is appended to gpu_culling.wgsl, on Vulkan alone.
+            // occlusion test is appended to gpu_culling.wgsl, on Vulkan alone; the map
+            // pages come before hud.wgsl and entity.wgsl.
             continue;
+        } else if name == "hud.wgsl" {
+            sources.push((path, crate::hud::HUD_SHADER.to_owned()));
         } else if name == "rt_unpack.wgsl" {
             // Appended to terrain.wgsl (`ray_scene`'s `Unpacker`), on ray tracing devices.
             continue;

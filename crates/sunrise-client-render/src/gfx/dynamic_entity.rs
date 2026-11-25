@@ -21,6 +21,8 @@ pub(super) struct DynamicEntity {
     lightmap: (wgpu::TextureView, wgpu::Sampler),
     glint: (wgpu::TextureView, wgpu::Sampler),
     glint_armor: wgpu::TextureView,
+    /// The empty map page (`MapPages::empty`): these quads draw no map.
+    no_maps: wgpu::TextureView,
     /// `DynamicTexture`'s constructor: nearest, repeating.
     sampler: wgpu::Sampler,
     /// The bind group of each drawn texture and the revision of the texture it was made for.
@@ -43,6 +45,7 @@ impl DynamicEntity {
         lightmap: (wgpu::TextureView, wgpu::Sampler),
         glint: (wgpu::TextureView, wgpu::Sampler),
         glint_armor: wgpu::TextureView,
+        no_maps: wgpu::TextureView,
     ) -> Self {
         Self {
             layout,
@@ -50,6 +53,7 @@ impl DynamicEntity {
             lightmap,
             glint,
             glint_armor,
+            no_maps,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("Dynamic texture quads"),
                 address_mode_u: wgpu::AddressMode::Repeat,
@@ -67,19 +71,23 @@ impl DynamicEntity {
     /// The entity bind group (`renderer_construction`'s `entity_group_for`) sampling `view`.
     fn group(&self, device: &wgpu::Device, view: &wgpu::TextureView) -> wgpu::BindGroup {
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        let mut entries = vec![
+            entry(0, self.globals.as_entire_binding()),
+            entry(1, wgpu::BindingResource::TextureView(view)),
+            entry(2, wgpu::BindingResource::Sampler(&self.sampler)),
+            entry(3, wgpu::BindingResource::TextureView(&self.lightmap.0)),
+            entry(4, wgpu::BindingResource::Sampler(&self.lightmap.1)),
+            entry(5, wgpu::BindingResource::TextureView(&self.glint.0)),
+            entry(6, wgpu::BindingResource::Sampler(&self.glint.1)),
+            entry(7, wgpu::BindingResource::TextureView(&self.glint_armor)),
+        ];
+        entries.extend(super::map_pages::bindings(
+            [&self.no_maps; crate::hud::MAP_PAGE_COUNT],
+        ));
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Dynamic texture quads"),
             layout: &self.layout,
-            entries: &[
-                entry(0, self.globals.as_entire_binding()),
-                entry(1, wgpu::BindingResource::TextureView(view)),
-                entry(2, wgpu::BindingResource::Sampler(&self.sampler)),
-                entry(3, wgpu::BindingResource::TextureView(&self.lightmap.0)),
-                entry(4, wgpu::BindingResource::Sampler(&self.lightmap.1)),
-                entry(5, wgpu::BindingResource::TextureView(&self.glint.0)),
-                entry(6, wgpu::BindingResource::Sampler(&self.glint.1)),
-                entry(7, wgpu::BindingResource::TextureView(&self.glint_armor)),
-            ],
+            entries: &entries,
         })
     }
 

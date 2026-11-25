@@ -113,6 +113,44 @@ impl HudAtlas {
         Ok((width, placements, bottom))
     }
 
+    /// When the static sprites don't fit a small adapter's atlas as they are, the map slots
+    /// (`sunrise/map*`) leave it for their own pages (gfx/map_pages.rs) before any sprite is
+    /// reduced: true when they left. Not with labPBR maps, which page the atlas itself, nor once
+    /// a page could not be allocated (`fallback_to_shared_map_atlas`).
+    #[cfg(target_os = "android")]
+    pub(crate) fn separate_map_pages(
+        images: &mut Vec<PackedImage>,
+        flags: &HashMap<String, TextureFlags>,
+        limit: u32,
+    ) -> bool {
+        if !(MAP_PAGE_SIDE..=4096).contains(&limit)
+            || !map_pages_available()
+            || crate::sprites::labpbr_maps()
+        {
+            return false;
+        }
+        let mut sizes: Vec<PackedImage> = images
+            .iter()
+            .map(|(name, w, h, _)| {
+                // The border `pad_sprite_borders` gives the sprite.
+                let border =
+                    if flags.get(name).is_some_and(|flag| flag.blur) || should_clamp_pad(name) {
+                        2
+                    } else {
+                        0
+                    };
+                (String::new(), w + border, h + border, Vec::new())
+            })
+            .collect();
+        sizes.sort_by_key(|(_, w, h, _)| std::cmp::Reverse((*h, *w)));
+        if Self::mobile_layout(&sizes, limit).is_ok() {
+            return false;
+        }
+        images.retain(|(name, ..)| !name.starts_with("sunrise/map"));
+        log::info!("GUI atlas: using separate map pages before reducing sprites");
+        true
+    }
+
     /// Fit static sprites to a small adapter. Decorative pictures give up detail first,
     /// then world textures, interface sprites and oversized button art.
     #[cfg(any(target_os = "android", test))]

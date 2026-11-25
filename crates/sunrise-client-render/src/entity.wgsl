@@ -373,6 +373,14 @@ fn clipped_entity(in: Out, color: vec4<f32>) -> ClippedEntity {
     if in.cull != 0u && !front { discard; }
     return written;
 }
+// The bound texture at `uv`; map tiles in their own pages (map_tiles.wgsl) carry U far below
+// zero. The texture is still sampled first, where the derivatives are uniform, so a dynamic
+// texture keeps its mips.
+fn entity_texel(uv: vec2<f32>) -> vec4<f32> {
+    let texel = textureSample(atlas, atlas_sampler, uv);
+    if uv.x < -8192.0 { return separate_map_texel(uv); }
+    return texel;
+}
 fn entity_color(in: Out, front: bool, apply_glint: bool) -> vec4<f32> {
     var uv = in.uv;
     if in.overlay == 6u { uv.y = in.wrap.x + fract(in.uv.y) * in.wrap.y; }
@@ -380,7 +388,7 @@ fn entity_color(in: Out, front: bool, apply_glint: bool) -> vec4<f32> {
         // Each crack's stage sprite origin comes in its light bytes (breaking::stage_light).
         uv = crumbling_uv(in.uv, in.wrap, globals.crumbling_sprite.zw, textureDimensions(atlas));
     }
-    let texel = textureSample(atlas, atlas_sampler, uv);
+    let texel = entity_texel(uv);
     var tint = select(in.back_color, in.color, front);
     if in.overlay == 38u {
         // RenderPipelines.ENTITY_CUTOUT_DISSOLVE (entity.fsh's DISSOLVE): gone where the vertex
@@ -442,7 +450,7 @@ fn shadow_color(in: Out) -> vec4<f32> {
 }
 
 @fragment fn fs_outline(in: Out) -> @location(0) vec4<f32> {
-    if textureSample(atlas, atlas_sampler, in.uv).a == 0.0 { discard; }
+    if entity_texel(in.uv).a == 0.0 { discard; }
     return vec4(in.color.rgb, 1.0);
 }
 
@@ -453,7 +461,7 @@ fn shadow_color(in: Out) -> vec4<f32> {
     // Beams wrap their v in the sprite as fs_entity does: sample where they draw.
     var uv = in.uv;
     if in.overlay == 6u { uv.y = in.wrap.x + fract(in.uv.y) * in.wrap.y; }
-    let texel = textureSample(atlas, atlas_sampler, uv);
+    let texel = entity_texel(uv);
     let alpha = select(texel.a, texel.a * in.color.a, in.overlay == EXPLICIT_PARTICLE_OVERLAY);
     if alpha < 0.1 { discard; }
     return vec4(0.0, 0.0, 0.0, hdr_entity_mark(in));
@@ -461,7 +469,7 @@ fn shadow_color(in: Out) -> vec4<f32> {
 fn hdr_entity_mark(in: Out) -> f32 {
     var uv = in.uv;
     if in.overlay == 6u { uv.y = in.wrap.x + fract(in.uv.y) * in.wrap.y; }
-    let texel = textureSample(atlas, atlas_sampler, uv);
+    let texel = entity_texel(uv);
     // Additive and procedural colour draws can survive where the legacy mark pass skips. What
     // gives no light stays unmarked.
     if texel.a < 0.1 || in.tier == 0u { return 1.0; }
@@ -488,7 +496,7 @@ fn hdr_mark(tier: u32, y: f32) -> f32 {
 // The hand in HDR output (gfx.rs "HDR hand marks"): where it drew, what the world kept there
 // no longer shines; fs_hdr_mark then marks the light sources it holds.
 @fragment fn fs_hdr_hand_unmark(in: Out) -> @location(0) vec4<f32> {
-    if textureSample(atlas, atlas_sampler, in.uv).a < 0.1 { discard; }
+    if entity_texel(in.uv).a < 0.1 { discard; }
     return vec4(0.0, 0.0, 0.0, 1.0);
 }
 

@@ -1718,6 +1718,9 @@ pub struct ClientState {
     pub(in crate::game::client_side) dragon_model: Option<sunrise_client::mobs::Part>,
     /// Map textures waiting for the next HUD batch to upload them.
     pub(in crate::game::client_side) map_patches: Vec<sunrise_client::font::Patch>,
+    /// Map textures, by slot, waiting for the next HUD batch to upload them into their own
+    /// pages (`HudAtlas::separate_maps`).
+    pub(in crate::game::client_side) map_tiles: Vec<(usize, Vec<u8>)>,
     pub(in crate::game::client_side) name_tag_layouts: names::NameTagLayouts,
     pub see_through_collector: text_displays::SeeThroughCollector,
     pub(in crate::game::client_side) translucent_display_collector:
@@ -2390,6 +2393,7 @@ impl ClientState {
             entity_models: prepared.entity_models,
             dragon_model: prepared.dragon_model,
             map_patches: Vec::new(),
+            map_tiles: Vec::new(),
             name_tag_layouts: Default::default(),
             see_through_collector: Default::default(),
             translucent_display_collector: Default::default(),

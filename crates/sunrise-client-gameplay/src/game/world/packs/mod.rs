@@ -719,6 +719,7 @@ impl crate::game::ClientGame<'_> {
                 .set_resource_root(game.pack.source.clone());
             game.client.map_slots.forget();
             game.client.map_patches.clear();
+            game.client.map_tiles.clear();
             game.client.text_patches.get_mut().clear();
             // Kept mod block entities name the old atlas's sprites, and their view distances the old
             // registry's states.
@@ -897,7 +898,9 @@ fn stage_pack_with_emissive(
                         let game = sunrise_assets::resource_source::ResourceSource::directory(
                             vanilla_root.to_path_buf(),
                         );
-                        HudAtlas::build_over_and_limit(&source, &source, &game, max_atlas_size)
+                        // The game's own textures give the sprites' GUI sizes: a pack's
+                        // texture keeps them (`a_pack_texture_keeps_the_default_textures_gui_size`).
+                        HudAtlas::build_over_and_limit(&source, &game, &game, max_atlas_size)
                             .map_err(|e| e.to_string())
                     },
                 );

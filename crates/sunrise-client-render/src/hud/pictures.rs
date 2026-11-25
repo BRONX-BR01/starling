@@ -331,7 +331,13 @@ impl HudRenderer {
                     binding: 7,
                     resource: wgpu::BindingResource::TextureView(&self.atlas_view),
                 },
-            ],
+            ]
+            .into_iter()
+            // A picture is no map: the map pages' slots take the atlas.
+            .chain(crate::gfx::map_pages::bindings(
+                [&self.atlas_view; super::MAP_PAGE_COUNT],
+            ))
+            .collect::<Vec<_>>(),
         })
     }
 

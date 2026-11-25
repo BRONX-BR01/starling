@@ -623,7 +623,6 @@ impl crate::game::ClientGame<'_> {
         self.client.entity_spans.borrow_mut().clear();
         self.client.entity_motion.borrow_mut().clear();
         self.client.entity_motion_posed.borrow_mut().clear();
-        self.client.map_slots.next_frame();
         // LevelExtractor.extract: the transient blocks queued since the last frame.
         self.drain_transient_block_queue();
         self.prepare_entity_culling();
@@ -4715,6 +4714,9 @@ impl crate::game::ClientGame<'_> {
         let _projection_frame = (!title).then(|| self.activate_projection_frame());
         pr.lap("pr_projection");
         let vanilla_skin = self.apply_player_skin_override(title);
+        // One frame for the maps the HUD and the world show: neither takes a slot the other
+        // drew with in this frame.
+        self.client.map_slots.next_frame();
         // GUI hooks project against this frame's camera, including its bob/spin and FOV.
         let mut hud = sunrise_level::spans::time("hud", || {
             self.extract_frame_hud(
@@ -4990,6 +4992,12 @@ impl crate::game::ClientGame<'_> {
         // geometry (game/blocks/maps/mod.rs, world text) upload with this batch; draining
         // map_patches any earlier leaves them a frame behind.
         hud.patches.append(&mut self.client.map_patches);
+        hud.map_tiles.append(&mut self.client.map_tiles);
+        if title {
+            // The title frame lets the map pages go (`MapPages::clear`): a map shown again
+            // uploads again.
+            self.client.map_slots.forget();
+        }
         hud.patches.append(self.client.text_patches.get_mut());
         self.dynamic_texture_commands(&mut hud.dynamic_commands);
         let entity_spans = std::mem::take(self.client.entity_spans.get_mut());
@@ -5260,6 +5268,17 @@ impl crate::game::ClientGame<'_> {
         self.client.requested_post_effects_buf = requested_post_effects;
         prepared_draws.clear();
         *self.client.prepared_model_draws.borrow_mut() = prepared_draws;
+        if self
+            .client
+            .renderer
+            .0
+            .as_ref()
+            .is_some_and(|renderer| renderer.map_page_allocation_failed())
+            && sunrise_client::hud::fallback_to_shared_map_atlas()
+        {
+            log::warn!("Map pages: rebuilding the shared atlas after allocation failure");
+            self.reload_packs();
+        }
         let _cleanup = spans::guard("pr_cleanup");
         // A frame the surface refused (occluded, lost, timed out) is `Ok(false)`.
         self.client.frame_drawn = matches!(result, Ok(true));

@@ -477,6 +477,13 @@ impl HudAtlas {
         // Starling: on a small GPU (a phone's) the static sprites shrink to fit it before their
         // borders are wrapped (`fit_mobile_atlas`); each keeps the size it draws at (`full_sizes`).
         let mut full_sizes = HashMap::new();
+        // Starling: the maps leave for their own pages before any sprite shrinks.
+        #[cfg(target_os = "android")]
+        let separate_maps = full
+            && max_atlas_size < MAX_ATLAS_SIZE
+            && Self::separate_map_pages(&mut base_images, &flags, max_atlas_size);
+        #[cfg(not(target_os = "android"))]
+        let separate_maps = false;
         #[cfg(target_os = "android")]
         if max_atlas_size < MAX_ATLAS_SIZE {
             Self::fit_mobile_atlas(
@@ -617,6 +624,7 @@ impl HudAtlas {
             .collect();
         Ok(Self {
             skin_origins,
+            separate_maps,
             pictures: std::sync::Mutex::new(pictures::Cache::new(root, defaults)),
             revision: Self::next_revision(),
             material_maps: std::sync::Arc::new(material_maps),

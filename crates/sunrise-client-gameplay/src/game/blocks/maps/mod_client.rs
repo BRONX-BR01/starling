@@ -1,6 +1,6 @@
 use crate::game::ClientGame;
 use sunrise_client::{
-    hud::{HudBatch, Rect, map_slot_sprite},
+    hud::{HudBatch, Rect, map_slot_sprite, separate_map_rect},
     mesher::Vertex,
 };
 use sunrise_gameplay_common::game::maps::{
@@ -126,28 +126,37 @@ impl ClientGame<'_> {
                 slot
             }
         };
-        let rect = self
-            .client
-            .gui
-            .atlas
-            .sprites
-            .get(map_slot_sprite(slot)?)
-            .copied()?;
+        // A small GPU's atlas may leave the maps out for their own pages (`separate_maps`).
+        let separate = self.client.gui.atlas.separate_maps;
+        let rect = if separate {
+            separate_map_rect(slot)?
+        } else {
+            self.client
+                .gui
+                .atlas
+                .sprites
+                .get(map_slot_sprite(slot)?)
+                .copied()?
+        };
         let m = self.common.maps.data.get_mut(&id)?;
         if m.texture_dirty {
             m.texture_dirty = false;
             let rgba: Vec<u8> = m.colors.iter().flat_map(|&c| packed_rgba(c)).collect();
-            let (w, h) = (
-                self.client.gui.atlas.width as f32,
-                self.client.gui.atlas.height as f32,
-            );
-            self.client.map_patches.push(sunrise_client::font::Patch {
-                x: (rect.u0 * w).round() as u32,
-                y: (rect.v0 * h).round() as u32,
-                width: 128,
-                height: 128,
-                rgba,
-            });
+            if separate {
+                self.client.map_tiles.push((slot, rgba));
+            } else {
+                let (w, h) = (
+                    self.client.gui.atlas.width as f32,
+                    self.client.gui.atlas.height as f32,
+                );
+                self.client.map_patches.push(sunrise_client::font::Patch {
+                    x: (rect.u0 * w).round() as u32,
+                    y: (rect.v0 * h).round() as u32,
+                    width: 128,
+                    height: 128,
+                    rgba,
+                });
+            }
         }
         Some(rect)
     }

@@ -148,6 +148,8 @@ pub use image::*;
 mod batch;
 mod batch_text;
 mod renderer;
+pub(crate) const HUD_SHADER: &str =
+    concat!(include_str!("map_tiles.wgsl"), include_str!("hud.wgsl"));
 pub use batch::*;
 pub use renderer::*;
 

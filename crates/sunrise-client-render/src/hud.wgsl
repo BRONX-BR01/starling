@@ -59,7 +59,11 @@ struct Out {
 }
 // The bound texture, tinted: what `fs_main` draws below its glint markers.
 fn textured(in: Out) -> vec4<f32> {
-    var c = textureSample(atlas, atlas_sampler, in.uv) * in.color;
+    // Map tiles in their own pages (map_tiles.wgsl) carry U far below zero. The atlas is
+    // still sampled first, where the derivatives are uniform.
+    var texel = textureSample(atlas, atlas_sampler, in.uv);
+    if in.uv.x < -8192.0 { texel = separate_map_texel(in.uv); }
+    var c = texel * in.color;
     let cutoff = select(0.004, 0.1, (in.light & 0x02000000u) != 0u);
     if c.a < cutoff { discard; }
     if (in.light & 0x01000000u) != 0u {

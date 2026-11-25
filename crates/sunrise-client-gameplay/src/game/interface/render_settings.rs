@@ -307,6 +307,7 @@ impl crate::game::ClientGame<'_> {
         self.client.map_slots.forget();
         self.client.trim_slots.forget();
         self.client.map_patches.clear();
+        self.client.map_tiles.clear();
         self.client.text_patches.get_mut().clear();
         self.client.kept_block_entities.get_mut().clear();
         sunrise_client::ui_theme::reset_atlas();

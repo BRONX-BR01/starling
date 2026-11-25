@@ -105,6 +105,8 @@ pub struct HudBatch {
     viewport: [u32; 2],
     /// Glyph pixels to upload into the atlas before drawing.
     pub patches: Vec<crate::font::Patch>,
+    /// Map tiles to upload into their own pages (`HudAtlas::separate_maps`), by map slot.
+    pub map_tiles: Vec<(usize, Vec<u8>)>,
     /// The changes to client mods' dynamic textures, applied in order before drawing. Never
     /// rolled back: a change a refused draw would have followed was still made.
     pub dynamic_commands: Vec<dynamic_textures::Command>,
@@ -269,6 +271,7 @@ impl HudBatch {
             height: gui.size[1] as f32,
             viewport: window,
             patches: Vec::new(),
+            map_tiles: Vec::new(),
             dynamic_commands: Vec::new(),
             blends: Vec::new(),
             scissors: SmallVec::new(),

@@ -166,43 +166,47 @@ fn software_frame_lit(
     });
     let atlas_view = atlas_texture.create_view(&Default::default());
     let light_view = lightmap.create_view(&Default::default());
+    let mut entries = vec![
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: wgpu::BindingResource::TextureView(&atlas_view),
+        },
+        wgpu::BindGroupEntry {
+            binding: 2,
+            resource: wgpu::BindingResource::Sampler(&sampler),
+        },
+        wgpu::BindGroupEntry {
+            binding: 3,
+            resource: wgpu::BindingResource::TextureView(&light_view),
+        },
+        wgpu::BindGroupEntry {
+            binding: 4,
+            resource: wgpu::BindingResource::Sampler(&sampler),
+        },
+        wgpu::BindGroupEntry {
+            binding: 5,
+            resource: wgpu::BindingResource::TextureView(&atlas_view),
+        },
+        wgpu::BindGroupEntry {
+            binding: 6,
+            resource: wgpu::BindingResource::Sampler(&sampler),
+        },
+        wgpu::BindGroupEntry {
+            binding: 7,
+            resource: wgpu::BindingResource::TextureView(&atlas_view),
+        },
+    ];
+    entries.extend(map_pages::bindings(
+        [&atlas_view; crate::hud::MAP_PAGE_COUNT],
+    ));
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout: &bindings,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(&atlas_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::Sampler(&sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(&light_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::Sampler(&sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: wgpu::BindingResource::TextureView(&atlas_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 6,
-                resource: wgpu::BindingResource::Sampler(&sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 7,
-                resource: wgpu::BindingResource::TextureView(&atlas_view),
-            },
-        ],
+        entries: &entries,
     });
     Ok(Frame {
         device,
@@ -1663,7 +1667,12 @@ mod scrgb {
                     binding: 7,
                     resource: wgpu::BindingResource::TextureView(&atlas_view),
                 },
-            ],
+            ]
+            .into_iter()
+            .chain(map_pages::bindings(
+                [&atlas_view; crate::hud::MAP_PAGE_COUNT],
+            ))
+            .collect::<Vec<_>>(),
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
@@ -2345,7 +2354,12 @@ pub fn render_entity_world(draw: EntityWorldDraw<'_>) -> std::result::Result<Vec
                 binding: 7,
                 resource: wgpu::BindingResource::TextureView(&glint_view),
             },
-        ],
+        ]
+        .into_iter()
+        .chain(map_pages::bindings(
+            [&atlas_view; crate::hud::MAP_PAGE_COUNT],
+        ))
+        .collect::<Vec<_>>(),
     });
     let mut batch = EntityBatch::default();
     let counts = batch
@@ -3077,6 +3091,7 @@ mod dynamic_quads {
             uniform,
             (white_view.clone(), sampler.clone()),
             (white_view.clone(), sampler.clone()),
+            white_view.clone(),
             white_view,
         );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
