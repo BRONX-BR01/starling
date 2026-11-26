@@ -233,6 +233,24 @@ mod tests {
                 game.entity(14).unwrap(),
                 game.entity(15).unwrap(),
             );
+            // A level view asks presence without a host or a handler: the buffer answers from
+            // every side, a neighbouring air block and an unloaded column do not.
+            use mod_api::LevelHost as _;
+            use sunrise_gameplay_common::game::GameGameExt1 as _;
+            for (at, side, expected) in [
+                (pos, None, Some(true)),
+                (pos, Some(Direction::Up), Some(true)),
+                ([1, 64, 0], None, Some(false)),
+                ([16, 64, 0], None, None),
+            ] {
+                game.with_level(|_, world, ticks| {
+                    assert_eq!(
+                        world.view(ticks).has_energy_capability(at, side),
+                        expected,
+                        "{at:?} {side:?}"
+                    );
+                });
+            }
             let host: &mut dyn ServerHost = game;
             assert!(pig.capability(host, &ENTITY_ENERGY, None).is_none());
             assert!(pig.capability(host, &ENTITY_FLUIDS, None).is_none());

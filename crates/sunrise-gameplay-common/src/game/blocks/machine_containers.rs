@@ -889,12 +889,33 @@ impl Containers<'_> {
             ));
             Some((handle, kind))
         });
-        Some(BlockCapabilitySite::new(
-            at,
-            state.try_into_api().ok()?,
-            resident,
-            self.item_target(state, at.side, entity).is_some(),
-        ))
+        Some(
+            BlockCapabilitySite::new(
+                at,
+                state.try_into_api().ok()?,
+                resident,
+                self.item_target(state, at.side, entity).is_some(),
+            )
+            .with_builtin_energy(self.energy_target(state, at.side, entity)),
+        )
+    }
+
+    /// Whether the game's own `ENERGY` answers at `state`'s block through `side`: a mod block
+    /// with a declared energy buffer and its resident block entity, where the side reaches a
+    /// fill or a drain (none: every side does), as `energy_buffer` reads it.
+    fn energy_target(
+        &self,
+        state: BlockStateId,
+        side: Option<Direction>,
+        entity: Option<&BlockEntity>,
+    ) -> bool {
+        let Some(buffer) = self.world.block_entities.mod_energy(state.0) else {
+            return false;
+        };
+        matches!(entity, Some(BlockEntity::Mod(_)))
+            && side.is_none_or(|face| {
+                buffer.insert_faces[face as usize] || buffer.extract_faces[face as usize]
+            })
     }
 
     pub fn capability_view(&self, at: BlockSide) -> Option<View> {

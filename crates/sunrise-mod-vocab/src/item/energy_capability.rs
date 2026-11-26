@@ -111,6 +111,16 @@ pub const ENERGY: CapabilityKey<dyn EnergyHandler> = CapabilityKey {
     handler: PhantomData,
 };
 
+/// Project the first [`ENERGY`] answer into a presence result without constructing any handler.
+pub fn energy_capability_present(
+    view: &dyn crate::LevelHost,
+    site: crate::BlockCapabilitySite,
+) -> bool {
+    crate::BlockProviders::at(&ENERGY, site).map_or(site.builtin_energy, |providers| {
+        providers.present(view, site.builtin_energy)
+    })
+}
+
 /// Energy held by an item, as NeoForge 26.3's `Capabilities.Energy.ITEM`: a handler for the item at
 /// one place, found with [`ItemPlace::capability`](crate::ItemPlace::capability), whose changes
 /// rewrite the item there with an [`exchange`](crate::ItemPlace::exchange) of one, so from a stack

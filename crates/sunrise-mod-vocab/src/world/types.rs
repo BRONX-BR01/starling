@@ -1873,6 +1873,15 @@ pub trait LevelHost {
     fn has_item_capability(&self, _pos: [i32; 3], _side: Option<Direction>) -> Option<bool> {
         None
     }
+    /// Whether the first provider for [`crate::ENERGY`] at `pos` and `side` answers, as in
+    /// NeoForge's `Level.getCapability(Capabilities.Energy.BLOCK, pos, side)`. `None` as the
+    /// side means unsided, not a search over faces. A provider with zero capacity still answers.
+    /// Returns `Some(false)` for a resident block with no answer, and `None` for an unavailable
+    /// view, unloaded chunk or invalid position. Clients use only their resident world and
+    /// installed providers. Does not allocate a handler, load chunks or query the server.
+    fn has_energy_capability(&self, _pos: [i32; 3], _side: Option<Direction>) -> Option<bool> {
+        None
+    }
     /// The number of slots on this side, using local resident storage on client views.
     /// Never generates loot or loads chunks. None for unloaded positions or
     /// unsupported storage. Owning game thread only, never in worker hook bodies.

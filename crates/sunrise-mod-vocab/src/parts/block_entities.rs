@@ -210,9 +210,9 @@ impl<T: ?Sized + 'static> BlockProviders<T> {
         })
     }
 
-    pub(crate) fn present(&self, view: &dyn LevelHost) -> bool {
+    pub(crate) fn present(&self, view: &dyn LevelHost, game: bool) -> bool {
         !matches!(
-            self.resolve(self.site.builtin_items, false, |provider| {
+            self.resolve(game, false, |provider| {
                 let mut found = false;
                 provider.provide(
                     view,

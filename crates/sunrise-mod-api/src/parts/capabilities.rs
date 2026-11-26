@@ -1349,6 +1349,152 @@ pub mod tests {
     }
 
     #[test]
+    fn energy_capability_presence_selects_without_constructing() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        /// An energy handler that only tells which provider made it, by its capacity.
+        struct Gauge(u32);
+        impl EnergyHandler for Gauge {
+            fn amount(&self, _: &mut dyn ServerHost) -> u32 {
+                0
+            }
+            fn capacity(&self, _: &mut dyn ServerHost) -> u32 {
+                self.0
+            }
+            fn insert(
+                &self,
+                _: &mut dyn ServerHost,
+                _: &TransactionContext,
+                _: u32,
+            ) -> Result<u32, TransactionError<Overanswered>> {
+                Ok(0)
+            }
+            fn extract(
+                &self,
+                _: &mut dyn ServerHost,
+                _: &TransactionContext,
+                _: u32,
+            ) -> Result<u32, TransactionError<Overanswered>> {
+                Ok(0)
+            }
+        }
+
+        struct Conditional(Arc<AtomicUsize>);
+        #[mod_api::__subscriptions]
+        impl Hooks for Conditional {
+            fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+                let cell = r.block_entity_type_key("test:cell");
+                let open = r.block_key("test:open");
+                let _ = r.block_key("test:closed");
+                let built = self.0.clone();
+                r.block_entity_capability_before_game(
+                    &ENERGY,
+                    &cell,
+                    move |level, at, state, _, offer| {
+                        assert_eq!(level.block_state(at.pos), Some(state));
+                        if at.side.is_none() && state.block() == open {
+                            offer.offer(|| {
+                                built.fetch_add(1, Ordering::Relaxed);
+                                Box::new(Gauge(1))
+                            });
+                        }
+                    },
+                );
+            }
+        }
+        struct Later(Arc<AtomicUsize>);
+        #[mod_api::__subscriptions]
+        impl Hooks for Later {
+            fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+                let cell = r.block_entity_type_key("test:cell");
+                let built = self.0.clone();
+                r.block_entity_capability(&ENERGY, &cell, move |_, _, _, _, offer| {
+                    offer.offer(|| {
+                        built.fetch_add(1, Ordering::Relaxed);
+                        Box::new(Gauge(2))
+                    });
+                });
+                let port = r.block_key("test:port");
+                let built = self.0.clone();
+                r.block_capability(&ENERGY, &port, move |_, at, _, entity, offer| {
+                    if entity.is_none() && at.side.is_none() {
+                        offer.offer(|| {
+                            built.fetch_add(1, Ordering::Relaxed);
+                            // A provider with no capacity still answers.
+                            Box::new(Gauge(0))
+                        });
+                    }
+                });
+            }
+        }
+
+        let built = Arc::new(AtomicUsize::new(0));
+        let mods: Mods = vec![
+            ModEntry::new("first", Box::new(Conditional(built.clone()))),
+            ModEntry::new("later", Box::new(Later(built.clone()))),
+        ]
+        .into();
+        crate::__private::install(mods.clone());
+        install_parts(&mods, &crate::parts::tests::rule_schema(), |_| false).unwrap();
+        mark_game_thread();
+        let open = [1, 64, 0];
+        let closed = [2, 64, 0];
+        let port = [3, 64, 0];
+        let bare = [4, 64, 0];
+        let battery = [5, 64, 0];
+        let mut host = FakeHost::new();
+        for (pos, block) in [
+            (open, "test:open"),
+            (closed, "test:closed"),
+            (port, "test:port"),
+            (bare, "test:closed"),
+            (battery, "test:closed"),
+        ] {
+            host.level.set_block(pos, block);
+        }
+        for pos in [open, closed] {
+            host.level.block_entity(pos).of_type("test:cell");
+        }
+        // The game's own buffer answers where no mod provider is registered.
+        host.level.block_entity(battery).energy = Some(crate::testing::FakeBattery::new(5, 1000));
+        for (enabled, pos, side, capacity) in [
+            (true, open, None, Some(1)),
+            (true, open, Some(Direction::North), Some(2)),
+            (true, closed, None, Some(2)),
+            (true, port, None, Some(0)),
+            (true, port, Some(Direction::North), None),
+            (true, bare, None, None),
+            (true, battery, None, Some(1000)),
+            (false, open, None, Some(2)),
+        ] {
+            crate::__private::set_mod_enabled("first", enabled);
+            let before = built.load(Ordering::Relaxed);
+            assert_eq!(
+                host.has_energy_capability(pos, side),
+                Some(capacity.is_some()),
+                "{pos:?} {side:?}"
+            );
+            assert_eq!(built.load(Ordering::Relaxed), before);
+            let capability = here().capability(&mut host, &ENERGY, pos, side);
+            assert_eq!(
+                capability.map(|cap| cap.capacity(&mut host)),
+                capacity,
+                "{pos:?} {side:?}"
+            );
+            let mod_answer = capacity.is_some() && pos != battery;
+            assert_eq!(
+                built.load(Ordering::Relaxed),
+                before + usize::from(mod_answer)
+            );
+        }
+        // An item provider is not an energy answer.
+        assert_eq!(host.has_item_capability(open, None), Some(false));
+    }
+
+    #[test]
     fn removing_a_block_entity_before_provider_dispatch_skips_its_providers() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 

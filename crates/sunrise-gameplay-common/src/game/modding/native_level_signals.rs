@@ -322,6 +322,15 @@ impl<'g, G: crate::game::SideGame<'g>> LevelHost for ReadLevel<'_, 'g, G> {
         Some(mod_api::__private::item_capability_present(self, site))
     }
     #[inline]
+    fn has_energy_capability(&self, pos: [i32; 3], side: Option<Direction>) -> Option<bool> {
+        let site = self.capability_site(mod_api::BlockSide {
+            level: self.level,
+            pos,
+            side,
+        })?;
+        Some(mod_api::__private::energy_capability_present(self, site))
+    }
+    #[inline]
     fn container_size(&self, at: mod_api::BlockSide) -> Option<usize> {
         if at.level != self.level || !self.world().is_loaded_at(at.pos[0], at.pos[1], at.pos[2]) {
             return None;
