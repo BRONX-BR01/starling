@@ -432,36 +432,6 @@ pub struct AnvilUpdateEdits {
     pub material_cost: i32,
 }
 
-/// A mutable host that can run an anvil menu's listeners on its logical side.
-pub trait AnvilUpdateHost {
-    /// Borrows the active hook host for the duration of an anvil update.
-    fn anvil_update_host(&mut self) -> HostSide<'_>;
-}
-
-impl<H: ServerHost> AnvilUpdateHost for H {
-    fn anvil_update_host(&mut self) -> HostSide<'_> {
-        HostSide::Server(self)
-    }
-}
-
-impl AnvilUpdateHost for dyn ServerHost + '_ {
-    fn anvil_update_host(&mut self) -> HostSide<'_> {
-        HostSide::Server(self)
-    }
-}
-
-impl AnvilUpdateHost for dyn ClientHost + '_ {
-    fn anvil_update_host(&mut self) -> HostSide<'_> {
-        HostSide::Client(self)
-    }
-}
-
-impl AnvilUpdateHost for HostSide<'_> {
-    fn anvil_update_host(&mut self) -> HostSide<'_> {
-        self.reborrow()
-    }
-}
-
 impl PlayerRef {
     /// Side: both.
     /// Runs every mod's `anvil_update` listeners for a mod's own anvil menu, as NeoForge's
@@ -479,11 +449,11 @@ impl PlayerRef {
     /// Pass the active server or client hook host, or borrow its `HostSide`.
     pub fn anvil_update(
         self,
-        host: &mut (impl AnvilUpdateHost + ?Sized),
+        host: &mut (impl HostSideMut + ?Sized),
         pos: [i32; 3],
         inputs: &AnvilUpdateInputs<'_>,
     ) -> Option<AnvilUpdateEdits> {
-        match host.anvil_update_host() {
+        match host.host_side_mut() {
             HostSide::Server(host) => backend_mut_of(host)?.player_anvil_update(self, pos, inputs),
             HostSide::Client(host) => {
                 client_backend_mut_of(host)?.player_anvil_update(self, pos, inputs)
