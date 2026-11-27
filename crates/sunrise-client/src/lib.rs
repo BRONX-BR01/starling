@@ -37,6 +37,9 @@ pub(crate) use sunrise_level::chunk;
 #[cfg(all(test, not(feature = "client")))]
 pub(crate) use sunrise_sim::{datapack_net, entities, motion, raw_payloads};
 pub use sunrise_sim::{lan, orb_limits, save};
+#[cfg(all(test, feature = "client"))]
+#[path = "../../sunrise-core/src/prepared_test_root.rs"]
+pub(crate) mod prepared_test_root;
 #[cfg(test)]
 mod test_game_dir;
 

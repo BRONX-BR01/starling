@@ -27,6 +27,23 @@ impl crate::game::ClientGame<'_> {
         true
     }
 
+    /// Client-side `LevelLightEngine.checkBlock` at `pos`: queues on this client's own
+    /// `light_edits` so the next client world update asks a `dynamic_light` block's part again
+    /// (`ask_edited_light_emission`) and relights locally; nothing goes to the server.
+    /// False for a stale or foreign level, before login, or for a position that isn't loaded or
+    /// is outside build height.
+    pub fn level_check_light(&mut self, level: LevelRef, pos: [i32; 3]) -> bool {
+        if self.native_client_level() != Some(level)
+            || self.common.world.carrier_fences.locks_cell(&pos)
+            || !self.common.world.loaded(pos[0], pos[2])
+            || !self.common.world.shape.contains_y(pos[1])
+        {
+            return false;
+        }
+        self.common.queue_light_check(pos);
+        true
+    }
+
     /// Client-side `Entity.getType`: `minecraft:zombie`.
     pub(in crate::game) fn client_entity_kind(
         &self,
