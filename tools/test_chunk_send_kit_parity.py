@@ -16,7 +16,7 @@ join, the held step and every order step (their views inside the square, where r
 kit's centres, chunks, forgets and batch sizes must be the jar's, packet for packet. Edge steps are left out: past the
 square, when a chunk is ready is the server's own loading, which the kit is told rather than finds.
 
-Then the cases (`crates/sunrise-client/src/lan/hub/chunk_send_cases.json`): scripts with a controlled readiness
+Then the cases (`crates/sunrise-sim/src/lan/hub/chunk_send_cases.json`): scripts with a controlled readiness
 schedule, each with the packets 26.3 sends for it (`vanilla`), which the hub's own test
 (`lan::hub::tests::the_kit_cases_send_what_26_3_sends`) holds Sunrise to. The kit must give each case's `vanilla`
 lines exactly. `--write-cases` fills them in from the kit instead (a new or changed script), into the work folder
@@ -64,7 +64,7 @@ def agent_option(build, release):
     return f'-javaagent:{jar}'
 
 
-CASES = lab.ROOT / 'crates/sunrise-client/src/lan/hub/chunk_send_cases.json'
+CASES = lab.ROOT / 'crates/sunrise-sim/src/lan/hub/chunk_send_cases.json'
 
 
 def kit_lines(build, classes, dependencies, agent, script, name):

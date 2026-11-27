@@ -66,9 +66,10 @@ After a fresh clone, run `cargo sunrise-mod check` once before opening the proje
 cargo sunrise-mod check
 ```
 
-`check` validates the package and runs `cargo check` against the pinned SDK's API source for this computer.
-Look for the summary naming your mod, what it uses from the API, and the build it was made for. Run `check`
-after an edit to catch mistakes without linking against the game.
+`check` validates the package. For this starter mod, it uses `rustc` to check your code against the pinned SDK's
+compiled API metadata for this computer. It also fetches the API source for your editor. Look for the summary
+naming your mod, what it uses from the API, and the build it was made for. Run `check` after an edit to catch
+mistakes without linking against the game.
 
 ## 5. Build against the prebuilt game
 
@@ -96,8 +97,9 @@ never builds with another compiler.
 
 A mod with crates.io dependencies is compiled with them, as `cargo build` would, and `build` pins them in
 `Cargo.lock` the first time. After you change `Cargo.toml`, `cargo sunrise-mod build --update-lock` resolves again.
-When a build stops on a package the lock doesn't pin, its error ends with that command. The
-[build log](../how-to/native-mods/04-what-the-launcher-does.md#build-log) shows the compiler's output when a build fails.
+When a build stops on a package the lock doesn't pin, its error ends with that command.
+If compilation fails, look for `Build log:` in the error. It points to the compiler output in
+`work/<mod-id>-<checkout-hash>/build.log` inside the tool's cache.
 
 The template also writes `.github/workflows/sunrise-release.yml`. To publish your mod, see
 [Releasing](../how-to/publish.md#releasing).
