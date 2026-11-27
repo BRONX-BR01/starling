@@ -18,76 +18,97 @@ impl ClientGame<'_> {
         self.client.lightning_seen[0] += 1;
         self.common.bolts.push(bolt);
     }
-    /// Client-side `LightningBolt.tick`: thunder/impact sounds and sky flash.
-    pub fn client_tick_bolts(&mut self) {
+    /// Client-side `LightningBolt.tick`: thunder/impact sounds and sky flash, bracketing each
+    /// bolt with `entity_tick_pre` / `.post` when subscribed.
+    pub fn client_tick_bolts(
+        &mut self,
+        round: &mut sunrise_gameplay_common::game::native_ticks::TickRound,
+        visited: &mut sunrise_level::fast_hash::FxHashSet<u32>,
+    ) {
         let _save_lease = sunrise_sim::join_seq::visibility::PassLease::enter();
         let ids: Vec<u32> = self.common.bolts.iter().map(|b| b.id).collect();
+        let told = round.told_listening();
         for id in ids {
-            let Some(i) = self.common.bolts.iter().position(|b| b.id == id) else {
+            if !self.common.bolts.iter().any(|b| b.id == id) {
                 continue;
-            };
-            let (at, life, silent) = {
-                let b = &self.common.bolts[i];
-                (b.at, b.life, b.silent)
-            };
-            if life == 2 && !silent {
-                let (thunder_pitch, impact_pitch) = self.common.bolts.update(i, |b| {
-                    (
-                        0.8 + b.random.next_float() * 0.2,
-                        0.5 + b.random.next_float() * 0.2,
-                    )
-                });
-                self.play_audio(
-                    "minecraft:entity.lightning_bolt.thunder",
-                    Some(at),
-                    10000.0,
-                    thunder_pitch,
-                );
-                self.play_audio(
-                    "minecraft:entity.lightning_bolt.impact",
-                    Some(at),
-                    2.0,
-                    impact_pitch,
-                );
             }
-            let Some(i) = self.common.bolts.iter().position(|b| b.id == id) else {
-                continue;
-            };
-            enum Step {
-                Discard,
-                Reflash,
-                Active,
-                Idle,
+            if told {
+                visited.insert(id);
+                if !self.client_tick_pre_one(round, id, "minecraft:lightning_bolt") {
+                    continue;
+                }
             }
-            let step = self.common.bolts.update(i, |b| {
-                b.life -= 1;
-                if b.life < 0 {
-                    if b.flashes == 0 {
-                        return Step::Discard;
-                    }
-                    if b.life < -b.random.next_int_bound(10).unwrap_or(0) {
-                        b.flashes -= 1;
-                        b.life = 1;
-                        b.seed = b.random.next_long();
-                        return Step::Reflash;
-                    }
-                }
-                if b.life >= 0 {
-                    Step::Active
-                } else {
-                    Step::Idle
-                }
+            self.client_tick_bolt_one(id);
+            if told {
+                self.native_tick_post_one(round, id, "minecraft:lightning_bolt");
+            }
+        }
+    }
+    fn client_tick_bolt_one(&mut self, id: u32) {
+        let Some(i) = self.common.bolts.iter().position(|b| b.id == id) else {
+            return;
+        };
+        let (at, life, silent) = {
+            let b = &self.common.bolts[i];
+            (b.at, b.life, b.silent)
+        };
+        if life == 2 && !silent {
+            let (thunder_pitch, impact_pitch) = self.common.bolts.update(i, |b| {
+                (
+                    0.8 + b.random.next_float() * 0.2,
+                    0.5 + b.random.next_float() * 0.2,
+                )
             });
-            if matches!(step, Step::Discard) {
-                self.common.bolts.retain(|b| b.id != id);
-                continue;
-            }
-            if matches!(step, Step::Reflash | Step::Active) {
-                if self.common.flash == 0 {
-                    self.client.lightning_seen[1] += 1;
+            self.play_audio(
+                "minecraft:entity.lightning_bolt.thunder",
+                Some(at),
+                10000.0,
+                thunder_pitch,
+            );
+            self.play_audio(
+                "minecraft:entity.lightning_bolt.impact",
+                Some(at),
+                2.0,
+                impact_pitch,
+            );
+        }
+        let Some(i) = self.common.bolts.iter().position(|b| b.id == id) else {
+            return;
+        };
+        enum Step {
+            Discard,
+            Reflash,
+            Active,
+            Idle,
+        }
+        let step = self.common.bolts.update(i, |b| {
+            b.life -= 1;
+            if b.life < 0 {
+                if b.flashes == 0 {
+                    return Step::Discard;
                 }
-                self.common.flash = 2;
+                if b.life < -b.random.next_int_bound(10).unwrap_or(0) {
+                    b.flashes -= 1;
+                    b.life = 1;
+                    b.seed = b.random.next_long();
+                    return Step::Reflash;
+                }
             }
+            if b.life >= 0 {
+                Step::Active
+            } else {
+                Step::Idle
+            }
+        });
+        if matches!(step, Step::Discard) {
+            self.common.bolts.retain(|b| b.id != id);
+            return;
+        }
+        if matches!(step, Step::Reflash | Step::Active) {
+            if self.common.flash == 0 {
+                self.client.lightning_seen[1] += 1;
+            }
+            self.common.flash = 2;
         }
     }
     /// `LightningBolt.shouldRenderAtSqrDistance`: a bolt is drawn within 64
@@ -196,5 +217,7 @@ pub(in crate::game) mod tests {
         }
     }
 }
+
+use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;
 
 // A conversion keeps the old mob's state; lives here for the lightning's.

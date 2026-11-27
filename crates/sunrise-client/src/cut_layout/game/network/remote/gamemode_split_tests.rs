@@ -159,7 +159,7 @@ pub(crate) fn drain_sent_abilities(
 }
 
 pub(crate) fn run_local_tick(game: &mut sunrise_client_gameplay::game::ClientGame<'_>) {
-    game.tick_local_player(Vec::new(), 7, None).unwrap();
+    game.tick_local_player(Vec::new(), 7, None, true).unwrap();
 }
 
 pub(crate) fn player_info_mode_name(

@@ -12,6 +12,7 @@ use sunrise_client::{
 use sunrise_core::geometry::Aabb;
 use sunrise_core::{geometry::Vec3, random::LegacyRandom};
 use sunrise_game_data::text::Text;
+use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;
 use sunrise_gameplay_common::game::potions_common::{PotionState, ThrownPotion};
 use sunrise_items::items::ItemStack;
 #[cfg(test)]
@@ -75,29 +76,63 @@ impl crate::game::ClientGame<'_> {
     /// `ThrowableProjectile.tick` on a server's client: it falls and moves
     /// by itself between the server's updates and stops at a block; only
     /// the server breaks it.
-    pub fn step_remote_thrown(&mut self) {
-        let mut thrown = std::mem::take(&mut self.common.potions.thrown);
-        for t in &mut thrown {
-            t.previous = t.position;
-            t.age += 1;
-            self.common.thrown_potion_motion(t);
-            let next = Vec3::new(
-                t.position.x + t.velocity.x,
-                t.position.y + t.velocity.y,
-                t.position.z + t.velocity.z,
-            );
-            let state = self.common.world.block(
-                next.x.floor() as i32,
-                next.y.floor() as i32,
-                next.z.floor() as i32,
-            );
-            if self.common.res.facts().get(state).full_collision {
-                t.velocity = Vec3::ZERO;
-            } else {
-                t.position = next;
+    pub fn step_remote_thrown(
+        &mut self,
+        round: &mut sunrise_gameplay_common::game::native_ticks::TickRound,
+        visited: &mut sunrise_level::fast_hash::FxHashSet<u32>,
+    ) {
+        if !round.told_listening() {
+            let mut thrown = std::mem::take(&mut self.common.potions.thrown);
+            for t in &mut thrown {
+                self.step_one_remote_thrown(t);
             }
+            self.common.potions.thrown = thrown;
+            return;
         }
-        self.common.potions.thrown = thrown;
+        let ids: Vec<(u32, &'static str)> = self
+            .common
+            .potions
+            .thrown
+            .iter()
+            .map(|t| {
+                (
+                    t.id,
+                    sunrise_gameplay_common::game::potions_common::thrown_kind(&t.stack),
+                )
+            })
+            .collect();
+        for (id, kind) in ids {
+            visited.insert(id);
+            if !self.client_tick_pre_one(round, id, kind) {
+                continue;
+            }
+            if let Some(i) = self.common.potions.thrown.iter().position(|t| t.id == id) {
+                let mut thrown = std::mem::take(&mut self.common.potions.thrown);
+                self.step_one_remote_thrown(&mut thrown[i]);
+                self.common.potions.thrown = thrown;
+            }
+            self.native_tick_post_one(round, id, kind);
+        }
+    }
+    fn step_one_remote_thrown(&mut self, t: &mut ThrownPotion) {
+        t.previous = t.position;
+        t.age += 1;
+        self.common.thrown_potion_motion(t);
+        let next = Vec3::new(
+            t.position.x + t.velocity.x,
+            t.position.y + t.velocity.y,
+            t.position.z + t.velocity.z,
+        );
+        let state = self.common.world.block(
+            next.x.floor() as i32,
+            next.y.floor() as i32,
+            next.z.floor() as i32,
+        );
+        if self.common.res.facts().get(state).full_collision {
+            t.velocity = Vec3::ZERO;
+        } else {
+            t.position = next;
+        }
     }
     /// `ThrownItemRenderer` for thrown splash and lingering potions and
     /// experience bottles: the item (GROUND) facing the camera at scale 1,

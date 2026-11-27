@@ -406,7 +406,9 @@ impl crate::game::ClientGame<'_> {
                         let boat = self.tick_boat(self.common.boats[0].clone(), true);
                         self.common.store_boat_back(0, boat);
                     }
-                    self.tick_remote_boat_bubbles();
+                    self.tick_remote_boat_bubbles(
+                        &sunrise_gameplay_common::game::native_ticks::TickRound::default(),
+                    );
                     let boat = &self.common.boats[0];
                     let rowing = [0.0, 0.25, 0.5, 1.0].map(|a| {
                         [0, 1].map(|side| format!("{:08x}", boat.rowing_time(side, a).to_bits()))
@@ -426,7 +428,9 @@ impl crate::game::ClientGame<'_> {
                     let boat = self.tick_boat(boat, true);
                     self.common.boats.push(boat);
                 }
-                self.tick_remote_boat_bubbles();
+                self.tick_remote_boat_bubbles(
+                    &sunrise_gameplay_common::game::native_ticks::TickRound::default(),
+                );
                 let boat = &self.common.boats[0];
                 steps.push(json!({
                     "owned": owned,

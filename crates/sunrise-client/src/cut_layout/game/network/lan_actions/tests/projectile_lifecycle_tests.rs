@@ -83,7 +83,11 @@ fn exercise_restore<'g, G: SideGame<'g>>(
 fn projectile_restore_entries_keep_the_bound_arrow() {
     crate::game::native_entity_refs::tests::with_client_game(|game| {
         exercise_restore(game, 0, |game, at| {
-            game.tick_remote_projectiles(|_, at| at);
+            let mut round = sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
+                sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
+            );
+            let mut visited = sunrise_level::fast_hash::FxHashSet::default();
+            game.tick_remote_projectiles(|_, at| at, &mut round, &mut visited);
             assert!(game.creatures.projectiles[0].position.x > at[0]);
         });
     });

@@ -24,50 +24,51 @@ impl crate::game::ClientGame<'_> {
             t.tick_count = t.tick_count.wrapping_add(1);
         }
     }
-    /// The visit of each entity of the client level whose kind is told no tick
-    /// (`tick_remote_entities`): its `Entity.commonTick` counts it here. A frozen level visits
-    /// only the players and what carries them.
-    pub(in crate::game::client_side) fn count_untold_client_ticks(
+    /// Client-side `EntityTickEvent.Pre` plus `Entity.commonTick`'s `tickCount` for one entity:
+    /// a passenger counts before its Pre (`tickPassenger`), a root once Pre lets it through
+    /// (`tickNonPassenger`).
+    pub(in crate::game) fn client_tick_pre_one(
+        &mut self,
+        round: &mut sunrise_gameplay_common::game::native_ticks::TickRound,
+        id: u32,
+        kind: &str,
+    ) -> bool {
+        let passenger = self.client_passenger(id);
+        if passenger {
+            self.count_client_tick(id);
+        }
+        let ticks = self.native_tick_pre_one(round, id, kind);
+        if ticks && !passenger {
+            self.count_client_tick(id);
+        }
+        ticks
+    }
+    /// `Entity.commonTick`'s tickCount when neither `entity_tick_pre` nor `entity_tick_post` is
+    /// subscribed: every ticking tracked entity except text displays (which filter by chunk in
+    /// `tick_text_displays`) counts here with no allocations.
+    pub(in crate::game::client_side) fn count_unsubscribed_client_ticks(
         &mut self,
         running: bool,
         frozen_ticking: &[i32],
     ) {
-        let Some(mut r) = self.client.remote.take() else {
+        let Some(r) = self.client.remote.as_mut() else {
             return;
-        };
-        let flying: sunrise_level::fast_hash::FxHashSet<u32> = self
-            .common
-            .creatures
-            .projectiles
-            .iter()
-            .map(|p| p.id)
-            .chain(self.common.tridents.iter().map(|t| t.id))
-            .collect();
-        let told = |id: i32| {
-            let id = id as u32;
-            self.common
-                .mob_index
-                .get_ref(&self.common.mobs, id)
-                .is_some()
-                || self.client.text_displays.0.contains_key(&(id as i32))
-                || flying.contains(&id)
         };
         if running {
             for (&id, t) in r.entities.iter_mut() {
-                if !told(id) {
+                if !self.client.text_displays.0.contains_key(&id) {
                     t.tick_count = t.tick_count.wrapping_add(1);
                 }
             }
         } else {
             for &id in frozen_ticking {
-                if !told(id)
+                if !self.client.text_displays.0.contains_key(&id)
                     && let Some(t) = r.entities.get_mut(&id)
                 {
                     t.tick_count = t.tick_count.wrapping_add(1);
                 }
             }
         }
-        self.client.remote = Some(r);
     }
     #[inline(always)]
     pub(in crate::game) fn game_side_client(
@@ -186,12 +187,15 @@ impl crate::game::ClientGame<'_> {
     /// sleep, and the input `sendChanges` sends for it (`None`: nothing ticked).
     /// `fall_flying_before_hooks` is the flag from before the tick's hooks when the caller
     /// took it before them: a glide a `player_tick_pre` listener starts is then reported as
-    /// this tick's start, as a jump-started glide is.
+    /// this tick's start, as a jump-started glide is. `tick_vehicle` is false when
+    /// `tick_driven_vehicle` already ran the vehicle this client drives before the local
+    /// player's Pre.
     pub fn tick_local_player(
         &mut self,
         entity_collisions: Vec<sunrise_core::geometry::Aabb>,
         sprint_window: i32,
         fall_flying_before_hooks: Option<bool>,
+        tick_vehicle: bool,
     ) -> Result<Option<u8>> {
         // Player.tick's ItemCooldowns.tick, after Pre and after
         // handleKeybinds: this path replaces `tick_world`'s for a server's
@@ -257,7 +261,8 @@ impl crate::game::ClientGame<'_> {
         if self.jumpable_mount().is_none() {
             self.common.mount.jump_scale = 0.0;
         }
-        let riding = self.client.screen != Screen::Dead && self.remote_ride(keys);
+        let riding =
+            self.client.screen != Screen::Dead && self.remote_ride_inner(keys, tick_vehicle);
         let mut rider_movement = None;
         // LocalPlayer.isShiftKeyDown is the input's sneak, riding or not: the tick after a
         // dismount crouches (a passenger never does) on the sneak held to get off.
@@ -739,12 +744,16 @@ impl crate::game::ClientGame<'_> {
                 })
                 .unwrap_or_default()
         };
-        // Entity.commonTick's tickCount, at each entity's own visit. The kinds a client tells
-        // their tick (mobs and players, projectiles, tridents, text displays) count in their own
-        // loops (`count_client_tick`): a root once its Pre let it through, a passenger at its
-        // ride visit whatever either Pre answers. The others are visited here, where their
-        // setOldPosAndRot runs.
-        self.count_untold_client_ticks(running, &frozen_ticking);
+        // EntityTickEvent.Pre and .Post bracket every entity the client ticks individually
+        // right before and right after its own turn. When neither hook is subscribed, every
+        // ticking tracked entity (except text displays, which filter by chunk) counts once here
+        // with zero hook preparation.
+        let mut round = self.native_tick_round();
+        let told = round.told_listening();
+        let mut visited = sunrise_level::fast_hash::FxHashSet::default();
+        if !told {
+            self.count_unsubscribed_client_ticks(running, &frozen_ticking);
+        }
         self.tick_text_displays(running);
         if running {
             // Entity.commonTick's setOldPosAndRot for each entity the level ticks.
@@ -758,7 +767,7 @@ impl crate::game::ClientGame<'_> {
             for i in self.client.interactions.values_mut() {
                 crate::game::client_side::interactions::snapshot_previous(i);
             }
-            self.tick_remote_ominous_item_spawners();
+            self.tick_remote_ominous_item_spawners(&mut round, &mut visited);
         } else {
             // ClientLevel.tickPassenger: non-players in a player-bearing passenger tree still tick.
             if let Some(r) = self.client.remote.as_mut() {
@@ -776,13 +785,17 @@ impl crate::game::ClientGame<'_> {
                 }
             }
         }
-        // EntityTickEvent.Pre and .Post bracket each mob and remote player individually right
-        // before and right after its own turn below.
-        let mut round = self.native_tick_round();
-        // The mount this client moves ticks in `remote_ride` instead, as its
-        // authoritative side (LivingEntity.tick with travelRidden).
-        let driven = self.driven_mount().map(|m| m.id);
-        let told = round.told_listening();
+        // The mount or boat this client moves ticks in `tick_driven_vehicle` before the local
+        // player's own Pre (when loaded and alive), as its authoritative side.
+        let own_drives = self.common.player.is_some()
+            && self.client.screen != Screen::Dead
+            && self.client.remote.as_ref().is_some_and(|r| r.loaded_sent);
+        let driven = own_drives
+            .then(|| self.driven_mount().map(|m| m.id))
+            .flatten();
+        let driven_boat = own_drives
+            .then(|| self.common.riding.filter(|&id| self.controls_boat(id)))
+            .flatten();
         // EntityFluidInteraction.update for the entities this window only displays: the
         // server never sends the fluid contact, and the renderers read it (cod, salmon and
         // tropical fish lie on their side without `in_water`, #1591).
@@ -987,13 +1000,18 @@ impl crate::game::ClientGame<'_> {
             if !running && !ticks_frozen {
                 continue;
             }
-            // The mount this client drives ticks in `remote_ride`, told nothing: its visit.
+            // The mount this client drives ticks in `tick_driven_vehicle` before the local player.
             if driven == Some(id) {
-                self.count_client_tick(id);
+                if told {
+                    visited.insert(id);
+                }
                 continue;
             }
+            if told {
+                visited.insert(id);
+            }
             // A passenger's ride visit counts it before its own Pre is told, whatever it answers.
-            let passenger = self.client_passenger(id);
+            let passenger = told && self.client_passenger(id);
             if passenger {
                 self.count_client_tick(id);
             }
@@ -1032,7 +1050,7 @@ impl crate::game::ClientGame<'_> {
                 );
             }
             // A root's own visit, once its Pre let it through.
-            if !passenger {
+            if told && !passenger {
                 self.count_client_tick(id);
             }
             let animation = if player && self.common.mobs[i].extra.using_item > 0 {
@@ -1321,12 +1339,6 @@ impl crate::game::ClientGame<'_> {
         // push out of a block, which are the server's): gravity, buoyancy,
         // collisions and the pull of the nearest player between the server's
         // updates; the server removes it on pickup.
-        let (world, facts, collision) = (
-            &self.common.world,
-            self.common.res.facts(),
-            self.common.collision,
-        );
-        let border = Some(self.common.border.geometry());
         let mut lava_random = None;
         let mut next_float = || {
             lava_random
@@ -1334,80 +1346,30 @@ impl crate::game::ClientGame<'_> {
                 .next_float()
         };
         if running {
-            let side_server = self.game_side_client();
-            let sections = self.client.client_pick.sections.get_mut();
-            self.common.orbs.retain_mut(|o| {
-                let distance = |feet: &[f64; 3]| -> f64 {
-                    (feet[0] - o.position.x).powi(2)
-                        + (feet[1] - o.position.y).powi(2)
-                        + (feet[2] - o.position.z).powi(2)
-                };
-                let target = followed
-                    .iter()
-                    .filter(|(feet, _)| distance(feet) < 64.0)
-                    .min_by(|a, b| distance(&a.0).total_cmp(&distance(&b.0)))
-                    .map(|(_, target)| *target);
-                // Entity.commonTick: setOldPosAndRot, then
-                // LinearInterpolationHandler.doInterpolate moves 1/remaining of
-                // the way to the server's position, so the frame draws the step
-                // from the old position.
-                let old = o.position;
-                if let Some(l) = self
-                    .client
-                    .remote
-                    .as_mut()
-                    .and_then(|r| r.lerps.get_mut(&(o.id as i32)))
-                    .filter(|l| l.steps > 0)
-                {
-                    let alpha = 1.0 / f64::from(l.steps);
-                    o.position = Vec3::new(
-                        o.position.x + (l.target[0] - o.position.x) * alpha,
-                        o.position.y + (l.target[1] - o.position.y) * alpha,
-                        o.position.z + (l.target[2] - o.position.z) * alpha,
-                    );
-                    l.steps -= 1;
-                    sections.move_id(o.id, o.position.components());
+            if !told {
+                let mut i = 0;
+                while i < self.common.orbs.len() {
+                    if self.tick_remote_orb_at(i, &followed, &mut next_float) {
+                        i += 1;
+                    } else {
+                        self.common.orbs.remove(i);
+                    }
                 }
-                let before = o.position;
-                let side = client_game_side!(self, side_server);
-                let kept = o.tick(
-                    world,
-                    facts,
-                    collision,
-                    target,
-                    false,
-                    &mut next_float,
-                    border,
-                    &self.common.res.motion().fluids,
-                    &self.common.loop_context,
-                    Some(&self.common.res.motion().blocks),
-                    &side,
-                    &mut |_, _| {},
-                );
-                // `tick` set `previous` to the stepped position: keep the
-                // pre-step one, as `xo` is in vanilla.
-                o.previous = old;
-                // AbstractInterpolationHandler.applyPredictedMovement: the orb's
-                // own move carries the target along (vanilla also checks the
-                // moved target for collisions; that check is left out here).
-                if let Some(l) = self
-                    .client
-                    .remote
-                    .as_mut()
-                    .and_then(|r| r.lerps.get_mut(&(o.id as i32)))
-                    .filter(|l| l.steps > 0)
-                {
-                    l.target[0] += o.position.x - before.x;
-                    l.target[1] += o.position.y - before.y;
-                    l.target[2] += o.position.z - before.z;
+            } else {
+                let ids: Vec<u32> = self.common.orbs.iter().map(|o| o.id).collect();
+                for id in ids {
+                    visited.insert(id);
+                    if !self.client_tick_pre_one(&mut round, id, "minecraft:experience_orb") {
+                        continue;
+                    }
+                    if let Some(i) = self.common.orbs.iter().position(|o| o.id == id)
+                        && !self.tick_remote_orb_at(i, &followed, &mut next_float)
+                    {
+                        self.common.orbs.remove(i);
+                    }
+                    self.native_tick_post_one(&round, id, "minecraft:experience_orb");
                 }
-                if kept {
-                    sections.move_id(o.id, o.position.components());
-                } else {
-                    sections.remove(o.id);
-                }
-                kept
-            });
+            }
         }
         // ItemEntity.tick runs on a client too: gravity, collisions and
         // friction move the item between the server's updates (every 20
@@ -1421,7 +1383,7 @@ impl crate::game::ClientGame<'_> {
             .retain(|_, (_, steps)| *steps > 0);
         let mut entered = Vec::new();
         if running {
-            entity_section_steps::tick_items(self, &mut entered);
+            entity_section_steps::tick_items(self, &mut entered, &mut round, &mut visited);
         }
         // Entity.doWaterSplashEffect on this window: Level.addParticle draws
         // the bubbles and splashes. ClientLevel.playSeededSound drops
@@ -1451,26 +1413,62 @@ impl crate::game::ClientGame<'_> {
         if running {
             self.guardian_bubbles();
             // The dragon: LivingEntity's interpolation, inside its aiStep.
-            let dragon_lerp = self
-                .common
-                .dragon
-                .as_ref()
-                .and_then(|d| lerps.get_mut(&(d.id as i32)))
-                .filter(|l| l.steps > 0)
-                .map(|l| {
-                    let steps = l.steps;
-                    l.steps -= 1;
-                    (l.target, l.rotation.map(|r| r.0), steps)
-                });
-            self.tick_remote_dragon(dragon_lerp);
-            if let Some(dragon) = self.common.dragon.as_ref() {
-                self.pick_section_move(dragon.id, dragon.position.components());
+            if let Some(dragon_id) = self.common.dragon.as_ref().map(|d| d.id) {
+                if told {
+                    visited.insert(dragon_id);
+                }
+                let dragon_ticks = !told
+                    || self.client_tick_pre_one(&mut round, dragon_id, "minecraft:ender_dragon");
+                if dragon_ticks {
+                    let dragon_lerp = lerps
+                        .get_mut(&(dragon_id as i32))
+                        .filter(|l| l.steps > 0)
+                        .map(|l| {
+                            let steps = l.steps;
+                            l.steps -= 1;
+                            (l.target, l.rotation.map(|r| r.0), steps)
+                        });
+                    self.tick_remote_dragon(dragon_lerp);
+                    if let Some(dragon) = self.common.dragon.as_ref() {
+                        self.pick_section_move(dragon.id, dragon.position.components());
+                    }
+                    if told {
+                        self.native_tick_post_one(&round, dragon_id, "minecraft:ender_dragon");
+                    }
+                }
             }
             // A mod's general rows: the non-living interpolation, and no mod code.
-            if let Some(r) = self.client.remote.as_mut() {
-                general::tick_remote_general(&mut r.general.rows, &mut lerps);
+            if !told {
+                if let Some(r) = self.client.remote.as_mut() {
+                    general::tick_remote_general(&mut r.general.rows, &mut lerps);
+                }
+            } else {
+                let general_ids: Vec<(i32, &'static str)> = self
+                    .client
+                    .remote
+                    .as_ref()
+                    .map(|r| {
+                        r.general
+                            .rows
+                            .iter()
+                            .map(|(&id, row)| (id, row.kind()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for (id, kind) in general_ids {
+                    visited.insert(id as u32);
+                    if !self.client_tick_pre_one(&mut round, id as u32, kind) {
+                        continue;
+                    }
+                    if let Some(r) = self.client.remote.as_mut()
+                        && let Some(row) = r.general.rows.get_mut(&id)
+                    {
+                        general::tick_remote_general_one(row, lerps.get_mut(&id));
+                    }
+                    self.native_tick_post_one(&round, id as u32, kind);
+                }
             }
-            self.tick_remote_armor_stands(|_| true);
+            self.tick_remote_armor_stands(|_| true, &mut round, &mut visited);
             // The yaw of a boat eases toward the server's over the same steps
             // as its position, read before `step` counts one off.
             let turns: HashMap<i32, (f32, u32)> = lerps
@@ -1504,14 +1502,22 @@ impl crate::game::ClientGame<'_> {
                         .get_mut(&(c.id as i32))
                         .is_some_and(|l| l.tick(c))
                 },
+                driven_boat,
+                &mut round,
+                &mut visited,
             );
-            self.tick_remote_projectiles(&mut step);
+            self.tick_remote_projectiles(&mut step, &mut round, &mut visited);
             // LightningBolt.tick on a client.
-            self.client_tick_bolts();
+            self.client_tick_bolts(&mut round, &mut visited);
         } else if !frozen_ticking.is_empty() {
             let ticking_set: sunrise_level::fast_hash::FxHashSet<u32> =
                 frozen_ticking.iter().map(|&id| id as u32).collect();
-            self.tick_remote_armor_stands(|id| ticking_set.contains(&id));
+            if let Some(id) = driven_boat
+                && told
+            {
+                visited.insert(id);
+            }
+            self.tick_remote_armor_stands(|id| ticking_set.contains(&id), &mut round, &mut visited);
         }
         lerps.retain(|_, l| l.steps > 0);
         if let Some(r) = self.client.remote.as_mut() {
@@ -1522,21 +1528,182 @@ impl crate::game::ClientGame<'_> {
                 r.cart_lerps.entry(id).or_insert(l);
             }
         }
+        if told {
+            self.tick_remaining_client_entities(running, &frozen_ticking, &visited, &mut round);
+        }
+    }
+    /// One client tick of a single remote experience orb, returning whether it stays in the level.
+    fn tick_remote_orb_at(
+        &mut self,
+        i: usize,
+        followed: &[([f64; 3], [f64; 3])],
+        next_float: &mut impl FnMut() -> f32,
+    ) -> bool {
+        let (world, facts, collision) = (
+            &self.common.world,
+            self.common.res.facts(),
+            self.common.collision,
+        );
+        let border = Some(self.common.border.geometry());
+        let side_server = self.game_side_client();
+        let sections = self.client.client_pick.sections.get_mut();
+        let o = &mut self.common.orbs[i];
+        let distance = |feet: &[f64; 3]| -> f64 {
+            (feet[0] - o.position.x).powi(2)
+                + (feet[1] - o.position.y).powi(2)
+                + (feet[2] - o.position.z).powi(2)
+        };
+        let target = followed
+            .iter()
+            .filter(|(feet, _)| distance(feet) < 64.0)
+            .min_by(|a, b| distance(&a.0).total_cmp(&distance(&b.0)))
+            .map(|(_, target)| *target);
+        // Entity.commonTick: setOldPosAndRot, then
+        // LinearInterpolationHandler.doInterpolate moves 1/remaining of
+        // the way to the server's position, so the frame draws the step
+        // from the old position.
+        let old = o.position;
+        if let Some(l) = self
+            .client
+            .remote
+            .as_mut()
+            .and_then(|r| r.lerps.get_mut(&(o.id as i32)))
+            .filter(|l| l.steps > 0)
+        {
+            let alpha = 1.0 / f64::from(l.steps);
+            o.position = Vec3::new(
+                o.position.x + (l.target[0] - o.position.x) * alpha,
+                o.position.y + (l.target[1] - o.position.y) * alpha,
+                o.position.z + (l.target[2] - o.position.z) * alpha,
+            );
+            l.steps -= 1;
+            sections.move_id(o.id, o.position.components());
+        }
+        let before = o.position;
+        let side = client_game_side!(self, side_server);
+        let kept = o.tick(
+            world,
+            facts,
+            collision,
+            target,
+            false,
+            next_float,
+            border,
+            &self.common.res.motion().fluids,
+            &self.common.loop_context,
+            Some(&self.common.res.motion().blocks),
+            &side,
+            &mut |_, _| {},
+        );
+        // `tick` set `previous` to the stepped position: keep the
+        // pre-step one, as `xo` is in vanilla.
+        o.previous = old;
+        // AbstractInterpolationHandler.applyPredictedMovement: the orb's
+        // own move carries the target along (vanilla also checks the
+        // moved target for collisions; that check is left out here).
+        if let Some(l) = self
+            .client
+            .remote
+            .as_mut()
+            .and_then(|r| r.lerps.get_mut(&(o.id as i32)))
+            .filter(|l| l.steps > 0)
+        {
+            l.target[0] += o.position.x - before.x;
+            l.target[1] += o.position.y - before.y;
+            l.target[2] += o.position.z - before.z;
+        }
+        if kept {
+            sections.move_id(o.id, o.position.components());
+        } else {
+            sections.remove(o.id);
+        }
+        kept
+    }
+    /// Fires `entity_tick_pre` / `.post` (and counts `Entity.commonTick`) for any ticking
+    /// client entity not visited by a dedicated family loop (interactions, markers, cushions,
+    /// leash knots, pending items, and non-mob frozen-ticking vehicles such as a minecart
+    /// carrying a player while the level is frozen).
+    fn tick_remaining_client_entities(
+        &mut self,
+        running: bool,
+        frozen_ticking: &[i32],
+        visited: &sunrise_level::fast_hash::FxHashSet<u32>,
+        round: &mut sunrise_gameplay_common::game::native_ticks::TickRound,
+    ) {
+        let mut remaining: Vec<u32> = {
+            let Some(r) = self.client.remote.as_ref() else {
+                return;
+            };
+            if running {
+                r.entities
+                    .keys()
+                    .copied()
+                    .filter(|id| {
+                        !visited.contains(&(*id as u32))
+                            && !self.client.text_displays.0.contains_key(id)
+                    })
+                    .map(|id| id as u32)
+                    .collect()
+            } else {
+                frozen_ticking
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        !visited.contains(&(*id as u32))
+                            && !self.client.text_displays.0.contains_key(id)
+                            && r.entities.contains_key(id)
+                    })
+                    .map(|id| id as u32)
+                    .collect()
+            }
+        };
+        remaining.sort_unstable();
+        let mut kind = std::mem::take(&mut self.common.creatures.tick_hooks.name);
+        for id in remaining {
+            kind.clear();
+            let Some(r) = self.client.remote.as_ref() else {
+                break;
+            };
+            let Some(t) = r.entities.get(&(id as i32)) else {
+                continue;
+            };
+            kind.push_str(&t.kind);
+            if self.client_tick_pre_one(round, id, &kind) {
+                self.native_tick_post_one(round, id, &kind);
+            }
+        }
+        self.common.creatures.tick_hooks.name = kind;
     }
     /// SteppedInterpolationHandler's step, as the mobs', `LivingEntity.baseTick`'s
     /// tickEffects, and the pick index's move.
-    fn tick_remote_armor_stands(&mut self, ticks: impl Fn(u32) -> bool) {
-        let Some(r) = self.client.remote.as_mut() else {
+    fn tick_remote_armor_stands(
+        &mut self,
+        ticks: impl Fn(u32) -> bool,
+        round: &mut sunrise_gameplay_common::game::native_ticks::TickRound,
+        visited: &mut sunrise_level::fast_hash::FxHashSet<u32>,
+    ) {
+        if self.client.remote.is_none() {
             return;
-        };
-        for a in &mut self.common.armor_stands {
-            if !ticks(a.id) {
+        }
+        let told = round.told_listening();
+        for i in 0..self.common.armor_stands.len() {
+            let id = self.common.armor_stands[i].id;
+            if !ticks(id) {
                 continue;
             }
-            let step = r
-                .stepped
-                .get_mut(&(a.id as i32))
+            if told {
+                visited.insert(id);
+                if !self.client_tick_pre_one(round, id, "minecraft:armor_stand") {
+                    continue;
+                }
+            }
+            let step = self
+                .client
+                .remote
+                .as_mut()
+                .and_then(|r| r.stepped.get_mut(&(id as i32)))
                 .and_then(|h| h.interpolate());
+            let a = &mut self.common.armor_stands[i];
             a.interpolate(step.map(|at| {
                 let p = at.position;
                 (Vec3::new(p[0], p[1], p[2]), at.yaw, at.pitch)
@@ -1550,7 +1717,10 @@ impl crate::game::ClientGame<'_> {
                 .client_pick
                 .sections
                 .get_mut()
-                .move_id(a.id, a.position.components());
+                .move_id(id, a.position.components());
+            if told {
+                self.native_tick_post_one(round, id, "minecraft:armor_stand");
+            }
         }
     }
     /// `GuardianRenderer.getEntityToLookAt`: a guardian's eye follows its
@@ -1610,6 +1780,11 @@ impl crate::game::ClientGame<'_> {
             let pushed = self.remote_pushes(true);
             self.apply_remote_push(pushed);
         }
+        // The vehicle this client drives ticks before its passenger (`ClientLevel.tickNonPassenger`),
+        // so its EntityTickEvent.Pre/Post finish before the local player's own Pre.
+        if loaded && self.client.screen != Screen::Dead {
+            self.tick_driven_vehicle();
+        }
         // NeoForge's ClientLevel.tickNonPassenger: Pre, then unless it was canceled
         // Entity.commonTick, LocalPlayer.tick and Post. A passenger's tickPassenger runs
         // commonTick first and tells Pre inside Entity.rideTick, so it counts whatever Pre
@@ -1654,6 +1829,7 @@ impl crate::game::ClientGame<'_> {
                 entity_collisions,
                 sprint_window,
                 Some(fall_flying_before_hooks),
+                false,
             );
             // `EntityEvent.Size` for the pose the tick set.
             self.native_local_player_size();
@@ -1662,6 +1838,11 @@ impl crate::game::ClientGame<'_> {
             }
             result
         } else {
+            // NeoForge's Entity.rideTick still calls vehicle.positionRider(this) when
+            // EntityTickEvent.Pre is canceled.
+            if !ticks && loaded && self.common.riding.is_some() {
+                self.position_riders();
+            }
             Ok(None)
         };
         if ticks && let Some(id) = own {
