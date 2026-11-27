@@ -987,7 +987,8 @@ fn readiness_before(
         _ => false,
     };
     let around = streaming.is_none() || {
-        sunrise_level::chunk_streamer::full_around(world, below_full, (x, z)) && square(x, z).all(|n| !later(n))
+        sunrise_level::chunk_streamer::full_around(world, below_full, (x, z))
+            && square(x, z).all(|n| !later(n))
     };
     match (around, ticking_here) {
         (true, true) => Readiness::Ready,
@@ -6918,7 +6919,10 @@ mod tests {
             let column = *proto.downcast::<Column>().unwrap();
             crate::chunk::Chunk::empty(column.x, column.z)
         }
-        fn light_view(&self, proto: &sunrise_level::chunk_streamer::Proto) -> Option<crate::chunk::Chunk> {
+        fn light_view(
+            &self,
+            proto: &sunrise_level::chunk_streamer::Proto,
+        ) -> Option<crate::chunk::Chunk> {
             let column = proto.downcast_ref::<Column>()?;
             Some(crate::chunk::Chunk::empty(column.x, column.z))
         }

@@ -71,7 +71,10 @@ READERS = {
         "crates/sunrise-gameplay/src", "crates/sunrise-mod-vocab/src/hooks", "crates/sunrise-world/src",
         "docs/api/launch-reference.md", "docs/modding/examples/src/worldgen.rs",
     ],
-    "sunrise-gameplay": ["crates/sunrise-mod-vocab/src/hooks", "tests/fixtures"],
+    # The parked-level import test reads the hub's JVM kit cases.
+    "sunrise-gameplay": [
+        "crates/sunrise-mod-vocab/src/hooks", "crates/sunrise-sim/src/lan/hub/chunk_send_cases.json", "tests/fixtures",
+    ],
     "sunrise-client-gameplay": ["crates/sunrise-mod-vocab/src/hooks"],
     "sunrise-parity-fixtures": [*SUNRISE_CLIENT, "crates/sunrise-gameplay-common/src/game/parity_fixtures.rs"],
     "sunrise-sim": [
