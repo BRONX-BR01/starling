@@ -2,9 +2,9 @@
 
 use mod_api::{
     __private::game::CallbackFailure, ConfigurationTaskError, HandlerThread, IPayloadContext,
-    Identifier, PayloadAccepted, PayloadBytes, PayloadContextError, PayloadDirection, PayloadId,
-    PayloadProtocol, PayloadSendError, PayloadWork, PayloadWorkStatus, PlayerRef, Text,
-    TransactionContext, TransactionScopeError, TransactionUnavailable,
+    Identifier, PayloadAccepted, PayloadBundle, PayloadBytes, PayloadContextError,
+    PayloadDirection, PayloadId, PayloadProtocol, PayloadSendError, PayloadWork, PayloadWorkStatus,
+    PlayerRef, Text, TransactionContext, TransactionScopeError, TransactionUnavailable,
 };
 use std::sync::Arc;
 use sunrise_protocol::payload_negotiation::Phase;
@@ -48,6 +48,58 @@ pub trait PayloadTransportGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                     .is_ok()
             })
             .count() as u32
+    }
+    fn player_send_bundled_payloads(
+        &mut self,
+        player: PlayerRef,
+        bundle: &PayloadBundle,
+    ) -> Result<PayloadAccepted, PayloadSendError> {
+        check_bundle_upfront(bundle)?;
+        let entries: Vec<(&PayloadId, &[u8])> = mod_api::__private::game::bundled_payloads(bundle)
+            .map(|(id, bytes, _)| (id, bytes))
+            .collect();
+        self.queue_checked_bundle_to_player(player, &entries)
+    }
+    /// `player_send_bundled_payloads` to each of `players`; a player who fails any entry or
+    /// bundle check is skipped for the whole bundle and not counted.
+    fn players_send_bundled_payloads(
+        &mut self,
+        players: &[PlayerRef],
+        bundle: &PayloadBundle,
+    ) -> u32 {
+        if players.is_empty() || check_bundle_upfront(bundle).is_err() {
+            return 0;
+        }
+        let entries: Vec<(&PayloadId, &[u8])> = mod_api::__private::game::bundled_payloads(bundle)
+            .map(|(id, bytes, _)| (id, bytes))
+            .collect();
+        players
+            .iter()
+            .filter(|player| {
+                self.queue_checked_bundle_to_player(**player, &entries)
+                    .is_ok()
+            })
+            .count() as u32
+    }
+    fn queue_checked_bundle_to_player(
+        &mut self,
+        player: PlayerRef,
+        entries: &[(&PayloadId, &[u8])],
+    ) -> Result<PayloadAccepted, PayloadSendError> {
+        let sender = self
+            .side_online_player_sender(player)
+            .ok_or(PayloadSendError::StaleEpoch)?;
+        let endpoint = Endpoint::server(sender);
+        let epoch = endpoint
+            .transport()
+            .epoch()
+            .ok_or(PayloadSendError::NotNegotiated)?;
+        let prepared = endpoint.prepare_bundle(&epoch, entries)?;
+        self.after_commit(super::transactions::After::Payload(Deferred {
+            epoch,
+            prepared,
+        }));
+        Ok(PayloadAccepted::Queued)
     }
     fn queue_current_payload(
         &mut self,
@@ -140,6 +192,22 @@ pub trait PayloadTransportGameExt1<'__sg>: crate::game::SideGame<'__sg> {
     }
 }
 impl<'__sg, G: crate::game::SideGame<'__sg>> PayloadTransportGameExt1<'__sg> for G {}
+
+fn check_bundle_upfront(bundle: &PayloadBundle) -> Result<(), PayloadSendError> {
+    let entries = mod_api::__private::game::bundled_payloads(bundle);
+    if entries.len() > mod_api::PAYLOAD_BUNDLE_LIMIT {
+        return Err(PayloadSendError::BundleTooLarge {
+            count: entries.len() as u64,
+            limit: mod_api::PAYLOAD_BUNDLE_LIMIT as u64,
+        });
+    }
+    for (_, _, token) in entries {
+        if let Some(token) = token {
+            mod_api::__private::game::check_payload_token(token)?;
+        }
+    }
+    Ok(())
+}
 
 struct MainContext<'a, 'resources, S: crate::game::SideGame<'resources>> {
     game: &'a mut S,

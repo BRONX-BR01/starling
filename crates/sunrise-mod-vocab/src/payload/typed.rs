@@ -57,7 +57,7 @@ impl PayloadToken {
     }
     /// `Ok` when `value_schema`, the schema of the value type the token is held as, is the one
     /// it was handed out for and `direction` its own: two compares, no schema walk.
-    fn claims(
+    pub(super) fn claims(
         &self,
         value_schema: u64,
         direction: PayloadDirection,
@@ -69,7 +69,7 @@ impl PayloadToken {
         }
     }
     /// The checked body of `value`: what the peer's decoder accepts, or nothing is queued.
-    fn body<T: Wire>(&self, value: &T) -> Result<PayloadBytes, PayloadSendError> {
+    pub(super) fn body<T: Wire>(&self, value: &T) -> Result<PayloadBytes, PayloadSendError> {
         encode_payload(value, PAYLOAD_DECODE_BUDGET)
             .map(PayloadBytes)
             .map_err(|error| {
@@ -103,6 +103,9 @@ macro_rules! token {
             /// The claim this token makes.
             pub fn token(&self) -> &PayloadToken {
                 &self.token
+            }
+            pub(super) fn value_schema(&self) -> u64 {
+                self.value_schema
             }
         }
         impl<T> Clone for $name<T> {
@@ -228,16 +231,9 @@ impl<T: Wire> ToClient<T> {
         value: &T,
     ) -> Result<u32, PayloadSendError> {
         let body = self.encode(host, value)?;
-        let mut players = Vec::new();
-        if level
-            .visit_online_players(host, &mut |player| {
-                players.push(player);
-                ControlFlow::Continue(())
-            })
-            .is_err()
-        {
+        let Some(players) = collect_in_level(host, level) else {
             return Ok(0);
-        }
+        };
         Ok(self.deliver(host, players, body))
     }
 
@@ -259,24 +255,9 @@ impl<T: Wire> ToClient<T> {
         value: &T,
     ) -> Result<u32, PayloadSendError> {
         let body = self.encode(host, value)?;
-        let mut near = Vec::new();
-        let radius_squared = radius * radius;
-        if level
-            .visit_online_players(host, &mut |player| {
-                if Some(player) != except
-                    && player.entity().position(host).is_some_and(|at| {
-                        let [dx, dy, dz] = [at[0] - pos[0], at[1] - pos[1], at[2] - pos[2]];
-                        dx * dx + dy * dy + dz * dz < radius_squared
-                    })
-                {
-                    near.push(player);
-                }
-                ControlFlow::Continue(())
-            })
-            .is_err()
-        {
+        let Some(near) = collect_near(host, level, pos, radius, except) else {
             return Ok(0);
-        }
+        };
         Ok(self.deliver(host, near, body))
     }
 
@@ -294,15 +275,9 @@ impl<T: Wire> ToClient<T> {
         value: &T,
     ) -> Result<u32, PayloadSendError> {
         let body = self.encode(host, value)?;
-        let mut watchers = Vec::new();
-        match chunk.visit_watchers(host, &mut |player| {
-            watchers.push(player);
-            ControlFlow::Continue(())
-        }) {
-            Ok(_) => (),
-            Err(LevelReadError::Stale) => return Ok(0),
-            Err(LevelReadError::Unavailable) => return Err(PayloadSendError::Unavailable),
-        }
+        let Some(watchers) = collect_tracking_chunk(host, chunk)? else {
+            return Ok(0);
+        };
         Ok(self.deliver(host, watchers, body))
     }
 
@@ -322,25 +297,9 @@ impl<T: Wire> ToClient<T> {
         value: &T,
     ) -> Result<u32, PayloadSendError> {
         let body = self.encode(host, value)?;
-        let mut players = Vec::new();
-        match entity.visit_trackers(host, &mut |player| {
-            players.push(player);
-            ControlFlow::Continue(())
-        }) {
-            Ok(_) => (),
-            Err(EntityReadError::Stale) => return Ok(0),
-            Err(EntityReadError::Unavailable) => return Err(PayloadSendError::Unavailable),
-        }
-        if and_self {
-            let own = host
-                .players()
-                .server_players()
-                .into_iter()
-                .find(|player| player.entity() == entity);
-            if let Some(own) = own.filter(|player| !players.contains(player)) {
-                players.push(own);
-            }
-        }
+        let Some(players) = collect_tracking_entity(host, entity, and_self)? else {
+            return Ok(0);
+        };
         Ok(self.deliver(host, players, body))
     }
 
@@ -363,6 +322,84 @@ impl<T: Wire> ToClient<T> {
     ) -> u32 {
         host.players_send_payload(&players, &self.token.id, body)
     }
+}
+
+pub(super) fn collect_in_level(host: &dyn ServerHost, level: LevelRef) -> Option<Vec<PlayerRef>> {
+    let mut players = Vec::new();
+    level
+        .visit_online_players(host, &mut |player| {
+            players.push(player);
+            ControlFlow::Continue(())
+        })
+        .ok()?;
+    Some(players)
+}
+
+pub(super) fn collect_near(
+    host: &dyn ServerHost,
+    level: LevelRef,
+    pos: [f64; 3],
+    radius: f64,
+    except: Option<PlayerRef>,
+) -> Option<Vec<PlayerRef>> {
+    let mut near = Vec::new();
+    let radius_squared = radius * radius;
+    level
+        .visit_online_players(host, &mut |player| {
+            if Some(player) != except
+                && player.entity().position(host).is_some_and(|at| {
+                    let [dx, dy, dz] = [at[0] - pos[0], at[1] - pos[1], at[2] - pos[2]];
+                    dx * dx + dy * dy + dz * dz < radius_squared
+                })
+            {
+                near.push(player);
+            }
+            ControlFlow::Continue(())
+        })
+        .ok()?;
+    Some(near)
+}
+
+pub(super) fn collect_tracking_chunk(
+    host: &dyn ServerHost,
+    chunk: ChunkRef,
+) -> Result<Option<Vec<PlayerRef>>, PayloadSendError> {
+    let mut watchers = Vec::new();
+    match chunk.visit_watchers(host, &mut |player| {
+        watchers.push(player);
+        ControlFlow::Continue(())
+    }) {
+        Ok(_) => Ok(Some(watchers)),
+        Err(LevelReadError::Stale) => Ok(None),
+        Err(LevelReadError::Unavailable) => Err(PayloadSendError::Unavailable),
+    }
+}
+
+pub(super) fn collect_tracking_entity(
+    host: &dyn ServerHost,
+    entity: EntityRef,
+    and_self: bool,
+) -> Result<Option<Vec<PlayerRef>>, PayloadSendError> {
+    let mut players = Vec::new();
+    match entity.visit_trackers(host, &mut |player| {
+        players.push(player);
+        ControlFlow::Continue(())
+    }) {
+        Ok(_) => (),
+        Err(EntityReadError::Stale) => return Ok(None),
+        Err(EntityReadError::Unavailable) => return Err(PayloadSendError::Unavailable),
+    }
+    if and_self {
+        let own = host
+            .players()
+            .server_players()
+            .into_iter()
+            .find(|player| player.entity() == entity);
+        if let Some(own) = own.filter(|player| !players.contains(player)) {
+            players.push(own);
+        }
+    }
+    Ok(Some(players))
 }
 
 /// The receiving side of a typed declaration: decode the whole body as one `T`, then call the

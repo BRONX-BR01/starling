@@ -6,13 +6,15 @@ pub mod __private {
             DropCounters, PayloadReceiver, Payloads, check_payload_token, installed_payloads,
             payload_drop_counts,
         };
+        pub use crate::payload::bundled_payloads;
     }
 }
 pub use payload::{
-    ConnectionType, HandlerThread, IPayloadContext, IPayloadHandler, PayloadAccepted, PayloadBytes,
-    PayloadContextError, PayloadDeclaration, PayloadDirection, PayloadFrameStage, PayloadId,
-    PayloadProtocol, PayloadRegistrar, PayloadSendError, PayloadWork, PayloadWorkStatus,
-    RegisterClientPayloadHandlersEvent, RegisterPayloadHandlersEvent,
+    ConnectionType, HandlerThread, IPayloadContext, IPayloadHandler, PAYLOAD_BUNDLE_LIMIT,
+    PayloadAccepted, PayloadBundle, PayloadBytes, PayloadContextError, PayloadDeclaration,
+    PayloadDirection, PayloadFrameStage, PayloadId, PayloadProtocol, PayloadRegistrar,
+    PayloadSendError, PayloadWork, PayloadWorkStatus, RegisterClientPayloadHandlersEvent,
+    RegisterPayloadHandlersEvent,
 };
 pub use payload::{
     PAYLOAD_DECODE_BUDGET, PAYLOAD_MAX_DEPTH, PAYLOAD_MAX_STRING_BYTES, PAYLOAD_SCHEMA_MARKER,

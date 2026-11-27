@@ -16,6 +16,22 @@ pub trait PayloadsBackendMut {
         id: &PayloadId,
         bytes: PayloadBytes,
     ) -> Result<PayloadAccepted, PayloadSendError>;
+    /// Side: server.
+    /// Queue `bundle` as one vanilla play bundle (`ClientboundBundlePacket`) for this live
+    /// player's connection. Vanilla delivers the entries in order inside one bundle.
+    ///
+    /// Each entry receives the same checks as [`PlayerRef::send_payload`] (token, declaration,
+    /// negotiation, direction, raw-channel size and whole-packet framing). Empty bundles are
+    /// allowed and sent as an empty vanilla bundle. Bundles with more than
+    /// [`PAYLOAD_BUNDLE_LIMIT`] entries return [`PayloadSendError::BundleTooLarge`]; sends
+    /// outside play return [`PayloadSendError::WrongProtocol`]; `Droppable` channels return
+    /// [`PayloadSendError::DroppableInBundle`]. A bundle is never sent in part. Publication
+    /// waits for root commit; abort publishes nothing.
+    fn player_send_bundled_payloads(
+        &mut self,
+        player: PlayerRef,
+        bundle: &PayloadBundle,
+    ) -> Result<PayloadAccepted, PayloadSendError>;
 }
 
 /// The group send, a method of the server host: no one player is its receiver.
@@ -33,6 +49,18 @@ pub trait PayloadsServerHost {
         players: &[PlayerRef],
         id: &PayloadId,
         bytes: PayloadBytes,
+    ) -> u32;
+    /// Side: server.
+    /// Queue `bundle` on each of `players`' connections, following
+    /// [`PlayerRef::send_bundled_payloads`]'s rules per player. A player whose send fails any
+    /// entry or bundle check is skipped for the whole bundle and not counted: a bundle is never
+    /// sent in part. Returns how many players accepted the bundle, which is 0 for an empty list;
+    /// a player listed twice is sent to twice. Publication waits for root commit; abort publishes
+    /// nothing.
+    fn players_send_bundled_payloads(
+        &mut self,
+        players: &[PlayerRef],
+        bundle: &PayloadBundle,
     ) -> u32;
 }
 

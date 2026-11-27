@@ -1,4 +1,7 @@
 //! Registered raw custom-payload vocabulary.
+#[path = "payload/bundle.rs"]
+mod bundle;
+pub use bundle::{PAYLOAD_BUNDLE_LIMIT, PayloadBundle, bundled_payloads};
 #[path = "payload/codec.rs"]
 mod codec;
 pub use codec::{
@@ -227,6 +230,17 @@ pub enum PayloadSendError {
     NotDroppable(PayloadId),
     /// The current side, phase or world view cannot supply tracking recipients.
     Unavailable,
+    /// A bundle has more entries than vanilla's per-bundle packet limit
+    /// (`BundlerInfo.BUNDLE_SIZE_LIMIT`, [`PAYLOAD_BUNDLE_LIMIT`]).
+    BundleTooLarge {
+        /// Number of payloads in the bundle.
+        count: u64,
+        /// Inclusive vanilla limit.
+        limit: u64,
+    },
+    /// A `Droppable` channel cannot be sent inside a bundle, because its queue drops frames
+    /// independently of the bundle.
+    DroppableInBundle(PayloadId),
 }
 
 impl crate::NoBackend for PayloadSendError {
