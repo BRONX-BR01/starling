@@ -649,15 +649,18 @@ impl ServerGame<'_> {
     pub fn lan_entity_uuids(&mut self, states: &mut States) {
         // A bare state is never paired: its UUID is never read.
         for e in states.as_mut_slice().iter_mut().filter(|e| !e.bare) {
-            e.uuid = ints_uuid(self.uuid_for(e.id as u32));
+            let id = e.id as u32;
+            e.uuid = ints_uuid(self.uuid_for(id));
             if !self.common.persist.sync_body_position.is_empty() {
-                e.sync_position |= self
-                    .common
-                    .persist
-                    .sync_body_position
-                    .contains(&(e.id as u32));
+                e.sync_position |= self.common.persist.sync_body_position.contains(&id);
             }
-            if let Some(bits) = self.common.persist.forced_meta.get(&(e.id as u32)) {
+            if !self.common.persist.needs_sync_entities.is_empty() {
+                e.needs_sync |= self.common.persist.needs_sync_entities.contains(&id);
+            }
+            if !self.common.persist.sync_velocity_entities.is_empty() {
+                e.sync_velocity |= self.common.persist.sync_velocity_entities.contains(&id);
+            }
+            if let Some(bits) = self.common.persist.forced_meta.get(&id) {
                 e.forced_meta = *bits;
             }
         }
@@ -668,6 +671,8 @@ impl ServerGame<'_> {
     /// tracking pass are taken.
     pub(in crate::game::server_side) fn lan_syncs_looked(&mut self) {
         self.common.persist.sync_body_position.clear();
+        self.common.persist.needs_sync_entities.clear();
+        self.common.persist.sync_velocity_entities.clear();
         for m in &mut self.common.mobs {
             m.needs_sync = false;
             m.sync_position = false;

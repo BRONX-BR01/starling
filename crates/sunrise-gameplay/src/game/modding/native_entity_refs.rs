@@ -4,7 +4,7 @@
 //! entity a handle names. They read where the world is simulated: on a client,
 //! with no world open, or for a handle of an earlier open, they return `None`,
 //! except the reads marked side `both` (`entity`, `level`, `entity_position`,
-//! `entity_rotation`, `entity_velocity`), which on a client answer from its own
+//! `entity_rotation`, `entity_delta_movement`), which on a client answer from its own
 //! copy: the local player and the entities the server told it of, in the level
 //! it shows. The entities are those of the level in place (the one a hook runs
 //! in) and the server's players, whatever their level.

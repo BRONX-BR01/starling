@@ -84,7 +84,7 @@ impl EntityPart for Counter {
             assert_eq!(
                 event
                     .subject
-                    .with_view(|mut view| view.set_velocity([7.0, 8.0, 9.0])),
+                    .with_view(|mut view| view.set_delta_movement([7.0, 8.0, 9.0])),
                 Some(true)
             );
             panic!("general entity tick boom");

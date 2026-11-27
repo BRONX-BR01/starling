@@ -116,6 +116,10 @@ pub struct EntityMemory {
     pub destroying_vehicles: HashSet<Target>,
     /// Bodies that set `Entity.syncPosition` this tick, cleared after tracking.
     pub sync_body_position: HashSet<u32>,
+    /// Entities that set `Entity.needsSync` (e.g. `EntityRef::push`) this tick, cleared after tracking.
+    pub needs_sync_entities: HashSet<u32>,
+    /// Entities that set `Entity.syncVelocity` (e.g. `EntityRef::sync_velocity`) this tick, cleared after tracking.
+    pub sync_velocity_entities: HashSet<u32>,
     /// Synched entity-data entries dirtied by forced writes since the last sync.
     pub forced_meta: HashMap<u32, [u64; 4]>,
     /// `Entity.noPhysics` a native mod wrote for a kind whose own struct keeps
@@ -123,6 +127,16 @@ pub struct EntityMemory {
     /// spawner, a shulker bullet): the value replaces the kind's constructor
     /// default and is never saved.
     pub no_physics: HashMap<u32, bool>,
+    /// `Entity.pistonDeltas` and `pistonDeltasGameTime` for non-mob, non-player
+    /// listed entities whose own struct keeps no field for it. Shared across
+    /// engine piston pushes and mod `move_by(..., MoveCause::Piston)` on both sides.
+    pub piston_movement: HashMap<
+        u32,
+        (
+            sunrise_sim::join_seq::JoinSeq,
+            sunrise_world::piston_movement::PistonMovement,
+        ),
+    >,
     /// Passengers that ride a vehicle, in load order: live entity IDs or unspawned tags.
     /// Entities of types Sunrise does not simulate, kept per chunk and
     /// written back unchanged.

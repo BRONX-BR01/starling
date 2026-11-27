@@ -254,6 +254,11 @@ borrow = "shared"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1<'_>"
 
+[host.client."EntityPhysicsBackend::entity_delta_movement"]
+borrow = "shared"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1<'_>"
+
 [host.client."EntityPhysicsBackend::entity_is_hanging"]
 borrow = "shared"
 kind = "shared_trait"
@@ -263,11 +268,6 @@ owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntit
 borrow = "shared"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt4<'_>"
-
-[host.client."EntityPhysicsBackend::entity_velocity"]
-borrow = "shared"
-kind = "shared_trait"
-owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1<'_>"
 
 [host.client."EntityPositionBackend::entity_block_position"]
 borrow = "shared"
@@ -1129,11 +1129,6 @@ borrow = "shared"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_server::NativeServerGameExt1<'_>"
 
-[host.client."PlayersClientHost::push_player"]
-borrow = "mutable"
-kind = "common"
-owner = "::sunrise_gameplay_common::game::CommonGame"
-
 [host.client."PlayersHost::item_cooldown_group"]
 borrow = "shared"
 kind = "shared_trait"
@@ -1429,6 +1424,11 @@ borrow = "shared"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1<'_>"
 
+[host.server."EntityPhysicsBackend::entity_delta_movement"]
+borrow = "shared"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1<'_>"
+
 [host.server."EntityPhysicsBackend::entity_is_hanging"]
 borrow = "shared"
 kind = "shared_trait"
@@ -1438,11 +1438,6 @@ owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntit
 borrow = "shared"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt4<'_>"
-
-[host.server."EntityPhysicsBackend::entity_velocity"]
-borrow = "shared"
-kind = "shared_trait"
-owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1<'_>"
 
 [host.server."EntityPositionBackend::entity_block_position"]
 borrow = "shared"

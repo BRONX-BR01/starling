@@ -590,7 +590,7 @@ impl Hooks for DeathProbe {
         if event.kind == "minecraft:dolphin" && event.source.damage_type == "minecraft:dry_out" {
             *self.0.dry_out_velocity.lock().unwrap() = host
                 .entity(event.entity)
-                .and_then(|entity| entity.velocity(host));
+                .and_then(|entity| entity.delta_movement(host));
         }
         if self.0.cancel.load(std::sync::atomic::Ordering::Relaxed) {
             if self.0.revive.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1821,7 +1821,7 @@ impl Hooks for MobLandingProbe {
                 .unwrap()
                 .get(&"fall_distance".into())
                 .cloned();
-            let velocity = entity.velocity(host);
+            let velocity = entity.delta_movement(host);
             self.trace
                 .lock()
                 .unwrap()

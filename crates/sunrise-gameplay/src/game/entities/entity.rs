@@ -338,7 +338,7 @@ impl mod_api::InsideEntityAccess for ItemInsideAccess<'_, '_> {
     }
 
     #[inline]
-    fn velocity(&self) -> [f64; 3] {
+    fn delta_movement(&self) -> [f64; 3] {
         [
             self.item.velocity.x,
             self.item.velocity.y,
@@ -383,7 +383,7 @@ impl mod_api::InsideEntityAccess for ItemInsideAccess<'_, '_> {
     }
 
     #[inline]
-    fn set_velocity(&mut self, velocity: [f64; 3]) -> bool {
+    fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool {
         if !velocity.iter().all(|v| v.is_finite()) {
             return false;
         }
@@ -586,7 +586,7 @@ impl mod_api::InsideEntityAccess for ProjectileInsideAccess<'_, '_> {
     }
 
     #[inline]
-    fn velocity(&self) -> [f64; 3] {
+    fn delta_movement(&self) -> [f64; 3] {
         [
             self.shot.velocity.x,
             self.shot.velocity.y,
@@ -631,7 +631,7 @@ impl mod_api::InsideEntityAccess for ProjectileInsideAccess<'_, '_> {
     }
 
     #[inline]
-    fn set_velocity(&mut self, velocity: [f64; 3]) -> bool {
+    fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool {
         if !velocity.iter().all(|v| v.is_finite()) {
             return false;
         }

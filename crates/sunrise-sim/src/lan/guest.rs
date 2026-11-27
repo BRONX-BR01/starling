@@ -368,9 +368,12 @@ pub struct Guest {
     /// `ServerPlayer.requestedDebugSubscriptions`: the `debug_subscription` registry ids the
     /// client asked for, kept whoever the player is (the permission check comes when they are read).
     pub debug_subscriptions: Vec<i32>,
-    /// The tick a mod last displaced the player and how many ticks in a row it has (a development
-    /// build warns at 20; a release build never reads it).
-    pub displaced_streak: (u64, u32),
+    /// `Entity.needsSync`: set by `EntityRef::push` so the next tracking tick sends
+    /// `ClientboundSetEntityMotionPacket` to players tracking this player (not to the player itself).
+    pub needs_sync: bool,
+    /// `Entity.syncVelocity` (vanilla `hurtMarked`): set by `EntityRef::sync_velocity` so the
+    /// next tracking tick sends `ClientboundSetEntityMotionPacket` to trackers and to this player.
+    pub sync_velocity: bool,
     /// Where a rejected report puts the player back: the feet as the server last accepted
     /// them, in the collider's frame, under the collider's transform now.
     pub carry_correction: Option<[f64; 3]>,
@@ -977,7 +980,8 @@ impl Guest {
             on_collider: None,
             carry_hint: None,
             debug_subscriptions: Vec::new(),
-            displaced_streak: (0, 0),
+            needs_sync: false,
+            sync_velocity: false,
             carry_correction: None,
             carry_commit: None,
             carry_rejects: 0,

@@ -1644,12 +1644,14 @@ impl crate::game::ServerGame<'_> {
         self.common.entity_attachments.remove_collider(id);
         self.common.persist.raw.remove(&id);
         self.common.persist.no_physics.remove(&id);
+        self.common.persist.piston_movement.remove(&id);
     }
     /// Detach a travelling entity without discarding its in-memory attachments.
     pub fn detach_entity(&mut self, id: u32) {
         self.common.persist.score_destroyed.remove(&id);
         self.common.persist.uuids.remove(&id);
         self.common.persist.raw.remove(&id);
+        self.common.persist.piston_movement.remove(&id);
     }
     /// The compound a crystal or the dragon was loaded with, found again by type
     /// and position.

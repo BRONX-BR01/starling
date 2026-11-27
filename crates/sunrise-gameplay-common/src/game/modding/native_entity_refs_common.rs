@@ -451,8 +451,8 @@ pub trait NativeEntityRefsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
     }
 
     /// The entity's velocity in blocks per tick (`Entity.getDeltaMovement`).
-    fn entity_velocity(&self, entity: EntityRef) -> Option<[f64; 3]> {
-        self.side_entity_velocity(entity)
+    fn entity_delta_movement(&self, entity: EntityRef) -> Option<[f64; 3]> {
+        self.side_entity_delta_movement(entity)
     }
 
     /// The entity's eye height above its feet (`Entity.getEyeHeight`).

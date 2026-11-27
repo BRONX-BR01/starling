@@ -2027,61 +2027,6 @@ impl Hub {
         self.teleport_relative(i, Some(position), relatives, [0.0; 3]);
     }
 
-    /// A displacement of the player by `by` to `target`, made on its server copy by the caller
-    /// (its body is at `target`; `Guest::position` is set here), told to its client as a
-    /// relative teleport: the client adds `by` to where it is now (`Relative.X/Y/Z`), keeps its motion and look
-    /// (`DELTA_*`, `ROTATE_DELTA`, `Y_ROT`, `X_ROT`), and nothing snaps back by what it
-    /// walked while the packet was on its way. On confirmation, the server snaps to the awaited
-    /// target, then validates the client's reported landing as an ordinary move. Until
-    /// confirmation, the server drops the position in the player's own reports as for any teleport.
-    ///
-    /// A player a moving collider carries stays carried when the target is still on the
-    /// collider as the server places it now, with the place on the collider re-derived from the
-    /// target; otherwise it lets go, and its next report that fits attaches it again. Either
-    /// way no report is counted against it. Nothing happens for a player the hub has no more.
-    pub fn displace(&mut self, conn: u32, target: [f64; 3], by: [f64; 3]) {
-        let Some(i) = self.guests.connection_index(conn) else {
-            return;
-        };
-        let carried = self.guests[i].on_collider;
-        self.guests.update(i, |g| g.above_ground_ticks = 0);
-        use play::relative::{DELTA_X, DELTA_Y, DELTA_Z, ROTATE_DELTA, X, X_ROT, Y, Y_ROT, Z};
-        let relatives = X | Y | Z | Y_ROT | X_ROT | DELTA_X | DELTA_Y | DELTA_Z | ROTATE_DELTA;
-        self.teleport_relative(i, Some(target), relatives, by);
-        self.keep_carried_at(i, carried, target);
-        self.note_displaced(i);
-    }
-
-    /// A development build's warning for a player displaced on 20 ticks in a row: each
-    /// pending confirmation drops that player's own movement reports, so a mod that moves a
-    /// player every tick holds it still. Once per streak, and nothing is built unless it fires.
-    #[cfg(debug_assertions)]
-    fn note_displaced(&mut self, i: usize) {
-        const STREAK: u32 = 20;
-        let ticks = self.ticks;
-        let streak = self.guests.update(i, |g| {
-            let (last, run) = g.displaced_streak;
-            let run = match ticks.checked_sub(last) {
-                Some(0) => run,
-                Some(1) => run + 1,
-                _ => 1,
-            };
-            g.displaced_streak = (ticks, run);
-            run
-        });
-        if streak == STREAK {
-            log::warn!(
-                "{} was moved by a mod on {STREAK} ticks in a row: each pending confirmation drops \
-                 the player's own movement reports, so it cannot walk; use a velocity push \
-                 (`entity_push`) or a client-side write for motion every tick",
-                self.guests[i].name
-            );
-        }
-    }
-
-    #[cfg(not(debug_assertions))]
-    fn note_displaced(&mut self, _: usize) {}
-
     /// ServerGamePacketListenerImpl.teleport with `relatives`: the rotation
     /// and motion they name are sent as zero changes, and a position axis it names
     /// as `shift` (no change when `shift` is zero).
@@ -2692,7 +2637,8 @@ impl Hub {
             .filter(|&i| self.here(&self.guests[i]) && self.guests[i].body_present())
             .collect();
         let guest_states: Vec<_> = placed
-            .into_iter()
+            .iter()
+            .copied()
             .map(|i| {
                 let equipment = self.guest_equipment(i);
                 let g = &self.guests[i];
@@ -2715,6 +2661,12 @@ impl Hub {
                         .unwrap_or_default(),
                     self.player_effect_meta(g, modified_particles),
                 );
+                state.velocity = g
+                    .motion
+                    .as_ref()
+                    .map_or([0.0; 3], |m| [m.velocity.x, m.velocity.y, m.velocity.z]);
+                state.needs_sync = g.needs_sync;
+                state.sync_velocity = g.sync_velocity;
                 state.spectator = g.spectator();
                 state.watching = g.watching;
                 state.hidden = self.hidden.get(&g.uuid).copied();
@@ -2800,6 +2752,25 @@ impl Hub {
         self.entity_out = outs;
         self.send_view_entities(views);
         self.entities.insert(self.config.dimension.clone(), level);
+        // `ServerEntity.sendChanges`: a player marked `syncVelocity` also receives
+        // `ClientboundSetEntityMotionPacket` itself, then both velocity sync flags clear.
+        for i in placed {
+            let sync_vel = self.guests.update(i, |g| {
+                let sync = g.sync_velocity;
+                g.needs_sync = false;
+                g.sync_velocity = false;
+                sync.then(|| {
+                    let velocity = g
+                        .motion
+                        .as_ref()
+                        .map_or([0.0; 3], |m| [m.velocity.x, m.velocity.y, m.velocity.z]);
+                    (g.entity_id, velocity)
+                })
+            });
+            if let Some((id, velocity)) = sync_vel {
+                self.guests[i].send(&C::SetEntityMotion(play::SetEntityMotion { id, velocity }));
+            }
+        }
     }
 
     /// ServerPlayer.stopSleepInBed: the wake-up animation goes to the player

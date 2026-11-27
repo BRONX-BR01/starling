@@ -1806,8 +1806,14 @@ impl Entities {
                 self.moved.push(index);
             }
             self.is_moved.push(moved);
-            self.quiet
-                .push(!moved && !s.added && e.idle && !e.needs_sync && e.leash == s.leash);
+            self.quiet.push(
+                !moved
+                    && !s.added
+                    && e.idle
+                    && !e.needs_sync
+                    && !e.sync_velocity
+                    && e.leash == s.leash,
+            );
             let at = (
                 (e.position[0].floor() as i32) >> 4,
                 (e.position[2].floor() as i32) >> 4,
@@ -2077,7 +2083,7 @@ impl Entities {
                 // ChunkMap.tick: sendChanges for an entity that changed
                 // section, needs sync or is in entity-ticking range. An idle
                 // one's update clock stands still and its changes wait.
-                if e.idle && !self.is_moved[index] && !e.needs_sync {
+                if e.idle && !self.is_moved[index] && !e.needs_sync && !e.sync_velocity {
                     s.send_leash(e, &mut self.packets);
                 } else {
                     s.send_changes(e, riding, &mut self.packets);
@@ -2198,7 +2204,7 @@ impl Entities {
                         .iter()
                         .any(|&(after, through)| e.id > after && e.id <= through);
                 if !s.added || m.synced {
-                    if e.idle && !is_moved[m.index] && !e.needs_sync {
+                    if e.idle && !is_moved[m.index] && !e.needs_sync && !e.sync_velocity {
                         s.send_leash(e, &mut packets);
                     } else {
                         s.send_changes(e, riding, &mut packets);

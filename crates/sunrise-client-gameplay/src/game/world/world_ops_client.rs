@@ -661,6 +661,7 @@ impl crate::game::ClientGame<'_> {
         self.common.entity_attachments.remove_collider(id);
         self.common.persist.raw.remove(&id);
         self.common.persist.no_physics.remove(&id);
+        self.common.persist.piston_movement.remove(&id);
     }
 
     /// The reach of the block entity a block state holds (see [`Self::block_entity_reach_entry`]).

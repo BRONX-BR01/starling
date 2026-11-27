@@ -527,8 +527,6 @@ pub mod native_living_body;
 pub mod native_living_travel_tests;
 #[path = "game/modding/native_menu_refs_common.rs"]
 pub mod native_menu_refs_common;
-#[path = "game/modding/native_motion.rs"]
-pub mod native_motion;
 #[path = "game/modding/native_namespaced_id.rs"]
 pub mod native_namespaced_id;
 #[path = "game/modding/native_player_death.rs"]

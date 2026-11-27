@@ -16,7 +16,7 @@ use syn::visit::Visit;
 pub(super) const GOAL_VIEW_READS: &[&str] = &[
     "entity_position",
     "entity_block_position",
-    "entity_velocity",
+    "entity_delta_movement",
     "entity_rotation",
     "entity_head_yaw",
     "entity_body_yaw",

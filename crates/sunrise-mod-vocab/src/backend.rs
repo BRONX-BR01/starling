@@ -243,7 +243,8 @@ impl HostSide<'_> {
 
 /// A mutable host on either logical side (`&mut dyn ServerHost`, `&mut dyn ClientHost`,
 /// `&mut HostSide<'_>`, or a concrete `ServerHost`). Passed to handle operations that act on
-/// both sides, such as [`PlayerRef::anvil_update`] and [`LevelRef::check_light`].
+/// both sides, such as [`PlayerRef::anvil_update`], [`LevelRef::check_light`], and [`EntityRef`]
+/// movement writes.
 pub trait HostSideMut {
     /// Borrows the active hook host with its logical side.
     fn host_side_mut(&mut self) -> HostSide<'_>;
