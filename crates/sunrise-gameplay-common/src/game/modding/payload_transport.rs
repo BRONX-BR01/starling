@@ -177,6 +177,9 @@ impl<'__carrier, S: crate::game::SideGame<'__carrier>> IPayloadContext
             Phase::Play => PayloadProtocol::Play,
         }
     }
+    fn connection_type(&self) -> mod_api::ConnectionType {
+        self.epoch.peer.connection_type()
+    }
     fn server_host(&mut self) -> Result<&mut dyn mod_api::ServerHost, PayloadContextError> {
         if !self.epoch.active() || self.disconnect.is_some() {
             return Err(PayloadContextError::Disconnected);

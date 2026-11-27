@@ -1705,7 +1705,13 @@ fn login_and_configure(
                         if payload_transport.epoch().is_some() {
                             return Ok(());
                         }
-                        payload_transport.accept(payload_negotiation.accepted().unwrap_or_default())
+                        let kind = if payload_negotiation.peer_negotiated() {
+                            mod_api::ConnectionType::Sunrise
+                        } else {
+                            mod_api::ConnectionType::Other
+                        };
+                        payload_transport
+                            .accept_peer(payload_negotiation.accepted().unwrap_or_default(), kind)
                     });
                 if let Err(error) = admission {
                     return Err(payload_disconnect(c, error));
@@ -2014,7 +2020,7 @@ fn negotiate_payloads(
             reply(control)?;
         }
         if let Some(accepted) = negotiation.accepted() {
-            transport.accept(accepted)?;
+            transport.accept_peer(accepted, mod_api::ConnectionType::Sunrise)?;
         }
         return Ok(None);
     }

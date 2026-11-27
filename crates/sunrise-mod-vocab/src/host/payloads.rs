@@ -57,4 +57,13 @@ pub trait PayloadsClientHost {
     /// False with no connection, for a channel declared for the other phase or direction, and
     /// for an optional channel the server did not negotiate.
     fn has_channel(&self, id: &PayloadId) -> bool;
+    /// Side: client.
+    /// Whether the connected server completed Sunrise's `sunrise:payloads` negotiation
+    /// (`ConnectionType::Sunrise`) or did not (`ConnectionType::Other`), mirroring NeoForge's
+    /// `ICommonPacketListener.getConnectionType()`.
+    ///
+    /// `Sunrise` is returned only when Sunrise's negotiation ran and matched — never from the
+    /// server's brand string alone. Returns `None` with no connection or before configuration
+    /// negotiation has finished for the current phase.
+    fn server_connection_type(&self) -> Option<ConnectionType>;
 }

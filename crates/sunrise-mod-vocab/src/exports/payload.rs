@@ -9,7 +9,7 @@ pub mod __private {
     }
 }
 pub use payload::{
-    HandlerThread, IPayloadContext, IPayloadHandler, PayloadAccepted, PayloadBytes,
+    ConnectionType, HandlerThread, IPayloadContext, IPayloadHandler, PayloadAccepted, PayloadBytes,
     PayloadContextError, PayloadDeclaration, PayloadDirection, PayloadFrameStage, PayloadId,
     PayloadProtocol, PayloadRegistrar, PayloadSendError, PayloadWork, PayloadWorkStatus,
     RegisterClientPayloadHandlersEvent, RegisterPayloadHandlersEvent,
