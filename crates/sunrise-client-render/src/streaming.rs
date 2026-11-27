@@ -4014,8 +4014,8 @@ pub fn full_column_ready(world: &World, chunk: (i32, i32)) -> bool {
 /// Whether the 3x3 around `chunk` is at FULL, what `ChunkMap.prepareTickingChunk` waits for
 /// (`getChunkRangeFuture(holder, 1, distance -> ChunkStatus.FULL)`): each column FULL
 /// ([`full_column_ready`]), or one `border` says stands where vanilla keeps its neighbour below
-/// FULL (a decorated proto chunk past FULL's ticket level, or [`Streaming::is_border_proto`]).
-/// A decorated proto chunk that will still finish doesn't count: vanilla's neighbour there is not
+/// FULL (for a column that isn't ticking, a decorated proto chunk past FULL's ticket level). A
+/// decorated proto chunk that will still finish doesn't count: vanilla's neighbour there is not
 /// FULL yet either.
 pub fn full_around(world: &World, border: impl Fn(i32, i32) -> bool, (x, z): (i32, i32)) -> bool {
     (-1..=1).all(|dz| {

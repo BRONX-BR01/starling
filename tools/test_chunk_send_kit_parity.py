@@ -158,7 +158,8 @@ def sanity(build, classes, dependencies, agent):
     if not real:
         return ['the jar sent no centre']
     kit = by_centre(run_kit(build, classes, dependencies, agent, sanity_script(real[0][0]), 'sanity'))
-    checked = 1 + sum(1 for kind, _, _ in jar_harness.STEPS if kind != 'edge')
+    # The join and the steps before the first edge one, which the sanity script replays.
+    checked = 1 + next(i for i, (kind, _, _) in enumerate(jar_harness.STEPS) if kind == 'edge')
     problems = []
     for i, ((rc, r), (kc, k)) in enumerate(zip(real[:checked], kit[:checked])):
         if rc != kc or r != k:

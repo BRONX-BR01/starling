@@ -24,7 +24,19 @@ STEPS:
   asks for them, so when each is ready is the machine's timing. What the move itself does is not: the forgets and the
   first batch (the square's chunks, ready at once) must be the same packet for packet, up to that batch's end. After
   it, once the step has settled, the set of chunks sent must be the same (which chunks at the edge of a view a server
-  sends at all). With `--vanilla-runs N` the jar serves the world N times: Sunrise's packets must follow every
+  sends at all).
+- The "spectator" step comes last: `spectators_generate_chunks` off, the client made a spectator (so it holds no
+  ticket, `ChunkMap.skipPlayer`), then moved so its view covers the forced square's outer rings. The square's ring at
+  FULL's level, 33, is full and lit but not ticking, and `ChunkHolder.getChunkToSend` gives only a ticking chunk: the
+  step's packets must be the same packet for packet, and the jar's must hold no chunk past the ticking ring.
+- The "promotion" step, still a spectator: two strips of chunks are forced 4 chunks apart and given time to generate,
+  and the client moved between them, where the middle strip is full and lit at FULL's level from both but doesn't
+  tick. What the move brings is the machine's timing (the same chunks, as an edge step's); then the middle strip is
+  forced too and ticks, each of its chunks ready by its ticket alone, its 3×3 at FULL already. Those sends must be
+  the same chunks and batches, nearest first in the same order of nearness; equally near chunks go in the order their
+  promotions joined the pending set, which the jar's own runs don't agree on, so that order is checked with
+  `--vanilla-runs`: Sunrise's must be one the jar gave.
+  With `--vanilla-runs N` the jar serves the world N times: Sunrise's packets must follow every
   packet all N runs agree on (vanilla's own order past that differs run to run), and every distinct order is kept.
 
 The client's view of each step is the packets after the server's SetChunkCacheCenter for it. Each step waits for its
@@ -72,7 +84,12 @@ STEPS = [
     ('order', 3, 0), ('order', 3, 3), ('order', 0, 5), ('order', -5, -5), ('order', 6, -2), ('order', -7, 7),
     ('order', 0, 0),
     ('edge', 10, 0), ('edge', 12, 12), ('edge', -11, 4),
+    ('spectator', 16, 0), ('promotion', 42, 0),
 ]
+# The promotion step's chunk strips, by chunk x, z from -PROMOTION_Z to PROMOTION_Z - 1: two forced first, then the
+# one between them, already at FULL's level from both and lit, forced so that it ticks with no new chunk to wait for.
+PROMOTION_ROWS, PROMOTION_STRIP, PROMOTION_Z = (40, 44), 42, 6
+GENERATE_S = 10.0
 FLOOR_Y = -60
 SETTLE_S = 3.0
 
@@ -229,6 +246,8 @@ def run_side(label, command, build, world, bots):
     hold.write_text('')
     server = Server(command, directory, label)
     client = None
+    # Where in the capture the promotion step's forcing of the middle strip came.
+    marks = {}
     try:
         server.wait_for(r'Done \(')
         client = subprocess.Popen(
@@ -242,9 +261,22 @@ def run_side(label, command, build, world, bots):
         wait_quiet(capture, client)
         for kind, cx, cz in STEPS:
             before = len(captured(capture))
+            if kind == 'spectator':
+                server.console('gamerule spectators_generate_chunks false')
+                server.console(f'gamemode spectator {PLAYER}')
+            if kind == 'promotion':
+                for row in PROMOTION_ROWS:
+                    server.console(forceload(row))
+                time.sleep(GENERATE_S)
             server.console(f'tp {PLAYER} {cx * 16 + 8} {FLOOR_Y} {cz * 16 + 8}')
             wait_until(capture, client, lambda ps: ('center', (cx, cz)) in ps[before:], f'centre {(cx, cz)}')
             wait_quiet(capture, client)
+            if kind == 'promotion':
+                marks[len(marks)] = len(captured(capture))
+                server.console(forceload(PROMOTION_STRIP))
+                wait_until(capture, client, lambda ps: any(k == 'chunk' for k, _ in ps[marks[0]:]),
+                           'a chunk of the promoted strip')
+                wait_quiet(capture, client)
             if kind == 'held':
                 held = captured(capture)[before:]
                 if any(k == 'chunk' for k, _ in held) or not any(k == 'forget' for k, _ in held):
@@ -264,7 +296,16 @@ def run_side(label, command, build, world, bots):
             client.wait(timeout=30)
         server.stop()
     # Stopping the client may cut its last record short; every step had settled before it.
-    return steps_of(chunk_packets(capture, partial=True))
+    packets = chunk_packets(capture, partial=True)
+    for at in sorted(marks.values(), reverse=True):
+        packets.insert(at, ('mark', None))
+    return steps_of(packets)
+
+
+def forceload(chunk_x):
+    """The console's /forceload of the promotion step's strip at chunk x `chunk_x`."""
+    x, z = chunk_x * 16, PROMOTION_Z * 16
+    return f'forceload add {x} {-z} {x + 15} {z - 1}'
 
 
 def compare(vanilla, sunrise):
@@ -274,16 +315,41 @@ def compare(vanilla, sunrise):
     join = vanilla[0][0] if vanilla else (0, 0)
     inside = max(abs(join[0]), abs(join[1])) + VIEW + 1 <= FORCED
     kinds = [('order' if inside else 'edge', None, None)] + [
-        ('order' if kind == 'held' else kind, x, z) for kind, x, z in STEPS]
+        ('order' if kind in ('held', 'spectator') else kind, x, z) for kind, x, z in STEPS]
     if len(vanilla) != len(sunrise) or len(vanilla) != len(kinds):
         problems.append(f'centres: vanilla {[c for c, _ in vanilla]} sunrise {[c for c, _ in sunrise]} '
                         f'(the join and {len(STEPS)} steps expected)')
-    for (kind, _, _), (vc, v), (sc, s) in zip(kinds, vanilla, sunrise):
+    raw = ['join'] + [kind for kind, _, _ in STEPS]
+    for step, (kind, _, _), (vc, v), (sc, s) in zip(raw, kinds, vanilla, sunrise):
+        # The spectator step: only the forced square's ticking rings (FORCED + 1) may be sent.
+        if step == 'spectator':
+            past = sorted(p for k, p in v if k == 'chunk' and max(abs(p[0]), abs(p[1])) > FORCED + 1)
+            if past:
+                problems.append(f'spectator at centre {vc}: the jar sent chunks past the ticking ring {past[:8]}')
         if vc != sc:
             problems.append(f'centre: vanilla {vc}, sunrise {sc}')
             continue
         rel = lambda items: [(k, v if k == 'batch' else (v[0] - vc[0], v[1] - vc[1])) for k, v in items]
-        if kind == 'order':
+        if kind == 'promotion':
+            cut = lambda ps: ps.index(('mark', None)) if ('mark', None) in ps else len(ps)
+            (va, vb), (sa, sb) = (v[:cut(v)], v[cut(v) + 1:]), (s[:cut(s)], s[cut(s) + 1:])
+            for what in ('chunk', 'forget'):
+                vs, ss = {p for k, p in va if k == what}, {p for k, p in sa if k == what}
+                if vs != ss:
+                    problems.append(f'promotion move at centre {vc}: {what}s only vanilla {sorted(vs - ss)[:8]}, only '
+                                    f'sunrise {sorted(ss - vs)[:8]}')
+            if not any(k == 'chunk' for k, _ in vb):
+                problems.append(f'promotion at centre {vc}: the jar sent nothing once the middle strip was forced')
+            # Chunks equally near the player go in the order their promotions joined the pending set, which the
+            # jar's runs don't agree on: one run fixes the nearness order, the batches and the chunks; the order
+            # within a nearness, against every run's, is --vanilla-runs's (`edge_orders`).
+            near = lambda ps: [('chunk', (p[0] - vc[0]) ** 2 + (p[1] - vc[1]) ** 2) if k == 'chunk' else (k, p)
+                               for k, p in ps]
+            if near(vb) != near(sb) or {p for k, p in vb if k == 'chunk'} != {p for k, p in sb if k == 'chunk'}:
+                k = next((i for i, (a, b) in enumerate(zip(near(vb), near(sb))) if a != b), min(len(vb), len(sb)))
+                problems.append(f'promotion at centre {vc}: {len(vb)} vanilla packets, {len(sb)} sunrise; they part at '
+                                f'{k}: vanilla {rel(vb[k:k + 6])} sunrise {rel(sb[k:k + 6])}')
+        elif kind == 'order':
             if v != s:
                 k = next((i for i, (a, b) in enumerate(zip(v, s)) if a != b), min(len(v), len(s)))
                 problems.append(f'order at centre {vc}: {len(v)} vanilla packets, {len(s)} sunrise; they part at {k}: '
@@ -320,24 +386,31 @@ def edge_orders(build, vanilla_runs, sunrise):
     step where Sunrise's trace parts from vanilla's inside the packets every run agrees on. Past them the order is
     the machine's timing (vanilla's own differs run to run): the set of chunks there is `compare`'s."""
     report, problems = [], []
-    edges = [i for i, (kind, _, _) in enumerate([('join', None, None)] + STEPS) if kind == 'edge']
-    for i in edges:
+    # The promotion step's part after its middle strip is forced, its order by the promotions alone.
+    promoted = lambda ps: ps[ps.index(('mark', None)) + 1:] if ('mark', None) in ps else ps
+    kinds = [kind for kind, _, _ in [('join', None, None)] + STEPS]
+    steps = [(i, kind) for i, kind in enumerate(kinds) if kind in ('edge', 'promotion')]
+    for i, kind in steps:
+        part = promoted if kind == 'promotion' else (lambda ps: ps)
         traces = {}
         for run in vanilla_runs:
             centre, packets = run[i]
-            traces.setdefault(json.dumps(packets), []).append(len(traces))
+            traces.setdefault(json.dumps(part(packets)), []).append(len(traces))
         centre = vanilla_runs[0][i][0]
-        ours = sunrise[i][1]
+        ours = part(sunrise[i][1])
         vanilla = [json.loads(t) for t in traces]
         prefix = agreed(vanilla)
         follows = agreed([vanilla[0][:prefix], ours])
-        report.append({'centre': centre, 'runs': len(vanilla_runs), 'distinct': len(traces),
+        report.append({'step': kind, 'centre': centre, 'runs': len(vanilla_runs), 'distinct': len(traces),
                        'counts': [len(v) for v in traces.values()], 'agreed': prefix, 'sunrise_follows': follows,
                        'sunrise_among_them': json.dumps(ours) in traces, 'vanilla': vanilla, 'sunrise': ours})
-        print(f'edge centre {centre}: {len(vanilla_runs)} vanilla runs, {len(traces)} distinct orders, all alike for '
+        print(f'{kind} centre {centre}: {len(vanilla_runs)} vanilla runs, {len(traces)} distinct orders, all alike for '
               f'{prefix} packets; sunrise follows them for {follows}')
+        if kind == 'promotion' and json.dumps(ours) not in traces:
+            problems.append(f'promotion order at centre {centre}: sunrise\'s order is none of the {len(traces)} the '
+                            f'jar gave')
         if follows < prefix:
-            problems.append(f'edge order at centre {centre}: sunrise parts from the {prefix} packets every vanilla '
+            problems.append(f'{kind} order at centre {centre}: sunrise parts from the {prefix} packets every vanilla '
                             f'run agrees on at packet {follows}: vanilla {vanilla[0][follows:follows + 4]}, sunrise '
                             f'{ours[follows:follows + 4]}')
     (build / 'edge-orders.json').write_text(json.dumps(report, indent=1))

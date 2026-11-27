@@ -182,7 +182,21 @@ impl Game<'_> {
             Ok(v) => v,
             Err(e) => return json!({ "error": format!("the request is not JSON: {e}") }),
         };
-        let ticking = self.tickets.levels();
+        // The held player's level, which a recentring import asks readiness against: the level in
+        // place, or the parked one it is held in (the server swaps the levels between ticks).
+        let Some(hub) = self.lan.as_ref().map(|host| &host.hub) else {
+            return json!({ "error": "the server is not open to players" });
+        };
+        let dimension = (hub.guests.iter())
+            .find(|g| g.uuid == uuid && g.held && !g.placed)
+            .map_or_else(|| hub.config.dimension.clone(), |g| g.dimension.clone());
+        let parked = (dimension != hub.config.dimension)
+            .then(|| self.levels.parked.get(&Dim::from_id(&dimension)))
+            .flatten();
+        let ticking = parked.map_or_else(|| self.tickets.levels(), |p| p.ticket_levels());
+        let (world, streaming) =
+            parked.map_or((&self.world, &self.streaming), |p| (&p.world, &p.streaming));
+        let in_place = parked.is_some() || dimension == hub.config.dimension;
         let Some(host) = self.lan.as_mut() else {
             return json!({ "error": "the server is not open to players" });
         };
@@ -202,18 +216,18 @@ impl Game<'_> {
                 "retried": true,
             });
         }
-        // The level in place, which a recentring import asks readiness against.
-        let level = sunrise_client::lan::hub::LevelNow {
-            world: &self.world,
-            streaming: Some(&self.streaming),
+        let level = in_place.then(|| sunrise_client::lan::hub::LevelNow {
+            dimension: &dimension,
+            world,
+            streaming: Some(streaming),
             ticking: Some(&ticking),
-        };
+        });
         let result = sunrise_client::lan::import::import_player(
             &mut host.hub,
             &self.motion.attributes,
             uuid,
             &request,
-            Some(level),
+            level,
         );
         match result {
             Ok(done) => {

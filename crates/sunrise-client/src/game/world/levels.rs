@@ -206,6 +206,10 @@ pub(super) struct Parked {
 }
 
 impl Parked {
+    /// The parked level's ticket levels, for its readiness to send (`lan::hub::LevelNow`).
+    pub(super) fn ticket_levels(&self) -> sunrise_client::ticket_levels::Levels {
+        self.tickets.levels()
+    }
     /// The exact body restored by a cross-level transfer during natural-spawn admission.
     pub(super) fn natural_spawn_mob(
         &self,

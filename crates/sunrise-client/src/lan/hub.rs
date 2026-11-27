@@ -832,10 +832,11 @@ fn send_ready(
     readiness(world, streaming, ticking, key) == Readiness::Ready
 }
 
-/// The level in place as its chunk pass sees it: the world, its streaming and its ticket levels,
-/// which readiness is asked against (`readiness`).
+/// A level as its chunk pass sees it: its name, the world, its streaming and its ticket levels,
+/// which readiness is asked against (`readiness`). The level in place, or one parked.
 #[derive(Clone, Copy)]
 pub struct LevelNow<'a> {
+    pub dimension: &'a str,
     pub world: &'a World,
     pub streaming: Option<&'a crate::streaming::Streaming>,
     pub ticking: Option<&'a crate::ticket_levels::Levels>,
@@ -973,20 +974,22 @@ fn readiness_before(
     if !world.chunks.get(&(x, z)).is_some_and(|c| c.lit) || later((x, z)) {
         return Readiness::NotYet;
     }
-    // A decorated proto chunk stands for a neighbour vanilla itself keeps below FULL: one whose
-    // ticket level is past FULL's (with the level's ticket levels, which follow a move at once),
-    // else one past every area streaming keeps.
+    let ticking_here = ticks(ticking, (x, z));
+    // Every neighbour of a chunk at a ticking level is at FULL's level or lower, so
+    // `prepareTickingChunk` waits for each at FULL: a lit column. A decorated proto chunk stands
+    // only for a neighbour of a column that isn't ticking (one an area keeps past the view), where
+    // vanilla keeps it below FULL: its ticket level past FULL's. (With no ticket levels every
+    // column ticks.)
     let below_full = |x: i32, z: i32| match (streaming, ticking) {
-        (Some(streaming), Some(levels)) => {
+        (Some(streaming), Some(levels)) if !ticking_here => {
             !levels.loaded_full(x, z) && streaming.proto_sections(x, z).is_some()
         }
-        (Some(streaming), None) => streaming.is_border_proto(x, z),
-        (None, _) => false,
+        _ => false,
     };
     let around = streaming.is_none() || {
         crate::streaming::full_around(world, below_full, (x, z)) && square(x, z).all(|n| !later(n))
     };
-    match (around, ticks(ticking, (x, z))) {
+    match (around, ticking_here) {
         (true, true) => Readiness::Ready,
         (true, false) => Readiness::Loaded,
         (false, _) => Readiness::Held,
@@ -1346,6 +1349,18 @@ impl Hub {
     /// the held ones, which look at it without being part of it.
     pub fn watches(&self, g: &Guest) -> bool {
         g.watches_level(&self.config.dimension)
+    }
+    /// `f` run as level `dimension`'s, the hub naming it meanwhile (`set_dimension`: its players,
+    /// its waiters), then the level in place again.
+    fn as_level<R>(&mut self, dimension: &str, f: impl FnOnce(&mut Self) -> R) -> R {
+        if self.config.dimension == dimension {
+            return f(self);
+        }
+        let here = self.config.dimension.clone();
+        self.set_dimension(dimension);
+        let out = f(self);
+        self.set_dimension(&here);
+        out
     }
     /// The chunk under each player the level in place has to keep loaded: the players placed in
     /// it and the held ones, which are sent its chunks too ([`Self::watches`]), whose `loads`
@@ -1846,16 +1861,16 @@ impl Hub {
             .center
             .is_some_and(|c| c != self.guests[i].chunk());
         if recentered {
-            match level.filter(|_| self.watches(&self.guests[i])) {
-                // `ChunkMap.move` after the level's readiness: what became ready lands against the
-                // view the player had (`poll_ready`), then the view follows the player.
-                Some(l) => {
-                    self.poll_ready(l.world, l.streaming, l.ticking);
+            match level.filter(|l| self.guests[i].watches_level(l.dimension)) {
+                // `ChunkMap.move` after the readiness of the player's level, in place or parked:
+                // what became ready lands against the view the player had (`poll_ready`), then the
+                // view follows the player.
+                Some(l) => self.as_level(l.dimension, |hub| {
+                    hub.poll_ready(l.world, l.streaming, l.ticking);
                     let ready = |key| readiness(l.world, l.streaming, l.ticking, key);
-                    self.update_view(i, Some(&ready));
-                }
-                // The player's level isn't the one in place: its next poll asks about the chunks
-                // that entered.
+                    hub.update_view(i, Some(&ready));
+                }),
+                // No level to ask: its next poll asks about the chunks that entered.
                 None => self.update_view(i, None),
             }
         }
@@ -6745,6 +6760,140 @@ mod tests {
         assert_eq!(
             waiting.into_iter().collect::<Vec<_>>(),
             [((-1, 0), Readiness::Held)]
+        );
+    }
+
+    /// A generator that makes every column: a proto chunk, decorated on request, finished into a
+    /// level chunk (as `tests/forced_chunks.rs`'s).
+    struct Plain;
+
+    /// A column under generation, and whether it has its features.
+    struct Column {
+        x: i32,
+        z: i32,
+        decorated: bool,
+    }
+
+    impl crate::streaming::ChunkGenerator for Plain {
+        type Worker = ();
+        fn worker(&self) {}
+        fn proto(
+            &self,
+            _: &mut (),
+            x: i32,
+            z: i32,
+        ) -> std::result::Result<crate::streaming::Proto, String> {
+            Ok(Box::new(Column {
+                x,
+                z,
+                decorated: false,
+            }))
+        }
+        fn decorates(&self) -> bool {
+            true
+        }
+        fn decorate(&self, _: &mut (), region: &mut [crate::streaming::Proto; 9]) {
+            region[4].downcast_mut::<Column>().unwrap().decorated = true;
+        }
+        fn is_decorated(&self, proto: &crate::streaming::Proto) -> bool {
+            proto.downcast_ref::<Column>().is_some_and(|c| c.decorated)
+        }
+        fn finish(&self, proto: crate::streaming::Proto) -> crate::chunk::Chunk {
+            let column = *proto.downcast::<Column>().unwrap();
+            crate::chunk::Chunk::empty(column.x, column.z)
+        }
+        fn light_view(&self, proto: &crate::streaming::Proto) -> Option<crate::chunk::Chunk> {
+            let column = proto.downcast_ref::<Column>()?;
+            Some(crate::chunk::Chunk::empty(column.x, column.z))
+        }
+        fn non_air_sections(
+            &self,
+            proto: &crate::streaming::Proto,
+        ) -> Option<crate::section_mask::SectionMask> {
+            proto.downcast_ref::<Column>()?;
+            Some(crate::section_mask::SectionMask::single(4))
+        }
+    }
+
+    /// `ChunkMap.prepareTickingChunk` waits for a ticking chunk's 3×3 at FULL: every neighbour of a
+    /// chunk at a ticking level is at FULL's level or lower. A forced chunk at (40, -40) leaves its
+    /// second ring lit and its third a decorated proto chunk. A player at (39, -40) with view
+    /// distance 2 and simulation distance 1 makes (42, -40), on that ring, tick (level 32), while
+    /// the ticket levels, mapped only to the ticking levels (no ticket hooks recording), stop short
+    /// of (43, -40) on the third, whose level is FULL's: the column waits for it as a lit column.
+    /// Without the player's ticket the column isn't ticking, and the proto chunk past FULL's level
+    /// stands for its neighbour, as it does for a column an area keeps past the view.
+    #[test]
+    #[ignore = "daily"]
+    fn a_ticking_column_waits_for_full_neighbours_past_the_ticket_map() {
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+        let root = std::env::var_os("SUNRISE_TEST_RESOURCES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../.local/sunrise-client")
+                    .join(sunrise_core::VANILLA_VERSION)
+            });
+        let source = sunrise_assets::resource_source::ResourceRoot::directory(root.clone());
+        let assets = Arc::new(crate::assets::Assets::load(&root).unwrap());
+        let render = Arc::new(assets.reload(&source).unwrap());
+        let facts = crate::blocks::BlockFacts::load(&root, assets.registry).unwrap();
+        let visibility = crate::models::load_visibility(&root, assets.registry).unwrap();
+        let context = Arc::new(crate::streaming::WorkerContext {
+            tables: Arc::new(
+                crate::mesher::MeshTables::new(&assets, &render, &facts, visibility, None).unwrap(),
+            ),
+            light: Arc::new(
+                crate::light::LightTables::load(&root, assets.registry, &facts).unwrap(),
+            ),
+            biomes: Arc::new(crate::biome::Biomes::load(&source).unwrap()),
+            assets,
+            render: render.clone(),
+            hidden_states: Arc::from([]),
+            part_tables: Default::default(),
+        });
+        let mut streaming = crate::streaming::Streaming::new(Arc::new(Plain), context, 2);
+        streaming.center = (0, 0);
+        streaming.radius = 2;
+        streaming.forced.insert((40, -40));
+        let mut world = World::new(sunrise_world::registry::BlockStateId(0), 0);
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut quiet = 0;
+        while quiet < 20 {
+            assert!(Instant::now() < deadline, "streaming never settled");
+            let before = world.chunks.len();
+            let _ = streaming.update(&mut world);
+            std::thread::sleep(Duration::from_millis(5));
+            let idle = !streaming.busy() && before == world.chunks.len();
+            quiet = if idle { quiet + 1 } else { 0 };
+        }
+        let (column, past) = ((42, -40), (43, -40));
+        assert!(world.chunks.get(&column).is_some_and(|c| c.lit));
+        assert!(streaming.proto_sections(past.0, past.1).is_some());
+        let levels = |players: Vec<(i32, i32)>| {
+            let mut tickets = crate::ticket_levels::ChunkTickets::default();
+            tickets.update(Some(crate::ticket_levels::Sources {
+                players,
+                view_distance: 2,
+                simulation_distance: 1,
+                forced: vec![(40, -40)],
+                ..Default::default()
+            }));
+            tickets.levels()
+        };
+        let with_player = levels(vec![(39, -40)]);
+        assert!(with_player.loaded_ticking(column.0, column.1));
+        assert!(!with_player.loaded_full(past.0, past.1));
+        assert_eq!(
+            readiness(&world, Some(&streaming), Some(&with_player), column),
+            Readiness::Held
+        );
+        let forced_only = levels(Vec::new());
+        assert!(!forced_only.loaded_ticking(column.0, column.1));
+        assert_eq!(
+            readiness(&world, Some(&streaming), Some(&forced_only), column),
+            Readiness::Loaded
         );
     }
 

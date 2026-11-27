@@ -3330,6 +3330,20 @@ mod hub_tests {
     /// then a move to (7, 0).
     #[test]
     fn an_import_that_recentres_forgets_as_a_vanilla_move_does() {
+        import_recentres_as_vanilla_in("minecraft:overworld");
+    }
+
+    /// The same for a held player whose level is parked (the hub names another level in place,
+    /// as between two levels' ticks): the import asks that level's readiness, and the hub names the
+    /// level in place again after.
+    #[test]
+    fn an_import_in_a_parked_level_forgets_as_a_vanilla_move_does() {
+        import_recentres_as_vanilla_in("minecraft:the_nether");
+    }
+
+    /// [`an_import_that_recentres_forgets_as_a_vanilla_move_does`] with the held player and its
+    /// level in `dimension`, the hub naming the Overworld.
+    fn import_recentres_as_vanilla_in(dimension: &str) {
         use sunrise_protocol::packets::play::Clientbound as C;
         let cases: serde_json::Value =
             serde_json::from_str(include_str!("hub/chunk_send_cases.json")).unwrap();
@@ -3358,8 +3372,16 @@ mod hub_tests {
         world.chunks.track_send_ready(true);
         let _ = world.chunks.take_send_ready();
         // Chunk (7, 0) after: x 120.5 is block 120, chunk 7.
-        let (record, mut hub, mine) = held_with_a_record_at([120.5, 64.0, 8.5], Some((0, 0)));
+        let (record, mut hub, mine) = held_with_a_record_of(
+            |g| {
+                g.position = [120.5, 64.0, 8.5];
+                g.dimension = dimension.into();
+            },
+            Some((0, 0)),
+        );
+        assert_eq!(hub.config.dimension, "minecraft:overworld");
         hub.guests.update(0, |g| {
+            g.dimension = dimension.into();
             g.view_distance = 2;
             g.tracked_view = Some(((0, 0), 2));
             g.sent_chunks = [(0, 0)].into_iter().collect();
@@ -3368,6 +3390,7 @@ mod hub_tests {
         // Between ticks, just before the import: (2, 0) becomes ready against the view at (0, 0).
         lit(&mut world, (2, 0));
         let level = crate::lan::hub::LevelNow {
+            dimension,
             world: &world,
             streaming: None,
             ticking: None,
@@ -3386,6 +3409,7 @@ mod hub_tests {
             sent, vanilla,
             "the import's centre and forgets are vanilla's move's"
         );
+        assert_eq!(hub.config.dimension, "minecraft:overworld");
     }
 
     #[test]
