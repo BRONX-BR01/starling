@@ -41,12 +41,12 @@ pub(in crate::game::server_side) struct LoadedTransformMaps {
 /// Load `neoforge:transformables` (`minecraft:block`, `supports_tags = false`, map merger,
 /// transformer-id partial remover) and `neoforge:block_transform_appenders`
 /// (`minecraft:block_transformer`, list merger) reusing `block_transform::parse_transform`.
-pub(in crate::game::server_side) fn load_transform_maps(
+pub(in crate::game::server_side) fn load_transform_maps<'providers>(
     overlay: &sunrise_world::loot::PackOverlay<'_>,
     registries: &dyn MapRegistries,
     block_registry: &BlockRegistry,
     block_maps: Option<&BlockMaps>,
-    named_providers: &dyn Fn(&str) -> Option<&Value>,
+    named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
     sound_exists: &dyn Fn(&str) -> bool,
 ) -> LoadedTransformMaps {
     let block_reg = Identifier::parse_namespaced("minecraft:block").unwrap();

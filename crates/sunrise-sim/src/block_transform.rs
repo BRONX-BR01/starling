@@ -180,10 +180,10 @@ fn predicate(
     })
 }
 
-fn provider(
+fn provider<'providers>(
     value: &Value,
     states: States,
-    named_providers: &dyn Fn(&str) -> Option<&Value>,
+    named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
     block_exists: &dyn Fn(&str) -> bool,
     depth: usize,
 ) -> std::result::Result<Provider, String> {
@@ -237,10 +237,10 @@ fn provider(
 /// Decode one `BlockTransformer.BlockTransformData` JSON object against `registry`,
 /// resolving named `minecraft:worldgen/block_state_provider` references and validating
 /// predicate blocks and sound holders.
-pub fn parse_transform(
+pub fn parse_transform<'providers>(
     value: &Value,
     registry: &BlockRegistry,
-    named_providers: &dyn Fn(&str) -> Option<&Value>,
+    named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
     sound_exists: &dyn Fn(&str) -> bool,
 ) -> std::result::Result<Transform, String> {
     let block_exists = |name: &str| registry.default_state(name).is_some();
@@ -254,10 +254,10 @@ pub fn parse_transform(
 }
 
 /// `BlockTransformer.DIRECT_CODEC`: one to 200 `BlockTransformData`.
-fn transforms(
+fn transforms<'providers>(
     value: &Value,
     states: States,
-    named_providers: &dyn Fn(&str) -> Option<&Value>,
+    named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
     block_exists: &dyn Fn(&str) -> bool,
     sound_exists: &dyn Fn(&str) -> bool,
 ) -> std::result::Result<Vec<Transform>, String> {
@@ -277,10 +277,10 @@ fn transforms(
         .collect()
 }
 
-fn transform(
+fn transform<'providers>(
     t: &Value,
     states: States,
-    named_providers: &dyn Fn(&str) -> Option<&Value>,
+    named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
     block_exists: &dyn Fn(&str) -> bool,
     sound_exists: &dyn Fn(&str) -> bool,
 ) -> std::result::Result<Transform, String> {
