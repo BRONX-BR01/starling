@@ -35,6 +35,26 @@ impl ClientGame<'_> {
             .post(clock, Toast::System(id, toast));
         true
     }
+    /// `ToastManager.visibleToasts` (`ScreensClientHost::visible_toasts`): one `[x, y, width, height]`
+    /// rectangle per currently visible toast in draw order, using the exact same width, height, and
+    /// top-right slide-in placement as `draw_every_toast`.
+    pub(in crate::game) fn visible_toasts(&self) -> Vec<[f32; 4]> {
+        let Some(framebuffer) = self.renderer_framebuffer() else {
+            return Vec::new();
+        };
+        let batch = HudBatch::new(framebuffer, self.client.settings.gui_scale_inputs());
+        self.visible_toasts_for_width(batch.width)
+    }
+
+    pub(in crate::game) fn visible_toasts_for_width(&self, screen_width: f32) -> Vec<[f32; 4]> {
+        self.client.toast_manager.visible_bounds(
+            &self.client.gui.atlas,
+            screen_width,
+            self.client.chat_ui.player_hides_gui,
+            self.overlay_holds_view(),
+        )
+    }
+
     /// `ToastManager.extractRenderState`: F1 hides the draw, not the update.
     pub fn draw_every_toast(&mut self, batch: &mut HudBatch) {
         let clock = ToastClock::of(self.common.clock.still());
@@ -84,6 +104,45 @@ impl ClientGame<'_> {
 }
 
 impl ToastManager {
+    /// One `[x, y, width, height]` rectangle per currently visible toast in draw order,
+    /// using the exact placement, slide-in offset, width, and height drawn by `draw_every_toast`.
+    pub(in crate::game) fn visible_bounds(
+        &self,
+        atlas: &sunrise_client::hud::HudAtlas,
+        screen_width: f32,
+        hidden: bool,
+        diagnostic_hidden: bool,
+    ) -> Vec<[f32; 4]> {
+        let mut rects = Vec::with_capacity(self.visible.len());
+        for entry in &self.visible {
+            let y = entry.slot as f32 * 32.0;
+            let rect = match &entry.toast {
+                Toast::Diagnostic {
+                    toast,
+                    hide_with_f1,
+                } if !diagnostic_hidden && !(*hide_with_f1 && hidden) => {
+                    Some(toast.bounds(atlas, screen_width, y))
+                }
+                Toast::Advancement(t) if !hidden => {
+                    let x = screen_width - 160.0 * t.slide.portion;
+                    Some([x, y, 160.0, 32.0])
+                }
+                Toast::Tutorial(t) if !hidden => Some(t.bounds(screen_width, y)),
+                Toast::System(_, t) if !hidden => Some(t.bounds(atlas, screen_width, y)),
+                Toast::Mod(t) if !hidden => Some(t.request.toast.wrapped_bounds(
+                    &t.layout,
+                    screen_width,
+                    entry.slot,
+                )),
+                _ => None,
+            };
+            if let Some(rect) = rect {
+                rects.push(rect);
+            }
+        }
+        rects
+    }
+
     pub fn system_mut(&mut self, id: SystemToastId) -> Option<&mut SystemToast> {
         self.find_mut(|entry| match entry {
             Toast::System(Some(key), toast) if *key == id => Some(toast),

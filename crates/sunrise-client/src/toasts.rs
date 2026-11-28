@@ -199,17 +199,26 @@ impl SystemToast {
                 && ((fully - self.last_changed) as f64) < self.display_time * multiplier
         })
     }
-    /// `extractRenderState` at `y`, in from the right edge by the visible
-    /// portion (`Toast.xPos`).
-    pub fn draw(&self, atlas: &HudAtlas, batch: &mut HudBatch, y: f32) {
-        let width = std::iter::once(&self.title)
+    /// Rendered width of this unwrapped system toast in GUI pixels.
+    pub fn width(&self, atlas: &HudAtlas) -> f32 {
+        std::iter::once(&self.title)
             .chain(&self.message)
             .map(|line| atlas.font.width_text(line))
             .fold(0.0, f32::max)
             .ceil()
             .max(160.0)
-            + 30.0;
-        let x = batch.width - width * self.slide.portion;
+            + 30.0
+    }
+    /// Rendered `[x, y, width, height]` in GUI pixels at `y` for a screen of `screen_width` GUI pixels.
+    pub fn bounds(&self, atlas: &HudAtlas, screen_width: f32, y: f32) -> [f32; 4] {
+        let width = self.width(atlas);
+        let x = screen_width - width * self.slide.portion;
+        [x, y, width, 32.0]
+    }
+    /// `extractRenderState` at `y`, in from the right edge by the visible
+    /// portion (`Toast.xPos`).
+    pub fn draw(&self, atlas: &HudAtlas, batch: &mut HudBatch, y: f32) {
+        let [x, y, width, _] = self.bounds(atlas, batch.width, y);
         background(atlas, batch, x, y, width);
         self.draw_lines(
             atlas,
@@ -245,6 +254,19 @@ impl SystemToast {
         }
     }
 
+    /// Rendered `[x, y, width, height]` in GUI pixels of a wrapped system toast in `slot`.
+    pub fn wrapped_bounds(
+        &self,
+        layout: &SystemToastLayout,
+        screen_width: f32,
+        slot: usize,
+    ) -> [f32; 4] {
+        let x = screen_width - layout.width * self.slide.portion;
+        // Toast.yPos: the first slot index times the toast's rendered height.
+        let y = slot as f32 * layout.height as f32;
+        [x, y, layout.width, layout.height as f32]
+    }
+
     /// Draw the wrapped system toast; return its origin for the caller's icon.
     pub fn draw_wrapped(
         &self,
@@ -253,19 +275,8 @@ impl SystemToast {
         batch: &mut HudBatch,
         slot: usize,
     ) -> [f32; 2] {
-        let x = batch.width - layout.width * self.slide.portion;
-        // Toast.yPos: the first slot index times the toast's rendered height.
-        let y = slot as f32 * layout.height as f32;
-        crate::ui::nine_slice(
-            batch,
-            atlas,
-            "toast/system",
-            x,
-            y,
-            layout.width,
-            layout.height as f32,
-            u32::MAX,
-        );
+        let [x, y, width, height] = self.wrapped_bounds(layout, batch.width, slot);
+        crate::ui::nine_slice(batch, atlas, "toast/system", x, y, width, height, u32::MAX);
         self.draw_lines(
             atlas,
             batch,

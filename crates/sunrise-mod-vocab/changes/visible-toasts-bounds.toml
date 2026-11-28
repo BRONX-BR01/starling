@@ -1,0 +1,3 @@
+ids = ["host:visible_toasts"]
+why = "Add read-only ScreensClientHost::visible_toasts() returning one [x, y, width, height] GUI-pixel rectangle per currently visible toast in vanilla draw order (ToastManager.visibleToasts / ToastInstance), so screen overlays and recipe viewers avoid drawing under active toasts without folding toasts into container-only screen_exclusion()."
+migrate = "Additive client-host read; no migration needed."

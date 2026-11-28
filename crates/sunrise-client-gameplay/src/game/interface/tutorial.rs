@@ -371,21 +371,26 @@ impl HintToast {
         (sound, finished)
     }
 
+    pub(in crate::game::client_side) fn bounds(&self, screen_width: f32, y: f32) -> [f32; 4] {
+        let height = (10 + 11 * self.lines.len().max(2)) as f32;
+        let x = screen_width - 160.0 * self.slide.portion;
+        [x, y, 160.0, height]
+    }
+
     pub(in crate::game::client_side) fn draw(
         &self,
         atlas: &HudAtlas,
         batch: &mut HudBatch,
         y: f32,
     ) {
-        let height = (10 + 11 * self.lines.len().max(2)) as f32;
-        let x = batch.width - 160.0 * self.slide.portion;
+        let [x, y, width, height] = self.bounds(batch.width, y);
         sunrise_client::ui::nine_slice(
             batch,
             atlas,
             "toast/tutorial",
             x,
             y,
-            160.0,
+            width,
             height,
             u32::MAX,
         );
