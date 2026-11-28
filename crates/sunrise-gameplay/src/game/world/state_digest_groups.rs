@@ -123,10 +123,10 @@ pub(super) trait SharedParts: Entity {
 }
 
 macro_rules! shared_parts {
-    ($ty:ty, $kind:ident $(, |$e:ident, $game:ident| $shared:expr)?) => {
+    ($ty:ty, $kind:ident $(. $core:ident)? $(, |$e:ident, $game:ident| $shared:expr)?) => {
         impl SharedParts for $ty {
             fn target(&self) -> Target {
-                Target::$kind(self.id)
+                Target::$kind(self.$($core .)?id)
             }
             $(
                 fn shared(&self, $game: &ServerGame<'_>) -> Shared<'_> {
@@ -203,7 +203,7 @@ shared_parts!(Rocket, Rocket, |e, _game| Shared {
     silent: Some(e.silent),
     ..Shared::default()
 });
-shared_parts!(ThrownTrident, Trident, |e, _game| Shared {
+shared_parts!(ThrownTrident, Trident.core, |e, _game| Shared {
     fire: Some(e.fire_ticks),
     ..Shared::default()
 });

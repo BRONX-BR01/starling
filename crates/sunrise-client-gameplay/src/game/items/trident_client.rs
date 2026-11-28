@@ -25,11 +25,11 @@ impl ClientGame<'_> {
         let live = self.common.entities.tridents[run]
             .iter()
             .filter(|t| {
-                !self.hides_as_camera(t.id)
+                !self.hides_as_camera(t.core.id)
                     && self.standing_entity_in_view(
                         camera,
                         super::entity_culling::at(t.previous),
-                        super::entity_culling::at(t.position),
+                        super::entity_culling::at(t.core.position),
                         alpha,
                         2.0 * HALF,
                         2.0 * HALF,
@@ -39,9 +39,9 @@ impl ClientGame<'_> {
             })
             .map(|t| {
                 let at = [
-                    t.previous.x + (t.position.x - t.previous.x) * alpha,
-                    t.previous.y + (t.position.y - t.previous.y) * alpha,
-                    t.previous.z + (t.position.z - t.previous.z) * alpha,
+                    t.previous.x + (t.core.position.x - t.previous.x) * alpha,
+                    t.previous.y + (t.core.position.y - t.previous.y) * alpha,
+                    t.previous.z + (t.core.position.z - t.previous.z) * alpha,
                 ];
                 (t, at)
             });
@@ -82,9 +82,9 @@ impl ClientGame<'_> {
                 * glam::Mat4::from_rotation_y((t.yaw - 90.0).to_radians())
                 * glam::Mat4::from_rotation_z((t.pitch + 90.0).to_radians());
             let l = self.common.world.light(
-                t.position.x.floor() as i32,
-                t.position.y.floor() as i32,
-                t.position.z.floor() as i32,
+                t.core.position.x.floor() as i32,
+                t.core.position.y.floor() as i32,
+                t.core.position.z.floor() as i32,
             );
             if t.fire_ticks > 0 {
                 // The flames face the camera, turned round in the front view.
@@ -228,7 +228,7 @@ pub(in crate::game) fn remote_tick(
     w: &impl ProjectileWorld,
     owner_eye: Option<Vec3>,
 ) {
-    t.previous = t.position;
+    t.previous = t.core.position;
     t.previous_yaw = t.yaw;
     t.previous_pitch = t.pitch;
     t.shake -= i32::from(t.shake > 0);
@@ -250,7 +250,7 @@ pub(in crate::game) fn remote_tick(
         return;
     }
     t.in_ground_time = 0;
-    let m = t.velocity;
+    let m = t.core.velocity;
     let (x, z) = if t.no_physics {
         (-m.x, -m.z)
     } else {
@@ -260,22 +260,22 @@ pub(in crate::game) fn remote_tick(
     // Vec3.horizontalDistance.
     t.yaw = sunrise_core::geometry::trig::atan2_degrees(x, z);
     t.pitch = sunrise_core::geometry::trig::atan2_degrees(m.y, m.horizontal_distance());
-    let to = t.position.add_vector(m);
+    let to = t.core.position.add_vector(m);
     if !t.no_physics
-        && let Some((at, _, _)) = w.clip(t.position, to)
+        && let Some((at, _, _)) = w.clip(t.core.position, to)
     {
         // AbstractArrow.onHitBlock's back-off, as the server's tick does it.
-        t.position = back_off(at, m);
-        t.velocity = Vec3::ZERO;
+        t.core.position = back_off(at, m);
+        t.core.velocity = Vec3::ZERO;
         t.in_ground = true;
         t.shake = 7;
         return;
     }
-    t.position = to;
+    t.core.position = to;
     // A trident's water inertia (0.99) equals the air drag.
-    t.velocity = t.velocity.scale(0.99);
+    t.core.velocity = t.core.velocity.scale(0.99);
     if !t.no_physics && !t.no_gravity {
-        t.velocity.y -= 0.05;
+        t.core.velocity.y -= 0.05;
     }
 }
 

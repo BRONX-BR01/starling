@@ -343,10 +343,10 @@ impl crate::game::ServerGame<'_> {
                 &tag,
                 self.common.pack.assets.registry,
             );
-            t.id = self.take_entity_id();
+            t.core.id = self.take_entity_id();
             self.resolve_trident_loyalty(&mut t);
             // One that came through a portal keeps its cooldown.
-            let id = t.id;
+            let id = t.core.id;
             self.common.entities.tridents.push(t);
             self.remember_loaded_entity_after_install(id, uuid, tag, transferred);
         }
