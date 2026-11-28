@@ -732,8 +732,14 @@ impl Overlay<'_> {
             {
                 continue;
             }
-            if meta.is_ok() {
-                fs::remove_file(&path)?;
+            match &meta {
+                // A junction is a directory to Windows: `remove_dir` removes the junction, never the base's folder.
+                #[cfg(windows)]
+                Ok(m) if std::os::windows::fs::FileTypeExt::is_symlink_dir(&m.file_type()) => {
+                    fs::remove_dir(&path)?
+                }
+                Ok(_) => fs::remove_file(&path)?,
+                Err(_) => {}
             }
             fs::create_dir(&path)?;
             self.link_children(&at)?;
@@ -768,10 +774,31 @@ fn link(target: &Path, at: &Path) -> std::io::Result<()> {
 }
 #[cfg(not(unix))]
 fn link(target: &Path, at: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let junction: Option<&Junction<'_>> = Some(&sunrise_threads::junction::make);
+    #[cfg(not(windows))]
+    let junction = None;
+    link_with(target, at, junction)
+}
+/// Makes a directory stand for another one in a single name.
+#[cfg(not(unix))]
+type Junction<'a> = dyn Fn(&Path, &Path) -> std::io::Result<()> + 'a;
+/// A directory of the overlay where symlinks need a privilege: an NTFS junction to the base's, one name as the
+/// symlink is elsewhere, so a new root costs a few dozen names. Where no junction can be made (a share, a filesystem
+/// without reparse points) the directory is real and holds a link to each of the base's files, as it always was on
+/// Windows: that costs ~1.5 ms a file on NTFS, ~44 s for the 26.3 base's ~28,000 (#7144). After one refusal the rest
+/// of that directory is linked file by file without asking again.
+#[cfg(not(unix))]
+fn link_with(target: &Path, at: &Path, junction: Option<&Junction<'_>>) -> std::io::Result<()> {
     if target.is_dir() {
+        if let Some(junction) = junction
+            && junction(target, at).is_ok()
+        {
+            return Ok(());
+        }
         fs::create_dir_all(at)?;
         for entry in fs::read_dir(target)?.flatten() {
-            link(&entry.path(), &at.join(entry.file_name()))?;
+            link_with(&entry.path(), &at.join(entry.file_name()), None)?;
         }
         Ok(())
     } else {

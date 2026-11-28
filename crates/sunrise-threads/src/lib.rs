@@ -13,6 +13,9 @@ pub mod heap_census;
 #[cfg(target_os = "linux")]
 pub mod heap_sample;
 pub mod jobs;
+/// NTFS junctions, which the mod content overlay links folders with on Windows.
+#[cfg(windows)]
+pub mod junction;
 pub mod process_memory;
 #[cfg(target_os = "linux")]
 pub mod profile;
