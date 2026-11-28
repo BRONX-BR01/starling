@@ -2,9 +2,7 @@ use super::*;
 use crate::game::server_side::tick_schedule::{drain_stand_cut, stand_cut_before_mob};
 use std::collections::hash_map::Entry;
 use sunrise_gameplay_common::game::{
-    combat_common::PlayerCredit,
-    creatures::borrowed_tick::MobRefresh,
-    entity_memory::OffLevel,
+    combat_common::PlayerCredit, creatures::borrowed_tick::MobRefresh, entity_memory::OffLevel,
     native_ticks,
 };
 use sunrise_gameplay_common::lan::mob_players::{GuestViews, acts_on_player};
