@@ -366,7 +366,7 @@ pub(crate) fn check_case(
                     if vel_b != expected.projectile.vel_bits {
                         errors.push(format!(
                             "{label} t={}: trident vel expected {:?} got {:?} ({:?})",
-                            expected.tick, expected.projectile.vel_bits, vel_b, t.velocity
+                            expected.tick, expected.projectile.vel_bits, vel_b, t.core.velocity
                         ));
                     }
                     if let Some(exp_ig) = expected.projectile.in_ground
