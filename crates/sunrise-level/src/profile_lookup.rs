@@ -219,72 +219,154 @@ pub fn unpack(value: &str, signature: Signature, valid_uris: &[impl AsRef<str>])
 
 /// `profile_skin_url` on a block entity's `profile` NBT (`SkullBlockEntity`):
 /// the same `properties`, held as NBT. A name-only profile (a string tag) has
-/// no properties and no skin URL.
+/// no properties and no skin URL, and a profile `ResolvableProfile.CODEC`
+/// rejects has none either.
 pub fn profile_skin_url_nbt(
     profile: &sunrise_core::nbt::Tag,
     valid_uris: &[impl AsRef<str>],
 ) -> Option<String> {
-    let value = textures_nbt(profile.get("properties")?)?;
+    let value = skull_profile_nbt(profile)?.textures?;
     unpack(&value, Signature::Unsigned, valid_uris).skin
 }
 
-/// The first `textures` value of a profile's `properties` NBT, in either form
-/// `ExtraCodecs.PROPERTY_MAP` reads: a list of `{name, value, signature}`, or
-/// the old map from a name to its values (`{textures: ["..."]}`, unsigned).
-fn textures_nbt(properties: &sunrise_core::nbt::Tag) -> Option<String> {
+/// What a skull's skin needs from its `profile` NBT, decoded once: the
+/// `textures` property's value and the `Dynamic` key.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SkullProfile {
+    /// The first `textures` value of its properties.
+    pub textures: Option<String>,
+    /// `ResolvableProfile.Dynamic`'s `nameOrId`: the name or id it is
+    /// resolved by, when it has no properties.
+    pub dynamic: Option<NameOrId>,
+}
+
+/// `ResolvableProfile.CODEC` on a skull's `profile` NBT, as far as its skin
+/// goes. `None` when the codec rejects it (as `ExtraCodecs.PROPERTY_MAP`
+/// rejects over 16 properties): `SkullBlockEntity.loadAdditional` then holds
+/// no profile, so the skull has no texture and is never resolved.
+pub fn skull_profile_nbt(profile: &sunrise_core::nbt::Tag) -> Option<SkullProfile> {
     use sunrise_core::nbt::Tag;
-    match properties {
-        Tag::List(list) => list.iter().find_map(|p| {
-            (nbt_text(p.get("name"))? == "textures")
-                .then(|| nbt_text(p.get("value")))
-                .flatten()
-        }),
-        Tag::Compound(_) => match properties.get("textures")? {
-            Tag::List(values) => values.iter().find_map(|v| nbt_text(Some(v))),
-            _ => None,
-        },
+    match profile {
+        // `createUnresolved`: a bare name.
+        Tag::String(s) => {
+            let name = s.to_string_lossy();
+            Some(SkullProfile {
+                textures: None,
+                dynamic: valid_player_name(&name).then_some(NameOrId::Name(name)),
+            })
+        }
+        Tag::Compound(_) => {
+            let properties = property_map_nbt(profile.get("properties"))?;
+            // `ResolvableProfile.create`: a Partial is Dynamic with no
+            // properties and exactly one of a name or an id.
+            let dynamic = if properties.any {
+                None
+            } else {
+                match (nbt_text(profile.get("name")), profile_uuid_nbt(profile)) {
+                    (Some(name), None) => Some(NameOrId::Name(name)),
+                    (None, Some(id)) => Some(NameOrId::Id(id)),
+                    _ => None,
+                }
+            };
+            Some(SkullProfile {
+                textures: properties.textures,
+                dynamic,
+            })
+        }
         _ => None,
     }
 }
 
-/// Whether a profile's `properties` NBT holds any property (`PropertyMap.isEmpty`):
-/// a non-empty list, or a map with a value under some name.
-fn has_properties_nbt(properties: Option<&sunrise_core::nbt::Tag>) -> bool {
+/// A profile's `properties` as `ExtraCodecs.PROPERTY_MAP` decodes them: the
+/// first `textures` value and whether there is any property
+/// (`!PropertyMap.isEmpty`).
+#[derive(Default)]
+struct PropertyMap {
+    textures: Option<String>,
+    any: bool,
+}
+
+/// `ExtraCodecs.PROPERTY_MAP` on a profile's `properties` NBT: the old
+/// unsigned map from a name to its values (`{textures: ["..."]}`, at most 16
+/// names, "Cannot have more than 16 properties"), or a list of at most 16
+/// `{name, value, signature}`. `None` when it rejects them. An absent field
+/// (and an empty list stored as an empty array) is no property.
+fn property_map_nbt(properties: Option<&sunrise_core::nbt::Tag>) -> Option<PropertyMap> {
     use sunrise_core::nbt::Tag;
+    let mut out = PropertyMap::default();
     match properties {
-        Some(Tag::List(list)) => !list.is_empty(),
-        Some(Tag::Compound(map)) => map
-            .values()
-            .any(|values| matches!(values, Tag::List(l) if !l.is_empty())),
-        _ => false,
+        None => {}
+        Some(Tag::Compound(map)) if map.len() <= 16 => {
+            for values in map.values() {
+                let Tag::List(values) = values else {
+                    return None;
+                };
+                for value in values {
+                    nbt_text(Some(value))?;
+                }
+                out.any |= !values.is_empty();
+            }
+            if let Some(Tag::List(values)) = properties?.get("textures") {
+                out.textures = values.first().and_then(|v| nbt_text(Some(v)));
+            }
+        }
+        Some(Tag::List(list)) if list.len() <= 16 => {
+            for p in list {
+                let name = nbt_text(p.get("name"))?;
+                let value = nbt_text(p.get("value"))?;
+                if p.get("signature").is_some() {
+                    nbt_text(p.get("signature"))?;
+                }
+                if name == "textures" && out.textures.is_none() {
+                    out.textures = Some(value);
+                }
+            }
+            out.any = !list.is_empty();
+        }
+        Some(Tag::ByteArray(a)) if a.is_empty() => {}
+        Some(Tag::IntArray(a)) if a.is_empty() => {}
+        Some(Tag::LongArray(a)) if a.is_empty() => {}
+        Some(_) => return None,
     }
+    Some(out)
 }
 
-/// [`textures_nbt`] on a profile's `properties` as JSON (a `minecraft:profile`
-/// component): the list form, or the map form as an object of arrays.
-fn textures_json(properties: &serde_json::Value) -> Option<String> {
-    if let Some(list) = properties.as_array() {
-        return list
-            .iter()
-            .find(|p| p.get("name").and_then(|n| n.as_str()) == Some("textures"))
-            .and_then(|p| p.get("value")?.as_str().map(str::to_owned));
-    }
-    properties
-        .get("textures")?
-        .as_array()?
-        .iter()
-        .find_map(|v| v.as_str().map(str::to_owned))
-}
-
-/// [`has_properties_nbt`] on JSON `properties`.
-fn has_properties_json(properties: Option<&serde_json::Value>) -> bool {
+/// [`property_map_nbt`] on a profile's `properties` as JSON (a
+/// `minecraft:profile` component): the map form as an object of arrays, or
+/// the list form.
+fn property_map_json(properties: Option<&serde_json::Value>) -> Option<PropertyMap> {
+    use serde_json::Value;
+    let mut out = PropertyMap::default();
     match properties {
-        Some(serde_json::Value::Array(list)) => !list.is_empty(),
-        Some(serde_json::Value::Object(map)) => map
-            .values()
-            .any(|values| values.as_array().is_some_and(|l| !l.is_empty())),
-        _ => false,
+        None => {}
+        Some(Value::Object(map)) if map.len() <= 16 => {
+            for values in map.values() {
+                let values = values.as_array()?;
+                if !values.iter().all(Value::is_string) {
+                    return None;
+                }
+                out.any |= !values.is_empty();
+            }
+            out.textures = map
+                .get("textures")
+                .and_then(|v| v.as_array()?.first()?.as_str().map(str::to_owned));
+        }
+        Some(Value::Array(list)) if list.len() <= 16 => {
+            for p in list {
+                let name = p.get("name")?.as_str()?;
+                let value = p.get("value")?.as_str()?;
+                if let Some(signature) = p.get("signature") {
+                    signature.as_str()?;
+                }
+                if name == "textures" && out.textures.is_none() {
+                    out.textures = Some(value.to_owned());
+                }
+            }
+            out.any = !list.is_empty();
+        }
+        Some(_) => return None,
     }
+    Some(out)
 }
 
 /// `ResolvableProfile.skinPatch().body()` of a skull's `profile` NBT: the
@@ -398,52 +480,64 @@ fn profile_id(v: &serde_json::Value) -> Option<u128> {
 /// `ResolvableProfile`'s read of a `profile` value: a bare name is
 /// `createUnresolved` (the `PLAYER_NAME` codec's alternative), a compound
 /// `name` + `id` + `properties` (`Partial.MAP_CODEC` or a `GameProfile`).
+/// Properties `ExtraCodecs.PROPERTY_MAP` rejects reject the profile: it then
+/// carries no `textures` and is not `Dynamic`, so it is never resolved.
 pub fn parse_profile(v: &serde_json::Value) -> ProfileInfo {
+    let id = partial_profile_id(v);
     if let serde_json::Value::String(name) = v {
         return ProfileInfo {
-            id: sunrise_protocol::crypto::offline_uuid(name),
+            id,
             textures: None,
             dynamic: valid_player_name(name).then(|| NameOrId::Name(name.clone())),
         };
     }
-    let name = v.get("name").and_then(|n| n.as_str()).map(str::to_owned);
-    let id = v.get("id").and_then(profile_id);
-    let properties = v.get("properties");
-    let textures = properties.and_then(textures_json);
+    let Some(properties) = property_map_json(v.get("properties")) else {
+        return ProfileInfo {
+            id,
+            textures: None,
+            dynamic: None,
+        };
+    };
+    let name = v.get("name").and_then(|n| n.as_str());
+    let uuid = v.get("id").and_then(profile_id);
     // `ResolvableProfile.create`: a Partial is Dynamic with no properties
     // and exactly one of a name or an id.
-    let dynamic = (!has_properties_json(properties) && name.is_some() != id.is_some()).then(|| {
-        name.as_deref().map_or_else(
-            || NameOrId::Id(id.unwrap()),
+    let dynamic = (!properties.any && name.is_some() != uuid.is_some()).then(|| {
+        name.map_or_else(
+            || NameOrId::Id(uuid.unwrap()),
             |n| NameOrId::Name(n.to_owned()),
         )
     });
     ProfileInfo {
-        // `createPartialProfile`: the id, else the name's offline UUID, else nil.
-        id: id
-            .or_else(|| name.as_deref().map(sunrise_protocol::crypto::offline_uuid))
-            .unwrap_or(0),
-        textures,
+        id,
+        textures: properties.textures,
         dynamic,
     }
 }
 
+/// [`ProfileInfo::id`] alone, without reading the properties (for drawing
+/// and collecting inline heads, which key skins by it):
+/// `createPartialProfile`'s id, else the name's offline UUID, else nil.
+pub fn partial_profile_id(v: &serde_json::Value) -> u128 {
+    if let serde_json::Value::String(name) = v {
+        return sunrise_protocol::crypto::offline_uuid(name);
+    }
+    v.get("id")
+        .and_then(profile_id)
+        .or_else(|| {
+            v.get("name")
+                .and_then(|n| n.as_str())
+                .map(sunrise_protocol::crypto::offline_uuid)
+        })
+        .unwrap_or(0)
+}
+
 /// `ResolvableProfile.create`'s `Dynamic` key from a skull's `profile` tag:
 /// a bare name string is `createUnresolved`, and a compound without
-/// properties and with exactly one of a name or an id is `Dynamic`.
+/// properties and with exactly one of a name or an id is `Dynamic`. A
+/// profile the codec rejects is not ([`skull_profile_nbt`]).
 pub fn dynamic_nbt(profile: &sunrise_core::nbt::Tag) -> Option<NameOrId> {
-    if let sunrise_core::nbt::Tag::String(s) = profile {
-        let name = s.to_string_lossy();
-        return valid_player_name(&name).then_some(NameOrId::Name(name));
-    }
-    if has_properties_nbt(profile.get("properties")) {
-        return None;
-    }
-    match (nbt_text(profile.get("name")), profile_uuid_nbt(profile)) {
-        (Some(name), None) => Some(NameOrId::Name(name)),
-        (None, Some(id)) => Some(NameOrId::Id(id)),
-        _ => None,
-    }
+    skull_profile_nbt(profile)?.dynamic
 }
 
 /// `MinecraftProfileTexture.getHash`: the base name of the URL's path.
@@ -689,6 +783,115 @@ mod tests {
             super::dynamic_nbt(&sunrise_core::nbt::Tag::String("Notch".into())),
             Some(NameOrId::Name("Notch".into()))
         );
+    }
+
+    /// `ExtraCodecs.PROPERTY_MAP` rejects more than 16 properties ("Cannot
+    /// have more than 16 properties"), in the map form by its names and in
+    /// the list form by its entries, and that rejects the whole profile: a
+    /// skull with one holds no profile, so it takes no texture from it and
+    /// is never resolved by its name. 16 are still read.
+    #[test]
+    fn profiles_with_more_than_16_properties_are_rejected_before_texture_or_name_lookup() {
+        let value = "eyJ0ZXh0dXJlcyI6IHsiU0tJTiI6IHsidXJsIjogImh0dHBzOi8vdGV4dHVyZXMubWluZWNyYWZ0Lm5ldC90ZXh0dXJlL2FiYzEyMyJ9fX0=";
+        let url = Some("https://textures.minecraft.net/texture/abc123");
+        let nbt = |snbt: &str| sunrise_core::nbt::parse_snbt(snbt).unwrap().0;
+        // A named profile with `textures` and `others` more properties (map
+        // names with empty value lists, or list entries), as SNBT (a skull)
+        // and as JSON (a `minecraft:profile` component).
+        let map = |others: usize| {
+            let mut entries = vec![format!(r#"textures:["{value}"]"#)];
+            entries.extend((0..others).map(|i| format!("p{i}:[]")));
+            let mut json = serde_json::Map::new();
+            json.insert("textures".into(), serde_json::json!([value]));
+            json.extend((0..others).map(|i| (format!("p{i}"), serde_json::json!([]))));
+            (
+                format!(r#"{{name:"Notch",properties:{{{}}}}}"#, entries.join(",")),
+                serde_json::json!({"name": "Notch", "properties": json}),
+            )
+        };
+        let list = |others: usize| {
+            let mut entries = vec![format!(r#"{{name:"textures",value:"{value}"}}"#)];
+            entries.extend((0..others).map(|i| format!(r#"{{name:"p{i}",value:"x"}}"#)));
+            let mut json = vec![serde_json::json!({"name": "textures", "value": value})];
+            json.extend(
+                (0..others).map(|i| serde_json::json!({"name": format!("p{i}"), "value": "x"})),
+            );
+            (
+                format!(r#"{{name:"Notch",properties:[{}]}}"#, entries.join(",")),
+                serde_json::json!({"name": "Notch", "properties": json}),
+            )
+        };
+        for ((snbt, json), accepted) in [
+            (map(15), true),
+            (map(16), false),
+            (list(15), true),
+            (list(16), false),
+        ] {
+            let profile = nbt(&snbt);
+            let decoded = super::skull_profile_nbt(&profile);
+            let skin = crate::chunk::block_entity::SkullSkin::of(&profile);
+            if accepted {
+                assert_eq!(
+                    decoded,
+                    Some(super::SkullProfile {
+                        textures: Some(value.into()),
+                        dynamic: None,
+                    }),
+                    "{snbt}"
+                );
+                assert_eq!(skin.download.as_ref().map(|(u, _)| u.as_str()), url);
+            } else {
+                assert_eq!(decoded, None, "{snbt}");
+                assert_eq!(super::profile_skin_url_nbt(&profile, &TEXTURE_URIS), None);
+                assert_eq!(super::dynamic_nbt(&profile), None, "no name lookup");
+                assert_eq!(skin.download, None, "{snbt}");
+                assert_eq!(skin.dynamic, None, "{snbt}");
+            }
+            let p = parse_profile(&json);
+            assert_eq!(p.textures.is_some(), accepted, "{snbt}");
+            assert_eq!(p.dynamic, None, "{snbt}");
+            assert_eq!(p.id, sunrise_protocol::crypto::offline_uuid("Notch"));
+        }
+        // A map value that is not a list of strings rejects it too, and a
+        // rejected profile with no other property is not resolved by name.
+        for bad in [
+            r#"{name:"Notch",properties:{textures:"x"}}"#,
+            r#"{name:"Notch",properties:{textures:[1]}}"#,
+            r#"{name:"Notch",properties:[{name:"textures"}]}"#,
+            r#"{name:"Notch",properties:"x"}"#,
+        ] {
+            assert_eq!(super::skull_profile_nbt(&nbt(bad)), None, "{bad}");
+            assert_eq!(super::dynamic_nbt(&nbt(bad)), None, "{bad}");
+        }
+    }
+
+    /// Drawing and collecting inline heads key skins by the partial
+    /// profile's id alone: `partial_profile_id` is `parse_profile`'s id for
+    /// every form, without reading the properties.
+    #[test]
+    fn a_profiles_partial_id_is_read_without_its_properties() {
+        let id = 0x0123_4567_89ab_cdef_0123_4567_89ab_cdef_u128;
+        let many: serde_json::Map<String, serde_json::Value> = (0..17)
+            .map(|i| (format!("p{i}"), serde_json::json!([])))
+            .collect();
+        for v in [
+            serde_json::json!("Notch"),
+            serde_json::json!({"name": "Notch"}),
+            serde_json::json!({"id": "01234567-89ab-cdef-0123-456789abcdef"}),
+            serde_json::json!({"name": "Notch", "id": "0123456789abcdef0123456789abcdef"}),
+            serde_json::json!({"name": "Notch", "properties": {"textures": ["abc"]}}),
+            serde_json::json!({"name": "Notch", "properties": many}),
+            serde_json::json!({}),
+        ] {
+            assert_eq!(super::partial_profile_id(&v), parse_profile(&v).id, "{v}");
+        }
+        assert_eq!(
+            super::partial_profile_id(
+                &serde_json::json!({"id": "01234567-89ab-cdef-0123-456789abcdef"})
+            ),
+            id
+        );
+        assert_eq!(super::partial_profile_id(&serde_json::json!({})), 0);
     }
 
     #[test]

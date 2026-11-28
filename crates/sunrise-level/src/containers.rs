@@ -416,18 +416,38 @@ impl Skull {
 }
 impl SkullSkin {
     pub fn of(profile: &sunrise_core::nbt::Tag) -> Self {
-        let download = crate::profile_lookup::profile_skin_url_nbt(
-            profile,
-            &crate::profile_lookup::TEXTURE_URIS,
-        )
-        .and_then(|url| {
-            let location =
-                crate::profile_lookup::skin_location(&crate::profile_lookup::texture_hash(&url)?);
-            Some((url, location))
-        });
+        // One decode of the profile picks both the texture and whether it is
+        // `Dynamic`. A profile `ResolvableProfile.CODEC` rejects leaves the
+        // skull without one (`SkullBlockEntity.loadAdditional`): no skin, no
+        // lookup, no skin patch, and the default skin.
+        let Some(decoded) = crate::profile_lookup::skull_profile_nbt(profile) else {
+            return Self {
+                download: None,
+                dynamic: None,
+                texture: None,
+                fallback: "entity/player/slim/steve",
+            };
+        };
+        let download = decoded
+            .textures
+            .as_deref()
+            .and_then(|value| {
+                crate::profile_lookup::unpack(
+                    value,
+                    crate::profile_lookup::Signature::Unsigned,
+                    &crate::profile_lookup::TEXTURE_URIS,
+                )
+                .skin
+            })
+            .and_then(|url| {
+                let location = crate::profile_lookup::skin_location(
+                    &crate::profile_lookup::texture_hash(&url)?,
+                );
+                Some((url, location))
+            });
         // A `Dynamic` profile (a name or id only) resolves through the
         // services when the skull is drawn.
-        let dynamic = crate::profile_lookup::dynamic_nbt(profile);
+        let dynamic = decoded.dynamic;
         // DefaultPlayerSkin.get(id), or getDefaultSkin (slim steve) without an id.
         let fallback = crate::profile_lookup::profile_uuid_nbt(profile)
             .or_else(|| {
