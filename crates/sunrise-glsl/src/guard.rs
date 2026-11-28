@@ -2,15 +2,15 @@
 //! parses it.
 //!
 //! naga's GLSL parser, validator and backends recurse over the syntactic shape of the source, so
-//! deeply nested brackets, chained unary operators, deeply nested brace-less statements, or an
+//! deeply nested brackets, chained unary operators, deeply nested control statements, or an
 //! expression chain of thousands of binary operators (`a + a + a + ...`) can overflow a thread's
 //! stack, and a stack overflow aborts the process.
 //!
 //! These bounds are crash and memory containment, not a feature cap on what a shader may compute:
 //! vanilla and NeoForge delegate GLSL compilation to the GPU driver, whereas Sunrise parses GLSL
 //! in-process via naga. Anything refused by these bounds can be written with local variables or
-//! braces, and every vanilla 26.3 core shader sits well below every bound (checked by the daily
-//! test `vanilla_core_shaders_pass_guard_with_margin`).
+//! flatter control flow, and every vanilla 26.3 core shader sits well below every bound (checked
+//! by the daily test `vanilla_core_shaders_pass_guard_with_margin`).
 //!
 //! Bounds applied to GLSL stages:
 //! - [`MAX_EXPANDED_BYTES`] (1 MiB, matching [`crate::MAX_EXPANDED`]): caps total expanded
@@ -20,9 +20,9 @@
 //!   one expression; naga lowers left-associative chains recursively, and 200 stays well inside
 //!   a default 2 MiB debug thread.
 //! - [`MAX_NESTING`] (200): caps bracket nesting (`(`, `[`, `{`), consecutive unary prefix
-//!   operators (`!`, `~`, `+`, `-`), and chained brace-less control statements (`if`, `else`,
-//!   `for`, `while`), matching naga's own WGSL parser nesting limit so naga's GLSL front end
-//!   cannot overflow its stack on deeply nested syntax.
+//!   operators (`!`, `~`, `+`, `-`), and nested control statements (`if`, `else`, `for`, `while`,
+//!   `do`, including active outer statements across `{ ... }`), matching naga's own WGSL parser
+//!   nesting limit so naga's GLSL front end cannot overflow its stack on deeply nested syntax.
 
 /// The most bytes an expanded GLSL stage may hold (1 MiB, matching [`crate::MAX_EXPANDED`]).
 pub const MAX_EXPANDED_BYTES: usize = crate::MAX_EXPANDED;
@@ -34,9 +34,9 @@ pub const MAX_EXPANDED_BYTES: usize = crate::MAX_EXPANDED;
 pub const MAX_CHAINED_OPERATORS: usize = 200;
 
 /// The deepest nesting of brackets (`(`, `[`, `{`), consecutive unary prefix operators, or
-/// chained brace-less statements (`if`, `else`, `for`, `while`) allowed before naga parses GLSL.
-/// Cites naga's own WGSL parser nesting limit (`naga::front::wgsl::parse::lexer` / parser depth
-/// cap of 200) and is verified in tests on a debug 2 MiB thread.
+/// control statements (`if`, `else`, `for`, `while`, `do`, across `{ ... }`) allowed before naga
+/// parses GLSL. Cites naga's own WGSL parser nesting limit (`naga::front::wgsl::parse::lexer` /
+/// parser depth cap of 200) and is verified in tests on a debug 2 MiB thread.
 pub const MAX_NESTING: usize = 200;
 
 /// Why expanded GLSL `text` may not be handed to naga (including [`MAX_EXPANDED_BYTES`]), with
@@ -58,7 +58,8 @@ pub fn refusal(text: &str) -> Option<(Option<usize>, String)> {
 /// 1. chained binary operators / member accesses / indexings per expression (`MAX_CHAINED_OPERATORS`),
 /// 2. bracket nesting (`(`, `[`, `{`) (`MAX_NESTING`),
 /// 3. consecutive unary prefix operators (`!`, `~`, `+`, `-`) (`MAX_NESTING`),
-/// 4. chained brace-less control statements (`if`, `else`, `for`, `while`) (`MAX_NESTING`).
+/// 4. nested control statements (`if`, `else`, `for`, `while`, `do`, keeping active outer
+///    statements live across `{ ... }` and `else if` chains) (`MAX_NESTING`).
 ///
 /// GLSL comments (`//` to line end, non-nested `/* ... */`) and numbers (decimal/hex/float with
 /// exponents) are skipped so operators inside comments or exponents are neither missed nor
@@ -69,7 +70,15 @@ pub fn scan(text: &str) -> Option<(Option<usize>, String)> {
     let mut after_operand = false;
     let mut bracket_depth = 0usize;
     let mut unary_depth = 0usize;
+    // Active brace-less control statements inside the current `{ ... }` block.
     let mut braceless_depth = 0usize;
+    // Sum of active control statements from enclosing `{ ... }` blocks whose `parse_statement`
+    // frames remain live on the stack until their matching `}` closes.
+    let mut outer_statement_depth = 0usize;
+    let mut brace_statement_stack: Vec<usize> = Vec::new();
+    // Statement depth of a just-finished `if` body (ended by `;` or `}`), restored if `else`
+    // immediately follows so `if (...) { ... } else if (...) { ... }` chains are counted.
+    let mut pending_else_depth = 0usize;
     let mut in_control_header_parens: Option<usize> = None;
     let mut expecting_control_body = false;
 
@@ -110,6 +119,7 @@ pub fn scan(text: &str) -> Option<(Option<usize>, String)> {
                 after_operand = false;
                 unary_depth = 0;
                 if in_control_header_parens.is_none() {
+                    pending_else_depth = braceless_depth;
                     braceless_depth = 0;
                     expecting_control_body = false;
                 }
@@ -122,18 +132,24 @@ pub fn scan(text: &str) -> Option<(Option<usize>, String)> {
                         format!("nesting exceeds {MAX_NESTING} levels ({bracket_depth} here)"),
                     ));
                 }
+                brace_statement_stack.push(braceless_depth);
+                outer_statement_depth += braceless_depth;
                 chain = 0;
                 after_operand = false;
                 unary_depth = 0;
                 braceless_depth = 0;
+                pending_else_depth = 0;
                 expecting_control_body = false;
             }
             '}' => {
                 bracket_depth = bracket_depth.saturating_sub(1);
+                let saved = brace_statement_stack.pop().unwrap_or(0);
+                outer_statement_depth -= saved;
                 chain = 0;
                 after_operand = false;
                 unary_depth = 0;
                 braceless_depth = 0;
+                pending_else_depth = saved;
                 expecting_control_body = false;
             }
             '(' => {
@@ -150,17 +166,19 @@ pub fn scan(text: &str) -> Option<(Option<usize>, String)> {
                 }
                 after_operand = false;
                 unary_depth = 0;
+                pending_else_depth = 0;
             }
             ')' => {
                 if in_control_header_parens == Some(bracket_depth) {
                     in_control_header_parens = None;
                     braceless_depth += 1;
-                    if braceless_depth > MAX_NESTING {
+                    let statement_depth = outer_statement_depth + braceless_depth;
+                    if statement_depth > MAX_NESTING {
                         return Some((
                             Some(at),
                             format!(
-                                "brace-less statement nesting exceeds {MAX_NESTING} levels \
-                                 ({braceless_depth} here); add braces"
+                                "statement nesting exceeds {MAX_NESTING} levels \
+                                 ({statement_depth} here)"
                             ),
                         ));
                     }
@@ -172,6 +190,7 @@ pub fn scan(text: &str) -> Option<(Option<usize>, String)> {
                 }
                 bracket_depth = bracket_depth.saturating_sub(1);
                 unary_depth = 0;
+                pending_else_depth = 0;
             }
             '[' => {
                 bracket_depth += 1;
@@ -195,16 +214,19 @@ pub fn scan(text: &str) -> Option<(Option<usize>, String)> {
                 }
                 after_operand = false;
                 unary_depth = 0;
+                pending_else_depth = 0;
             }
             ']' => {
                 bracket_depth = bracket_depth.saturating_sub(1);
                 after_operand = true;
                 unary_depth = 0;
+                pending_else_depth = 0;
             }
             c if c.is_ascii_digit() => {
                 number(c, &mut chars);
                 after_operand = true;
                 unary_depth = 0;
+                pending_else_depth = 0;
             }
             c if c.is_ascii_alphabetic() || c == '_' => {
                 let mut end = at + c.len_utf8();
@@ -223,16 +245,40 @@ pub fn scan(text: &str) -> Option<(Option<usize>, String)> {
                             expecting_control_body = true;
                             after_operand = false;
                             unary_depth = 0;
+                            pending_else_depth = 0;
                             continue;
                         }
-                        "else" => {
+                        "do" => {
                             braceless_depth += 1;
-                            if braceless_depth > MAX_NESTING {
+                            pending_else_depth = 0;
+                            let statement_depth = outer_statement_depth + braceless_depth;
+                            if statement_depth > MAX_NESTING {
                                 return Some((
                                     Some(at),
                                     format!(
-                                        "brace-less statement nesting exceeds {MAX_NESTING} levels \
-                                         ({braceless_depth} here); add braces"
+                                        "statement nesting exceeds {MAX_NESTING} levels \
+                                         ({statement_depth} here)"
+                                    ),
+                                ));
+                            }
+                            after_operand = false;
+                            unary_depth = 0;
+                            continue;
+                        }
+                        "else" => {
+                            braceless_depth = if pending_else_depth > 0 {
+                                pending_else_depth
+                            } else {
+                                braceless_depth + 1
+                            };
+                            pending_else_depth = 0;
+                            let statement_depth = outer_statement_depth + braceless_depth;
+                            if statement_depth > MAX_NESTING {
+                                return Some((
+                                    Some(at),
+                                    format!(
+                                        "statement nesting exceeds {MAX_NESTING} levels \
+                                         ({statement_depth} here)"
                                     ),
                                 ));
                             }
@@ -243,6 +289,7 @@ pub fn scan(text: &str) -> Option<(Option<usize>, String)> {
                         "return" | "case" => {
                             after_operand = false;
                             unary_depth = 0;
+                            pending_else_depth = 0;
                             continue;
                         }
                         _ => {}
@@ -250,6 +297,7 @@ pub fn scan(text: &str) -> Option<(Option<usize>, String)> {
                 }
                 after_operand = true;
                 unary_depth = 0;
+                pending_else_depth = 0;
             }
             '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '=' | '!' | '.' | '?'
             | ':'
@@ -283,6 +331,7 @@ pub fn scan(text: &str) -> Option<(Option<usize>, String)> {
                 // Postfix `++`/`--` leaves us still after an operand; binary ops expect an operand.
                 after_operand = matches!((c, next), ('+', Some('+')) | ('-', Some('-')));
                 unary_depth = 0;
+                pending_else_depth = 0;
             }
             '!' | '~' | '+' | '-' => {
                 // Unary prefix operator (or prefix `++`/`--`).
@@ -299,10 +348,12 @@ pub fn scan(text: &str) -> Option<(Option<usize>, String)> {
                     ));
                 }
                 after_operand = false;
+                pending_else_depth = 0;
             }
             _ => {
                 after_operand = false;
                 unary_depth = 0;
+                pending_else_depth = 0;
             }
         }
     }
@@ -394,6 +445,54 @@ mod tests {
         };
         assert_eq!(refusal(&braceless(MAX_NESTING)), None);
         assert!(refusal(&braceless(MAX_NESTING + 1)).is_some());
+    }
+
+    #[test]
+    fn nested_do_braced_outer_statements_and_else_if_chains_are_bounded() {
+        let do_chain = |n: usize| {
+            format!(
+                "#version 450 core\nvoid f() {{ {}int x = 0;{} }}\n",
+                "do ".repeat(n),
+                " while (false);".repeat(n)
+            )
+        };
+        assert_eq!(refusal(&do_chain(MAX_NESTING)), None);
+        let (at, msg) = refusal(&do_chain(MAX_NESTING + 1)).unwrap();
+        assert!(at.is_some());
+        assert!(msg.contains("statement nesting exceeds"), "{msg}");
+
+        // Active outer brace-less statements remain live inside `{ ... }` blocks.
+        let half = MAX_NESTING / 2;
+        let braced_inner = |inner: usize| {
+            format!(
+                "#version 450 core\nvoid f(bool c) {{ {}{{ {}c = false; }} }}\n",
+                "if (c) ".repeat(half),
+                "if (c) ".repeat(inner),
+            )
+        };
+        assert_eq!(refusal(&braced_inner(MAX_NESTING - half)), None);
+        let (at, msg) = refusal(&braced_inner(MAX_NESTING - half + 1)).unwrap();
+        assert!(at.is_some());
+        assert!(msg.contains("statement nesting exceeds"), "{msg}");
+
+        // `if (...) { ... } else if (...) { ... }` chains recurse in `parse_statement`, while
+        // sequential `if (...) { ... } if (...) { ... }` statements do not accumulate depth.
+        let else_if_chain = |n: usize| {
+            format!(
+                "#version 450 core\nvoid f(bool c) {{ if (c) {{ int x = 0; }}{} }}\n",
+                " else if (c) { int x = 0; }".repeat(n - 1),
+            )
+        };
+        assert_eq!(refusal(&else_if_chain(MAX_NESTING)), None);
+        let (at, msg) = refusal(&else_if_chain(MAX_NESTING + 1)).unwrap();
+        assert!(at.is_some());
+        assert!(msg.contains("statement nesting exceeds"), "{msg}");
+
+        let sequential_ifs = format!(
+            "#version 450 core\nvoid f(bool c) {{ {} }}\n",
+            "if (c) { int x = 0; } ".repeat(MAX_NESTING * 2),
+        );
+        assert_eq!(refusal(&sequential_ifs), None);
     }
 
     #[test]

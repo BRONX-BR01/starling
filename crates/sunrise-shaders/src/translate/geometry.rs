@@ -40,9 +40,9 @@ pub fn translate_geometry(
     inputs: &GeometryInputs,
     limits: naga::front::glsl::InterfaceLimits,
 ) -> Result<(Program, u32), Vec<Error>> {
-    super::guard_stage(vertex, naga::ShaderStage::Vertex).map_err(|e| vec![e])?;
-    super::guard_stage(geometry, naga::ShaderStage::Vertex).map_err(|e| vec![e])?;
-    super::guard_stage(fragment, naga::ShaderStage::Fragment).map_err(|e| vec![e])?;
+    super::guard_stage(vertex, Some(naga::ShaderStage::Vertex)).map_err(|e| vec![e])?;
+    super::guard_stage(geometry, None).map_err(|e| vec![e])?;
+    super::guard_stage(fragment, Some(naga::ShaderStage::Fragment)).map_err(|e| vec![e])?;
     let (combined, triangles) = combine(vertex, geometry, inputs)?;
     let mut gbuffers = inputs.inputs.clone();
     gbuffers.declarations = gbuffers
@@ -1074,7 +1074,7 @@ mod tests {
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].file, "shadow.gsh");
         assert_eq!(errors[0].line, 5);
-        assert_eq!(errors[0].stage, Some(naga::ShaderStage::Vertex));
+        assert_eq!(errors[0].stage, None);
         assert!(
             errors[0].message.contains("nesting exceeds"),
             "{}",

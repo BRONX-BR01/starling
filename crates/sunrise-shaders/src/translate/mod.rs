@@ -370,16 +370,20 @@ fn uses_name(code: &str, name: &str) -> bool {
         .any(|(at, _)| !code[..at].ends_with(ident) && !code[at + name.len()..].starts_with(ident))
 }
 
-/// Refuse a preprocessed stage whose bracket/unary/brace-less nesting or operator chain exceeds
+/// Refuse a preprocessed stage whose bracket/unary/statement nesting or operator chain exceeds
 /// `sunrise_glsl::guard`'s bounds before any recursive translator walker or naga sees it.
-pub(super) fn guard_stage(pp: &Preprocessed, stage: ShaderStage) -> Result<(), Error> {
+pub(super) fn guard_stage(pp: &Preprocessed, stage: Option<ShaderStage>) -> Result<(), Error> {
     let Some((offset, message)) = sunrise_glsl::guard::scan(pp.code()) else {
         return Ok(());
     };
     let start = offset.unwrap_or(0).min(pp.code().len());
     let line = pp.code()[..start].matches('\n').count();
     let (file, line) = pp.origin_at(line).unwrap_or((pp.file(), 0));
-    Err(Error::new(file, line, message).with_stage(stage))
+    let mut err = Error::new(file, line, message);
+    if let Some(stage) = stage {
+        err = err.with_stage(stage);
+    }
+    Err(err)
 }
 
 /// Translates the two stages, refusing any preparation rewrite that invalidates its stage's map.
@@ -391,8 +395,8 @@ fn translate(
     shadow: bool,
     limits: InterfaceLimits,
 ) -> Result<Program, Vec<Error>> {
-    guard_stage(vertex, ShaderStage::Vertex).map_err(|e| vec![e])?;
-    guard_stage(fragment, ShaderStage::Fragment).map_err(|e| vec![e])?;
+    guard_stage(vertex, Some(ShaderStage::Vertex)).map_err(|e| vec![e])?;
+    guard_stage(fragment, Some(ShaderStage::Fragment)).map_err(|e| vec![e])?;
     translate_inner(vertex, fragment, target, gbuffers, shadow, limits)
 }
 
@@ -1052,7 +1056,7 @@ pub(crate) fn translate_compute_with(
     compute: &Preprocessed,
     indirect: Option<crate::post::Indirect>,
 ) -> Result<ComputeProgram, Vec<Error>> {
-    guard_stage(compute, ShaderStage::Compute).map_err(|e| vec![e])?;
+    guard_stage(compute, Some(ShaderStage::Compute)).map_err(|e| vec![e])?;
     let named = anonymous_structs::name(compute.code())
         .map(|code| compute.with_code("anonymous struct naming", code))
         .transpose()
@@ -4925,6 +4929,56 @@ in VertexData {{ {member} }} vIn;
             Target::Window,
         );
         assert!(result.is_ok(), "{:?}", result.err());
+    }
+
+    #[test]
+    fn deeply_nested_statements_are_refused_with_location_before_translation() {
+        let over = sunrise_glsl::guard::MAX_NESTING + 1;
+        let do_fragment = format!(
+            "#version 120\nvoid main() {{\n    {}gl_FragColor = vec4(1.0);{}\n}}\n",
+            "do ".repeat(over),
+            " while (false);".repeat(over),
+        );
+        let errors = program(
+            &[("composite.vsh", VSH_120), ("composite.fsh", &do_fragment)],
+            Target::Window,
+        )
+        .err()
+        .expect("deeply nested do statements must be refused");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].file, "composite.fsh");
+        assert_eq!(errors[0].line, 3);
+        assert_eq!(errors[0].stage, Some(ShaderStage::Fragment));
+        assert!(
+            errors[0].message.contains("statement nesting exceeds"),
+            "{}",
+            errors[0].message
+        );
+
+        let half = sunrise_glsl::guard::MAX_NESTING / 2;
+        let braced_fragment = format!(
+            "#version 120\nvoid main() {{\n    bool c = true;\n    {}{{ {}gl_FragColor = vec4(1.0); }}\n}}\n",
+            "if (c) ".repeat(half),
+            "if (c) ".repeat(sunrise_glsl::guard::MAX_NESTING - half + 1),
+        );
+        let errors = program(
+            &[
+                ("composite.vsh", VSH_120),
+                ("composite.fsh", &braced_fragment),
+            ],
+            Target::Window,
+        )
+        .err()
+        .expect("brace-less statements inside outer control braces must be refused");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].file, "composite.fsh");
+        assert_eq!(errors[0].line, 4);
+        assert_eq!(errors[0].stage, Some(ShaderStage::Fragment));
+        assert!(
+            errors[0].message.contains("statement nesting exceeds"),
+            "{}",
+            errors[0].message
+        );
     }
 
     #[test]
