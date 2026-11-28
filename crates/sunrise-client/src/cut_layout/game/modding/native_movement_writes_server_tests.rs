@@ -8,7 +8,7 @@ use sunrise_gameplay::game::game_tests::tests::server_game;
 use sunrise_gameplay_common::game::{
     boats_common::Boat, chat_common::ChatCommonGameExt1 as _,
     native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _,
-    native_server::NativeServerGameExt1 as _,
+    native_server::NativeServerGameExt1,
 };
 use sunrise_protocol::{
     buf::Reader,
@@ -337,7 +337,8 @@ fn server_player_movement_writes_match_vanilla_packets_for_self_and_trackers() {
 #[ignore = "daily"]
 fn server_player_in_place_move_corrects_survival_and_lets_creative_win() {
     let mut resources = None;
-    let mut game = server_game(&mut resources);
+    let mut test_game = server_game(&mut resources);
+    let game: &mut sunrise_gameplay::game::ServerGame<'_> = &mut test_game;
     game.build_registries();
     game.set_allow_commands(true);
     let stone = game
@@ -427,23 +428,23 @@ fn server_player_in_place_move_corrects_survival_and_lets_creative_win() {
         rx
     };
 
-    let survival_rx = add_guest(&mut game, 1, "Survival", 0);
-    let creative_rx = add_guest(&mut game, 2, "Creative", 1);
+    let survival_rx = add_guest(game, 1, "Survival", 0);
+    let creative_rx = add_guest(game, 2, "Creative", 1);
     game.sync_tick_chunks();
     game.server.ticked_entities_through = game.server.next_entity;
 
-    let survival = NativeServerGameExt1::player(&game, 1).unwrap().entity();
-    let creative = NativeServerGameExt1::player(&game, 2).unwrap().entity();
+    let survival = NativeServerGameExt1::player(game, 1).unwrap().entity();
+    let creative = NativeServerGameExt1::player(game, 2).unwrap().entity();
 
     // Move both guests in place to the far side of the wall: no teleport packet goes out.
     for player in [survival, creative] {
         assert_eq!(
-            player.set_pos(&mut game as &mut dyn ServerHost, [4.5, 100.0, 0.5]),
+            player.set_pos(&mut *game as &mut dyn ServerHost, [4.5, 100.0, 0.5]),
             Ok(())
         );
         assert_eq!(
             player.move_by(
-                &mut game as &mut dyn ServerHost,
+                &mut *game as &mut dyn ServerHost,
                 [0.5, 0.0, 0.0],
                 MoveCause::SelfMovement,
             ),

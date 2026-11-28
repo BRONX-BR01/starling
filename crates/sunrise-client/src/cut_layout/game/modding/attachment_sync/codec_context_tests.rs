@@ -132,7 +132,7 @@ const REG_CODEC: AttachmentCodec<RegData> = AttachmentCodec {
             }
         }
         let item_ident =
-            Identifier::parse(&item.to_string_lossy()).ok_or(AttachmentError::Decode)?;
+            Identifier::parse(&item.to_string_lossy()).map_err(|_| AttachmentError::Decode)?;
         let item = ctx.item_key(&item_ident).ok_or(AttachmentError::Decode)?;
         let biome_ok = ctx
             .registry_entry(BIOME_REG, &biome.to_string_lossy())
@@ -163,6 +163,7 @@ const OPTIONAL_SYNC_CODEC: AttachmentSyncCodec<i32> = AttachmentSyncCodec {
     encode: |n, ctx, initial| {
         let block_ok = ctx.block_state_id(STAIRS_STATE).is_some();
         let item_ok = Identifier::parse(DIAMOND_ID)
+            .ok()
             .and_then(|id| ctx.item_key(&id))
             .is_some();
         let biome_ok = ctx.registry_entry(BIOME_REG, PLAINS_ID).is_some();
@@ -333,7 +334,7 @@ fn save_time_attachment_codecs_encode_on_server_thread_with_registry_context_and
             );
             assert_eq!(
                 keys.reg
-                    .get_existing(game, Holder::Chunk([0, 0]), Clone::clone),
+                    .get_existing(game, Holder::Chunk([0, 0]), |v| v.cloned()),
                 Ok(Some(expected.clone()))
             );
 
@@ -356,7 +357,7 @@ fn save_time_attachment_codecs_encode_on_server_thread_with_registry_context_and
             game.world.chunks.insert((0, 0), Arc::new(reloaded));
             assert_eq!(
                 keys.reg
-                    .get_existing(game, Holder::Chunk([0, 0]), Clone::clone),
+                    .get_existing(game, Holder::Chunk([0, 0]), |v| v.cloned()),
                 Ok(Some(expected.clone())),
                 "registry-backed attachment round-trips across save and reload"
             );
@@ -438,7 +439,7 @@ fn save_time_attachment_codecs_encode_on_server_thread_with_registry_context_and
             );
             assert_eq!(
                 keys.reg
-                    .get_existing(game, Holder::Chunk([0, 0]), Clone::clone),
+                    .get_existing(game, Holder::Chunk([0, 0]), |v| v.cloned()),
                 Ok(Some(expected.clone())),
                 "other attachment on same chunk still saved"
             );
@@ -525,7 +526,7 @@ fn save_time_attachment_codecs_encode_on_server_thread_with_registry_context_and
             game.world.chunks.insert((1, 0), Arc::new(legacy_chunk));
             assert_eq!(
                 keys.reg
-                    .get_existing(game, Holder::Chunk([1, 0]), Clone::clone),
+                    .get_existing(game, Holder::Chunk([1, 0]), |v| v.cloned()),
                 Ok(Some(expected)),
                 "pre-#5085 on-disk compound loads unchanged through CodecContext"
             );
@@ -675,7 +676,7 @@ mod client_decode_tests {
                 });
                 let host: &mut dyn Host = game;
                 assert_eq!(
-                    key.get_existing(host, Holder::Level, Clone::clone),
+                    key.get_existing(host, Holder::Level, |v| v.cloned()),
                     Ok(Some(expected))
                 );
             });
