@@ -96,6 +96,12 @@ pub fn project_refusal(project: &api::Project<'_>) -> Option<Refusal> {
     None
 }
 
+/// SHA-256 hex digest of a file on disk.
+pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(format!("{:x}", Sha256::digest(&bytes)))
+}
+
 /// `name`'s sum in a `sha256sum` listing.
 pub fn expected_sum(listing: &str, name: &str) -> Option<String> {
     listing.lines().find_map(|line| {
@@ -122,6 +128,10 @@ pub struct Identity {
     pub registry_lock: String,
     pub registry_patches: toml::Table,
     pub native_links: Vec<super::registry_inventory::NativeLink>,
+    /// Built-in library crates exported by this SDK (`builtin = true`, `library = true`),
+    /// discovered from `builtin/*/sunrise-mod.toml` at SDK build time.
+    #[serde(default)]
+    pub builtin_libraries: Vec<BuiltinLibrary>,
     /// The prebuilt API exports the native log sink and the entry template must install it.
     /// Added within format 6; earlier packages do not export this sink.
     #[serde(default)]
@@ -138,6 +148,17 @@ pub struct Identity {
     /// whose tool could build a lower mirror without these records.
     lower_crate_cfg: Option<BTreeMap<String, Vec<String>>>,
     slices: Slices,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct BuiltinLibrary {
+    pub id: String,
+    pub package: String,
+    #[serde(rename = "crate")]
+    pub krate: String,
+    pub version: String,
+    pub side: String,
+    pub dir: String,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -910,18 +931,39 @@ pub fn compile(
     own_folder(out, &out.join("staged"))?;
     crate::host::mark_used(out)?;
     let deps = game.join("deps");
-    let mut libraries = std::collections::HashMap::new();
+    let mut libraries: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
     for (package, name) in native_route::PACKAGES {
         if package != native_route::INTERNALS_PACKAGE {
-            libraries.insert(name, library(&deps, name)?);
+            libraries.insert(name.to_owned(), library(&deps, name)?);
         }
     }
     let game_library = library(&deps, "sunrise_client")?;
     let mut facades = std::collections::HashMap::new();
-    libraries.insert("mod_vocab", library(&deps, "mod_vocab")?);
+    libraries.insert("mod_vocab".to_owned(), library(&deps, "mod_vocab")?);
+    for builtin in &sdk.builtin_libraries {
+        libraries.insert(builtin.krate.clone(), library(&deps, &builtin.krate)?);
+    }
+    for &index in &resolution.order {
+        let project = &projects[index];
+        for (_, krate) in project.builtin_library_dependencies() {
+            if !libraries.contains_key(&krate) {
+                return Err(format!(
+                    "{}: built-in library `{krate}` is not exported by this SDK build",
+                    project.bundle.manifest.id
+                ));
+            }
+        }
+    }
     let mut rlibs: std::collections::HashMap<&str, PathBuf> = std::collections::HashMap::new();
     let mut crate_names: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
     let mut identities = super::library_record::Identities::default();
+    for builtin in &sdk.builtin_libraries {
+        let digest = sha256_file(&libraries[&builtin.krate])?;
+        identities.seed(
+            &builtin.id,
+            format!("{}:{}:{}", sdk.commit(), builtin.version, digest),
+        );
+    }
     for (n, &index) in resolution.order.iter().enumerate() {
         let project = &projects[index];
         let id = project.bundle.manifest.id.as_str();
@@ -1217,6 +1259,12 @@ pub fn compile_mod<'a>(
     for (name, package) in project.api_dependencies() {
         cmd.arg("--extern")
             .arg(format!("{name}={}", library(package).display()));
+    }
+    for (alias, krate) in project.builtin_library_dependencies() {
+        let path = library(&krate);
+        refuse_closure_rlib(id, &krate, path)?;
+        cmd.arg("--extern")
+            .arg(format!("{alias}={}", path.display()));
     }
     for dependency in declared {
         let Some(rlib) = rlibs.get(dependency.id.as_str()) else {

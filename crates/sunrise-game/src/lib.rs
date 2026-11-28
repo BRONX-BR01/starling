@@ -23,10 +23,18 @@ pub use sunrise_mod_host::BuiltInMod;
 pub const GAME_IDENTITY: [u8; sunrise_mod_package::game_identity::MARK.len()] =
     sunrise_mod_package::game_identity::MARK;
 
+/// Built-in mods that run on both client and dedicated server.
+pub const COMMON_BUILTINS: &[BuiltInMod] = &[BuiltInMod {
+    id: geckolib::MOD_ID,
+    version: geckolib::MOD_VERSION,
+    side: geckolib::MOD_SIDE,
+    hooks: geckolib::mod_hooks,
+}];
+
 /// Runs the game with the hooks registered so far, and returns when it ends. Register hooks
 /// (`sunrise_platform::hooks::register`) before calling it.
 pub fn main() {
-    main_with(&[]);
+    main_with(COMMON_BUILTINS);
 }
 
 /// Runs the game with the hooks registered so far and statically linked built-in mods.

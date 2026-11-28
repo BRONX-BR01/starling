@@ -177,6 +177,11 @@ pub struct Manifest {
     /// Statically linked built-in mod shipped with the game binary; carries no `[native]` source.
     #[serde(default)]
     pub builtin: bool,
+    /// Whether a built-in mod exports its Rust crate as a linkable library in the SDK.
+    /// Only valid when `builtin = true`; feature built-ins leave this `false` and never enter
+    /// the SDK.
+    #[serde(default)]
+    pub library: bool,
     /// The data files of the package's `runtime/` folder, each with its SHA-512. Not pack data.
     #[serde(default)]
     pub runtime: Option<RuntimeTable>,
@@ -835,6 +840,11 @@ impl Manifest {
             return Err(format!(
                 "{MANIFEST}: id {:?} is not [a-z0-9_]{{1,64}}",
                 m.id
+            ));
+        }
+        if m.library && !m.builtin {
+            return Err(format!(
+                "{MANIFEST}: library = true is only allowed on built-in mods (builtin = true)"
             ));
         }
         if m.builtin {

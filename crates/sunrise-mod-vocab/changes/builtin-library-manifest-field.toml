@@ -1,0 +1,6 @@
+ids = ["manifest:library"]
+why = "Built-in mods that export a linkable Rust library crate in the SDK now declare `library = true` alongside `builtin = true` in `sunrise-mod.toml`. Feature built-ins omit it and never enter the SDK. Native add-ons depending on a built-in library must declare both `[dependencies]` in `sunrise-mod.toml` and the matching `.sunrise/sdk/api/builtin/<pkg>` path in `Cargo.toml`."
+how = """
+For a built-in library mod under `builtin/<dir>/`, set `builtin = true` and `library = true` in `sunrise-mod.toml`.
+For an external mod depending on a built-in library, add the semver entry in `sunrise-mod.toml` `[dependencies]` and (for native Rust mods) `<pkg> = { path = ".sunrise/sdk/api/builtin/<pkg>" }` in `Cargo.toml`.
+"""

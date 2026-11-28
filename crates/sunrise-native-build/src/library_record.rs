@@ -19,6 +19,13 @@ pub struct Library {
 pub struct Identities(HashMap<String, String>);
 
 impl Identities {
+    /// Seed the identity of an SDK-provided built-in library (`builtin = true`, `library = true`)
+    /// so any mod linking it binds to this exact build of the built-in library (same version from
+    /// a different build produces a different identity and is refused before add-on code runs).
+    pub fn seed(&mut self, id: &str, identity: String) {
+        self.0.insert(id.to_owned(), identity);
+    }
+
     /// Mod `id`'s library identity as its entry exports it, without the panic strategy the library
     /// appends: built for `build` from the files `source` digests, against the native mods among
     /// `linked` built before it.

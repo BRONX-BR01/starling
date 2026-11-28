@@ -458,12 +458,49 @@ def lower_crate_cfgs(metadata: dict, messages: list[dict], staged: Path, target_
     return result
 
 
+def discover_builtin_libraries(metadata: dict) -> list[dict]:
+    """Discover built-in library crates exported into the SDK by scanning `builtin/*/sunrise-mod.toml`
+    for manifests declaring both `builtin = true` and `library = true`. Feature built-ins omit
+    `library = true` and never enter the SDK."""
+    workspace_root = Path(metadata["workspace_root"]).resolve()
+    builtin_root = workspace_root / BUILTIN_MODS_SRC
+    if not builtin_root.is_dir():
+        return []
+    by_dir = {}
+    for package in metadata["packages"]:
+        manifest_dir = Path(package["manifest_path"]).resolve().parent
+        lib_target = next((t for t in package["targets"] if "lib" in t["kind"] or "rlib" in t["kind"] or "dylib" in t["kind"]), None)
+        if lib_target is not None:
+            by_dir[manifest_dir] = (package, lib_target["name"].replace("-", "_"))
+    found = []
+    for mod_toml in sorted(builtin_root.glob("*/sunrise-mod.toml")):
+        data = tomllib.loads(mod_toml.read_text(encoding="utf-8"))
+        if not (data.get("builtin") is True and data.get("library") is True):
+            continue
+        folder = mod_toml.parent.resolve()
+        if folder not in by_dir:
+            sys.exit(f"{mod_toml}: builtin library has no Cargo library target in workspace")
+        package, crate_name = by_dir[folder]
+        found.append({
+            "id": data["id"],
+            "package": package["name"],
+            "package_id": package["id"],
+            "crate": crate_name,
+            "version": data["version"],
+            "side": data.get("side", "both"),
+            "dir": folder.relative_to(workspace_root).as_posix(),
+        })
+    return found
+
+
 def api_closure(metadata: dict) -> set[str]:
-    """The package IDs an API-only mod's build reads: sunrise-mod-api and its normal dependencies.
+    """The package IDs an API-only mod's build reads: sunrise-mod-api, every discovered built-in
+    library (`builtin = true`, `library = true`), and their normal dependencies.
     A proc macro is a leaf, since its own dependencies are inside its library."""
     packages = {package["id"]: package for package in metadata["packages"]}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
     pending = [package["id"] for package in metadata["packages"] if package["name"] == "sunrise-mod-api"]
+    pending.extend(lib["package_id"] for lib in discover_builtin_libraries(metadata))
     closure = set()
     while pending:
         package_id = pending.pop()
@@ -843,6 +880,10 @@ def _build_locked(out: Path, server: bool, target_dir: Path) -> None:
         "patch_files": {name: digest for name, digest in files.items() if name.startswith("patches/")},
         "registry_lock": registry_lock,
         "native_links": native_links(metadata, GAME),
+        "builtin_libraries": [
+            {k: v for k, v in lib.items() if k != "package_id"}
+            for lib in discover_builtin_libraries(metadata)
+        ],
         "native_log": True,
         # The API route: the mods library's crate name and metadata, and which files the `runtime` and `api` archives
         # hold (every other file is the `engine` archive's).

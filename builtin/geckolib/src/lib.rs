@@ -10,6 +10,7 @@ pub mod loading;
 pub mod math;
 pub mod model;
 pub mod network;
+pub mod renderer;
 
 pub use animatable::{
     AnimatableInstanceCache, AnimatableManager, DataTicket, DataTickets, DefaultAnimations,
@@ -37,7 +38,6 @@ pub use math::{MathParser, MathValue, MolangContext, MolangError};
 pub use model::{DefaultedGeoModel, GeoModel};
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Mod ID matching `builtin/geckolib/sunrise-mod.toml`.
 pub const MOD_ID: &str = "geckolib";
@@ -49,30 +49,18 @@ pub const MOD_SIDE: mod_api::Side = mod_api::Side::Both;
 /// Process-wide GeckoLib runtime shared by the built-in mod and any dependent native mod.
 pub struct GeckoLibRuntime {
     cache: GeckoLibCache,
-    registrations: AtomicU64,
 }
 
 impl GeckoLibRuntime {
     fn new() -> Self {
         Self {
             cache: GeckoLibCache::new(),
-            registrations: AtomicU64::new(0),
         }
     }
 
     /// The shared baked model and animation cache.
     pub fn cache(&self) -> &GeckoLibCache {
         &self.cache
-    }
-
-    /// Number of times `GeckoLibMod::register` has executed on this runtime instance.
-    pub fn registration_count(&self) -> u64 {
-        self.registrations.load(Ordering::Acquire)
-    }
-
-    /// Memory address of this runtime singleton, useful for verifying cross-dylib identity.
-    pub fn instance_addr(&self) -> usize {
-        std::ptr::from_ref(self) as usize
     }
 }
 
@@ -90,7 +78,7 @@ pub struct GeckoLibMod;
 #[mod_api::sunrise_mod]
 impl mod_api::Hooks for GeckoLibMod {
     fn register(&self, _registrar: &mut dyn mod_api::Registrar, _ctx: &mod_api::RegistrationContext) {
-        runtime().registrations.fetch_add(1, Ordering::AcqRel);
+        let _ = runtime();
     }
 
     fn component_types(
@@ -98,7 +86,9 @@ impl mod_api::Hooks for GeckoLibMod {
         _ctx: &mod_api::RegistrationContext,
         event: &mut mod_api::ComponentTypesEvent<'_>,
     ) {
-        event.register(STACK_ANIMATABLE_ID.to_owned());
+        event.register(
+            mod_api::ComponentType::new(STACK_ANIMATABLE_ID).per_stack_instance_identity(),
+        );
     }
 }
 

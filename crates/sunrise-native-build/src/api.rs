@@ -115,6 +115,10 @@ pub(crate) enum CargoSource {
         package: &'static str,
         library: &'static str,
     },
+    BuiltinLibrary {
+        package: String,
+        library: String,
+    },
     Local {
         package: String,
         path: String,
@@ -232,6 +236,21 @@ impl<'a> Project<'a> {
         {
             return Err(ProjectError::ApiDependency { mod_id: mod_id() });
         }
+        // Every built-in library linked in Cargo.toml must also be declared in
+        // sunrise-mod.toml [dependencies]; a valid SDK path alone is not a declaration.
+        for (dep, package, library) in project.builtin_library_entries() {
+            let declared = bundle.manifest.dependencies.contains_key(library)
+                || bundle.manifest.dependencies.contains_key(package);
+            if !declared {
+                return Err(ProjectError::Cargo {
+                    mod_id: mod_id(),
+                    reason: format!(
+                        "E_BUILTIN_DEP_UNDECLARED: {}: Cargo.toml links built-in library `{package}`, which must also be declared in sunrise-mod.toml [dependencies]",
+                        dep.key
+                    ),
+                });
+            }
+        }
         Ok(project)
     }
 
@@ -244,6 +263,29 @@ impl<'a> Project<'a> {
             }
             _ => None,
         })
+    }
+
+    fn builtin_library_entries(&self) -> impl Iterator<Item = (&CargoDependency, &str, &str)> {
+        self.dependencies.iter().filter_map(|dep| match &dep.source {
+            CargoSource::BuiltinLibrary { package, library } if dep.kind == "dependencies" => {
+                Some((dep, package.as_str(), library.as_str()))
+            }
+            _ => None,
+        })
+    }
+
+    /// The built-in library crates this mod links from the SDK: `(alias_crate_name, library_crate_name)`.
+    pub fn builtin_library_dependencies(&self) -> std::collections::BTreeSet<(String, String)> {
+        self.builtin_library_entries()
+            .map(|(dep, package, library)| {
+                let name = if dep.key == package {
+                    library.to_owned()
+                } else {
+                    dep.key.replace('-', "_")
+                };
+                (name, library.to_owned())
+            })
+            .collect()
     }
 
     /// Whether the mod links its game internals facade, under any dependency alias.
@@ -361,9 +403,18 @@ pub(crate) fn parse_dependencies(
                         let path = path.as_str().ok_or_else(|| {
                             cargo_error(format!("{key}: dependency path must be a string"))
                         })?;
-                        CargoSource::Local {
-                            package: package.into(),
-                            path: path.into(),
+                        if let Some(builtin_dir) =
+                            sunrise_mod_package::native_route::builtin_sdk_package(path)
+                        {
+                            CargoSource::BuiltinLibrary {
+                                package: package.into(),
+                                library: builtin_dir.replace('-', "_"),
+                            }
+                        } else {
+                            CargoSource::Local {
+                                package: package.into(),
+                                path: path.into(),
+                            }
                         }
                     } else {
                         let version = value
@@ -450,6 +501,19 @@ pub fn stage(
                 table.insert("internals".into(), value);
             }
         }
+        for (builtin, package, _) in project.builtin_library_entries() {
+            let table = builtin.table_mut(&mut manifest);
+            let dependency = table.get_mut(&builtin.key).expect("parsed dependency");
+            let mut rewritten = path_dep(&format!("../../builtin/{package}"));
+            if let Some(old) = dependency.as_table() {
+                for key in ["package", "features", "default-features"] {
+                    if let Some(value) = old.get(key) {
+                        rewritten.insert(key.into(), value.clone());
+                    }
+                }
+            }
+            *dependency = toml::Value::Table(rewritten);
+        }
         let targets: Vec<_> = declared[index]
             .iter()
             .map(|dependency| super::dependencies::Package {
@@ -488,6 +552,54 @@ mod tests {
         super::super::tests::write_bundle(&dir, "example", "");
         fs::write(dir.join("Cargo.toml"), "[package]\nname='example-mod'\nversion='9.0.0'\nedition='2024'\n[dependencies]\nsunrise-mod-api={path='.sunrise/sdk/api/crates/sunrise-mod-api'}\n").unwrap();
         dir
+    }
+
+    #[test]
+    fn builtin_library_cargo_dep_requires_matching_manifest_dependency() {
+        let dir = super::super::tests::dir("builtin-lib-dep-check");
+        // 1. Missing sunrise-mod.toml [dependencies] entry: refused with E_BUILTIN_DEP_UNDECLARED.
+        super::super::tests::write_bundle(&dir, "addon_missing", "");
+        let cargo_toml = "[package]\nname='addon-missing'\nversion='1.0.0'\nedition='2024'\n[dependencies]\nsunrise-mod-api={path='.sunrise/sdk/api/crates/sunrise-mod-api'}\ngeckolib={path='.sunrise/sdk/api/builtin/geckolib'}\n";
+        fs::write(dir.join("Cargo.toml"), cargo_toml).unwrap();
+        let bundle = Bundle {
+            dir: dir.clone(),
+            manifest: sunrise_mod_package::Manifest::parse(
+                &fs::read_to_string(dir.join("sunrise-mod.toml")).unwrap(),
+            )
+            .unwrap(),
+        };
+        let err = Project::read(&bundle)
+            .err()
+            .expect("missing [dependencies] must be refused")
+            .to_string();
+        assert!(
+            err.contains("E_BUILTIN_DEP_UNDECLARED"),
+            "expected E_BUILTIN_DEP_UNDECLARED, got: {err}"
+        );
+
+        // 2. With matching [dependencies] entry in sunrise-mod.toml: accepted.
+        let dir2 = super::super::tests::dir("builtin-lib-dep-ok");
+        super::super::tests::write_bundle(&dir2, "addon_ok", "");
+        let base_toml = fs::read_to_string(dir2.join("sunrise-mod.toml")).unwrap();
+        fs::write(
+            dir2.join("sunrise-mod.toml"),
+            format!("{base_toml}\n[dependencies]\ngeckolib = \"^5\"\n"),
+        )
+        .unwrap();
+        fs::write(dir2.join("Cargo.toml"), cargo_toml).unwrap();
+        let bundle2 = Bundle {
+            dir: dir2.clone(),
+            manifest: sunrise_mod_package::Manifest::parse(
+                &fs::read_to_string(dir2.join("sunrise-mod.toml")).unwrap(),
+            )
+            .unwrap(),
+        };
+        let project = Project::read(&bundle2).unwrap();
+        assert!(
+            project
+                .builtin_library_dependencies()
+                .contains(&("geckolib".into(), "geckolib".into()))
+        );
     }
 
     #[test]

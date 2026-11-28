@@ -6,3 +6,4 @@ authors = ["Tslat", "Zigy", "Witixin", "Gecko", "The Sunrise contributors"]
 license = "MIT"
 side = "both"
 builtin = true
+library = true

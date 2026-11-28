@@ -38,15 +38,42 @@ pub(super) fn compile(
     let runtime_deps = runtime.join("deps");
     let search =
         |edition: &str| prebuilt::rustc_with(rust, &[&deps, &host, &runtime_deps, out], edition);
-    let mut libraries = HashMap::new();
+    let mut libraries: HashMap<String, PathBuf> = HashMap::new();
     for (package, name) in PACKAGES {
         if package != INTERNALS_PACKAGE {
-            libraries.insert(name, prebuilt::library(&runtime_deps, name)?);
+            libraries.insert(name.to_owned(), prebuilt::library(&runtime_deps, name)?);
         }
     }
-    libraries.insert("mod_vocab", prebuilt::library(&runtime_deps, "mod_vocab")?);
+    libraries.insert(
+        "mod_vocab".to_owned(),
+        prebuilt::library(&runtime_deps, "mod_vocab")?,
+    );
+    for builtin in &sdk.builtin_libraries {
+        libraries.insert(
+            builtin.krate.clone(),
+            prebuilt::library(&runtime_deps, &builtin.krate)?,
+        );
+    }
+    for &index in &resolution.order {
+        let project = &projects[index];
+        for (_, krate) in project.builtin_library_dependencies() {
+            if !libraries.contains_key(&krate) {
+                return Err(format!(
+                    "{}: built-in library `{krate}` is not exported by this SDK build",
+                    project.bundle.manifest.id
+                ));
+            }
+        }
+    }
     let mut rlibs: HashMap<&str, PathBuf> = HashMap::new();
     let mut identities = crate::library_record::Identities::default();
+    for builtin in &sdk.builtin_libraries {
+        let digest = crate::prebuilt::sha256_file(&libraries[&builtin.krate])?;
+        identities.seed(
+            &builtin.id,
+            format!("{}:{}:{}", sdk.commit(), builtin.version, digest),
+        );
+    }
     for (n, &index) in resolution.order.iter().enumerate() {
         let project = &projects[index];
         let manifest = &project.bundle.manifest;
