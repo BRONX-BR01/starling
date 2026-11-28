@@ -201,7 +201,7 @@ pub(crate) fn setup_game<'a>(
     let game = fixture.game_mut();
     game.options.dedicated = None;
     let mut player =
-        sunrise_sim::motion::PlayerMotion::new(game.motion, Vec3::new(4.5, 64.0, 17.5)).unwrap();
+        sunrise_sim::motion::PlayerMotion::new(game.motion, Vec3::new(4.5, 64.0, 17.5));
     player.client_loaded = true;
     game.player = Some(player);
     sunrise_gameplay::game::native_entity_refs::tests::bind_local_player(

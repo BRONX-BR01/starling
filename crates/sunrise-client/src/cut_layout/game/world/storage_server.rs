@@ -58,9 +58,7 @@ pub(crate) mod reach_tests {
         let mut resources = None;
         let mut fixture = server_game(&mut resources);
         let game = fixture.game_mut();
-        game.player = Some(
-            PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 8.5)).expect("a player position"),
-        );
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 8.5)));
         let registry = game.pack.assets.registry;
         let half = |kind: &str| {
             let mut state = registry
