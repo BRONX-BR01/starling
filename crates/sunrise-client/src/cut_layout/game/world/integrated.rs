@@ -323,7 +323,20 @@ pub(crate) mod tests {
                         |_| 0,
                     );
                     server.res.behaviours().set_block_maps(Some(Arc::new(maps)));
+                    let mobs = sunrise_world::worldgen::weighted::OptionalWeightedList::new_positive_unbounded(
+                        vec![("minecraft:creeper".to_owned(), 1)],
+                    )
+                    .unwrap();
+                    server
+                        .res
+                        .behaviours()
+                        .monster_room_mobs()
+                        .publish(Some(Arc::new(mobs)));
                     assert_eq!(next(), Some(oxidized));
+                    assert!(
+                        window.res.behaviours().monster_room_mobs().current().is_some(),
+                        "monster_room_mobs override must be visible while server is open"
+                    );
                     if failed_open {
                         Err("open failed after map publication".into())
                     } else {
@@ -341,6 +354,15 @@ pub(crate) mod tests {
                 }
                 // The window and its resource tables outlive both kinds of session.
                 assert_eq!(next(), Some(exposed), "failed_open = {failed_open}");
+                assert!(
+                    window
+                        .res
+                        .behaviours()
+                        .monster_room_mobs()
+                        .current()
+                        .is_none(),
+                    "monster_room_mobs must clear on server stop (failed_open = {failed_open})"
+                );
             }
         });
     }
