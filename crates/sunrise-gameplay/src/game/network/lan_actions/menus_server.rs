@@ -56,7 +56,7 @@ impl crate::game::ServerGame<'_> {
     }
     /// `stillValid` of the guest's open container: its blocks are still there
     /// and in reach, or its vehicle exists and is in reach. True with none open.
-    pub(in crate::game::server_side) fn container_menu_valid(&self, g: &Guest) -> bool {
+    pub(in crate::game) fn container_menu_valid(&self, g: &Guest) -> bool {
         let Some(host) = self.server.lan.as_ref() else {
             return true;
         };
