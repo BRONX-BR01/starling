@@ -1,7 +1,7 @@
 //! A 1.7.10 coremod's event patch, rebuilt as a hook.
+// ANCHOR: hook
 use mod_api::{self, Hooks, PlayerLoggedInEvent, ServerHost};
 
-// ANCHOR: hook
 #[derive(Default)]
 struct Mod;
 
