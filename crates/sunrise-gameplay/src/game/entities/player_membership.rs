@@ -780,7 +780,9 @@ fn transaction_removal_pending(transactions: &OpenTransactions, dim: Dim, id: u3
 
 #[inline(always)]
 fn provisional_admission_pending(lifecycle: &NativeLifecycle, id: u32) -> bool {
-    lifecycle.admitting_joins.contains(&id) || lifecycle.held_joins.contains(&id)
+    lifecycle.admitting_joins.contains(&id)
+        || lifecycle.held_joins.contains(&id)
+        || lifecycle.membership_admissions.contains(&id)
 }
 
 #[inline(always)]

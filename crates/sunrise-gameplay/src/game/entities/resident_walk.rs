@@ -468,7 +468,9 @@ impl LevelProjection<'_, '_> {
     fn provisional_admission(&self, member: MembershipRecord, id: u32) -> bool {
         let lifecycle = self.sources.native_lifecycle;
         if id != 0
-            && (lifecycle.held_joins.contains(&id) || lifecycle.admitting_joins.contains(&id))
+            && (lifecycle.held_joins.contains(&id)
+                || lifecycle.admitting_joins.contains(&id)
+                || lifecycle.membership_admissions.contains(&id))
         {
             return true;
         }

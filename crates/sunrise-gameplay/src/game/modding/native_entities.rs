@@ -290,6 +290,8 @@ impl crate::game::ServerGame<'_> {
         let kind = kind.into_owned();
         let mut canceled = false;
         let dimension = self.common.dim.id();
+        #[cfg(any(test, feature = "state-digest"))]
+        self.common.native_lifecycle.membership_admissions.push(id);
         let admission = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.construct_joining(id, &kind);
             // No lifecycle epoch means no mod is loaded to hear it.
@@ -309,6 +311,8 @@ impl crate::game::ServerGame<'_> {
                 escaping_fault::reach(At::Admission, id);
             }
         }));
+        #[cfg(any(test, feature = "state-digest"))]
+        self.common.native_lifecycle.membership_admissions.pop();
         let spawn = self
             .common
             .native_lifecycle
