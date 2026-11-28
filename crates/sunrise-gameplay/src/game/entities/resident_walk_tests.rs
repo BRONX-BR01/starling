@@ -359,9 +359,9 @@ fn body_identity(body: MembershipBody<'_>) -> (BodyTag, u32, JoinSeq) {
             JoinSeq::UNJOINED,
         ),
         MembershipBody::Guest(g) => (BodyTag::Guest, g.entity_id as u32, g.residency.join()),
-        MembershipBody::DisplacedPlayer(d) => (
+        MembershipBody::DisplacedPlayer(p) => (
             BodyTag::DisplacedPlayer,
-            d.body.as_ref().map_or(0, |b| b.entity_id as u32),
+            p.entity_id as u32,
             JoinSeq::UNJOINED,
         ),
         MembershipBody::Hook(h) => (BodyTag::Hook, h.id(), h.join_seq()),

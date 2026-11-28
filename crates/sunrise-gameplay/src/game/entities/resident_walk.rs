@@ -1,5 +1,4 @@
 use super::entity_residency::{level_target, locate_dragon_part, visit_level_bodies};
-use super::lan_actions_server::turn_state::DisplacedPlayer;
 use super::player_membership::project_actor_membership;
 use crate::game::ServerGame;
 use mod_api::{__private::GeneralEntityTypeDeclaration, GeneralSavePolicy};
@@ -88,7 +87,7 @@ pub enum ProjectionMode {
     Recorder,
 }
 
-/// Body references passed only to a projection visitor, including the actor frame that owns a player.
+/// Body references passed only to a projection visitor, including player bodies displaced by a guest turn.
 pub enum MembershipBody<'body> {
     Mob(&'body Mob),
     Item(&'body ItemEntity),
@@ -115,7 +114,7 @@ pub enum MembershipBody<'body> {
     General(&'body GeneralRow),
     InPlacePlayer(&'body PlayerMotion),
     Guest(&'body Guest),
-    DisplacedPlayer(&'body DisplacedPlayer),
+    DisplacedPlayer(&'body PlayerMotion),
     Hook(&'body Hook),
 }
 

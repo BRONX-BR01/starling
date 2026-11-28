@@ -446,7 +446,7 @@ fn resolve_local_player_source<'a>(
         }
         return Ok(ResolvedActor {
             observed: Some(observed),
-            body: Some(MembershipBody::DisplacedPlayer(frame)),
+            body: Some(MembershipBody::DisplacedPlayer(body)),
             guest: None,
         });
     }
@@ -527,7 +527,7 @@ fn resolve_guest_player_source<'a>(
         }
         return Ok(ResolvedActor {
             observed: Some(observed),
-            body: Some(MembershipBody::DisplacedPlayer(frame)),
+            body: Some(MembershipBody::DisplacedPlayer(body)),
             guest: info,
         });
     }
