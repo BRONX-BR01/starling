@@ -564,21 +564,31 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
     for _ in 0..=PAYLOAD_BUNDLE_LIMIT {
         oversized.push_raw(&raw, PayloadBytes(vec![1]));
     }
-    let too_large = Err(PayloadSendError::BundleTooLarge {
+    let too_large = PayloadSendError::BundleTooLarge {
         count: (PAYLOAD_BUNDLE_LIMIT + 1) as u64,
         limit: PAYLOAD_BUNDLE_LIMIT as u64,
-    });
-    assert_eq!(oversized.send(&mut host, player(1)), too_large);
-    assert_eq!(oversized.send_to_all(&mut host), too_large);
-    assert_eq!(oversized.send_in_level(&mut host, overworld()), too_large);
+    };
+    assert_eq!(oversized.send(&mut host, player(1)).unwrap_err(), too_large);
+    assert_eq!(oversized.send_to_all(&mut host).unwrap_err(), too_large);
     assert_eq!(
-        oversized.send_near(&mut host, overworld(), [0.0; 3], 9.0, None),
+        oversized.send_in_level(&mut host, overworld()).unwrap_err(),
+        too_large
+    );
+    assert_eq!(
+        oversized
+            .send_near(&mut host, overworld(), [0.0; 3], 9.0, None)
+            .unwrap_err(),
         too_large
     );
     host.tracking_unavailable = true;
-    assert_eq!(oversized.send_tracking_chunk(&mut host, chunk), too_large);
     assert_eq!(
-        oversized.send_tracking_entity(&mut host, entity, true),
+        oversized.send_tracking_chunk(&mut host, chunk).unwrap_err(),
+        too_large
+    );
+    assert_eq!(
+        oversized
+            .send_tracking_entity(&mut host, entity, true)
+            .unwrap_err(),
         too_large
     );
     assert!(host.sent_bundles.is_empty());
@@ -586,19 +596,36 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
     let mut with_stale = PayloadBundle::new();
     with_stale.push(&down, &Counter { counter: 1 }).unwrap();
     with_stale.push(&stale, &Counter { counter: 2 }).unwrap();
-    let stale_err = Err(PayloadSendError::StaleToken(PayloadId("test:stale".into())));
+    let stale_err = PayloadSendError::StaleToken(PayloadId("test:stale".into()));
     host.tracking_unavailable = false;
-    assert_eq!(with_stale.send(&mut host, player(1)), stale_err);
-    assert_eq!(with_stale.send_to_all(&mut host), stale_err);
-    assert_eq!(with_stale.send_in_level(&mut host, overworld()), stale_err);
     assert_eq!(
-        with_stale.send_near(&mut host, overworld(), [0.0; 3], 9.0, None),
+        with_stale.send(&mut host, player(1)).unwrap_err(),
+        stale_err
+    );
+    assert_eq!(with_stale.send_to_all(&mut host).unwrap_err(), stale_err);
+    assert_eq!(
+        with_stale
+            .send_in_level(&mut host, overworld())
+            .unwrap_err(),
+        stale_err
+    );
+    assert_eq!(
+        with_stale
+            .send_near(&mut host, overworld(), [0.0; 3], 9.0, None)
+            .unwrap_err(),
         stale_err
     );
     host.tracking_unavailable = true;
-    assert_eq!(with_stale.send_tracking_chunk(&mut host, chunk), stale_err);
     assert_eq!(
-        with_stale.send_tracking_entity(&mut host, entity, true),
+        with_stale
+            .send_tracking_chunk(&mut host, chunk)
+            .unwrap_err(),
+        stale_err
+    );
+    assert_eq!(
+        with_stale
+            .send_tracking_entity(&mut host, entity, true)
+            .unwrap_err(),
         stale_err
     );
     assert!(host.sent_bundles.is_empty());
