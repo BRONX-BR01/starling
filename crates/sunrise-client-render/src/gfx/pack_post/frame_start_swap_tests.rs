@@ -275,3 +275,36 @@ fn a_mipped_buffer_flipped_without_a_write_keeps_the_copy() {
     let expected: Vec<Vec<u8>> = [0, 8, 24, 40].map(|v| row(v, v)).into();
     assert_eq!(frames(&gpu, &mut forced, 4), expected);
 }
+
+/// A shadowcomp program's buffers are shadowcolor ones, which the frame-start copy never
+/// touches: its coverage isn't worked out, while a composite program of the same stages' is.
+#[test]
+#[ignore = "daily"]
+fn a_shadowcomp_program_s_coverage_is_not_worked_out() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(gpu) = Fixture::new() else { return };
+    let post = pack(
+        &[
+            (
+                "shadowcomp",
+                VERTEX,
+                "#version 130\n/* RENDERTARGETS: 0 */\nvoid main() { gl_FragData[0] = vec4(1.0); }\n"
+                    .into(),
+            ),
+            // Reading shadowcolor0 turns the shadow pass on, and with it shadowcomp.
+            (
+                "composite",
+                VERTEX,
+                "#version 130\nuniform sampler2D shadowcolor0;\n/* RENDERTARGETS: 2 */\n\
+                 void main() { gl_FragData[0] = texelFetch(shadowcolor0, ivec2(0), 0); }\n"
+                    .into(),
+            ),
+        ],
+        "",
+    );
+    let post = gpu.try_build(post).expect("the pack runs");
+    assert_eq!(post.shadow_comp.len(), 1, "{:?}", post.notes);
+    assert_eq!(post.shadow_comp[0].rewrites, 0);
+    let composite = post.passes.iter().find(|p| p.name == "composite").unwrap();
+    assert_eq!(composite.rewrites, COLORTEX2);
+}

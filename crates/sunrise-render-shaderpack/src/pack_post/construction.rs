@@ -1450,8 +1450,10 @@ pub fn build_pass(
     } else {
         (written & !kept) ^ mask(&p.flips)
     };
-    // What the draw replaces whole, read before the stages are handed to the device.
+    // What the draw replaces whole, read before the stages are handed to the device. Only the
+    // colortex copy reads it: a shadowcomp program's buffers are shadowcolor ones.
     let rewrites = if final_pass
+        || p.group.shadow()
         || geometry.is_some()
         || p.geometry_triangles != 0
         || p.scale != [1.0, 0.0, 0.0]
