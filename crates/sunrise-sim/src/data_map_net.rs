@@ -26,8 +26,9 @@ pub const KNOWN_REPLY_CHANNEL: &str = "sunrise:data_map_known_reply";
 pub const SYNC_CHANNEL: &str = "sunrise:data_map_sync";
 
 /// Built-in synced block and block-transformer NeoForge data maps (`NeoForgeDataMaps.java`,
-/// all `.synced(..., false)` / `Optional`). Mob, biome, profession, game-event, and item
-/// built-in synced maps come from [`crate::neoforge_mob_maps::MAPS`].
+/// all `.synced(..., false)` / `Optional`). Synced mob, biome, profession, and game-event
+/// built-in maps come from [`crate::neoforge_mob_maps::MAPS`] (excluding
+/// `neoforge:villager_compostables`, which has no network codec in NeoForge).
 const BUILTIN_BLOCK_SYNCED_MAPS: &[(&str, &str)] = &[
     ("minecraft:block", "neoforge:flammable"),
     ("minecraft:block", "neoforge:oxidizables"),
@@ -42,9 +43,11 @@ const BUILTIN_BLOCK_SYNCED_MAPS: &[(&str, &str)] = &[
 /// Whether `(registry, map_id)` is one of NeoForge's built-in synced data maps.
 pub fn is_builtin_synced_map(registry: &str, map_id: &str) -> bool {
     BUILTIN_BLOCK_SYNCED_MAPS.contains(&(registry, map_id))
-        || crate::neoforge_mob_maps::MAPS
-            .iter()
-            .any(|map| map.registry == registry && map.id == map_id)
+        || crate::neoforge_mob_maps::MAPS.iter().any(|map| {
+            map.id != "neoforge:villager_compostables"
+                && map.registry == registry
+                && map.id == map_id
+        })
 }
 
 /// Vanilla string length limit (`FriendlyByteBuf.DEFAULT_MAX_STRING_LENGTH`).
@@ -171,6 +174,7 @@ fn installed_synced_entries() -> Vec<KnownEntry> {
         .chain(
             crate::neoforge_mob_maps::MAPS
                 .iter()
+                .filter(|map| map.id != "neoforge:villager_compostables")
                 .map(|map| (map.registry, map.id)),
         )
         .map(|(registry, map_id)| KnownEntry {
