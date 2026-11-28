@@ -464,6 +464,27 @@ pub trait BlockEntityDrawContext {
     ) -> bool {
         unimplemented!("BlockEntityDrawContext::draw_item")
     }
+    /// [`Self::item`] with every vertex it draws, tinted layers included, multiplied by the
+    /// straight-alpha `0xAARRGGBB` `argb`: a result fading in as it cools on a casting table, a
+    /// ghost item on a pedestal, an item glowing in a display. Below an alpha of 255 the item's
+    /// solid and cut-out quads draw in the translucent item material (`Sheets.translucentItemSheet`:
+    /// blended and sorted far to near), as a mod's `MultiBufferSource` moves them to a translucent
+    /// entity render type and wraps each `VertexConsumer` to multiply its colour (Tinkers'
+    /// Construct's `CastingItemRenderTypeBuffer` with Mantle's `TintedVertexBuilder`). The display
+    /// transform, owner, seed and light are [`Self::item`]'s, and the enchantment glint keeps
+    /// its own strength, as vanilla's glint render types ignore the vertex colour. `0xFFFFFFFF` draws exactly what [`Self::item`] draws. A zero alpha
+    /// (`argb >> 24 == 0`) draws nothing and returns false: the stack is not resolved, so its
+    /// model hooks do not run for that call. Otherwise false as [`Self::item`] answers.
+    fn item_tinted(
+        &mut self,
+        stack: &ItemStack,
+        display: ItemDisplayContext,
+        owner_yaw: Option<f32>,
+        seed: i32,
+        argb: u32,
+    ) -> bool {
+        unimplemented!("BlockEntityDrawContext::draw_item_tinted")
+    }
     /// What is drawn next turns by itself: `degrees_per_tick` degrees each tick of the
     /// animation clock (`animation_time`; a shaft at `rpm` turns `rpm * 0.3`), about `axis`
     /// through `pivot`, both in blocks from the block's corner whatever the pose,

@@ -2701,6 +2701,35 @@ impl crate::game::ClientGame<'_> {
         true
     }
 
+    /// [`Self::native_draw_item`] with every vertex it draws multiplied by the straight-alpha
+    /// `0xAARRGGBB` `argb` (`item_tinted`), as a mod's `MultiBufferSource` wraps each
+    /// `VertexConsumer` to multiply its colour (Mantle's `TintedVertexBuilder`): below an alpha
+    /// of 255 its solid and cut-out quads move to the translucent item material, as Tinkers'
+    /// `CastingItemRenderTypeBuffer` moves them to a translucent entity render type. A zero
+    /// alpha draws nothing and returns false.
+    #[inline(always)]
+    pub(in crate::game) fn native_draw_item_tinted(
+        &self,
+        draw: &mut BlockEntityDraw,
+        stack: &ItemStack,
+        display: DisplayContext,
+        owner_yaw: Option<f32>,
+        seed: i32,
+        argb: u32,
+    ) -> bool {
+        if argb >> 24 == 0 {
+            return false;
+        }
+        let start = draw.vertices.len();
+        if !self.native_draw_item(draw, stack, display, owner_yaw, seed) {
+            return false;
+        }
+        if argb != u32::MAX {
+            tint_item_vertices(&mut draw.vertices[start..], argb);
+        }
+        true
+    }
+
     /// Property `key` of block state `state` (a machine's `facing`, from the
     /// `state` `native_block_entity_submit` gets), if it has one: no lookup in
     /// the world, so cheap each frame.
@@ -2730,6 +2759,35 @@ impl crate::game::ClientGame<'_> {
             .registry
             .state(state)
             .map(|s| &*s.name)
+    }
+}
+
+/// `TintedVertexBuilder.setColor` on the `vertices` an item drew: each colour (ABGR, as vertices
+/// hold it) times the `0xAARRGGBB` `argb`. Below an alpha of 255, the item sheet's plain (0) and
+/// foil (7) quads move to the translucent item sheet's overlays, untagged for improved
+/// transparency as `WorldSink` leaves that sheet, the way `CastingItemRenderTypeBuffer.getBuffer`
+/// swaps the item's opaque render types for a translucent one. Glint-only quads keep their colour:
+/// the glint render types ignore it.
+fn tint_item_vertices(vertices: &mut [Vertex], argb: u32) {
+    use sunrise_client::gfx::{
+        GLINT_ONLY_OVERLAY, OIT_ENTITY, TRANSLUCENT_GLINT_ITEM_OVERLAY, TRANSLUCENT_ITEM_OVERLAY,
+    };
+    let faded = argb >> 24 != 0xFF;
+    for vertex in vertices {
+        let overlay = vertex.layer & 0xFFFF;
+        if overlay == GLINT_ONLY_OVERLAY {
+            continue;
+        }
+        vertex.color = sunrise_client::terrain_model::multiply_draw_color(vertex.color, argb);
+        if !faded {
+            continue;
+        }
+        let translucent = match overlay {
+            0 => TRANSLUCENT_ITEM_OVERLAY,
+            7 => TRANSLUCENT_GLINT_ITEM_OVERLAY,
+            _ => continue,
+        };
+        vertex.layer = (vertex.layer & !(0xFFFF | OIT_ENTITY)) | translucent;
     }
 }
 
@@ -4791,6 +4849,99 @@ pub mod tests {
         assert!(!in_frustum(Some(&Blind), origin, DEFAULT_BOUNDS));
         assert!(in_frustum(Some(&Blind), origin, infinite));
         assert!(in_frustum(None::<&Blind>, origin, DEFAULT_BOUNDS));
+    }
+
+    #[cfg(test)]
+    /// `item_tinted` (#5175): a faded unlit stick draws every vertex white times the tint in the
+    /// translucent item sheet; opaque white draws exactly what `item` draws, and a zero alpha
+    /// draws nothing.
+    #[test]
+    #[ignore = "daily"]
+    fn a_tinted_item_multiplies_its_colours_and_fades_in_the_translucent_item_sheet() {
+        super::super::native_entity_refs::tests::with_client_game(|game| {
+            game.client
+                .gui
+                .atlas
+                .sprites
+                .insert("misc/missingno".into(), sprite());
+            let stack = ItemStack::new("minecraft:stick", 1);
+            let item = |game: &crate::game::ClientGame<'_>, argb: Option<u32>| {
+                let mut d = draw();
+                d.unlit(true);
+                let drawn = match argb {
+                    Some(argb) => game.native_draw_item_tinted(
+                        &mut d,
+                        &stack,
+                        DisplayContext::Fixed,
+                        None,
+                        0,
+                        argb,
+                    ),
+                    None => game.native_draw_item(&mut d, &stack, DisplayContext::Fixed, None, 0),
+                };
+                let vertices = d
+                    .vertices
+                    .iter()
+                    .map(|v| (v.color, v.layer))
+                    .collect::<Vec<_>>();
+                (drawn, vertices)
+            };
+            let (drawn, plain) = item(game, None);
+            assert!(drawn && !plain.is_empty());
+            assert_eq!(item(game, Some(u32::MAX)), (true, plain.clone()));
+            let (drawn, faded) = item(game, Some(0x80_FF_80_40));
+            assert!(drawn);
+            assert_eq!(faded.len(), plain.len());
+            // ABGR in the vertex: alpha 0x80, blue 0x40, green 0x80, red 0xFF.
+            assert!(
+                faded.iter().all(|&(color, layer)| color == 0x80_40_80_FF
+                    && layer & 0xFFFF == sunrise_client::gfx::TRANSLUCENT_ITEM_OVERLAY),
+                "{faded:?}"
+            );
+            assert_eq!(item(game, Some(0x00_FF_FF_FF)), (false, Vec::new()));
+        });
+    }
+
+    #[cfg(test)]
+    /// A faded item's plain and foil quads move to the translucent item sheet, untagged for
+    /// improved transparency and keeping their HDR tier, with each colour multiplied; glint-only
+    /// quads keep theirs, and an opaque tint keeps every quad's overlay.
+    #[test]
+    fn a_faded_item_moves_to_the_translucent_item_sheet_with_its_colours_multiplied() {
+        use sunrise_client::gfx::{
+            GLINT_ONLY_OVERLAY, OIT_ENTITY, TRANSLUCENT_GLINT_ITEM_OVERLAY,
+            TRANSLUCENT_ITEM_OVERLAY,
+        };
+        let vertex = |layer: u32| Vertex {
+            layer,
+            color: u32::MAX,
+            ..marker(0.0)
+        };
+        let tier = 2 << 16;
+        let drawn = [
+            tier | OIT_ENTITY,
+            7,
+            TRANSLUCENT_ITEM_OVERLAY,
+            GLINT_ONLY_OVERLAY,
+        ];
+        let mut faded = drawn.map(vertex);
+        tint_item_vertices(&mut faded, 0x80_FF_80_40);
+        assert_eq!(
+            faded.map(|v| v.layer),
+            [
+                TRANSLUCENT_ITEM_OVERLAY | tier,
+                TRANSLUCENT_GLINT_ITEM_OVERLAY,
+                TRANSLUCENT_ITEM_OVERLAY,
+                GLINT_ONLY_OVERLAY,
+            ]
+        );
+        // ABGR in the vertex: alpha 0x80, blue 0x40, green 0x80, red 0xFF.
+        assert!(faded[..3].iter().all(|v| v.color == 0x80_40_80_FF));
+        assert_eq!(faded[3].color, u32::MAX);
+        let mut tinted = drawn.map(vertex);
+        tint_item_vertices(&mut tinted, 0xFF_FF_80_40);
+        assert_eq!(tinted.map(|v| v.layer), drawn);
+        assert_eq!(tinted[0].color, 0xFF_40_80_FF);
     }
 
     #[cfg(test)]

@@ -1,0 +1,3 @@
+ids = ["method:BlockEntityDrawContext::item_tinted"]
+why = "BlockEntityDrawContext::item_tinted draws what item draws with every vertex, tinted layers included, multiplied by an ARGB tint, and below opaque moves the item's solid and cut-out quads to the translucent item sheet, as a mod's MultiBufferSource swaps them to a translucent entity render type and multiplies each VertexConsumer's colour (Tinkers' Construct's CastingItemRenderTypeBuffer with Mantle's TintedVertexBuilder): a cast result fading in as it cools, a ghost item on a pedestal (#5175)."
+migrate = "Nothing to change for mods: additive. Only the engine implements BlockEntityDrawContext."
