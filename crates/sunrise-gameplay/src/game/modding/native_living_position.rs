@@ -70,7 +70,7 @@ impl crate::game::ServerGame<'_> {
                 })
             }
             Some(Target::Mob(id)) => {
-                if !self.common.mobs.iter().any(|m| m.id == id && !m.removed) {
+                if !self.common.entities.mobs.iter().any(|m| m.id == id && !m.removed) {
                     return false;
                 }
                 let (moved, events, teleported) = self.with_lifted_mobs(

@@ -2786,7 +2786,7 @@ mod tests {
                 [0.0; 3],
                 0,
             );
-            let id = game.common.dropped[0].id;
+            let id = game.common.entities.dropped[0].id;
             let uuid = game.uuid_for(id);
             let sections = game.entity_chunks(&HashSet::from([(0, 0)]), true);
             assert_eq!(sections.len(), 1);
@@ -2794,7 +2794,7 @@ mod tests {
             assert_eq!(*chunk, (0, 0));
             assert_eq!(records.len(), 1);
             assert_eq!(sunrise_sim::entity_nbt::uuid(&records[0]), Some(uuid));
-            assert!(game.common.dropped.is_empty());
+            assert!(game.common.entities.dropped.is_empty());
             assert!(!game.common.persist.uuids.contains_key(&id));
         });
     }
@@ -3830,13 +3830,13 @@ mod departure_order_tests {
             let rider = game.take_entity_id();
             let at = Vec3::new(0.5, 64.0, 0.5);
             game.common
-                .boats
+                .entities.boats
                 .push(Boat::new(boat, "oak".into(), at, 0.0));
             let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
             let mut mob = Mob::new(rider, kind, at, 0.0);
             mob.extra.mount = Some(boat);
             mob.extra.passenger = true;
-            game.common.mobs.push(mob);
+            game.common.entities.mobs.push(mob);
             let tag = game.vehicle_tree_nbt_for(boat, true).unwrap();
             let state = game.capture_vehicle_tree_state(boat).unwrap();
             game.remove_portal_vehicle_tree(boat);
@@ -3855,9 +3855,9 @@ mod departure_order_tests {
             assert!(game.server.portals.arrivals.is_empty());
             assert_eq!(game.common.world.loaded_entities.len(), 1);
             assert_eq!(game.common.world.loaded_entities[0].0, (5, 5));
-            assert_eq!((game.common.boats.len(), game.common.mobs.len()), (1, 1));
-            let boat = &game.common.boats[0];
-            let rider = &game.common.mobs[0];
+            assert_eq!((game.common.entities.boats.len(), game.common.entities.mobs.len()), (1, 1));
+            let boat = &game.common.entities.boats[0];
+            let rider = &game.common.entities.mobs[0];
             assert_eq!(rider.extra.mount, Some(boat.id));
             assert!(rider.join < boat.join);
             assert!(rider.id < boat.id);

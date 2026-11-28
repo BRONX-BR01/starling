@@ -67,7 +67,7 @@ impl crate::game::ServerGame<'_> {
             Some(Target::Mob(id)) => {
                 let Some(m) = self
                     .common
-                    .mobs
+                    .entities.mobs
                     .iter_mut()
                     .find(|m| m.id == id && !m.removed)
                 else {
@@ -103,7 +103,7 @@ impl crate::game::ServerGame<'_> {
             Some(Target::Mob(id)) => {
                 let Some(m) = self
                     .common
-                    .mobs
+                    .entities.mobs
                     .iter_mut()
                     .find(|m| m.id == id && !m.removed)
                 else {
@@ -130,7 +130,7 @@ impl crate::game::ServerGame<'_> {
                 self.native_player_sleep_write(target, |game| game.lie_in_bed(pos))
             }
             Some(Target::Mob(id)) => {
-                let Some(m) = self.common.mobs.iter().find(|m| m.id == id && !m.removed) else {
+                let Some(m) = self.common.entities.mobs.iter().find(|m| m.id == id && !m.removed) else {
                     return false;
                 };
                 if !matches!(
@@ -185,7 +185,7 @@ impl crate::game::ServerGame<'_> {
                 })
             }
             Some(Target::Mob(id)) => {
-                let Some(m) = self.common.mobs.iter().find(|m| m.id == id && !m.removed) else {
+                let Some(m) = self.common.entities.mobs.iter().find(|m| m.id == id && !m.removed) else {
                     return false;
                 };
                 if !villager::sleeping(m) {

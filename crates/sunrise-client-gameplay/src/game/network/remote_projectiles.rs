@@ -52,14 +52,13 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game::client_side) fn remote_arrow_puff(&mut self, id: u32) {
         let Some(i) = self
             .common
-            .creatures
-            .projectiles
+            .entities.projectiles
             .iter()
             .position(|p| p.id == id)
         else {
             return;
         };
-        let Some((at, color)) = self.common.creatures.projectiles.update(i, |p| {
+        let Some((at, color)) = self.common.entities.projectiles.update(i, |p| {
             let a = p.arrow.as_mut()?;
             Some((p.position, std::mem::replace(&mut a.effect_color, -1)))
         }) else {
@@ -101,7 +100,7 @@ impl crate::game::ClientGame<'_> {
         if replace {
             self.spawn_remote_projectile(kind, p, rotation);
         } else {
-            self.common.crystals.retain(|c| c.id != p.id as u32);
+            self.common.entities.crystals.retain(|c| c.id != p.id as u32);
             self.remove_remote_small_projectiles(p.id as u32);
             self.spawn_remote_projectile_inner(kind, p, rotation);
         }
@@ -140,12 +139,12 @@ impl crate::game::ClientGame<'_> {
             }
             return;
         }
-        if self.common.rockets.iter().any(|r| r.id == id) {
+        if self.common.entities.rockets.iter().any(|r| r.id == id) {
             for (index, _, value) in values {
                 match (index, value) {
                     // Entity.DATA_SILENT: suppresses client burst blast and twinkle sounds.
                     (4, Value::Bool(silent)) => {
-                        if let Some(r) = self.common.rockets.iter_mut().find(|r| r.id == id) {
+                        if let Some(r) = self.common.entities.rockets.iter_mut().find(|r| r.id == id) {
                             r.silent = *silent;
                         }
                     }
@@ -153,7 +152,7 @@ impl crate::game::ClientGame<'_> {
                     // explosions for `createFireworks`.
                     (8, Value::Item(stack)) => {
                         if let Some(stack) = self.to_stack(stack)
-                            && let Some(r) = self.common.rockets.iter_mut().find(|r| r.id == id)
+                            && let Some(r) = self.common.entities.rockets.iter_mut().find(|r| r.id == id)
                         {
                             let (_, explosions) = fireworks_of(&stack);
                             r.explosions = explosions.into();
@@ -163,13 +162,13 @@ impl crate::game::ClientGame<'_> {
                     // DATA_ATTACHED_TO_TARGET (OptionalInt: the id plus 1).
                     (9, Value::Id(v)) => {
                         let v = (*v != 0).then(|| v.wrapping_sub(1) as u32);
-                        if let Some(r) = self.common.rockets.iter_mut().find(|r| r.id == id) {
+                        if let Some(r) = self.common.entities.rockets.iter_mut().find(|r| r.id == id) {
                             r.attached_to = v;
                         }
                     }
                     // DATA_SHOT_AT_ANGLE.
                     (10, Value::Bool(a)) => {
-                        if let Some(r) = self.common.rockets.iter_mut().find(|r| r.id == id) {
+                        if let Some(r) = self.common.entities.rockets.iter_mut().find(|r| r.id == id) {
                             r.angled = *a;
                         }
                     }
@@ -201,29 +200,29 @@ impl crate::game::ClientGame<'_> {
             })
             && let Some(stack) = self.to_stack(stack)
         {
-            remote_projectile_item(&mut self.common.creatures.projectiles, id, stack);
+            remote_projectile_item(&mut self.common.entities.projectiles, id, stack);
         }
         for (index, _, value) in values {
-            if let Some(t) = self.common.tnts.iter_mut().find(|t| t.id == id) {
+            if let Some(t) = self.common.entities.tnts.iter_mut().find(|t| t.id == id) {
                 // PrimedTnt.DATA_FUSE_ID.
                 if let (8, Value::Int(fuse)) = (index, value) {
                     t.fuse = *fuse;
                 }
-            } else if let Some(i) = self.common.falling.iter().position(|f| f.id == id) {
+            } else if let Some(i) = self.common.entities.falling.iter().position(|f| f.id == id) {
                 // FallingBlockEntity.DATA_START_POS (the model's seed).
                 if let (8, Value::Pos(p)) = (index, value) {
                     self.common
-                        .falling
+                        .entities.falling
                         .update(i, |f| f.start_pos = BlockPos::new(p[0], p[1], p[2]));
                 }
-            } else if let Some(c) = self.common.crystals.iter_mut().find(|c| c.id == id) {
+            } else if let Some(c) = self.common.entities.crystals.iter_mut().find(|c| c.id == id) {
                 // EndCrystal.DATA_BEAM_TARGET and DATA_SHOW_BOTTOM.
                 match (index, value) {
                     (8, Value::OptPos(beam)) => c.beam = *beam,
                     (9, Value::Bool(show)) => c.show_bottom = *show,
                     _ => {}
                 }
-            } else if let Some(t) = self.common.tridents.iter_mut().find(|t| t.id == id) {
+            } else if let Some(t) = self.common.entities.tridents.iter_mut().find(|t| t.id == id) {
                 // AbstractArrow.ID_FLAGS (no physics) and IN_GROUND, and
                 // ThrownTrident.ID_LOYALTY.
                 match (index, value) {
@@ -236,12 +235,11 @@ impl crate::game::ClientGame<'_> {
                 }
             } else if let Some(i) = self
                 .common
-                .creatures
-                .projectiles
+                .entities.projectiles
                 .iter()
                 .position(|p| p.id == id)
             {
-                self.common.creatures.projectiles.update(i, |p| {
+                self.common.entities.projectiles.update(i, |p| {
                     match (&mut p.kind, index, value) {
                         // Entity.DATA_SHARED_FLAGS_ID's FLAG_ONFIRE: Entity.isOnFire on
                         // a client, which draws the flames. A client doesn't count the
@@ -308,16 +306,15 @@ impl crate::game::ClientGame<'_> {
         };
         if let Some(i) = self
             .common
-            .creatures
-            .projectiles
+            .entities.projectiles
             .iter()
             .position(|p| p.id == id)
         {
-            self.common.creatures.projectiles.update(i, |p| {
+            self.common.entities.projectiles.update(i, |p| {
                 p.yaw = yaw;
                 p.pitch = pitch;
             });
-        } else if let Some(t) = self.common.tridents.iter_mut().find(|t| t.id == id) {
+        } else if let Some(t) = self.common.entities.tridents.iter_mut().find(|t| t.id == id) {
             t.yaw = yaw;
             t.pitch = pitch;
         }
@@ -330,7 +327,7 @@ impl crate::game::ClientGame<'_> {
             let eye = self.common.eye_position()?;
             return Some(Vec3::new(eye[0], eye[1], eye[2]));
         }
-        let m = self.common.mobs.iter().find(|m| m.id == id)?;
+        let m = self.common.entities.mobs.iter().find(|m| m.id == id)?;
         Some(Vec3::new(
             m.position.x,
             m.position.y + m.eye_height(),
@@ -354,7 +351,7 @@ impl crate::game::ClientGame<'_> {
             || self.common.player.is_none()
             || !self
                 .common
-                .rockets
+                .entities.rockets
                 .iter()
                 .any(|r| r.attached_to == Some(me))
         {
@@ -390,7 +387,7 @@ impl crate::game::ClientGame<'_> {
         let side_server = self.game_side_client();
         let side = client_game_side!(self, side_server);
         let sections = self.client.client_pick.sections.get_mut();
-        self.common.tnts.retain_mut(|t| {
+        self.common.entities.tnts.retain_mut(|t| {
             // A fluid lookup that fails leaves it where its move put it.
             let _ = t.tick_among(
                 world,
@@ -415,7 +412,7 @@ impl crate::game::ClientGame<'_> {
         // PrimedTnt.tick: while the fuse is still lit, a client adds one SMOKE
         // particle at (x, y + 0.5, z). The server's Level.addParticle never
         // reaches this window.
-        let smoking: Vec<Vec3> = self.common.tnts.iter().map(|t| t.position).collect();
+        let smoking: Vec<Vec3> = self.common.entities.tnts.iter().map(|t| t.position).collect();
         let smoke = ParticleOptions::simple(ParticleType::Smoke);
         for p in smoking {
             self.client
@@ -501,8 +498,7 @@ impl crate::game::ClientGame<'_> {
         self.arrow_effect_particles();
         let trails: Vec<Vec3> = self
             .common
-            .creatures
-            .projectiles
+            .entities.projectiles
             .iter()
             .filter(|p| has_smoke_trail(&p.kind))
             .map(|p| p.position)
@@ -529,7 +525,7 @@ impl crate::game::ClientGame<'_> {
                         game.pick_section_move(r.id, r.position.components());
                         continue;
                     }
-                    if let Some(m) = game.common.mobs.iter().find(|m| m.id == target) {
+                    if let Some(m) = game.common.entities.mobs.iter().find(|m| m.id == target) {
                         // Another player's motion is not known here: its step.
                         r.velocity = Vec3::new(
                             m.position.x - r.previous.x,
@@ -543,7 +539,7 @@ impl crate::game::ClientGame<'_> {
                 game.rocket_spark(r);
             }
         });
-        for c in &mut self.common.crystals {
+        for c in &mut self.common.entities.crystals {
             // ClientLevel.tickNonPassenger's setOldPosAndRot, then the interpolation step.
             c.previous = c.position;
             c.time += 1;
@@ -556,17 +552,17 @@ impl crate::game::ClientGame<'_> {
     }
 
     pub(in crate::game) fn remove_remote_projectile(&mut self, id: u32) {
-        self.common.tnts.retain(|t| t.id != id);
-        self.common.falling.retain(|f| f.id != id);
-        self.common.crystals.retain(|c| c.id != id);
+        self.common.entities.tnts.retain(|t| t.id != id);
+        self.common.entities.falling.retain(|f| f.id != id);
+        self.common.entities.crystals.retain(|c| c.id != id);
         self.remove_remote_small_projectiles(id);
     }
 
     pub(in crate::game::client_side) fn remove_remote_small_projectiles(&mut self, id: u32) {
-        self.common.fangs.list.retain(|f| f.id != id);
-        self.common.creatures.projectiles.retain(|p| p.id != id);
-        self.common.tridents.retain(|t| t.id != id);
-        self.common.rockets.retain(|r| r.id != id);
+        self.common.entities.fangs.list.retain(|f| f.id != id);
+        self.common.entities.projectiles.retain(|p| p.id != id);
+        self.common.entities.tridents.retain(|t| t.id != id);
+        self.common.entities.rockets.retain(|r| r.id != id);
         crate::game::client_side::potions::remove_remote_thrown(&mut self.common.potions, id);
         self.client.remote_clouds.retain(|c| c.id != id);
         self.common.end.remove_remote_eye(id);
@@ -575,15 +571,15 @@ impl crate::game::ClientGame<'_> {
 
     /// Every one a server sent (a new connection, level or dimension).
     pub fn clear_remote_projectiles(&mut self) {
-        self.common.fangs.list.clear();
-        self.common.tnts.clear();
-        self.common.falling.clear();
-        self.common.creatures.projectiles.clear();
-        self.common.tridents.clear();
-        self.common.rockets.clear();
-        self.common.crystals.clear();
+        self.common.entities.fangs.list.clear();
+        self.common.entities.tnts.clear();
+        self.common.entities.falling.clear();
+        self.common.entities.projectiles.clear();
+        self.common.entities.tridents.clear();
+        self.common.entities.rockets.clear();
+        self.common.entities.crystals.clear();
         // The dragon a server sent goes with its crystals.
-        self.common.dragon.discard();
+        self.common.entities.dragon.discard();
         self.common.potions.clear_thrown();
         self.client.remote_clouds.clear();
         self.common.end.clear_remote_eyes();
@@ -748,24 +744,23 @@ impl crate::game::ClientGame<'_> {
         #[cfg(any(test, feature = "test-support"))]
         HANDBACKS.with(|count| count.set(count.get() + 1));
         self.common
-            .creatures
-            .projectiles
+            .entities.projectiles
             .restore(projectiles, RestoreOrder::SurvivorsFirst);
         self.common
-            .tridents
+            .entities.tridents
             .restore(tridents, RestoreOrder::SurvivorsFirst);
         let stamps = (
-            self.common.creatures.projectiles.stamp(),
-            self.common.tridents.stamp(),
+            self.common.entities.projectiles.stamp(),
+            self.common.entities.tridents.stamp(),
         );
         tell(self);
         let changed = (
-            self.common.creatures.projectiles.stamp() != stamps.0,
-            self.common.tridents.stamp() != stamps.1,
+            self.common.entities.projectiles.stamp() != stamps.0,
+            self.common.entities.tridents.stamp() != stamps.1,
         );
         (
-            self.common.creatures.projectiles.lift(),
-            self.common.tridents.lift(),
+            self.common.entities.projectiles.lift(),
+            self.common.entities.tridents.lift(),
             changed,
         )
     }
@@ -775,19 +770,19 @@ impl crate::game::ClientGame<'_> {
         &mut self,
         work: impl FnOnce(&mut Self, &mut JoinList<FallingBlock, false>),
     ) {
-        let mut falling = self.common.falling.lift();
+        let mut falling = self.common.entities.falling.lift();
         work(self, &mut falling);
         self.common
-            .falling
+            .entities.falling
             .restore(falling, RestoreOrder::SurvivorsFirst);
     }
 
     #[inline(always)]
     fn with_lifted_rockets(&mut self, work: impl FnOnce(&mut Self, &mut JoinList<Rocket>)) {
-        let mut rockets = self.common.rockets.lift();
+        let mut rockets = self.common.entities.rockets.lift();
         work(self, &mut rockets);
         self.common
-            .rockets
+            .entities.rockets
             .restore(rockets, RestoreOrder::SurvivorsFirst);
     }
 
@@ -804,16 +799,15 @@ impl crate::game::ClientGame<'_> {
             JoinList<sunrise_sim::thrown_trident::ThrownTrident>,
         ),
     ) {
-        let projectiles = self.common.creatures.projectiles.lift();
+        let projectiles = self.common.entities.projectiles.lift();
         between_lifts(self, &projectiles);
-        let tridents = self.common.tridents.lift();
+        let tridents = self.common.entities.tridents.lift();
         let (projectiles, tridents) = work(self, projectiles, tridents);
         self.common
-            .creatures
-            .projectiles
+            .entities.projectiles
             .restore(projectiles, RestoreOrder::SurvivorsFirst);
         self.common
-            .tridents
+            .entities.tridents
             .restore(tridents, RestoreOrder::SurvivorsFirst);
     }
 }
@@ -826,7 +820,7 @@ impl crate::game::ClientGame<'_> {
     /// position while flying.
     pub(in crate::game::client_side) fn arrow_effect_particles(&mut self) {
         let mut puffs: Vec<(Vec3, i32, u32)> = Vec::new();
-        for p in &self.common.creatures.projectiles {
+        for p in &self.common.entities.projectiles {
             let Some(a) = p.arrow.as_ref().filter(|_| p.is_arrow()) else {
                 continue;
             };
@@ -886,8 +880,7 @@ impl crate::game::ClientGame<'_> {
         let trail = ParticleOptions::simple(ParticleType::DragonBreath);
         let at: Vec<Vec3> = self
             .common
-            .creatures
-            .projectiles
+            .entities.projectiles
             .iter()
             .filter(|p| p.kind == ProjectileKind::DragonFireball)
             .map(|p| p.position)
@@ -904,8 +897,7 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game::client_side) fn shulker_bullet_trails(&mut self) {
         let bullets: Vec<Vec3> = self
             .common
-            .creatures
-            .projectiles
+            .entities.projectiles
             .iter()
             .filter(|p| matches!(p.kind, ProjectileKind::ShulkerBullet { .. }))
             .map(|p| p.position)
@@ -948,7 +940,7 @@ impl crate::game::ClientGame<'_> {
             "minecraft:evoker_fangs" => self.common.insert_fangs(id, position, yaw, 0, 0),
             "minecraft:tnt" => {
                 self.common
-                    .tnts
+                    .entities.tnts
                     .push(sunrise_gameplay_common::game::tnt_common::PrimedTnt {
                         size_answer: None,
                         attachment_lifetime: Default::default(),
@@ -973,7 +965,7 @@ impl crate::game::ClientGame<'_> {
                     })
             }
             // FallingBlockEntity.recreateFromPacket: the block state is the data.
-            "minecraft:falling_block" => self.common.falling.push(FallingBlock {
+            "minecraft:falling_block" => self.common.entities.falling.push(FallingBlock {
                 size_answer: None,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0, 0.0],
@@ -1002,11 +994,11 @@ impl crate::game::ClientGame<'_> {
                 t.velocity = velocity;
                 // Projectile.getAddEntityPacket: the owner's id is the data.
                 t.owner = data as u32;
-                self.common.tridents.push(t);
+                self.common.entities.tridents.push(t);
             }
             "minecraft:firework_rocket" => {
                 self.common
-                    .rockets
+                    .entities.rockets
                     .push(super::fireworks::Rocket::remote(id, at, velocity));
             }
             "minecraft:splash_potion"
@@ -1054,7 +1046,7 @@ impl crate::game::ClientGame<'_> {
                     drawn,
                     self.common.clock.still(),
                 );
-                self.common.crystals.push(
+                self.common.entities.crystals.push(
                     sunrise_gameplay_common::game::dragon_common::Crystal::new(id, at, true, time),
                 );
             }
@@ -1086,7 +1078,7 @@ impl crate::game::ClientGame<'_> {
                     a.spawn_velocity = Some(p.velocity);
                     a.spawn_rot = Some((p.pitch, p.yaw));
                 }
-                self.common.creatures.projectiles.push(p);
+                self.common.entities.projectiles.push(p);
             }
         }
         true
@@ -1423,12 +1415,12 @@ pub(in crate::game) mod nested_spawn_tests {
                 .insert((0, 0), Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)));
             game.world.set(4, 63, 4, slime).unwrap();
             falling(game, 48);
-            game.falling.update(0, |f| {
+            game.entities.falling.update(0, |f| {
                 f.position = Vec3::new(4.5, 64.25, 4.5);
                 f.velocity = Vec3::new(0.0, -0.96, 0.0);
             });
             game.tick_remote_projectiles(|_, p| p);
-            let f = &game.falling[0];
+            let f = &game.entities.falling[0];
             assert_eq!(f.position.y.to_bits(), 64.0_f64.to_bits());
             assert_eq!(f.velocity.y.to_bits(), 0.7878808308504466_f64.to_bits());
             assert!(f.ground.on_ground);
@@ -1446,7 +1438,7 @@ pub(in crate::game) mod nested_spawn_tests {
     fn own_rocket(game: &mut crate::game::ClientGame<'_>, id: u32) {
         rocket(game, id);
         let me = game.client.remote.as_ref().unwrap().entity_id as u32;
-        game.rockets.for_each_mut(|r| {
+        game.entities.rockets.for_each_mut(|r| {
             if r.id == id {
                 r.attached_to = Some(me);
             }
@@ -1466,10 +1458,10 @@ pub(in crate::game) mod nested_spawn_tests {
             }};
         }
         match point {
-            Point::Falling => rows!(game.falling),
-            Point::Projectile => rows!(game.creatures.projectiles),
-            Point::Trident => rows!(game.tridents),
-            Point::RemoteRocket | Point::OwnRocket => rows!(game.rockets),
+            Point::Falling => rows!(game.entities.falling),
+            Point::Projectile => rows!(game.entities.projectiles),
+            Point::Trident => rows!(game.entities.tridents),
+            Point::RemoteRocket | Point::OwnRocket => rows!(game.entities.rockets),
         }
     }
     struct Case {
@@ -1492,14 +1484,13 @@ pub(in crate::game) mod nested_spawn_tests {
                 Case {
                     point: Point::Falling,
                     spawn: falling,
-                    position: |g| g.falling.iter().find(|e| e.id == ID).unwrap().position,
+                    position: |g| g.entities.falling.iter().find(|e| e.id == ID).unwrap().position,
                 },
                 Case {
                     point: Point::Projectile,
                     spawn: projectile,
                     position: |g| {
-                        g.creatures
-                            .projectiles
+                        g.entities.projectiles
                             .iter()
                             .find(|e| e.id == ID)
                             .unwrap()
@@ -1509,12 +1500,12 @@ pub(in crate::game) mod nested_spawn_tests {
                 Case {
                     point: Point::Trident,
                     spawn: trident,
-                    position: |g| g.tridents.iter().find(|e| e.id == ID).unwrap().position,
+                    position: |g| g.entities.tridents.iter().find(|e| e.id == ID).unwrap().position,
                 },
                 Case {
                     point: Point::RemoteRocket,
                     spawn: rocket,
-                    position: |g| g.rockets.iter().find(|e| e.id == ID).unwrap().position,
+                    position: |g| g.entities.rockets.iter().find(|e| e.id == ID).unwrap().position,
                 },
             ] {
                 game.clear_remote_projectiles();
@@ -1571,7 +1562,7 @@ pub(in crate::game) mod nested_spawn_tests {
             let mut expected = identities(game, Point::OwnRocket, true);
             with_spawn(Point::OwnRocket, own_rocket, || game.tick_own_rockets());
             assert_eq!(
-                game.rockets.iter().find(|r| r.id == ID).unwrap().position,
+                game.entities.rockets.iter().find(|r| r.id == ID).unwrap().position,
                 AT
             );
             let actual = identities(game, Point::OwnRocket, false);
@@ -1579,7 +1570,7 @@ pub(in crate::game) mod nested_spawn_tests {
             assert_eq!(actual, expected);
             game.tick_own_rockets();
             assert_ne!(
-                game.rockets.iter().find(|r| r.id == ID).unwrap().position,
+                game.entities.rockets.iter().find(|r| r.id == ID).unwrap().position,
                 AT
             );
         });
@@ -1605,14 +1596,14 @@ pub(in crate::game) mod nested_spawn_tests {
                     let (projectiles, tridents, first) =
                         game.remote_projectiles_told(projectiles, tridents, |g| {
                             let _ = (
-                                g.common.creatures.projectiles.len(),
-                                g.common.tridents.len(),
+                                g.common.entities.projectiles.len(),
+                                g.common.entities.tridents.len(),
                             );
                         });
                     read_only = Some(first);
                     let (projectiles, tridents, second) =
                         game.remote_projectiles_told(projectiles, tridents, |g| {
-                            g.common.tridents.for_each_mut(|_| {});
+                            g.common.entities.tridents.for_each_mut(|_| {});
                         });
                     trident_write = Some(second);
                     (projectiles, tridents)
@@ -1664,7 +1655,7 @@ mod firework_attach_high_bit_tests {
 
     fn attached(game: &crate::game::ClientGame<'_>) -> Option<u32> {
         game.common
-            .rockets
+            .entities.rockets
             .iter()
             .find(|rocket| rocket.id == ROCKET)
             .unwrap()
@@ -1685,7 +1676,7 @@ mod firework_attach_high_bit_tests {
             game.connect_local(client, "HighBitRocket").unwrap();
             game.client.remote.as_mut().unwrap().entity_id = ME as i32;
             game.common
-                .rockets
+                .entities.rockets
                 .push(sunrise_gameplay_common::game::fireworks::Rocket::remote(
                     ROCKET,
                     Vec3::ZERO,

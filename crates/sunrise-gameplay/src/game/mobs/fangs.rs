@@ -43,9 +43,9 @@ impl ServerGame<'_> {
         order: sunrise_sim::join_seq::RestoreOrder,
         work: impl FnOnce(&mut Self, &mut sunrise_sim::join_seq::ResidentList<Fangs>) -> R,
     ) -> R {
-        let mut list = self.common.fangs.list.lift();
+        let mut list = self.common.entities.fangs.list.lift();
         let result = work(self, &mut list);
-        self.common.fangs.list.restore(list, order);
+        self.common.entities.fangs.list.restore(list, order);
         result
     }
 
@@ -122,7 +122,7 @@ impl ServerGame<'_> {
         // owner lives, plain magic (nobody to name) once it is gone.
         let owner = self
             .common
-            .mobs
+            .entities.mobs
             .iter()
             .any(|m| m.id == f.owner && m.alive())
             .then_some(f.owner);
@@ -145,7 +145,7 @@ impl ServerGame<'_> {
         let teams = self.mob_teams();
         let illagers: Vec<u32> = self
             .common
-            .mobs
+            .entities.mobs
             .iter()
             .filter(|m| is_illager(m.species()))
             .map(|m| m.id)
@@ -155,7 +155,7 @@ impl ServerGame<'_> {
         let team_of = |id: u32| teams.of(sunrise_sim::mobs::Who::Mob(id));
         let allies: Vec<u32> = if owner_known {
             self.common
-                .mobs
+                .entities.mobs
                 .iter()
                 .filter(|m| {
                     let other = Party {
@@ -190,16 +190,16 @@ impl ServerGame<'_> {
         // victims by identity, as `EvokerFangs.tick` does before `dealDamageTo`.
         let victims: Vec<_> = self
             .common
-            .mobs
+            .entities.mobs
             .iter()
             .filter(|m| m.id != f.owner && !allies.contains(&m.id) && m.bounds().intersects(b))
             .map(|m| m.id)
             .collect();
         for id in victims {
-            let Some(index) = self.common.mob_index.find(&self.common.mobs, id) else {
+            let Some(index) = self.common.mob_index.find(&self.common.entities.mobs, id) else {
                 continue;
             };
-            if !self.common.mobs[index].alive() {
+            if !self.common.entities.mobs[index].alive() {
                 continue;
             }
             // So `living_knockback` sees who the fangs' owner is and what they hold.
