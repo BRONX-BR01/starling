@@ -82,6 +82,7 @@ Manifest {
     builtin: false,
     default_enabled: true,
     library: false,
+    legacy_enabled_from: [],
     runtime: None,
     internals: [],
     properties: {},

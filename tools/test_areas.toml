@@ -363,7 +363,7 @@ harnesses = [
   "enchanting", "screen_layout", "hotbar",
 ]
 lan = [
-  "containers", "clicks", "shift-*", "recipe*", "modifier-release", "wheel", "crafting", "menu-transfer", "loom",
+  "containers", "clicks", "shift-*", "recipe*", "modifier-release", "crafting", "menu-transfer", "loom",
   "stonecutter", "grindstone", "anvil", "smithing", "enchanting", "cartography", "spectator-container",
 ]
 

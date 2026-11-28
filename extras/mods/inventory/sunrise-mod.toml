@@ -7,3 +7,7 @@ license = "PolyForm Shield 1.0.0"
 side = "client"
 builtin = true
 default_enabled = false
+legacy_enabled_from = [
+    { file = "sunrise-extras.txt", key = "mouseTweaks" },
+    { file = "sunrise-extras.txt", key = "sort" },
+]
