@@ -124,7 +124,8 @@ const REG_CODEC: AttachmentCodec<RegData> = AttachmentCodec {
             "minecraft:oak_slab[type=top,type=bottom]",
             "minecraft:oak_slab[unknown=true]",
             "minecraft:oak_slab[type=side]",
-            "minecraft:oak_slab[type=top,]",
+            "minecraft:oak_slab[type=top",
+            "minecraft:oak_slab[type]",
             "minecraft:oak_slab[type=top]extra",
         ] {
             if ctx.block_state_id(invalid).is_some() {
