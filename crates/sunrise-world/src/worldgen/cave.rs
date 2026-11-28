@@ -960,7 +960,8 @@ mod dungeon_spawner_data_tests {
             .unwrap()
             .with_block_properties(&properties)
             .unwrap()
-            .with_simple_blocks(providers, catalog, placement);
+            .with_state_providers(providers, catalog, placement)
+            .unwrap();
         let feature = MonsterRoomFeature::new(&bindings).unwrap();
 
         let air = registry.default_state("minecraft:air").unwrap();
@@ -1021,7 +1022,7 @@ mod dungeon_spawner_data_tests {
                 &mut self,
                 _: [i32; 3],
                 _: &str,
-                random: &mut dyn RandomSource,
+                random: &mut impl RandomSource,
             ) -> Result<(), PlacementQueryError> {
                 let _ = random.next_long();
                 self.chest_loot_draws += 1;

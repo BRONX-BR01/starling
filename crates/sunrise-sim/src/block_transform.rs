@@ -428,36 +428,35 @@ impl Predicate {
         match self {
             Self::Blocks { names, offset } => {
                 let mut fields = vec![
+                    ("type", Tag::String("minecraft:matching_blocks".into())),
                     (
-                        "type".to_owned(),
-                        Tag::String("minecraft:matching_blocks".into()),
-                    ),
-                    (
-                        "blocks".to_owned(),
+                        "blocks",
                         if names.len() == 1 {
-                            Tag::String(names[0].clone())
+                            Tag::String(names[0].as_str().into())
                         } else {
-                            Tag::List(names.iter().cloned().map(Tag::String).collect())
+                            Tag::List(
+                                names
+                                    .iter()
+                                    .map(|n| Tag::String(n.as_str().into()))
+                                    .collect(),
+                            )
                         },
                     ),
                 ];
                 if *offset != [0, 0, 0] {
-                    fields.push(("offset".to_owned(), offset_tag(*offset)));
+                    fields.push(("offset", offset_tag(*offset)));
                 }
-                Tag::Compound(fields.into_iter().collect())
+                Tag::compound(fields)
             }
             Self::Tag { tag, offset } => {
                 let mut fields = vec![
-                    (
-                        "type".to_owned(),
-                        Tag::String("minecraft:matching_block_tag".into()),
-                    ),
-                    ("tag".to_owned(), Tag::String(tag.clone())),
+                    ("type", Tag::String("minecraft:matching_block_tag".into())),
+                    ("tag", Tag::String(tag.as_str().into())),
                 ];
                 if *offset != [0, 0, 0] {
-                    fields.push(("offset".to_owned(), offset_tag(*offset)));
+                    fields.push(("offset", offset_tag(*offset)));
                 }
-                Tag::Compound(fields.into_iter().collect())
+                Tag::compound(fields)
             }
             Self::AllOf(all) => Tag::compound([
                 ("type", Tag::String("minecraft:all_of".into())),
@@ -504,16 +503,17 @@ impl Provider {
                 ),
             ]),
             Self::State(state) => {
-                let mut fields = vec![("id".to_owned(), Tag::String(state.name.clone()))];
+                let mut fields = vec![("id", Tag::String(state.name.as_str().into()))];
                 if !state.properties.is_empty() {
-                    let props = state
-                        .properties
-                        .iter()
-                        .map(|(k, v)| (k.clone(), Tag::String(v.clone())))
-                        .collect();
-                    fields.push(("properties".to_owned(), Tag::Compound(props)));
+                    let props = Tag::compound(
+                        state
+                            .properties
+                            .iter()
+                            .map(|(k, v)| (k.as_str(), Tag::String(v.as_str().into()))),
+                    );
+                    fields.push(("properties", props));
                 }
-                Tag::Compound(fields.into_iter().collect())
+                Tag::compound(fields)
             }
             Self::Copy(source) => Tag::compound([
                 ("type", Tag::String("minecraft:copy_properties".into())),
@@ -529,46 +529,39 @@ impl Transform {
     pub fn to_tag(&self) -> sunrise_core::nbt::Tag {
         use sunrise_core::nbt::Tag;
         let mut fields = vec![
-            ("block_state_provider".to_owned(), self.provider.to_tag()),
-            ("sound".to_owned(), Tag::String(self.sound.clone())),
-            ("particle".to_owned(), Tag::String(self.particle.clone())),
+            ("block_state_provider", self.provider.to_tag()),
+            ("sound", Tag::String(self.sound.as_str().into())),
+            ("particle", Tag::String(self.particle.as_str().into())),
             (
-                "drop_strategy".to_owned(),
-                Tag::String(self.drop_strategy.clone()),
+                "drop_strategy",
+                Tag::String(self.drop_strategy.as_str().into()),
             ),
             (
-                "update_from_neighbors".to_owned(),
+                "update_from_neighbors",
                 Tag::Byte(i8::from(self.update_from_neighbors)),
             ),
             (
-                "transform_type".to_owned(),
-                Tag::String(self.transform_type.clone()),
+                "transform_type",
+                Tag::String(self.transform_type.as_str().into()),
             ),
-            (
-                "consume_on_use".to_owned(),
-                Tag::Byte(i8::from(self.consume_on_use)),
-            ),
-            (
-                "item_damage_per_use".to_owned(),
-                Tag::Int(self.damage as i32),
-            ),
+            ("consume_on_use", Tag::Byte(i8::from(self.consume_on_use))),
+            ("item_damage_per_use", Tag::Int(self.damage as i32)),
         ];
         if !self.disallowed_faces.is_empty() {
             fields.push((
-                "disallowed_faces".to_owned(),
+                "disallowed_faces",
                 Tag::List(
                     self.disallowed_faces
                         .iter()
-                        .cloned()
-                        .map(Tag::String)
+                        .map(|f| Tag::String(f.as_str().into()))
                         .collect(),
                 ),
             ));
         }
         if let Some(loot) = &self.loot {
-            fields.push(("loot".to_owned(), Tag::String(loot.clone())));
+            fields.push(("loot", Tag::String(loot.as_str().into())));
         }
-        Tag::Compound(fields.into_iter().collect())
+        Tag::compound(fields)
     }
 }
 
@@ -646,11 +639,11 @@ fn tag_to_json_value(tag: &sunrise_core::nbt::Tag) -> Value {
             serde_json::Number::from_f64(f64::from_bits(*bits)).map_or(Value::Null, Value::Number)
         }
         Tag::ByteArray(a) => Value::Array(a.iter().map(|v| Value::from(*v)).collect()),
-        Tag::String(s) => Value::String(s.clone()),
+        Tag::String(s) => Value::String(s.to_string_lossy()),
         Tag::List(items) => Value::Array(items.iter().map(tag_to_json_value).collect()),
         Tag::Compound(map) => Value::Object(
             map.iter()
-                .map(|(k, v)| (k.clone(), tag_to_json_value(v)))
+                .map(|(k, v)| (k.to_string_lossy(), tag_to_json_value(v)))
                 .collect(),
         ),
         Tag::IntArray(a) => Value::Array(a.iter().map(|v| Value::from(*v)).collect()),
@@ -709,17 +702,17 @@ pub fn build_extra_from_synced_maps(
             .into_iter()
             .flatten()
             .filter_map(|(block, tag)| {
-                let Tag::Compound(map) = tag else {
+                if !matches!(tag, Tag::Compound(_)) {
                     return None;
-                };
-                let generate = !matches!(map.get("generate_block_transform"), Some(Tag::Byte(0)));
+                }
+                let generate = !matches!(tag.get("generate_block_transform"), Some(Tag::Byte(0)));
                 if !generate {
                     return None;
                 }
-                let Tag::String(target) = map.get(field)? else {
+                let Tag::String(target) = tag.get(field)? else {
                     return None;
                 };
-                Some((rank(block), target.clone(), block.clone()))
+                Some((rank(block), target.to_string_lossy(), block.clone()))
             })
             .collect();
         out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
@@ -731,24 +724,24 @@ pub fn build_extra_from_synced_maps(
 
     if let Some(rows) = transformables {
         for (block_id, tag) in rows {
-            let Tag::Compound(map) = tag else {
+            if !matches!(tag, Tag::Compound(_)) {
                 return Err(format!(
                     "neoforge:transformables ({block_id}): expected compound"
                 ));
-            };
+            }
             if let (Some(Tag::String(transformer_id)), Some(data)) =
-                (map.get("transformer"), map.get("transform_data"))
+                (tag.get("transformer"), tag.get("transform_data"))
             {
                 let parsed = parse_transform_tag(data, registry)?;
                 extra
-                    .entry(transformer_id.clone())
+                    .entry(transformer_id.to_string_lossy())
                     .or_default()
                     .push(parsed);
-            } else if let Some(Tag::Compound(transformers)) = map.get("transformers") {
+            } else if let Some(Tag::Compound(transformers)) = tag.get("transformers") {
                 for (transformer_id, data) in transformers {
                     let parsed = parse_transform_tag(data, registry)?;
                     extra
-                        .entry(transformer_id.clone())
+                        .entry(transformer_id.to_string_lossy())
                         .or_default()
                         .push(parsed);
                 }

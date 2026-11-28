@@ -207,15 +207,15 @@ pub(in crate::game::server_side) fn load_transform_maps(
                 let tag = if map.len() == 1 {
                     let (id, transform) = map.iter().next().unwrap();
                     Tag::compound([
-                        ("transformer", Tag::String(id.clone())),
+                        ("transformer", Tag::String(id.as_str().into())),
                         ("transform_data", transform.to_tag()),
                     ])
                 } else {
-                    let mut obj = BTreeMap::new();
-                    for (id, transform) in &map {
-                        obj.insert(id.clone(), transform.to_tag());
-                    }
-                    Tag::compound([("transformers", Tag::Compound(obj))])
+                    let obj = Tag::compound(
+                        map.iter()
+                            .map(|(id, transform)| (id.as_str(), transform.to_tag())),
+                    );
+                    Tag::compound([("transformers", obj)])
                 };
                 transformable_tags.push((block_id, tag));
                 for (transformer_id, transform) in map {
@@ -796,16 +796,13 @@ mod tests {
             vec!["minecraft:andesite"],
             "disallowed #test:stones tag entry must not appear in published transformables"
         );
-        let Tag::Compound(andesite_root) = &transformable_rows[0].1 else {
-            panic!("expected compound for minecraft:andesite transformables row");
-        };
-        let Some(Tag::Compound(andesite_transformers)) = andesite_root.get("transformers") else {
+        let Some(andesite_transformers) = transformable_rows[0].1.get("transformers") else {
             panic!("expected merged transformers compound on minecraft:andesite");
         };
-        assert!(andesite_transformers.contains_key("minecraft:axe"));
-        assert!(andesite_transformers.contains_key("minecraft:hoe"));
+        assert!(andesite_transformers.get("minecraft:axe").is_some());
+        assert!(andesite_transformers.get("minecraft:hoe").is_some());
         assert!(
-            !andesite_transformers.contains_key("minecraft:shovel"),
+            andesite_transformers.get("minecraft:shovel").is_none(),
             "partial removal must delete minecraft:shovel from published transformables"
         );
 
