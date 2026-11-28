@@ -375,12 +375,12 @@ impl ClientGame<'_> {
             let probe = a.light_probe(alpha, |x, y, z| self.common.world.light(x, y, z));
             let light = self.common.world.light(probe[0], probe[1], probe[2]);
             let packed = a.render_light(light);
-            let skinned = if skinning {
+            let (skinned, pending_layers) = if skinning {
                 let mut models = self.client.skin_models.0.borrow_mut();
                 let mut frame = self.client.skin_frame.borrow_mut();
                 let mark = frame.mark();
                 let mut skin = sunrise_client::mobs::skin::Skin::new(&mut models, &mut frame);
-                self.armor_stand_vertices(
+                let pending = self.armor_stand_vertices_base(
                     a,
                     Some(alpha as f32),
                     base,
@@ -388,11 +388,26 @@ impl ClientGame<'_> {
                     Some(&mut skin),
                     out,
                 );
-                Some((mark, skin.bounds))
+                (Some((mark, skin.bounds)), pending)
             } else {
-                self.armor_stand_vertices(a, Some(alpha as f32), base, packed, None, out);
-                None
+                let pending =
+                    self.armor_stand_vertices_base(a, Some(alpha as f32), base, packed, None, out);
+                (None, pending)
             };
+            // Run mod entity layers after `skin_frame.borrow_mut()` is released, because
+            // `entity_batch_reserved_quads()` borrows `skin_frame` immutably.
+            if let Some((model, posed, resolved)) = pending_layers {
+                self.armor_stand_mod_layers(
+                    a,
+                    &model,
+                    &posed,
+                    Some(alpha as f32),
+                    base,
+                    packed,
+                    &resolved,
+                    out,
+                );
+            }
             if !self.tracked_entity_glowing(a.id) {
                 self.cull_skinned(out, entity_start, skinned);
             }
@@ -552,10 +567,38 @@ impl ClientGame<'_> {
         }
     }
     /// `ArmorStandRenderer.submit` for stand `a` under `base` (its
-    /// `setupRotations`): the body, the hand and head items, the armour and
-    /// the wings, at packed light `packed`. `world_partial` is absent in the GUI preview.
-    /// With `skin`, supported meshes are posed on the GPU.
+    /// `setupRotations`): the body, the hand and head items, the armour,
+    /// the wings, and any mod entity layers, at packed light `packed`.
+    /// `world_partial` is absent in the GUI preview.
     pub(in crate::game::client_side) fn armor_stand_vertices(
+        &self,
+        a: &ArmorStand,
+        world_partial: Option<f32>,
+        base: glam::Mat4,
+        packed: u32,
+        skin: Option<&mut sunrise_client::mobs::skin::Skin>,
+        out: &mut Vec<Vertex>,
+    ) {
+        if let Some((model, posed, resolved)) =
+            self.armor_stand_vertices_base(a, world_partial, base, packed, skin, out)
+        {
+            self.armor_stand_mod_layers(
+                a,
+                &model,
+                &posed,
+                world_partial,
+                base,
+                packed,
+                &resolved,
+                out,
+            );
+        }
+    }
+    /// Base pass of [`Self::armor_stand_vertices`] that may borrow GPU `skin` while
+    /// drawing the wood body, items, armour, and wings; returns the posed model and
+    /// resolved mod layers so the caller can release `skin_frame` before running
+    /// [`Self::armor_stand_mod_layers`].
+    fn armor_stand_vertices_base(
         &self,
         a: &ArmorStand,
         world_partial: Option<f32>,
@@ -563,7 +606,11 @@ impl ClientGame<'_> {
         packed: u32,
         mut skin: Option<&mut sunrise_client::mobs::skin::Skin>,
         out: &mut Vec<Vertex>,
-    ) {
+    ) -> Option<(
+        Arc<Part>,
+        Poses,
+        super::native_entity_layers::ResolvedEntityLayers,
+    )> {
         use sunrise_client::mobs::render::put;
         let assets = &self.client.armor_stand_assets.0;
         let sprites = &self.client.gui.atlas.sprites;
@@ -579,12 +626,8 @@ impl ClientGame<'_> {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             emissive.overlay(texture).and_then(uv_of)
         };
-        let Some(wood) = uv_of("entity/armorstand/armorstand") else {
-            return;
-        };
-        let Some(model) = (if a.small { &assets.small } else { &assets.main }) else {
-            return;
-        };
+        let wood = uv_of("entity/armorstand/armorstand")?;
+        let model = if a.small { &assets.small } else { &assets.main }.as_ref()?;
         let mut poses = Poses::new(model);
         let partial = world_partial.unwrap_or(0.0);
         self.setup_armor_stand_pose(a, partial, &mut poses);
@@ -665,10 +708,28 @@ impl ClientGame<'_> {
                 out,
             );
         }
+        resolved
+            .layers
+            .is_some()
+            .then(|| (Arc::clone(model), posed, resolved))
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn armor_stand_mod_layers(
+        &self,
+        a: &ArmorStand,
+        model: &Part,
+        posed: &Poses,
+        world_partial: Option<f32>,
+        base: glam::Mat4,
+        packed: u32,
+        resolved: &super::native_entity_layers::ResolvedEntityLayers,
+        out: &mut Vec<Vertex>,
+    ) {
+        let partial = world_partial.unwrap_or(0.0);
         if let Some(layers) = resolved.layers.as_ref() {
             let baked_layout = sunrise_client::mobs::render::BakedFrameModel::bake(model);
             let frame_model =
-                sunrise_client::mobs::render::BorrowedFrameModel::new(&baked_layout, &posed);
+                sunrise_client::mobs::render::BorrowedFrameModel::new(&baked_layout, posed);
             let pos = a.render_position(f64::from(partial));
             let at = [pos.x, pos.y, pos.z];
             let body_rot = a.render_yaw(partial);
@@ -732,7 +793,7 @@ impl ClientGame<'_> {
                                 a,
                                 model,
                                 base,
-                                &posed,
+                                posed,
                                 world_partial,
                                 packed,
                                 only_hand,
@@ -748,7 +809,7 @@ impl ClientGame<'_> {
                                 a,
                                 model,
                                 base,
-                                &posed,
+                                posed,
                                 world_partial,
                                 packed,
                                 only_head,
