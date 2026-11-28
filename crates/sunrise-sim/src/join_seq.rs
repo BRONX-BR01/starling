@@ -32,10 +32,33 @@ pub struct ListStamp {
 }
 
 impl ListStamp {
+    pub fn writes_since(self, earlier: Self) -> Option<u64> {
+        if self.list != earlier.list {
+            return None;
+        }
+        self.writes.checked_sub(earlier.writes)
+    }
+
     fn new() -> Self {
         Self {
             list: NEXT_LIST.fetch_add(1, Ordering::Relaxed),
             writes: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListWrite<'a> {
+    Indexed(&'a [usize]),
+    Unclassified,
+    AllKeptRetain,
+}
+
+impl ListWrite<'_> {
+    pub const fn count(self) -> u64 {
+        match self {
+            Self::AllKeptRetain => 2,
+            Self::Indexed(_) | Self::Unclassified => 1,
         }
     }
 }
@@ -1195,6 +1218,20 @@ mod tests {
         join: JoinSeq,
     }
     crate::impl_joined!(E);
+
+    #[test]
+    fn write_delta_requires_the_same_list_identity() {
+        let mut list = JoinList::<()>::default();
+        let before = list.stamp();
+        assert!(list.get_mut(0).is_none());
+        assert_eq!(list.stamp().writes_since(before), Some(1));
+        list.retain(|_| true);
+        assert_eq!(
+            list.stamp().writes_since(before),
+            Some(1 + super::ListWrite::AllKeptRetain.count())
+        );
+        assert_eq!(JoinList::<()>::default().stamp().writes_since(before), None);
+    }
 
     /// A numbered entity put back lands by its join number; a new one goes last.
     #[test]

@@ -31,6 +31,28 @@ fn width(b: Aabb) -> f64 {
 }
 
 impl SeenGrid {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn assert_same_projection(&self, expected: &Self) {
+        assert_eq!(self.cell_of, expected.cell_of, "snapshot columns");
+        assert_eq!(self.reach.to_bits(), expected.reach.to_bits(), "grid reach");
+        assert_eq!(self.entries, expected.entries, "grid entry override");
+        for (at, slots) in self.cells.iter().filter(|(_, slots)| !slots.is_empty()) {
+            assert_eq!(Some(slots), expected.cells.get(at), "grid column {at:?}");
+        }
+        assert_eq!(
+            self.cells
+                .values()
+                .filter(|slots| !slots.is_empty())
+                .count(),
+            expected
+                .cells
+                .values()
+                .filter(|slots| !slots.is_empty())
+                .count(),
+            "occupied grid columns"
+        );
+    }
+
     /// The boxes of the snapshot's entries, in order.
     pub fn new(boxes: impl Iterator<Item = Aabb>) -> Self {
         let mut grid = Self::default();
@@ -225,6 +247,25 @@ mod tests {
 
     fn boxed(x: f64, y: f64, z: f64, w: f64) -> Aabb {
         Aabb::new(Vec3::new(x, y, z), Vec3::new(x + w, y + 1.8, z + w))
+    }
+
+    #[test]
+    fn projection_comparison_ignores_empty_columns() {
+        let old = boxed(0.0, 64.0, 0.0, 0.5);
+        let moved = boxed(8.0, 64.0, 0.0, 0.5);
+        let mut grid = SeenGrid::new([old].into_iter());
+        grid.update(0, moved);
+        grid.assert_same_projection(&SeenGrid::new([moved].into_iter()));
+    }
+
+    #[test]
+    #[should_panic(expected = "grid reach")]
+    fn projection_comparison_detects_reach_retained_after_a_shrink() {
+        let old = boxed(0.0, 64.0, 0.0, 2.0);
+        let smaller = boxed(0.0, 64.0, 0.0, 0.6);
+        let mut grid = SeenGrid::new([old].into_iter());
+        grid.update(0, smaller);
+        grid.assert_same_projection(&SeenGrid::new([smaller].into_iter()));
     }
 
     #[test]

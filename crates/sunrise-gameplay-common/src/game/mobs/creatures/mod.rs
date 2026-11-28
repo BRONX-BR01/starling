@@ -295,6 +295,15 @@ pub fn pickable_projectile_hitboxes(
 pub fn seen(m: &Mob, player: Option<[i32; 4]>, items: &Items) -> Seen {
     m.seen(player, items)
 }
+
+#[inline(always)]
+pub fn with_unreplaced_seen<R>(run: impl FnOnce() -> R) -> Option<R> {
+    if cfg!(sunrise_source_staged) {
+        None
+    } else {
+        Some(run())
+    }
+}
 /// Whether a mob a packet named may take the click: `mob_hit` skips a mob in
 /// its death animation, the one the player rides (it shares the player's root
 /// vehicle) and the camera entity the pick starts from, so a packet that names
