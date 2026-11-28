@@ -1,19 +1,29 @@
 use super::{
     ServerGame,
     creatures_server::BORROWED_MOB_YIELDS,
-    native_entity_refs::tests::{prepare_entity_ticking_neighborhood, with_game},
+    native_entity_refs::tests::{
+        bind_local_player, prepare_entity_ticking_neighborhood, with_game,
+    },
 };
-use mod_api::{EntityTickPostEvent, EntityTickPreEvent, Flow, Hooks, HostSide};
+use mod_api::{
+    EntitySpawn, EntityTickPostEvent, EntityTickPreEvent, Flow, Hooks, HostSide, SpawnBody,
+};
 use std::sync::{Arc, Mutex};
 use sunrise_core::{
+    geometry::Vec3,
     nbt::{Tag, parse_snbt},
     position::ChunkPos,
 };
 use sunrise_gameplay_common::game::{
     Dim,
+    chat_common::ChatCommonGameExt1 as _,
     commands_common::{Target, target_id},
+    native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _,
+    test_fixtures::run_with_game_stack,
 };
+use sunrise_items::items::ItemStack;
 use sunrise_level::spans;
+use sunrise_sim::motion::PlayerMotion;
 
 const ROW: &str = "schedule_fixture:row";
 const FALLING: &str = r#"{BlockState:{Name:"minecraft:sand"},Time:1}"#;
@@ -40,6 +50,7 @@ struct Schedule {
     cancel: Option<u32>,
     births: Vec<Birth>,
     samples: Vec<(u32, [u32; 4])>,
+    cut_markers: Vec<(u32, &'static str)>,
 }
 
 type Witness = Arc<Mutex<Schedule>>;
@@ -75,6 +86,13 @@ impl Hooks for Listen {
         };
         let mut witness = self.0.lock().unwrap();
         witness.events.push(Event::Pre(event.entity));
+        if let Some((_, name)) = witness
+            .cut_markers
+            .iter()
+            .find(|(id, _)| *id == event.entity)
+        {
+            let _marker = spans::guard(name);
+        }
         if let Some((_, bodies)) = witness.samples.iter().find(|(at, _)| *at == event.entity) {
             let moved = bodies.map(|id| {
                 host.entity(id)
@@ -107,43 +125,76 @@ impl Hooks for Listen {
                 panic!("spawn data for {}", birth.kind);
             };
             let level = host.level(event.dimension).expect("open level");
-            let spawned = level
-                .summon(host, birth.kind, [birth.x, 100.0, birth.z], nbt)
-                .expect("summon from the tick callback")
-                .is_some();
+            let at = [birth.x, 100.0, birth.z];
+            let spawned = if birth.kind == ROW {
+                level.spawn_entity(host, ROW, at, &EntitySpawn::new(SpawnBody::General))
+            } else {
+                level
+                    .summon(host, birth.kind, at, nbt)
+                    .expect("summon from the tick callback")
+            };
+            let spawned = spawned.is_some();
             self.0.lock().unwrap().events.push(Event::Spawned(spawned));
         }
     }
 }
 
-fn with_schedule(test: impl FnOnce(&mut ServerGame<'_>, &Witness)) {
-    let witness = Witness::default();
-    mod_platform::__private::initialize().expect("mod API runtime");
-    let _registration = mod_platform::__private::RegistrationGuard::open();
-    let entry = mod_api::ModEntry::new("schedule_fixture", Box::new(Listen(witness.clone())));
-    mod_platform::testing::with_mods(Arc::from([entry]), || {
-        with_game(|game| {
-            game.options.dedicated = Some(Vec::new());
-            game.native_level_opened(Dim::Overworld);
-            game.build_registries();
-            game.reset_entity_residency();
-            prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 0));
-            game.set_difficulty_forced(2);
-            for command in ["forceload add 0 0", "gamerule spawn_mobs false"] {
-                assert!(game.as_console(|g| g.run_command(command)), "{command}");
-            }
-            game.sync_tick_chunks();
-            assert!(game.entity_ticking_area()(4, 4));
-            game.server.next_entity = 100;
-            test(game, &witness);
+fn with_schedule(test: impl FnOnce(&mut ServerGame<'_>, &Witness) + Send + 'static) {
+    run_with_game_stack(move || {
+        let witness = Witness::default();
+        mod_platform::__private::initialize().expect("mod API runtime");
+        let _registration = mod_platform::__private::RegistrationGuard::open();
+        let entry = mod_api::ModEntry::new("schedule_fixture", Box::new(Listen(witness.clone())));
+        mod_platform::testing::with_mods(Arc::from([entry]), || {
+            with_level(|game| test(game, &witness));
         });
     });
+}
+
+fn with_level(test: impl FnOnce(&mut ServerGame<'_>)) {
+    with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.native_level_opened(Dim::Overworld);
+        game.build_registries();
+        game.reset_entity_residency();
+        prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 0));
+        game.set_difficulty_forced(2);
+        for command in ["forceload add 0 0", "gamerule spawn_mobs false"] {
+            assert!(game.as_console(|g| g.run_command(command)), "{command}");
+        }
+        game.sync_tick_chunks();
+        assert!(game.entity_ticking_area()(4, 4));
+        game.server.next_entity = 100;
+        test(game);
+    });
+}
+
+fn cast_bobber(game: &mut ServerGame<'_>) {
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(2.5, 100.0, 5.5)));
+    bind_local_player(game, 99, 99);
+    let rod = ItemStack::new("minecraft:fishing_rod", 1);
+    game.offhand = Some(rod.clone());
+    assert!(game.use_fishing_rod(&rod));
+    assert_eq!(game.hook.as_ref().unwrap().tick_count, 0);
 }
 
 fn summon(game: &mut ServerGame<'_>, kind: &str, x: f64, z: f64, nbt: &str) -> Target {
     game.summon_with_nbt(kind, [x, 100.0, z], nbt)
         .unwrap()
         .unwrap_or_else(|| panic!("summon {kind}"))
+}
+
+fn spawn_row(game: &mut ServerGame<'_>, x: f64, z: f64) -> Target {
+    let level = game.level(game.dim.id()).expect("open level");
+    let row = game
+        .level_spawn_entity(
+            level,
+            ROW,
+            [x, 100.0, z],
+            &EntitySpawn::new(SpawnBody::General),
+        )
+        .expect("spawn general row");
+    Target::General(row.id())
 }
 
 fn id(target: Target) -> u32 {
@@ -170,7 +221,7 @@ fn level_phases(game: &mut ServerGame<'_>, running: bool) -> Vec<&'static str> {
     game.tick_world(running).unwrap();
     spans::take_raw()
         .into_iter()
-        .filter(|span| span.depth == 0)
+        .filter(|span| span.depth == 0 || span.name.starts_with("marker_"))
         .map(|span| span.name)
         .collect()
 }
@@ -193,6 +244,8 @@ fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
         let boat = id(summon(game, "minecraft:oak_boat", 3.5, 8.5, "{}"));
         let before_carts = marker(game);
         let cart = id(summon(game, "minecraft:minecart", 7.5, 8.5, "{}"));
+        let before_fishing = marker(game);
+        cast_bobber(game);
         let before_tridents = marker(game);
         let trident = id(summon(game, "minecraft:trident", 13.5, 13.5, "{}"));
         let before_rockets = marker(game);
@@ -219,7 +272,7 @@ fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
         let before_projectiles = marker(game);
         let arrow = id(summon(game, "minecraft:arrow", 13.5, 5.5, "{}"));
         let before_general = marker(game);
-        let general = id(summon(game, ROW, 7.5, 4.5, "{}"));
+        let general = id(spawn_row(game, 7.5, 4.5));
         let remainder = marker(game);
 
         witness.lock().unwrap().births.extend([
@@ -238,6 +291,12 @@ fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
                 nbt: "{}",
             },
         ]);
+        witness.lock().unwrap().cut_markers.extend([
+            (before_fishing, "marker_before_fishing"),
+            (before_tridents, "marker_before_tridents"),
+            (before_rockets, "marker_before_rockets"),
+            (before_items, "marker_before_items"),
+        ]);
         let yields_before = BORROWED_MOB_YIELDS.get();
         let phases = level_phases(game, true);
         let expected = [
@@ -250,6 +309,7 @@ fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
                 boat,
                 before_carts,
                 cart,
+                before_fishing,
                 before_tridents,
                 trident,
                 before_rockets,
@@ -274,6 +334,7 @@ fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
         assert_eq!(game.entities.armor_stands[0].tick_count, 1);
         assert_eq!(game.entities.armor_stands[1].tick_count, 1);
         assert_eq!(game.entities.rockets[0].life, 1);
+        assert_eq!(game.hook.as_ref().unwrap().tick_count, 1);
         assert_eq!(game.entities.dropped[0].ticks, 1);
         assert!(BORROWED_MOB_YIELDS.get() - yields_before >= 5);
 
@@ -303,14 +364,18 @@ fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
             "tick_lecterns",
             "tick_maps",
             "tick_bolts",
+            "marker_before_fishing",
             "ordered_ticks",
             "tick_fishing",
+            "marker_before_tridents",
             "ordered_ticks",
             "tick_tridents",
+            "marker_before_rockets",
             "ordered_ticks",
             "tick_rockets",
             "tick_ominous_item_spawners",
             "entity_portals",
+            "marker_before_items",
             "ordered_ticks",
             "tick_items",
             "hoppers_catch_items",
@@ -350,13 +415,7 @@ fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
             "publish_boss_bars",
             "lan_note_joined",
         ];
-        assert_eq!(
-            phases
-                .into_iter()
-                .filter(|name| phase_order.contains(name))
-                .collect::<Vec<_>>(),
-            phase_order,
-        );
+        assert_eq!(phases, phase_order);
 
         let joined_cow = game
             .entities
@@ -374,9 +433,12 @@ fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
             .id;
         game.tick_world(true).unwrap();
         let resumed: Vec<_> = events(witness).into_iter().filter(|event| {
-            matches!(event, Event::Pre(id) | Event::Post(id) if [joined_cow, joined_arrow].contains(id))
+            matches!(event, Event::Pre(id) | Event::Post(id) if [joined_cow, joined_arrow, before_projectiles, before_general].contains(id))
         }).collect();
-        assert_eq!(resumed, turns(&[joined_cow, joined_arrow]));
+        assert_eq!(
+            resumed,
+            turns(&[joined_cow, before_projectiles, joined_arrow, before_general])
+        );
     });
 }
 
@@ -385,12 +447,12 @@ fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
 fn general_roots_and_foreign_riders_keep_their_separate_walks_on_cancel() {
     with_schedule(|game, witness| {
         let boat = summon(game, "minecraft:oak_boat", 5.5, 10.5, "{}");
-        let foreign_second = summon(game, ROW, 5.5, 10.5, "{}");
-        let foreign_first = summon(game, ROW, 5.5, 10.5, "{}");
-        let sibling = summon(game, ROW, 2.5, 2.5, "{}");
-        let child = summon(game, ROW, 2.5, 2.5, "{}");
-        let grandchild = summon(game, ROW, 2.5, 2.5, "{}");
-        let root = summon(game, ROW, 2.5, 2.5, "{}");
+        let foreign_second = spawn_row(game, 5.5, 10.5);
+        let foreign_first = spawn_row(game, 5.5, 10.5);
+        let sibling = spawn_row(game, 2.5, 2.5);
+        let child = spawn_row(game, 2.5, 2.5);
+        let grandchild = spawn_row(game, 2.5, 2.5);
+        let root = spawn_row(game, 2.5, 2.5);
 
         for (rider, vehicle) in [
             (foreign_first, boat),
@@ -522,6 +584,7 @@ fn boat_cursor_sees_its_append_and_painting_snapshot_defers_its_append() {
 #[ignore = "daily"]
 fn tnt_and_falling_blocks_wait_for_their_side_of_the_announcement_cut() {
     with_schedule(|game, witness| {
+        game.server.ordered.announced = sunrise_sim::join_seq::JoinSeq::MAX;
         let old_tnt = id(summon(game, "minecraft:tnt", 2.5, 2.5, "{fuse:80s}"));
         let between_early = marker(game);
         let old_fall = id(summon(game, "minecraft:falling_block", 5.5, 2.5, FALLING));
@@ -534,6 +597,7 @@ fn tnt_and_falling_blocks_wait_for_their_side_of_the_announcement_cut() {
 
         let late_tnt = id(summon(game, "minecraft:tnt", 8.5, 2.5, "{fuse:80s}"));
         let late_fall = id(summon(game, "minecraft:falling_block", 11.5, 2.5, FALLING));
+        let last_late_join = game.entities.falling[1].join;
         let after_early = marker(game);
         {
             let mut witness = witness.lock().unwrap();
@@ -590,6 +654,9 @@ fn tnt_and_falling_blocks_wait_for_their_side_of_the_announcement_cut() {
             [2, 2, 1]
         );
 
+        // Airborne bodies do not interact here, so their clocks alone cannot reveal the final turn.
+        assert_eq!(game.server.ordered.done, Some(last_late_join));
+
         witness.lock().unwrap().samples.clear();
         game.tick_world(true).unwrap();
         assert_eq!(events(witness), turns(&[between_early, after_early]));
@@ -609,5 +676,105 @@ fn tnt_and_falling_blocks_wait_for_their_side_of_the_announcement_cut() {
                 .collect::<Vec<_>>(),
             [3, 3, 2]
         );
+        assert!(!mod_api::__private::mods().is_empty());
+        prepare_landings(game);
+        game.tick_world(true).unwrap();
+        assert_eq!(game.entities.falling.len(), 3);
+        assert_landings(game);
+    });
+}
+
+fn prepare_landings(game: &mut ServerGame<'_>) {
+    for x in [2, 5] {
+        let support = format!("setblock {x} 99 13 minecraft:stone");
+        assert!(game.as_console(|g| g.run_command(&support)));
+        summon(
+            game,
+            "minecraft:falling_block",
+            f64::from(x) + 0.5,
+            13.5,
+            FALLING,
+        );
+    }
+}
+
+fn assert_landings(game: &ServerGame<'_>) {
+    let sand = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:sand")
+        .unwrap();
+    assert_eq!(
+        [game.world.block(2, 100, 13), game.world.block(5, 100, 13)],
+        [sand, sand]
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn quiet_batches_tick_each_live_row_and_compact_landed_blocks() {
+    run_with_game_stack(|| {
+        mod_platform::testing::with_mods(Arc::from([]), || {
+            with_level(|game| {
+                assert!(mod_api::__private::mods().is_empty());
+                for x in [3.0, 7.0] {
+                    summon(game, "minecraft:painting", x, 6.0, "{facing:0b}");
+                    summon(game, "minecraft:item_frame", x, 9.0, "{Facing:3b}");
+                    summon(game, "minecraft:trident", x, 12.0, "{}");
+                }
+                assert!(game.as_console(|g| g.run_command("setblock 9 99 2 minecraft:stone")));
+                summon(game, "minecraft:shulker", 9.5, 2.5, "{NoAI:1b}");
+                summon(game, "minecraft:armor_stand", 4.5, 4.5, "{}");
+                summon(game, "minecraft:cow", 12.5, 2.5, "{NoAI:1b}");
+                prepare_landings(game);
+
+                let yields_before = BORROWED_MOB_YIELDS.get();
+                let phases = level_phases(game, true);
+                let batches = [
+                    "tick_paintings",
+                    "tick_item_frames",
+                    "tick_armor_stands",
+                    "tick_tridents",
+                    "tick_mobs",
+                    "tick_end",
+                ];
+                assert_eq!(
+                    phases
+                        .into_iter()
+                        .filter(|name| batches.contains(name))
+                        .collect::<Vec<_>>(),
+                    batches
+                );
+                assert_eq!(
+                    game.entities
+                        .paintings
+                        .iter()
+                        .map(|p| p.ticks)
+                        .collect::<Vec<_>>(),
+                    [1, 1]
+                );
+                assert_eq!(
+                    game.entities
+                        .item_frames
+                        .iter()
+                        .map(|f| f.ticks)
+                        .collect::<Vec<_>>(),
+                    [1, 1]
+                );
+                assert_eq!(
+                    game.entities
+                        .tridents
+                        .iter()
+                        .map(|t| t.age)
+                        .collect::<Vec<_>>(),
+                    [1, 1]
+                );
+                assert_eq!(game.entities.armor_stands[0].tick_count, 1);
+                assert_eq!(BORROWED_MOB_YIELDS.get() - yields_before, 1);
+                assert!(game.entities.falling.is_empty());
+                assert_landings(game);
+            });
+        })
     });
 }
