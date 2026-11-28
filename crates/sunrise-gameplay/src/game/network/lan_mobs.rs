@@ -33,7 +33,7 @@ impl ServerGame<'_> {
                 (g.conn, g.uuid, moved)
             })
             .collect();
-        let mut views = Vec::new();
+        let mut views = Vec::with_capacity(conns.len());
         for (conn, uuid, moved) in conns {
             if let Some(Some(v)) = self.as_guest(conn, |g| g.player_view()) {
                 views.push((conn, guest_view(v, uuid, moved)));

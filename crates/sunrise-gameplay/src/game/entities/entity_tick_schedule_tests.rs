@@ -1249,11 +1249,69 @@ fn direct_bench_bodies(game: &mut ServerGame<'_>, mobs: usize, stands: usize, cu
     }
 }
 
+#[inline(always)]
+fn install_bench_guests(
+    game: &mut ServerGame<'_>,
+    count: u32,
+) -> Vec<std::sync::mpsc::Receiver<sunrise_sim::lan::Out>> {
+    use crate::game::server_side::lan::LanSettings;
+    use sunrise_gameplay_common::game::server_side::native_item_places::tests::guest;
+    use sunrise_sim::lan::{NetConfig, PlayerSender, hub::HubConfig};
+
+    game.lan_host(
+        LanSettings {
+            port: 0,
+            guest_commands: false,
+            force_game_mode: false,
+        },
+        NetConfig {
+            listen: false,
+            announce: false,
+            ..NetConfig::lan(0, String::new(), count as usize)
+        },
+        HubConfig {
+            default_game_mode: 0,
+            guest_commands: false,
+            force_game_mode: false,
+            hardcore: false,
+            view_distance: 2,
+            simulation_distance: 2,
+            dimension: game.dim.id().to_owned(),
+            allow_flight: false,
+            seed: 0,
+            max_players: count as usize,
+            integrated: false,
+            levels: Default::default(),
+            level_seeds: Default::default(),
+        },
+    )
+    .unwrap();
+    assert!(game.as_console(|g| g.run_command("fill 2 99 70 22 99 70 minecraft:stone")));
+    (1..=count)
+        .map(|conn| {
+            let mut guest = guest(conn);
+            let (tx, rx) = std::sync::mpsc::channel();
+            guest.sender = PlayerSender::new(tx, Arc::default());
+            guest.entity_id = 10_000 + conn as i32;
+            guest.dimension = game.dim.id().to_owned();
+            guest.position = [f64::from(2 * conn) + 0.5, 100.0, 70.5];
+            guest.previous_position = guest.position;
+            guest.on_ground = true;
+            guest.loaded = true;
+            guest.loading = false;
+            guest.load_timeout = 0;
+            game.server.lan.as_mut().unwrap().hub.guests.push(guest);
+            rx
+        })
+        .collect()
+}
+
 fn measure_mob_cuts(
     mobs: usize,
     stands: usize,
     cuts: usize,
     legacy: bool,
+    guests: u32,
 ) -> (f64, ProjectionOutcome) {
     const WARMUP: usize = 200;
     const TICKS: usize = 200;
@@ -1275,6 +1333,7 @@ fn measure_mob_cuts(
         game.sync_tick_chunks();
         assert!(game.entity_ticking_area()(62, 62));
         direct_bench_bodies(game, mobs, stands, cuts);
+        let _receivers = (guests != 0).then(|| install_bench_guests(game, guests));
         refresh_counts(legacy, || {
             for _ in 0..WARMUP {
                 game.tick_world(true).unwrap();
@@ -1299,6 +1358,9 @@ fn measure_mob_cuts(
                 .all(|stand| stand.tick_count == (WARMUP + TICKS) as i32)
         );
         assert_eq!(BORROWED_MOB_YIELDS.get() - before, cuts * TICKS);
+        if guests != 0 {
+            assert_eq!(game.lan_guest_views().len(), guests as usize);
+        }
         let expected = match (legacy, cuts) {
             (_, 0) => [0, 0, 0, 0],
             (true, _) => [0, cuts * TICKS, 0, 0],
@@ -1320,7 +1382,7 @@ fn measure_mob_no_cut_controls() {
         for stands in [0, 1000] {
             let mut samples = [0.0; 5];
             for sample in &mut samples {
-                *sample = measure_mob_cuts(mobs, stands, 0, false).0;
+                *sample = measure_mob_cuts(mobs, stands, 0, false, 0).0;
             }
             samples.sort_by(f64::total_cmp);
             println!(
@@ -1335,11 +1397,23 @@ fn measure_mob_no_cut_controls() {
 #[ignore = "daily"]
 #[inline(always)]
 fn measure_mob_projection_cuts() {
-    if std::env::var_os("SUNRISE_MEASURE_MOB_CUTS").is_none() {
+    let Some(mode) = std::env::var_os("SUNRISE_MEASURE_MOB_CUTS") else {
         return;
-    }
-    run_with_game_stack(|| {
+    };
+    run_with_game_stack(move || {
         mod_platform::testing::with_mods(Arc::from([]), || {
+            if mode == "guests" {
+                for guests in [0, 10] {
+                    let first = measure_mob_cuts(1000, 500, 1, false, guests).0;
+                    let mixed = measure_mob_cuts(1000, 500, 500, false, guests).0;
+                    let zero = measure_mob_cuts(1000, 500, 0, false, guests).0;
+                    println!(
+                        "guests={guests} zero us/tick={zero:.2} slope us/cut={:.2}",
+                        (mixed - first) / 499.0,
+                    );
+                }
+                return;
+            }
             measure_mob_no_cut_controls();
             for (mobs, cuts) in [
                 (250, &[100][..]),
@@ -1350,8 +1424,8 @@ fn measure_mob_projection_cuts() {
                 let mut unmixed = (0.0, 0.0);
                 let mut first = (0.0, 0.0);
                 for k in [0, 1].into_iter().chain(cuts.iter().copied()) {
-                    let (active_us, active) = measure_mob_cuts(mobs, stands, k, false);
-                    let (legacy_us, legacy) = measure_mob_cuts(mobs, stands, k, true);
+                    let (active_us, active) = measure_mob_cuts(mobs, stands, k, false, 0);
+                    let (legacy_us, legacy) = measure_mob_cuts(mobs, stands, k, true, 0);
                     active.assert_same(&legacy);
                     match k {
                         0 => unmixed = (active_us, legacy_us),
