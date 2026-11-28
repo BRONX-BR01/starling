@@ -615,26 +615,41 @@ fn install_from(
     let p = index
         .project(&project.id)
         .ok_or_else(|| format!("{} isn't in Sunrise's registry.", project.title))?;
-    let v = newest(index, p, level)?;
+    // Starling: a native mod installs as the newest version the store built for this game, which
+    // compiles against it; the newest of all may need a Sunrise this game isn't on yet.
+    let built = match p.kind {
+        index::Kind::NativeMod => crate::starling_store::built_here(),
+        _ => Default::default(),
+    };
+    let v = newest(index, p, level, &built)?;
     install_version(index, local, p, v, home, progress).map(|e| vec![e])
 }
 
 /// A project's newest version for this game that wasn't taken down and that a game serving mod
-/// API `level` runs (any, when the level isn't known).
-fn newest<'a>(
+/// API `level` runs (any, when the level isn't known). Starling: of those, the newest whose file
+/// is among `built` (the `.smod`s the store built for this game, `starling_store::built_here`)
+/// when one is; else the newest, as before.
+pub(crate) fn newest<'a>(
     index: &Index,
     p: &'a index::Project,
     level: Option<u32>,
+    built: &std::collections::BTreeSet<String>,
 ) -> Result<&'a index::Version, String> {
     let (mut taken_down, mut too_new) = (None, false);
+    let mut first = None;
     for v in p.versions.iter().filter(|v| v.game == GAME) {
         if let Some(r) = index.revoked(&p.id, &v.file.sha256) {
             taken_down.get_or_insert(r);
         } else if needs_newer(v, level) {
             too_new = true;
-        } else {
+        } else if built.contains(&v.file.sha256) {
             return Ok(v);
+        } else {
+            first.get_or_insert(v);
         }
+    }
+    if let Some(v) = first {
+        return Ok(v);
     }
     Err(match taken_down {
         _ if too_new => format!("{} {NEEDS_NEWER}: update it first.", p.name),

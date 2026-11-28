@@ -292,11 +292,16 @@ pub fn whole_game_only(index: &Index) -> BTreeSet<String> {
 /// network: the catalogs then list every mod, as before.
 pub fn catalog_hidden() -> &'static BTreeSet<String> {
     static HIDDEN: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
-    HIDDEN.get_or_init(|| {
-        let Some(build) = option_env!("SUNRISE_ANDROID_BUILD_COMMIT").filter(|c| c.len() == 40)
-        else {
-            return BTreeSet::new();
-        };
+    HIDDEN.get_or_init(|| own_index().map(whole_game_only).unwrap_or_default())
+}
+
+/// This APK's own build's index (`mods-<build>/index.json`), read from GitHub once. None for a
+/// game that doesn't say its build, or without the network. It blocks: the catalogs ask from
+/// their search and install threads.
+pub fn own_index() -> Option<&'static Index> {
+    static OWN: std::sync::OnceLock<Option<Index>> = std::sync::OnceLock::new();
+    OWN.get_or_init(|| {
+        let build = option_env!("SUNRISE_ANDROID_BUILD_COMMIT").filter(|c| c.len() == 40)?;
         let text = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
             .timeout_read(Duration::from_secs(20))
@@ -304,11 +309,28 @@ pub fn catalog_hidden() -> &'static BTreeSet<String> {
             .get(&download(STORE_REPO, &mods_tag(build), INDEX))
             .call()
             .ok()
-            .and_then(|response| response.into_string().ok());
-        text.and_then(|text| index(&text, build).ok())
-            .map(|index| whole_game_only(&index))
-            .unwrap_or_default()
+            .and_then(|response| response.into_string().ok())?;
+        index(&text, build).ok()
     })
+    .as_ref()
+}
+
+/// The `.smod`s (by SHA-256) the store built a library of for `abi` in `index`: a version among
+/// them compiles against that build, so it plays there as it is (Compile only downloads it).
+pub fn built_sources(index: &Index, abi: &str) -> BTreeSet<String> {
+    index
+        .mods
+        .values()
+        .filter(|library| library.abi == abi && library.mods.is_empty())
+        .map(|library| library.source.clone())
+        .collect()
+}
+
+/// [`built_sources`] of this APK's build and the phone's ABI ([`own_index`]): empty without them.
+pub fn built_here() -> BTreeSet<String> {
+    own_index()
+        .map(|index| built_sources(index, crate::starling_releases::process_abi()))
+        .unwrap_or_default()
 }
 
 /// The index of `build`, its rows by job; a row a phone shouldn't load is left out.
@@ -488,6 +510,31 @@ mod tests {
             identity: format!("{commit} {id} 1.0.0 1.92.0"),
             mods: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_versions_built_here_are_the_plain_libraries_of_this_abi() {
+        let commit = "c".repeat(40);
+        let one = library("one", &"1".repeat(64), &commit);
+        let mut other_abi = library("two", &"2".repeat(64), &commit);
+        other_abi.abi = "x86_64".into();
+        let mut set = library(MIXINS, &"3".repeat(64), &commit);
+        set.mods = vec!["a".into(), "b".into()];
+        let index = Index {
+            mods: [&one, &other_abi, &set]
+                .into_iter()
+                .map(|l| (l.job.clone(), l.clone()))
+                .collect(),
+            failed: BTreeMap::new(),
+        };
+        assert_eq!(
+            built_sources(&index, "arm64-v8a"),
+            BTreeSet::from(["1".repeat(64)])
+        );
+        assert_eq!(
+            built_sources(&index, "x86_64"),
+            BTreeSet::from(["2".repeat(64)])
+        );
     }
 
     /// A library as an index lists it.
