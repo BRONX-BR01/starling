@@ -7,6 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     num::NonZeroU32,
 };
+use sunrise_core::fast_hash::FxHashMap;
 use sunrise_core::{geometry::Vec3, nbt::Tag};
 use sunrise_gameplay_common::entity_uuids::EntityUuids;
 use sunrise_sim::{
@@ -21,35 +22,48 @@ use sunrise_sim::{
 };
 
 #[derive(Debug, Default)]
-pub struct ExceptionalMembership(Option<(Journal, MembershipRecord)>);
+pub struct ExceptionalMembership(Option<(Option<Journal>, MembershipRecord)>);
 
 impl ExceptionalMembership {
     #[inline(always)]
     pub fn publish(journal: Option<&Journal>, record: Option<MembershipRecord>) -> Self {
-        let Some((journal, record)) = journal
-            .filter(|journal| journal.membership_enabled())
-            .zip(record)
-        else {
-            return Self::default();
-        };
-        journal.push_membership(MembershipChange::Install(record));
-        Self(Some((journal.clone(), record)))
+        Self(record.map(|record| {
+            let journal = journal.filter(|journal| journal.membership_enabled());
+            if let Some(journal) = journal {
+                journal.push_membership(MembershipChange::Install(record));
+            }
+            (journal.cloned(), record)
+        }))
     }
 
     #[inline(always)]
     pub fn rebind(&mut self, journal: &Journal) {
         if let Some((previous, record)) = &self.0
-            && !previous.same_epoch(journal)
+            && !previous
+                .as_ref()
+                .is_some_and(|previous| previous.same_epoch(journal))
         {
-            *self = Self::publish(Some(journal), Some(*record));
+            let record = *record;
+            *self = Self::default();
+            *self = Self::publish(Some(journal), Some(record));
         }
+    }
+
+    #[inline(always)]
+    pub(in crate::game) fn unbound_copy(&self) -> Self {
+        Self::publish(None, self.record())
+    }
+
+    #[inline(always)]
+    pub(in crate::game) fn record(&self) -> Option<MembershipRecord> {
+        self.0.as_ref().map(|(_, record)| *record)
     }
 }
 
 impl Drop for ExceptionalMembership {
     #[inline(always)]
     fn drop(&mut self) {
-        if let Some((journal, record)) = &self.0 {
+        if let Some((Some(journal), record)) = &self.0 {
             journal.push_membership(MembershipChange::Remove(record.address()));
         }
     }
@@ -269,11 +283,11 @@ pub struct EntityMemory {
     pub attachment_encode_error: Option<sunrise_mod_runtime::attachments::AttachmentEncodeError>,
     pub dragon_death_canceled: Option<HashSet<[i32; 4]>>,
     pub entity_metadata_on_disk: bool,
-    membership_journal: Option<Journal>,
-    refused_membership: HashMap<u32, ExceptionalMembership>,
-    removed_vehicle_membership: HashMap<u32, ExceptionalMembership>,
+    membership_binding: Option<(Journal, mod_api::DimensionKey)>,
+    refused_membership: FxHashMap<u32, ExceptionalMembership>,
+    removed_vehicle_membership: FxHashMap<u32, ExceptionalMembership>,
     // Transfer lifetimes cross the existing passenger extraction return alongside the bodies.
-    pub passenger_transfers: HashMap<u32, ExceptionalMembership>,
+    pub passenger_transfers: FxHashMap<u32, ExceptionalMembership>,
 }
 
 impl EntityMemory {
@@ -284,19 +298,21 @@ impl EntityMemory {
         dimension: mod_api::DimensionKey,
     ) {
         if !journal.membership_enabled() {
-            self.membership_journal = None;
+            self.membership_binding = None;
             self.refused_membership.clear();
-            self.removed_vehicle_membership.clear();
+            for lifetime in self.removed_vehicle_membership.values_mut() {
+                lifetime.rebind(journal);
+            }
             return;
         }
         if self
-            .membership_journal
+            .membership_binding
             .as_ref()
-            .is_some_and(|old| old.same_epoch(journal))
+            .is_some_and(|(old, level)| old.same_epoch(journal) && *level == dimension)
         {
             return;
         }
-        self.membership_journal = Some(journal.clone());
+        self.membership_binding = Some((journal.clone(), dimension));
         self.refused_membership
             .retain(|id, _| self.off_level.contains_key(id));
         self.removed_vehicle_membership
@@ -305,27 +321,37 @@ impl EntityMemory {
             let record = Self::retained_record(
                 dimension,
                 id,
-                self.uuid_of(id),
+                self.uuids.get(&id).copied(),
                 object.membership_identity(),
                 RetainedReason::RefusedAdmission,
             );
+            self.refused_membership.remove(&id);
             self.refused_membership
                 .insert(id, ExceptionalMembership::publish(Some(journal), record));
         }
         for (&id, object) in &self.removed_vehicles {
-            if let Some(lifetime) = self.removed_vehicle_membership.get_mut(&id) {
-                lifetime.rebind(journal);
-            } else {
-                let record = Self::retained_record(
-                    dimension,
-                    id,
-                    self.uuid_of(id),
-                    object.membership_identity(None),
-                    RetainedReason::RemovedVehicle,
-                );
-                self.removed_vehicle_membership
-                    .insert(id, ExceptionalMembership::publish(Some(journal), record));
-            }
+            let old = self.removed_vehicle_membership.remove(&id);
+            let old_record = old.as_ref().and_then(ExceptionalMembership::record);
+            drop(old);
+            let (kind, join, subtype) = old_record.map_or_else(
+                || object.membership_identity(None),
+                |record| {
+                    (
+                        record.location.owner.kind,
+                        record.location.join,
+                        record.details.subtype,
+                    )
+                },
+            );
+            let record = Self::retained_record(
+                dimension,
+                id,
+                self.uuids.get(&id).copied(),
+                (kind, join, subtype),
+                RetainedReason::RemovedVehicle,
+            );
+            self.removed_vehicle_membership
+                .insert(id, ExceptionalMembership::publish(Some(journal), record));
         }
         for lifetime in self.passenger_transfers.values_mut() {
             lifetime.rebind(journal);
@@ -334,7 +360,7 @@ impl EntityMemory {
 
     #[inline(always)]
     pub fn membership_journal(&self) -> Option<&Journal> {
-        self.membership_journal.as_ref()
+        self.membership_binding.as_ref().map(|(journal, _)| journal)
     }
 
     #[inline(always)]
@@ -372,7 +398,7 @@ impl EntityMemory {
         );
         self.off_level.insert(id, object);
         self.refused_membership.remove(&id);
-        if let Some(journal) = &self.membership_journal {
+        if let Some((journal, _)) = &self.membership_binding {
             self.refused_membership
                 .insert(id, ExceptionalMembership::publish(Some(journal), record));
         }
@@ -414,9 +440,14 @@ impl EntityMemory {
         );
         self.removed_vehicles.insert(id, vehicle);
         self.removed_vehicle_membership.remove(&id);
-        if let Some(journal) = &self.membership_journal {
-            self.removed_vehicle_membership
-                .insert(id, ExceptionalMembership::publish(Some(journal), record));
+        if record.is_some() {
+            self.removed_vehicle_membership.insert(
+                id,
+                ExceptionalMembership::publish(
+                    self.membership_binding.as_ref().map(|(journal, _)| journal),
+                    record,
+                ),
+            );
         }
     }
 

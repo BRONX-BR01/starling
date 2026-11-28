@@ -519,7 +519,7 @@ impl crate::game::ServerGame<'_> {
                 .persist
                 .bind_exceptional_membership(&journal, self.common.dim.key());
             for arrival in &mut self.common.end.arrivals {
-                arrival.membership.rebind(&journal);
+                arrival.bind_membership(&journal);
             }
             if let Some(super::natural_spawning::NaturalAdmission::Detached(candidate)) =
                 &mut self.server.natural_admission

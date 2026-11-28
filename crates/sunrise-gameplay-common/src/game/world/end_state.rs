@@ -1,11 +1,18 @@
-use crate::game::entity_memory::ExceptionalMembership;
+use crate::game::{
+    Dim,
+    entity_memory::{ExceptionalMembership, exceptional_location},
+};
 use std::{collections::HashMap, sync::Arc};
 use sunrise_core::{
     geometry::Vec3,
     random::{LegacyRandom, RandomSource},
 };
 use sunrise_level::containers::BlockEntity;
-use sunrise_sim::{projectiles::Projectile, vanillagen::VanillaTerrain};
+use sunrise_sim::{
+    join_seq::residency::{IdentityDetails, Journal, Kind, table::MembershipRecord},
+    projectiles::Projectile,
+    vanillagen::VanillaTerrain,
+};
 
 /// ServerLevel.END_SPAWN_POINT.
 pub const END_SPAWN: [i32; 3] = [100, 50, 0];
@@ -40,7 +47,34 @@ impl Clone for GatewayArrival {
             traveller: self.traveller.clone(),
             job: self.job,
             target: self.target,
-            membership: ExceptionalMembership::default(),
+            membership: self.membership.unbound_copy(),
+        }
+    }
+}
+
+impl GatewayArrival {
+    #[inline(always)]
+    pub fn bind_membership(&mut self, journal: &Journal) {
+        if self.membership.record().is_none()
+            && let Arriving::Pearl(pearl) = &self.traveller
+            && let Some(id) = std::num::NonZeroU32::new(pearl.id)
+        {
+            let location = exceptional_location(Dim::End.key(), Kind::Projectile, pearl.join);
+            let details = IdentityDetails {
+                known_uuid: pearl.uuid,
+                ..IdentityDetails::default()
+            };
+            self.membership = ExceptionalMembership::publish(
+                Some(journal),
+                Some(MembershipRecord::transferred(
+                    location,
+                    id,
+                    details,
+                    Some(location),
+                )),
+            );
+        } else {
+            self.membership.rebind(journal);
         }
     }
 }

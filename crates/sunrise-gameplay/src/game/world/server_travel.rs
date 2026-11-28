@@ -230,7 +230,7 @@ fn extract_vehicle_root_for_transfer<
     let mut v = list.remove_for_transfer(i);
     v.arrive(at, yaw, motion);
     let source_join = v.join_seq();
-    v.set_join_seq(JoinSeq::UNJOINED);
+    v.set_join_seq(sunrise_sim::join_seq::JoinSeq::UNJOINED);
     Some((v, source_join))
 }
 

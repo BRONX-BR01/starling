@@ -241,7 +241,7 @@ impl crate::game::ServerGame<'_> {
                 destination.id()
             ));
         }
-        let extracted = self.extract_general_tree_for_transfer(&mut tree);
+        let extracted = self.extract_general_tree_for_transfer(&mut tree, destination);
         // The removals are leaves of the source level
         // (`PersistentEntitySectionManager.stopTracking`): flush them there.
         self.native_leaves_flush();
@@ -281,7 +281,11 @@ impl crate::game::ServerGame<'_> {
     }
 
     #[inline(always)]
-    fn extract_general_tree_for_transfer(&mut self, tree: &mut [usize]) -> ExtractedGeneralTree {
+    fn extract_general_tree_for_transfer(
+        &mut self,
+        tree: &mut [usize],
+        destination: sunrise_gameplay_common::game::Dim,
+    ) -> ExtractedGeneralTree {
         tree.sort_unstable();
         let mut extracted = Vec::new();
         for &index in tree.iter().rev() {
@@ -295,7 +299,11 @@ impl crate::game::ServerGame<'_> {
                         known_uuid: Some(row.uuid),
                         ..IdentityDetails::default()
                     },
-                    None,
+                    Some(exceptional_location(
+                        destination.key(),
+                        Kind::General,
+                        JoinSeq::UNJOINED,
+                    )),
                 )
             });
             let membership =
