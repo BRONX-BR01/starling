@@ -361,12 +361,15 @@ pub fn sync_armor_bones_to_humanoid(
             continue;
         };
         let pose = part.pose();
-        snap.rotation = Vec3::new(-pose.x_rot, -pose.y_rot, pose.z_rot);
-        snap.translation = segment.match_translation(pose.x, pose.y, pose.z);
+        snap.rotation += Vec3::new(-pose.x_rot, -pose.y_rot, pose.z_rot);
+        snap.translation += segment.match_translation(pose.x, pose.y, pose.z);
     }
 }
 
 /// Submit the armor segments for `slot` using GeckoLib's `GeoArmorRenderer` pose adjustment.
+///
+/// Sunrise's entity-layer draw surface is already Y-up at the entity's feet (`y = 0` feet,
+/// `y = 1.5` neck), matching Bedrock geometry coordinates directly.
 pub fn submit_armor_slot(
     model: &BakedGeoModel,
     slot: ArmorLayerSlot,
@@ -375,15 +378,11 @@ pub fn submit_armor_slot(
     tint_rgb: u32,
     draw: &mut dyn BlockEntityDrawContext,
 ) {
-    draw.push();
-    draw.translate([0.0, 24.0 / 16.0, 0.0]);
-    draw.scale([-1.0, -1.0, 1.0]);
     for &segment in ArmorSegment::for_slot(slot) {
         if let Some(bone) = model.get_bone(segment.default_bone_name()) {
             submit_bone(bone, snapshots, texture_sprite, tint_rgb, draw);
         }
     }
-    draw.pop();
 }
 
 /// Shared [`mod_api::RenderDataKey`] used by [`GeoEntityRenderer`] and
@@ -445,10 +444,11 @@ fn pose_looping_animation(
         && let Some(anims) = crate::runtime().cache().get_animations(set_id)
         && let Some(anim) = anims.get(anim_name)
     {
-        let anim_time = if anim.length > 0.0 {
-            age_ticks.rem_euclid(anim.length)
+        let age_seconds = age_ticks / 20.0;
+        let anim_time = if anim.length.is_finite() && anim.length > 0.0 {
+            age_seconds.rem_euclid(anim.length)
         } else {
-            age_ticks
+            age_seconds
         };
         let state = ControllerState {
             animation_point: crate::AnimationPoint::create(
@@ -463,8 +463,8 @@ fn pose_looping_animation(
             additive: false,
             easing_override: None,
             query_values: HashMap::from([
-                ("query.anim_time".into(), anim_time / 20.0),
-                ("query.life_time".into(), age_ticks / 20.0),
+                ("query.anim_time".into(), anim_time),
+                ("query.life_time".into(), age_seconds),
             ]),
         };
         return pose_model(model, &[state]);
@@ -695,5 +695,62 @@ impl mod_api::EntityRenderLayer for GeoArmorLayer {
             draw,
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::loading::{parse_animations_json, parse_geometry_json};
+    use std::sync::Arc;
+
+    #[test]
+    fn pose_looping_animation_converts_ticks_to_seconds_and_handles_molang_infinite_length() {
+        let model = parse_geometry_json(
+            r#"{
+              "format_version": "1.12.0",
+              "minecraft:geometry": [{
+                "description": { "identifier": "geometry.t", "texture_width": 16, "texture_height": 16 },
+                "bones": [{ "name": "wing", "pivot": [0, 0, 0], "cubes": [] }]
+              }]
+            }"#,
+        )
+        .unwrap();
+        let anims = parse_animations_json(
+            r#"{
+              "format_version": "1.8.0",
+              "animations": {
+                "flap": {
+                  "loop": true,
+                  "bones": {
+                    "wing": { "rotation": [0, 0, "math.sin(query.anim_time * 360) * 90"] }
+                  }
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(anims.get("flap").unwrap().length, f64::MAX);
+        crate::runtime()
+            .cache()
+            .insert_animations("test:molang_flap", Arc::new(anims));
+
+        // 5 ticks = 0.25s -> sin(90 deg) * 90 deg = +90 deg (+PI/2 rad).
+        let at_quarter =
+            pose_looping_animation(&model, Some("test:molang_flap"), Some("flap"), 5.0);
+        let z_quarter = at_quarter.get("wing").unwrap().rotation.z;
+        assert!(
+            (z_quarter - std::f32::consts::FRAC_PI_2).abs() < 1e-4,
+            "expected +PI/2 rad at 5 ticks (0.25s), got {z_quarter}"
+        );
+
+        // 15 ticks = 0.75s -> sin(270 deg) * 90 deg = -90 deg (-PI/2 rad).
+        let at_three_quarters =
+            pose_looping_animation(&model, Some("test:molang_flap"), Some("flap"), 15.0);
+        let z_three_quarters = at_three_quarters.get("wing").unwrap().rotation.z;
+        assert!(
+            (z_three_quarters + std::f32::consts::FRAC_PI_2).abs() < 1e-4,
+            "expected -PI/2 rad at 15 ticks (0.75s), got {z_three_quarters}"
+        );
     }
 }
