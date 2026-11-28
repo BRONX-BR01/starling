@@ -1,8 +1,10 @@
 # Shader scene suite
 
 `tools/shader_scenes.py` photographs fixed views with two Sunrise builds, base and head, on the same world, scenes,
-pack and options, and compares every picture pixel for pixel at full resolution. A pixel that differs is a
-difference between the builds: the same build captured twice writes the same bytes. It catches visual regressions
+pack and options, and compares every picture pixel for pixel at full resolution. Both sides must draw on the same
+renderer with the same prepared resources (the report checks both). Run one build as both base and head first (A
+against A): when every view is equal, that build writes the same bytes every run on this machine, and a pixel that
+differs between two builds is then the builds' difference. It catches visual regressions
 of a change, with or without a shader pack, and is the scene proof for changes that must keep the picture bit for
 bit (a planner off and on: the same build twice, with `--head-env` setting the switch). It needs a GPU and prepared
 resources, so it is a developer tool, not a CI job; its own logic is tested by `tests/test_shader_scenes.py`.

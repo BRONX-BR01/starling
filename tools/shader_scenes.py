@@ -19,8 +19,10 @@ vanilla setup commands. Every run writes under one output folder:
     python3 tools/shader_scenes.py run --out OUT --base-bin-dir BASE --head-bin-dir HEAD --pack PACKS/BSL.zip
 
 Each picture is `sunrise-ctl screenshot-sequence FRAMES STEP_MS`, under SUNRISE_STILL=1 with the world frozen: the
-pack starts over and draws its frames on a set clock, so one build writes the same bytes every run and any pixel
-that differs between base and head is the builds' difference. Packs are only loaded (copied into each game's
+pack starts over and draws its frames on a set clock. On the same renderer and prepared resources (which the
+report checks), a run of one build as both base and head (A against A) shows whether that build writes the same
+bytes every run on this machine; once it does, a pixel that differs between base and head is the builds'
+difference. Packs are only loaded (copied into each game's
 shaderpacks/), never read. Nothing here is committed: no pictures, worlds or packs.
 
 Exit status: 0 every view valid and equal; 1 the comparison completed and some valid view differs; 2 some view
@@ -439,7 +441,9 @@ def _tree_entries(root):
     each path to them is in the entries, so adding or removing a link changes them."""
     root = os.path.realpath(root)
     entries, walked = [], {root: "."}
-    for folder, subfolders, names in os.walk(root, followlinks=True):
+    def unreadable(error):
+        raise SystemExit(f"{root}: {error.filename} can't be read ({error.strerror}): its identity can't be taken")
+    for folder, subfolders, names in os.walk(root, followlinks=True, onerror=unreadable):
         relative = Path(folder).relative_to(root).as_posix()
         subfolders.sort()
         for sub in list(subfolders):

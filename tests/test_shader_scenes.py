@@ -343,6 +343,18 @@ class PackTests(unittest.TestCase):
             (plain / "assets" / "minecraft" / "loop").symlink_to(plain / "assets")
             self.assertEqual(second, ss.resources_digest(plain))
 
+    def test_a_folder_the_digest_cant_read_is_a_setup_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            resources = Path(tmp) / "res"
+            (resources / "assets").mkdir(parents=True)
+
+            def walk(top, **kwargs):
+                kwargs["onerror"](PermissionError(13, "Permission denied", str(resources / "assets")))
+                yield from ()
+            with mock.patch.object(ss.os, "walk", walk), self.assertRaises(SystemExit) as caught:
+                ss.resources_digest(resources)
+            self.assertIn("assets can't be read (Permission denied)", str(caught.exception))
+
     def test_every_path_to_a_linked_folder_is_in_the_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
