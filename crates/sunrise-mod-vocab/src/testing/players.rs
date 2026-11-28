@@ -149,6 +149,8 @@ pub struct FakePlayer {
     pub infinite_materials: bool,
     /// Their live command permission level. `PlayerRef::can_use_game_master_blocks`
     /// requires level 2 or higher and `infinite_materials`, regardless of game mode.
+    /// Use levels 0 through 4 to model a real player; the fixture returns the configured
+    /// value unchanged.
     pub permission_level: u8,
 }
 
