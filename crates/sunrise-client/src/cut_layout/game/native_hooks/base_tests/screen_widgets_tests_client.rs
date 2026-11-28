@@ -4346,16 +4346,58 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             game.common.inventory[1] = None;
             game.common.level.recipe_book.open = [false; 4];
             game.common.level.recipe_book.filtering = [false; 4];
-            game.common
-                .level
-                .recipe_book
-                .recipes
-                .insert("minecraft:oak_planks".into());
-            game.common
-                .level
-                .recipe_book
-                .recipes
-                .insert("minecraft:spruce_planks".into());
+            {
+                use sunrise_protocol::packets::play::Clientbound;
+                use sunrise_protocol::packets::recipes::{
+                    HolderSet, RecipeBookAdd, RecipeBookEntry, RecipeDisplay, SlotDisplay,
+                };
+                let (oak_log, spruce_log, oak_planks, spruce_planks, crafting_table, category) = {
+                    let builtin = &game.client.remote.as_ref().unwrap().builtin;
+                    let items = builtin.get("minecraft:item").unwrap();
+                    let category = builtin
+                        .get("minecraft:recipe_book_category")
+                        .and_then(|ids| ids.id("minecraft:crafting_building_blocks"))
+                        .unwrap_or(0);
+                    (
+                        items.id("minecraft:oak_log").unwrap(),
+                        items.id("minecraft:spruce_log").unwrap(),
+                        items.id("minecraft:oak_planks").unwrap(),
+                        items.id("minecraft:spruce_planks").unwrap(),
+                        items.id("minecraft:crafting_table").unwrap(),
+                        category,
+                    )
+                };
+                game.apply_packet(Clientbound::RecipeBookAdd(RecipeBookAdd {
+                    entries: vec![
+                        RecipeBookEntry {
+                            id: 1,
+                            display: RecipeDisplay::Shapeless {
+                                ingredients: vec![SlotDisplay::Item(oak_log)],
+                                result: SlotDisplay::Item(oak_planks),
+                                station: SlotDisplay::Item(crafting_table),
+                            },
+                            group: 1,
+                            category,
+                            requirements: Some(vec![HolderSet::Items(vec![oak_log])]),
+                            flags: 0,
+                        },
+                        RecipeBookEntry {
+                            id: 2,
+                            display: RecipeDisplay::Shapeless {
+                                ingredients: vec![SlotDisplay::Item(spruce_log)],
+                                result: SlotDisplay::Item(spruce_planks),
+                                station: SlotDisplay::Item(crafting_table),
+                            },
+                            group: 1,
+                            category,
+                            requirements: Some(vec![HolderSet::Items(vec![spruce_log])]),
+                            flags: 0,
+                        },
+                    ],
+                    replace: true,
+                }))
+                .unwrap();
+            }
             game.set_screen(Screen::Inventory);
             game.observe_screen();
             let inv_toggle_id = {
@@ -4516,7 +4558,13 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             game.common.inventory[0] = None;
             game.common.inventory[1] = None;
             game.common.level.recipe_book.open = [false; 4];
-            game.common.level.recipe_book.recipes.clear();
+            game.apply_packet(sunrise_protocol::packets::play::Clientbound::RecipeBookAdd(
+                sunrise_protocol::packets::recipes::RecipeBookAdd {
+                    entries: Vec::new(),
+                    replace: true,
+                },
+            ))
+            .unwrap();
             game.close_container_client();
             game.client.remote = None;
             drop(_inv_pipe);
