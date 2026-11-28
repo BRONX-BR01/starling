@@ -1,6 +1,24 @@
 //! Moved here from the game so mods can name it.
 #[allow(unused_imports)]
 use crate::*;
+/// An opaque token for one opening of a menu, even if the window id is reused.
+/// Obtain it from [`crate::MenuRef::opening`] and send it in a typed play payload.
+/// It identifies an opening, not a permission to act. In the server handler, use the
+/// payload context's sending player and server host. Before applying the edit, check in order:
+///
+/// 1. [`player.container_menu(host)`](crate::PlayerRef::container_menu) returns a menu.
+/// 2. [`menu.opening(host)`](crate::MenuRef::opening) equals `Some(opening)`.
+/// 3. [`player.is_spectator(host)`](crate::PlayerRef::is_spectator) equals `Some(false)`.
+/// 4. [`menu.still_valid(host)`](crate::MenuRef::still_valid) equals `Some(true)`.
+///
+/// Discard the edit if any check fails. The validity read does not close the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
+// exhaustive: private fields keep the opening opaque.
+pub struct MenuOpening {
+    pub(crate) window: i32,
+    pub(crate) opening: u64,
+}
+
 /// One click on the local player's open menu, submitted with `MenuRef::click`.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, sunrise_mod_api_macros::Wire)]
