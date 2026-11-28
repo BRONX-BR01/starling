@@ -299,6 +299,13 @@ impl Area {
     }
 }
 
+fn has_doc_hidden(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        matches!(&attr.meta, syn::Meta::List(list)
+            if list.path.is_ident("doc") && list.tokens.to_string() == "hidden")
+    })
+}
+
 /// The traits of one area file by tier. Only `<Camel><Tier>` and the explicitly listed draw
 /// contexts and services are accepted: an unknown trait cannot be reached through the Host.
 /// Imports and file/item attributes are allowed, but modules, macros and other items are refused
@@ -359,6 +366,11 @@ fn area_tiers(camel: &str, file: syn::File) -> Result<BTreeMap<Tier, Vec<Entry>>
                 "unrecognised trait `{name}`: expected `{camel}<Host|ServerHost|ClientHost|Backend|ClientBackend|BackendMut|ClientBackendMut>` or an explicitly listed draw context or service"
             ));
         };
+        if tier.backend() && !has_doc_hidden(&item.attrs) {
+            return Err(format!(
+                "handle backend trait `{name}` must carry `#[doc(hidden)]` so it does not leak into the public API surface"
+            ));
+        }
         let entries = item
             .items
             .into_iter()
@@ -2663,7 +2675,7 @@ fn main() {{
     #[test]
     fn an_area_file_reads_its_tier_traits() {
         let file = syn::parse_str(
-            "pub trait ItemsHost { fn a(&self); } pub trait ItemsBackendMut { fn b(&mut self); }",
+            "pub trait ItemsHost { fn a(&self); } #[doc(hidden)] pub trait ItemsBackendMut { fn b(&mut self); }",
         )
         .unwrap();
         let tiers = area_tiers("Items", file).unwrap();
@@ -2672,6 +2684,31 @@ fn main() {{
             [Tier::Host, Tier::BackendMut]
         );
         assert_eq!(tiers[&Tier::Host][0].name, "a");
+    }
+
+    #[test]
+    fn handle_backend_traits_must_be_doc_hidden() {
+        for name in [
+            "ItemsBackend",
+            "ItemsBackendMut",
+            "ItemsClientBackend",
+            "ItemsClientBackendMut",
+        ] {
+            let visible = syn::parse_str(&format!("pub trait {name} {{ fn f(&self); }}")).unwrap();
+            let error = area_tiers("Items", visible).err().unwrap();
+            assert!(error.contains(name), "{error}");
+            assert!(error.contains("#[doc(hidden)]"), "{error}");
+
+            let hidden = syn::parse_str(&format!(
+                "#[doc(hidden)] pub trait {name} {{ fn f(&self); }}"
+            ))
+            .unwrap();
+            assert!(area_tiers("Items", hidden).is_ok(), "{name}");
+        }
+        for name in ["ItemsHost", "ItemsServerHost", "ItemsClientHost"] {
+            let visible = syn::parse_str(&format!("pub trait {name} {{ fn f(&self); }}")).unwrap();
+            assert!(area_tiers("Items", visible).is_ok(), "{name}");
+        }
     }
 
     #[test]

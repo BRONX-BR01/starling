@@ -3,6 +3,8 @@
 use crate::*;
 
 /// Player-targeted sends, exposed naturally through [`PlayerRef::send_payload`].
+// hidden: a handle's backend, reached through `BackendMut`; mods call the handle, never this trait
+#[doc(hidden)]
 #[sunrise_mod_api_macros::host_area]
 pub trait PayloadsBackendMut {
     /// Side: server.
