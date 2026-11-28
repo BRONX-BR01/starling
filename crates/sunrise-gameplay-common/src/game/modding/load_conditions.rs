@@ -354,23 +354,39 @@ fn builtin_command_registries(
 
 /// Static built-in registries whose tags are bound before `WORLD_REGISTRIES` /
 /// `DIMENSION_REGISTRIES` load (`WorldLoader.java.patch` lines 43, 51 `staticLayerTags`).
-const WORLDGEN_STATIC_TAG_REGISTRIES: [&str; 6] = [
+const WORLDGEN_STATIC_TAG_REGISTRIES: [&str; 7] = [
     "block",
     "item",
     "fluid",
     "entity_type",
     "game_event",
     "villager_profession",
+    "potion",
 ];
 
 /// Builds the `LoadConditions` used by worldgen and dimension pack loaders
-/// (`RegistryDataLoader.WORLD_REGISTRIES` / `DIMENSION_REGISTRIES`).
+/// (`RegistryDataLoader.WORLD_REGISTRIES` / `DIMENSION_REGISTRIES`), matching
+/// `WorldLoader.java.patch` (`staticLayerTags`) and
+/// `ResourceManagerRegistryLoadTask.java.patch` (`FeatureFlags.VANILLA_SET`):
+/// - Static registry entries come from `command-registries.json` and frozen mod custom static
+///   registries (`custom_registry_directories`), for `neoforge:registered`.
+/// - Static-layer tags (`WORLDGEN_STATIC_TAG_REGISTRIES`, including built-in `c:` convention
+///   tags via `tag_layers::load`, plus mod custom static registries) are loaded from `resources`
+///   and `packs`, so `neoforge:tag_empty` and `fabric:tags_populated` work in worldgen and
+///   dimension files.
 pub fn worldgen_load_conditions(
     base: &sunrise_world::conditions::LoadConditions,
     resources: &std::path::Path,
     packs: &[&sunrise_level::datapack::DataPack],
 ) -> sunrise_world::conditions::LoadConditions {
-    let registries = builtin_command_registries(resources);
+    let custom_dirs = mod_api::__private::custom_registry_directories();
+    let mut registries = builtin_command_registries(resources);
+    for dir in custom_dirs {
+        registries.insert(
+            dir.id().to_owned(),
+            dir.entry_ids().iter().map(ToString::to_string).collect(),
+        );
+    }
     let mut pack_tag_files: BTreeMap<String, Vec<Vec<u8>>> = BTreeMap::new();
     for pack in packs {
         if pack.id == "vanilla" {
@@ -386,18 +402,23 @@ pub fn worldgen_load_conditions(
             let Some(after_tags) = rest.strip_prefix("tags/") else {
                 continue;
             };
-            let Some((kind, path)) = after_tags.split_once('/') else {
+            let Some(rel) = after_tags.strip_suffix(".json") else {
                 continue;
             };
-            if !WORLDGEN_STATIC_TAG_REGISTRIES.contains(&kind) {
+            let matches_builtin = rel
+                .split_once('/')
+                .is_some_and(|(kind, _)| WORLDGEN_STATIC_TAG_REGISTRIES.contains(&kind));
+            let matches_custom = custom_dirs.iter().any(|dir| {
+                rel.strip_prefix(dir.tag_directory())
+                    .and_then(|tail| tail.strip_prefix('/'))
+                    .is_some_and(|path| !path.is_empty())
+            });
+            if !matches_builtin && !matches_custom {
                 continue;
             }
-            let Some(path) = path.strip_suffix(".json") else {
-                continue;
-            };
             if let Some(bytes) = pack.read(&file) {
                 pack_tag_files
-                    .entry(format!("tags/{ns}:{kind}/{path}"))
+                    .entry(format!("tags/{ns}:{rel}"))
                     .or_default()
                     .push(bytes);
             }
@@ -421,6 +442,19 @@ pub fn worldgen_load_conditions(
                 .map(|(tag, members)| (tag, !members.is_empty()))
                 .collect();
             bound_tags.push((format!("minecraft:{kind}"), tags));
+        }
+    }
+    for dir in custom_dirs {
+        if let Ok(loaded) =
+            sunrise_world::tag_layers::load(resources, dir.tag_directory(), &tag_overlay, |id| {
+                dir.contains_id(id)
+            })
+        {
+            let tags: Vec<(String, bool)> = loaded
+                .into_iter()
+                .map(|(tag, members)| (tag, !members.is_empty()))
+                .collect();
+            bound_tags.push((dir.id().to_owned(), tags));
         }
     }
     base.clone()
