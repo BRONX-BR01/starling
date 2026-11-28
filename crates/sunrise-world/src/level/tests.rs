@@ -14,28 +14,38 @@ pub(super) struct Fixture {
     pub(super) registry: BlockRegistry,
     pub(super) behaviours: Behaviours,
 }
-pub(super) fn isolated_fixture() -> Option<Fixture> {
-    let root = std::env::var_os("SUNRISE_RESOURCES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.local/sunrise-client")
-                .join(sunrise_core::VANILLA_VERSION)
-        });
-    if !root.join("block-behaviours.json").exists() {
-        eprintln!("skipping level tests: no resources at {}", root.display());
-        return None;
-    }
+pub(super) fn isolated_fixture() -> Fixture {
+    let root = crate::prepared_test_root::prepared_root(&[&["block-behaviours.json"]]);
     let registry = data::load_registry(&root).expect("registry");
     let behaviours = Behaviours::load(&registry, &root).expect("behaviours");
-    Some(Fixture {
+    Fixture {
         registry,
         behaviours,
-    })
+    }
 }
 pub(super) fn fixture() -> Option<&'static Fixture> {
     static FIXTURE: OnceLock<Option<Fixture>> = OnceLock::new();
-    FIXTURE.get_or_init(isolated_fixture).as_ref()
+    FIXTURE
+        .get_or_init(|| {
+            let root = std::env::var_os("SUNRISE_RESOURCES")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../.local/sunrise-client")
+                        .join(sunrise_core::VANILLA_VERSION)
+                });
+            if !root.join("block-behaviours.json").exists() {
+                eprintln!("skipping level tests: no resources at {}", root.display());
+                return None;
+            }
+            let registry = data::load_registry(&root).expect("registry");
+            let behaviours = Behaviours::load(&registry, &root).expect("behaviours");
+            Some(Fixture {
+                registry,
+                behaviours,
+            })
+        })
+        .as_ref()
 }
 pub(crate) struct TestLevel {
     blocks: HashMap<BlockPos, BlockStateId>,

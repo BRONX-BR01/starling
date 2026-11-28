@@ -35,7 +35,7 @@ use {
 };
 
 const TIMEOUT: Duration = Duration::from_secs(15);
-const PLAYER: &str = "DataMapProofClient";
+const PLAYER: &str = "DataMapProof";
 
 struct FuelMap;
 

@@ -710,9 +710,7 @@ fn negotiation_without_channel_disconnects_on_mandatory_and_skips_on_optional() 
                         .encode(),
                 )
                 .unwrap(),
-            cfg::Clientbound::Ping(p) => c
-                .send(&cfg::Serverbound::Pong(cfg::Pong { id: p.id }).encode())
-                .unwrap(),
+            cfg::Clientbound::Ping(p) => c.send(&cfg::Serverbound::Pong(p).encode()).unwrap(),
             cfg::Clientbound::CustomPayload(p) if p.channel == data_map_net::KNOWN_CHANNEL => {
                 panic!("peer without data-map channel must not receive sunrise:data_map_known");
             }
@@ -748,9 +746,7 @@ fn negotiation_without_channel_disconnects_on_mandatory_and_skips_on_optional() 
                         .encode(),
                 )
                 .unwrap(),
-            cfg::Clientbound::Ping(p) => c
-                .send(&cfg::Serverbound::Pong(cfg::Pong { id: p.id }).encode())
-                .unwrap(),
+            cfg::Clientbound::Ping(p) => c.send(&cfg::Serverbound::Pong(p).encode()).unwrap(),
             cfg::Clientbound::CustomPayload(p) if p.channel == data_map_net::KNOWN_CHANNEL => {
                 panic!("peer without data-map channel must not receive sunrise:data_map_known");
             }
@@ -845,9 +841,7 @@ fn negotiation_with_channel_on_optional_only_server_waits_for_reply_before_regis
                         .encode(),
                 )
                 .unwrap(),
-            cfg::Clientbound::Ping(p) => c
-                .send(&cfg::Serverbound::Pong(cfg::Pong { id: p.id }).encode())
-                .unwrap(),
+            cfg::Clientbound::Ping(p) => c.send(&cfg::Serverbound::Pong(p).encode()).unwrap(),
             cfg::Clientbound::CustomPayload(p) if p.channel == data_map_net::KNOWN_CHANNEL => {
                 let entries = data_map_net::decode_known(&p.data).unwrap();
                 assert_eq!(

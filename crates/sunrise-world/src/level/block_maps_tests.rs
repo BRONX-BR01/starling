@@ -6,8 +6,9 @@ use crate::level::{BlockMapValue, BlockMaps};
 use std::sync::Arc;
 
 #[test]
+#[ignore = "daily"]
 fn the_block_maps_drive_fire_weathering_waxing_and_scraping_until_a_reload_removes_them() {
-    let Some(f) = isolated_fixture() else { return };
+    let f = isolated_fixture();
     let mut w = World::new(&f);
     let b = w.b();
     let end_stone = w.id("end_stone", &[]);
