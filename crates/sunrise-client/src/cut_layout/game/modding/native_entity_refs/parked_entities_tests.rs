@@ -1,0 +1,94 @@
+//! `LevelRef::visit_entities_in_parked` (`server.getLevel(key).getEntities(...)` on a level no
+//! player is in) and the moves and removals its handles reach (`Entity.teleportCrossDimension`,
+//! `Entity.discard`): a hook in the Overworld lists and empties a box of the parked Nether, as
+//! Applied Energistics 2's spatial storage swap does (`CachedPlane`).
+use super::tests::{prepare_entity_ticking_neighborhood, with_game};
+use core::ops::ControlFlow;
+use mod_api::{EntityRef, LevelReadError};
+use sunrise_core::geometry::Vec3;
+use sunrise_core::position::ChunkPos;
+use sunrise_gameplay_common::game::Dim;
+
+/// The ids of the dropped items whose UUID ends in `last`, in the level in place.
+fn items_with_uuid(game: &sunrise_gameplay::game::ServerGame<'_>, last: i32) -> Vec<u32> {
+    game.dropped
+        .iter()
+        .filter(|e| game.persist.uuids.get(&e.id) == Some(&[7, 0, 0, last]))
+        .map(|e| e.id)
+        .collect()
+}
+
+/// From the Overworld, `visit_entities_in_parked` finds the two items of the parked Nether's box
+/// with their positions, where `visit_entities_in` refuses that level. `teleport_to_level` brings
+/// the first into the Overworld with its stack and UUID, its old handle then refused, and
+/// `discard` removes the second in the Nether, so a second visit finds nothing. The Nether stays
+/// parked throughout.
+#[test]
+#[ignore = "daily"]
+fn a_hook_lists_a_parked_levels_entities_and_moves_them_into_the_level_in_place() {
+    with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.build_registries();
+        for (uuid, x) in [(1, 8.5), (2, 9.5)] {
+            assert!(game.as_console(|game| game.run_command(&format!(
+                "execute in minecraft:the_nether run summon item {x} 70 8.5 {{UUID:[I;7,0,0,{uuid}],Item:{{id:\"minecraft:diamond\",count:7}},NoGravity:1b}}"
+            ))));
+        }
+        assert_eq!(game.dim, Dim::Overworld);
+        prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 0));
+        let nether = game.level("minecraft:the_nether").unwrap();
+        let (min, max) = ([0.0, 60.0, 0.0], [16.0, 80.0, 16.0]);
+        let visit = |game: &mut sunrise_gameplay::game::ServerGame<'_>| {
+            let mut found: Vec<(EntityRef, [f64; 3])> = Vec::new();
+            let done = game.level_visit_entities_in_parked(nether, min, max, &mut |entity, at| {
+                found.push((entity, at));
+                ControlFlow::Continue(())
+            });
+            assert_eq!(done, Ok(ControlFlow::Continue(())));
+            assert_eq!(game.dim, Dim::Overworld);
+            found
+        };
+
+        let found = visit(game);
+        let [(first, first_at), (second, second_at)] = found[..] else {
+            panic!("the Nether's box holds both items: {found:?}");
+        };
+        assert_eq!((first_at, second_at), ([8.5, 70.0, 8.5], [9.5, 70.0, 8.5]));
+        assert_eq!(
+            game.level_visit_entities_in(nether, min, max, &mut |_| ControlFlow::Continue(())),
+            Err(LevelReadError::Unavailable)
+        );
+
+        assert!(game.entity_teleport_to_level(
+            first,
+            "minecraft:overworld",
+            [2.5, 80.0, 2.5],
+            None
+        ));
+        assert_eq!(game.dim, Dim::Overworld);
+        let [moved] = items_with_uuid(game, 1)[..] else {
+            panic!("the Overworld holds the moved item once");
+        };
+        let item = game.dropped.iter().find(|e| e.id == moved).unwrap();
+        assert_eq!(
+            (&*item.stack.item, item.stack.count),
+            ("minecraft:diamond", 7)
+        );
+        assert_eq!(item.position, Vec3::new(2.5, 80.0, 2.5));
+        assert!(!game.entity_teleport_to_level(
+            first,
+            "minecraft:overworld",
+            [2.5, 80.0, 2.5],
+            None
+        ));
+
+        assert!(game.entity_discard(second));
+        assert!(!game.entity_discard(second));
+        assert_eq!(game.dim, Dim::Overworld);
+        assert!(visit(game).is_empty());
+    });
+}
+
+use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
+
+use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;

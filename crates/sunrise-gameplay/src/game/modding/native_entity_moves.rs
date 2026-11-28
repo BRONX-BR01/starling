@@ -53,7 +53,9 @@ impl crate::game::ServerGame<'_> {
     /// current tick, a vehicle takes its passengers along. In the entity's own
     /// level it is `entity_teleport_to` with the motion kept. False for what
     /// `entity_teleport_to` refuses, a dimension that isn't registered, and
-    /// kinds that cannot change level here (`teleport_target_across`).
+    /// kinds that cannot change level here (`teleport_target_across`). An entity of a parked
+    /// level moves from that level, entered for the move as `/execute in` enters it; false
+    /// inside a transaction, which journals the level in place only.
     pub fn entity_teleport_to_level(
         &mut self,
         entity: EntityRef,
@@ -61,6 +63,14 @@ impl crate::game::ServerGame<'_> {
         pos: [f64; 3],
         rotation: Option<[f32; 2]>,
     ) -> bool {
+        if let Some(t) = self.parked_entity_target(entity) {
+            return self.common.transactions.is_empty()
+                && self
+                    .in_target_level(t, |game| {
+                        game.entity_teleport_to_level(entity, dimension, pos, rotation)
+                    })
+                    .unwrap_or(false);
+        }
         let Some(t) = self.teleport_target(entity, pos, rotation) else {
             return false;
         };
