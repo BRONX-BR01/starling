@@ -1072,9 +1072,7 @@ mod pack_builds;
 #[cfg(feature = "test-support")]
 pub use pack_builds::PackBuildWatch;
 pub use pack_builds::PackBuilds;
-pub(crate) use pack_builds::{
-    BuildOrigin, PackBuild, PackDraws, PackLoading, Retired, RetiredPackBuilds,
-};
+pub(crate) use pack_builds::{BuildOrigin, PackDraws, PackLoading, RetiredPackBuilds};
 
 /// A running `shaders/` pack's block ids (`Renderer::pack_block_ids`).
 #[derive(Debug)]
