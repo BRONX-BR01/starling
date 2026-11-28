@@ -321,3 +321,41 @@ fn visible_vertex_bounds_intersects_nested_clips_within_a_run() {
     );
     assert_eq!(batch.visible_vertex_bounds(0), Some([4.0, 6.0, 22.0, 8.0]));
 }
+
+/// A tiled quad is six vertices whatever its repeats: each carries its corner's place on the
+/// repeating grid in `uv`, the sprite's atlas origin in `glint_uv` and its atlas extent as two
+/// `f16` in `light` (width low), which `fs_tiled` wraps by; the colour is the vertex colour.
+#[test]
+fn a_tiled_quad_carries_its_repeats_and_the_sprites_atlas_rect_in_six_vertices() {
+    let mut batch = HudBatch::scratch([320, 240]);
+    let sprite = Rect {
+        u0: 0.25,
+        v0: 0.5,
+        u1: 0.3125,
+        v1: 0.5625,
+        w: 16,
+        h: 16,
+    };
+    let repeats = [
+        [0.5, 0.25],
+        [61_439.5, 0.25],
+        [61_439.5, 34_559.5],
+        [0.5, 34_559.5],
+    ];
+    batch.quad_tiled(
+        [[0.0, 0.0], [3840.0, 0.0], [3840.0, 2160.0], [0.0, 2160.0]],
+        repeats,
+        &sprite,
+        rgba(1, 2, 3, 4),
+    );
+    assert_eq!(batch.vertices.len(), 6);
+    let corner = [0, 1, 2, 0, 2, 3];
+    for (v, i) in batch.vertices.iter().zip(corner) {
+        assert_eq!(v.uv, repeats[i]);
+        assert_eq!(v.glint_uv, [0.25, 0.5]);
+        assert_eq!(v.color, rgba(1, 2, 3, 4));
+        let extent = [v.light & 0xFFFF, v.light >> 16]
+            .map(|bits| half::f16::from_bits(bits as u16).to_f32());
+        assert_eq!(extent, [0.0625, 0.0625]);
+    }
+}
