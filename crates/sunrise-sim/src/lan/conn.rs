@@ -1923,7 +1923,9 @@ fn login_and_configure(
             return Ok(None);
         }
     }
-    for packet in sync.registry_packets(known_pack, &shared.config.levels) {
+    for packet in
+        sync.registry_packets_for_peer(known_pack, &shared.config.levels, brand == "sunrise")
+    {
         send(c, cfg::Clientbound::RegistryData(packet))?;
     }
     send(c, cfg::Clientbound::UpdateTags(sync.tags_for_brand(&brand)))?;

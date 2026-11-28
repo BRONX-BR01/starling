@@ -72,6 +72,9 @@ impl crate::holder_set::HolderLookup for FluidPredicateBindings {
     fn what(&self) -> &str {
         "fluid"
     }
+    fn registry_key(&self) -> Option<&str> {
+        Some("minecraft:fluid")
+    }
     fn entry(&self, id: &str) -> Result<Vec<u8>, String> {
         fluid(id)
             .map(|kind| bits(kind.mask()))
@@ -86,6 +89,34 @@ impl crate::holder_set::HolderLookup for FluidPredicateBindings {
     }
     fn all(&self) -> Result<Vec<u8>, String> {
         Ok(bits(u8::MAX))
+    }
+    fn entry_keys(&self) -> Option<Result<Vec<String>, String>> {
+        Some(Ok(vec![
+            "minecraft:empty".into(),
+            "minecraft:water".into(),
+            "minecraft:flowing_water".into(),
+            "minecraft:lava".into(),
+            "minecraft:flowing_lava".into(),
+        ]))
+    }
+    fn defined_tag_keys(&self, tag: &str) -> Option<Result<Vec<String>, String>> {
+        let tag = match super::tags::identifier(tag) {
+            Ok(tag) => tag,
+            Err(err) => return Some(Err(err.to_string())),
+        };
+        let mask = *self.tags.get(&tag)?;
+        let keys = [
+            "minecraft:empty",
+            "minecraft:water",
+            "minecraft:flowing_water",
+            "minecraft:lava",
+            "minecraft:flowing_lava",
+        ]
+        .into_iter()
+        .filter(|name| fluid(name).is_ok_and(|kind| kind.mask() & mask != 0))
+        .map(str::to_owned)
+        .collect();
+        Some(Ok(keys))
     }
 }
 fn bits(mask: u8) -> Vec<u8> {

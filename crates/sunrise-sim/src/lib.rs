@@ -145,6 +145,7 @@ pub(crate) mod fresh_process;
 pub mod furnace;
 pub mod gossip;
 pub mod health;
+pub mod holder_set_net;
 pub mod hotbar;
 pub mod hunger;
 pub mod inv_sort;

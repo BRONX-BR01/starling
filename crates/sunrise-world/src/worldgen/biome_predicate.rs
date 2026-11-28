@@ -74,6 +74,9 @@ impl crate::holder_set::HolderLookup for BiomePredicateBindings {
     fn what(&self) -> &str {
         "biome"
     }
+    fn registry_key(&self) -> Option<&str> {
+        Some("minecraft:worldgen/biome")
+    }
     fn entry(&self, id: &str) -> Result<Vec<BiomeId>, String> {
         self.biome(id).map(|b| vec![b]).map_err(|e| e.to_string())
     }
@@ -84,6 +87,22 @@ impl crate::holder_set::HolderLookup for BiomePredicateBindings {
     }
     fn all(&self) -> Result<Vec<BiomeId>, String> {
         Ok(self.names.values().copied().collect())
+    }
+    fn entry_keys(&self) -> Option<Result<Vec<String>, String>> {
+        Some(Ok(self.names.keys().cloned().collect()))
+    }
+    fn defined_tag_keys(&self, tag: &str) -> Option<Result<Vec<String>, String>> {
+        let name = match super::tags::identifier(tag) {
+            Ok(name) => name,
+            Err(err) => return Some(Err(err.to_string())),
+        };
+        let members = self.tags.get(&name)?;
+        Some(Ok(self
+            .names
+            .iter()
+            .filter(|(_, id)| members.contains(id))
+            .map(|(key, _)| key.clone())
+            .collect()))
     }
 }
 

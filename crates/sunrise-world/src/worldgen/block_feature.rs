@@ -367,6 +367,9 @@ impl crate::holder_set::HolderLookup for BlockSetLookup<'_, '_> {
     fn what(&self) -> &str {
         "block"
     }
+    fn registry_key(&self) -> Option<&str> {
+        Some("minecraft:block")
+    }
     fn entry(&self, id: &str) -> Result<Vec<BlockStateId>, String> {
         let name = identifier(id).map_err(|e| e.to_string())?;
         self.bindings
@@ -390,6 +393,23 @@ impl crate::holder_set::HolderLookup for BlockSetLookup<'_, '_> {
             .values()
             .flat_map(|states| states.iter().copied())
             .collect())
+    }
+    fn entry_keys(&self) -> Option<Result<Vec<String>, String>> {
+        Some(Ok(self.bindings.blocks.keys().cloned().collect()))
+    }
+    fn defined_tag_keys(&self, tag: &str) -> Option<Result<Vec<String>, String>> {
+        let name = match super::tags::identifier(tag) {
+            Ok(name) => name,
+            Err(err) => return Some(Err(err.to_string())),
+        };
+        let states = self.bindings.tags.get(&name)?;
+        Some(Ok(self
+            .bindings
+            .blocks
+            .iter()
+            .filter(|(_, block_states)| block_states.iter().any(|s| states.contains(s)))
+            .map(|(key, _)| key.clone())
+            .collect()))
     }
 }
 #[derive(Clone, Debug)]

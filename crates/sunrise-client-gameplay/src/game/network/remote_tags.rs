@@ -26,10 +26,46 @@ impl ClientGame<'_> {
         if let Some(r) = self.client.remote.as_mut() {
             Arc::make_mut(&mut r.registries).add_tags(tags);
         }
+        if tags.registries.iter().any(|t| {
+            matches!(
+                t.registry.as_str(),
+                "minecraft:item" | "minecraft:enchantment"
+            )
+        }) && let Some(r) = self.client.remote.as_ref()
+        {
+            let registries = Arc::clone(&r.registries);
+            let builtin = r.builtin.clone();
+            match self.bind_remote_enchantments(&registries, Some(&builtin)) {
+                Ok(enchantments) => {
+                    if let Some(r) = self.client.remote.as_mut() {
+                        r.enchantments = enchantments;
+                    }
+                }
+                Err(error) => {
+                    log::warn!("Sunrise: client enchantment holder-set rebind failed: {error}");
+                }
+            }
+        }
         self.install_server_items();
         self.client_refresh_infiniburn();
         self.refresh_creative_search_tags();
         self.install_remote_tags();
+        if tags.registries.iter().any(|t| {
+            matches!(
+                t.registry.as_str(),
+                "minecraft:block" | "minecraft:fluid" | "minecraft:worldgen/biome"
+            )
+        }) && let Some(received) = self
+            .client
+            .remote
+            .as_ref()
+            .and_then(|r| r.datapacks.received())
+            .cloned()
+        {
+            if let Err(error) = self.install_client_datapack_set(&received) {
+                log::warn!("Sunrise: client datapack holder-set rebind failed: {error}");
+            }
+        }
         self.refresh_face_visibility_tags();
         if self.common.recipe_tables.server_stations.is_some()
             && tags

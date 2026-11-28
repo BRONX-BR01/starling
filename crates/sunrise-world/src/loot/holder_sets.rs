@@ -73,6 +73,12 @@ impl Binding {
                 .cloned()
                 .unwrap_or_default())
         };
+        let defined_tag = |tag: &str| {
+            tags.get(registry)
+                .and_then(|tags| tags.get(tag))
+                .cloned()
+                .map(Ok)
+        };
         let entry = |id: &str| Ok(vec![id.to_owned()]);
         let lookup = crate::holder_set::StringLookup {
             what: registry,
@@ -82,6 +88,7 @@ impl Binding {
                 .then_some(&universe as &dyn Fn() -> Vec<String>),
             tag: &tag,
             entry: &entry,
+            defined_tag: Some(&defined_tag),
         };
         let ids = crate::holder_set::resolve(value, &lookup).map_err(|error| {
             io::Error::new(io::ErrorKind::InvalidData, format!("{owner}: {error}"))
