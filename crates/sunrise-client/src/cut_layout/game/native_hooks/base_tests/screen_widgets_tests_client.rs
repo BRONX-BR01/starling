@@ -4577,6 +4577,7 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             game.common.carried = None;
             game.common.inventory[0] = Some(ItemStack::new("minecraft:diamond", 4));
             game.common.inventory[1] = None;
+            game.common.inventory[2] = None;
             let added_creative_page_tab = if game.client.creative_screen.0.pages() < 2 {
                 let mut extra_tab = game.client.creative_screen.0.tabs[0].clone();
                 extra_tab.id = "test:page2".into();
@@ -4614,6 +4615,7 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             let (cr_ox, cr_oy) = game.inventory_origin(&creative_batch);
             let (cr_s0x, cr_s0y) = game.slot_position(0);
             let (cr_s1x, cr_s1y) = game.slot_position(1);
+            let (cr_s2x, cr_s2y) = game.slot_position(2);
             move_mouse(
                 game,
                 win_id,
@@ -4686,30 +4688,33 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
                 Some(("minecraft:diamond", 4)),
                 "declined right-click/release on Creative page button must not throw carried item"
             );
-            // Confirm skip_release was consumed on the right-release: next slot click places normally.
+            // Confirm skip_release was consumed on the right-release: next slot click places
+            // normally (use a distinct empty slot so the press does not form a <250 ms
+            // double-click PICKUP_ALL chain with the earlier left click on slot 1).
             move_mouse(
                 game,
                 win_id,
-                f64::from(cr_ox + cr_s1x + 8.0),
-                f64::from(cr_oy + cr_s1y + 8.0),
+                f64::from(cr_ox + cr_s2x + 8.0),
+                f64::from(cr_oy + cr_s2y + 8.0),
             );
-            assert_eq!(game.inventory_target(), (Some(1), false));
+            assert_eq!(game.inventory_target(), (Some(2), false));
             send_mouse_button(game, win_id, MouseButton::Left, true);
             send_mouse_button(game, win_id, MouseButton::Left, false);
             assert_eq!(
                 game.common.carried, None,
-                "slot 1 release after declined Creative page right-click must place carried stack"
+                "slot 2 release after declined Creative page right-click must place carried stack"
             );
             assert_eq!(
-                game.common.inventory[1]
+                game.common.inventory[2]
                     .as_ref()
                     .map(|s| (s.item.as_ref(), s.count)),
                 Some(("minecraft:diamond", 4)),
-                "slot 1 must receive the 4 diamonds after declined Creative page right-click"
+                "slot 2 must receive the 4 diamonds after declined Creative page right-click"
             );
             game.common.carried = None;
             game.common.inventory[0] = None;
             game.common.inventory[1] = None;
+            game.common.inventory[2] = None;
             if added_creative_page_tab {
                 game.client.creative_screen.0.tabs.pop();
             }
