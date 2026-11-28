@@ -1276,15 +1276,33 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
             mod_api::DataMapSync::Optional
         }
     }
+    struct RaidHeroGifts;
+    impl DataMap for RaidHeroGifts {
+        type Entry = mod_api::ProfessionKey;
+        type Value = String;
+        fn id(&self) -> &str {
+            "neoforge:raid_hero_gifts"
+        }
+        fn decode(&self, value: &Tag) -> Option<String> {
+            match value.get("loot_table") {
+                Some(Tag::String(s)) => s.to_string().ok(),
+                _ => None,
+            }
+        }
+    }
     const FUEL: Fuel = Fuel("probe:fuel");
     /// What one load's listener read: coal, an oak log (through `#minecraft:logs`),
     /// stone (no entry), coal in a map no mod registered, and stone's hardness.
     type Reads = [Result<Option<i64>, DataMapError>; 5];
+    /// Profession reads through production `ResolvedProfessions`: registered farmer and
+    /// unregistered profession key.
+    type ProfReads = [Result<Option<String>, DataMapError>; 2];
 
     struct Probe {
         loads: Arc<AtomicUsize>,
         seen: Arc<Mutex<Vec<(String, DataMapsUpdateCause)>>>,
         reads: Arc<Mutex<Vec<Reads>>>,
+        prof_reads: Arc<Mutex<Vec<ProfReads>>>,
     }
     #[mod_api::__subscriptions]
     impl Hooks for Probe {
@@ -1323,6 +1341,17 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
                 .lock()
                 .unwrap()
                 .push((event.registry.to_owned(), event.cause));
+            if event.registry == "minecraft:villager_profession"
+                && event.cause == DataMapsUpdateCause::ServerReload
+            {
+                let farmer = mod_api::ProfessionKey(Identifier::parse("minecraft:farmer").unwrap());
+                let ghost = mod_api::ProfessionKey(Identifier::parse("test:ghost").unwrap());
+                self.prof_reads.lock().unwrap().push([
+                    context.data_map(&farmer, &RaidHeroGifts),
+                    context.data_map(&ghost, &RaidHeroGifts),
+                ]);
+                return;
+            }
             if event.registry != "minecraft:item" {
                 return;
             }
@@ -1345,10 +1374,12 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
     let loads = Arc::new(AtomicUsize::new(0));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let reads = Arc::new(Mutex::new(Vec::new()));
+    let prof_reads = Arc::new(Mutex::new(Vec::new()));
     let probe = Probe {
         loads: loads.clone(),
         seen: seen.clone(),
         reads: reads.clone(),
+        prof_reads: prof_reads.clone(),
     };
     let _data_map_publication = sunrise_sim::data_map_net::isolate_server_publication();
     mod_platform::testing::with_mods(vec![ModEntry::new("probe", Box::new(probe))].into(), || {
@@ -1379,12 +1410,20 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
                 *reads.lock().unwrap(),
                 [[Ok(Some(10)), Ok(Some(5)), Ok(None), unknown, Ok(Some(3))]]
             );
+            let expected_prof = [
+                Ok(Some(
+                    "minecraft:gameplay/hero_of_the_village/farmer_gift".to_owned(),
+                )),
+                Err(DataMapError::InvalidKey),
+            ];
+            assert_eq!(*prof_reads.lock().unwrap(), [expected_prof.clone()]);
             assert!(game.run_command("reload"));
             assert_eq!(*seen.lock().unwrap(), both(12));
             assert_eq!(
                 reads.lock().unwrap()[1],
                 [Ok(Some(25)), Ok(None), Ok(None), unknown, Ok(Some(3))]
             );
+            assert_eq!(prof_reads.lock().unwrap()[1], expected_prof);
             let _ = std::fs::remove_dir_all(root);
         });
         // A client holds no data maps until synced, then reads synced maps (and updates on reload)

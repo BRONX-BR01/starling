@@ -1194,6 +1194,9 @@ mod tests {
         crate::runtime::TEST_MODS.set(previous);
     }
 
+    /// Exercises 5 typed key types (`EntityTypeKey`, `BiomeKey`, `ProfessionKey`, `GameEventKey`,
+    /// `ItemKey`) across 7 built-in NeoForge data maps using mock backends; production
+    /// `ResolvedProfessions` validation through `ReloadContext` is tested in `server_reload_tests`.
     #[test]
     fn builtin_typed_key_queries_and_profession_key_validation() {
         use crate::{BiomeKeyError, GameEventKey, GameEventKeyError};

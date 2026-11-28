@@ -321,6 +321,23 @@ impl ResolvedProfessions {
             .map(|(name, _)| name.as_str())
     }
 
+    /// Canonical qualified id of a resolved profession from its `(namespace, path)` parts,
+    /// avoiding heap allocation on the common path.
+    pub fn canonical_id_parts(&self, namespace: &str, path: &str) -> Option<&str> {
+        let needed = namespace.len() + 1 + path.len();
+        if needed <= 128 {
+            let mut buf = [0u8; 128];
+            buf[..namespace.len()].copy_from_slice(namespace.as_bytes());
+            buf[namespace.len()] = b':';
+            buf[namespace.len() + 1..needed].copy_from_slice(path.as_bytes());
+            if let Ok(key) = std::str::from_utf8(&buf[..needed]) {
+                return self.canonical_id(key);
+            }
+        }
+        let owned = format!("{namespace}:{path}");
+        self.canonical_id(&owned)
+    }
+
     /// Metadata by an index scoped to this table.
     pub fn entry(&self, index: usize) -> Option<&Profession> {
         self.entries.get(index)

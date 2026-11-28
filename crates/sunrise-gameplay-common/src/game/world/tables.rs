@@ -289,8 +289,8 @@ pub trait WorldTablesExt<'__sg>: crate::game::SideGame<'__sg> {
     }
 
     fn profession_key_id(&self, key: &mod_api::ProfessionKey) -> Option<&str> {
-        let id = key.0.to_string();
-        self.side_professions().canonical_id(&id)
+        self.side_professions()
+            .canonical_id_parts(key.0.namespace(), key.0.path())
     }
 
     fn mod_recipe_property_contains(&self, set: &str, item: mod_api::ItemKey) -> bool {
