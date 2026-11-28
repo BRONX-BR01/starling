@@ -442,6 +442,7 @@ vocab! {
         ServerPartIncomplete = "WARNING_CODE_SERVER_PART_INCOMPLETE",
         TimelineCapped = "WARNING_CODE_TIMELINE_CAPPED",
         GpuUnavailable = "WARNING_CODE_GPU_UNAVAILABLE",
+        RttimeWallOnly = "WARNING_CODE_RTTIME_WALL_ONLY",
     }
 }
 mirror!(
@@ -452,7 +453,8 @@ mirror!(
         ServerAlreadyRunning,
         ServerPartIncomplete,
         TimelineCapped,
-        GpuUnavailable
+        GpuUnavailable,
+        RttimeWallOnly
     }
 );
 

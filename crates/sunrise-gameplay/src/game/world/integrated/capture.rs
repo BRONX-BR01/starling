@@ -71,12 +71,12 @@ impl ServerSide {
 }
 
 impl crate::game::ServerGame<'_> {
-    /// Begins this side of a capture, between two ticks; the path of the file.
+    /// Begins this side between ticks; returns its path and whether zero RTTIME forced wall-clock sampling.
     pub(in crate::game) fn start_server_capture(
         &mut self,
         target: Target,
         live: Arc<Live>,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<(PathBuf, bool), String> {
         let slow_ms = self.common.options.spikes.unwrap_or(SLOW_TICK_MS);
         let mut side = self
             .server
@@ -100,8 +100,9 @@ impl crate::game::ServerGame<'_> {
             live.set(Phase::Running);
             side.live = Some(live);
         }
+        let rttime_wall_only = side.perf.rttime_wall_only();
         self.server.profile.server = Some(side);
-        began
+        began.map(|path| (path, rttime_wall_only))
     }
 
     fn begin_server_capture(

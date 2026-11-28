@@ -703,6 +703,7 @@
   "sunrise.perf.start_hover": "Start profiling.",
   "sunrise.perf.started": "Profiling the client and server. %s",
   "sunrise.perf.started.client": "Profiling the client. %s",
+  "sunrise.perf.rttime_wall_only": "Using wall-clock stack samples because the Linux real-time CPU limit (RLIMIT_RTTIME) is zero.",
   "sunrise.perf.started.server": "Profiling the server. %s",
   "sunrise.perf.stop_button": "[Stop]",
   "sunrise.perf.stop_hover": "Stop profiling and save the profile.",

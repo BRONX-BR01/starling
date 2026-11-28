@@ -364,6 +364,8 @@ enum WarningCode {
   WARNING_CODE_TIMELINE_CAPPED = 5;
   // GPU timing was asked for but the device or the run gave no pass times.
   WARNING_CODE_GPU_UNAVAILABLE = 6;
+  // A zero Linux RLIMIT_RTTIME forced stack sampling to use wall-clock timers.
+  WARNING_CODE_RTTIME_WALL_ONLY = 7;
 }
 
 message Warning {
