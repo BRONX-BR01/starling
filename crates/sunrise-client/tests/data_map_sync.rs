@@ -801,16 +801,30 @@ fn negotiation_without_channel_disconnects_on_mandatory_and_skips_on_optional() 
 #[test]
 #[ignore = "daily"]
 fn negotiation_with_channel_on_optional_only_server_waits_for_reply_before_registries() {
+    assert_negotiated_map_sync(known("minecraft:item", "chemlib:opt_hint", false), None);
+}
+
+/// A reply that drops a required map after the first answer was validated cannot change
+/// which map reaches play (`RegistryManager.handleKnownDataMapsReply`, #7122).
+#[test]
+#[ignore = "daily"]
+fn duplicate_known_data_maps_reply_cannot_replace_validated_answer() {
+    assert_negotiated_map_sync(
+        known("minecraft:item", "chemlib:fuel", true),
+        Some(data_map_net::KnownDataMaps::new()),
+    );
+}
+
+fn assert_negotiated_map_sync(map: KnownEntry, late_reply: Option<data_map_net::KnownDataMaps>) {
     use sunrise_protocol::payload_negotiation::{Control, Flow, Manifest, RegistrationPhase};
 
     let _publication = data_map_net::isolate_server_publication();
-    let optional_known =
-        LocalDataMaps::from_entries(vec![known("minecraft:item", "chemlib:opt_hint", false)]);
+    let inventory = LocalDataMaps::from_entries(vec![map.clone()]);
     let mut published = BTreeMap::new();
     published.insert(
-        "minecraft:item".to_owned(),
+        map.registry.clone(),
         vec![(
-            "chemlib:opt_hint".to_owned(),
+            map.map_id.clone(),
             vec![("minecraft:coal".to_owned(), Tag::Int(77))],
         )],
     );
@@ -818,8 +832,8 @@ fn negotiation_with_channel_on_optional_only_server_waits_for_reply_before_regis
         registries: published,
     })));
 
-    let mut host = Host::start(SyncData::empty(), "Optional waits reply", optional_known);
-    let mut c = connect_sunrise_raw(host.port(), "ChanOptWait");
+    let mut host = Host::start(SyncData::empty(), "Data map reply", inventory);
+    let mut c = connect_sunrise_raw(host.port(), "DataMapReply");
     let mut manifest = Manifest::builder();
     manifest
         .register(
@@ -877,10 +891,7 @@ fn negotiation_with_channel_on_optional_only_server_waits_for_reply_before_regis
             cfg::Clientbound::Ping(p) => c.send(&cfg::Serverbound::Pong(p).encode()).unwrap(),
             cfg::Clientbound::CustomPayload(p) if p.channel == data_map_net::KNOWN_CHANNEL => {
                 let entries = data_map_net::decode_known(&p.data).unwrap();
-                assert_eq!(
-                    entries,
-                    vec![known("minecraft:item", "chemlib:opt_hint", false)]
-                );
+                assert_eq!(entries.as_slice(), std::slice::from_ref(&map));
                 break;
             }
             cfg::Clientbound::RegistryData(_) | cfg::Clientbound::FinishConfiguration(_) => {
@@ -898,36 +909,38 @@ fn negotiation_with_channel_on_optional_only_server_waits_for_reply_before_regis
         Err(err) if err.is_timed_out() => {}
         Ok((id, payload)) => {
             let pkt = cfg::Clientbound::decode(id, &payload).unwrap();
-            panic!(
-                "optional-only server must wait for sunrise:data_map_known_reply before sending {pkt:?}"
-            );
+            panic!("server must wait for sunrise:data_map_known_reply before sending {pkt:?}");
         }
         Err(err) => panic!("unexpected recv error while checking wait: {err}"),
     }
 
-    // Now send the reply; configuration must finish and play must sync the optional map.
+    // Send the first answer and wait for the server to finish validating it.
     c.reader
         .set_read_timeout(Some(Duration::from_secs(20)))
         .unwrap();
     let mut reply_maps = data_map_net::KnownDataMaps::new();
     reply_maps
-        .entry("minecraft:item".to_owned())
+        .entry(map.registry.clone())
         .or_default()
-        .insert("chemlib:opt_hint".to_owned());
-    c.send(
-        &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+        .insert(map.map_id.clone());
+    let encode_reply = |reply| {
+        cfg::Serverbound::CustomPayload(cfg::CustomPayload {
             channel: data_map_net::KNOWN_REPLY_CHANNEL.into(),
-            data: data_map_net::encode_known_reply(&reply_maps).unwrap(),
+            data: data_map_net::encode_known_reply(reply).unwrap(),
         })
         .try_encode()
-        .unwrap(),
-    )
-    .unwrap();
+        .unwrap()
+    };
+    c.send(&encode_reply(&reply_maps)).unwrap();
 
     loop {
         let (id, payload) = c.recv().unwrap();
         match cfg::Clientbound::decode(id, &payload).unwrap() {
             cfg::Clientbound::FinishConfiguration(_) => {
+                if let Some(reply) = &late_reply {
+                    // Send the duplicate while the server is still in configuration.
+                    c.send(&encode_reply(reply)).unwrap();
+                }
                 c.send(&cfg::Serverbound::FinishConfiguration(Empty).encode())
                     .unwrap();
                 break;
@@ -952,9 +965,9 @@ fn negotiation_with_channel_on_optional_only_server_waits_for_reply_before_regis
                     && p.channel == data_map_net::SYNC_CHANNEL
                 {
                     let (registry, maps) = data_map_net::decode_sync_payload(&p.data).unwrap();
-                    assert_eq!(registry, "minecraft:item");
+                    assert_eq!(registry, map.registry);
                     assert_eq!(
-                        maps["chemlib:opt_hint"],
+                        maps[&map.map_id],
                         vec![("minecraft:coal".to_owned(), Tag::Int(77))]
                     );
                     break;
@@ -963,7 +976,7 @@ fn negotiation_with_channel_on_optional_only_server_waits_for_reply_before_regis
             Err(err) if err.is_timed_out() => {
                 assert!(
                     Instant::now() < deadline,
-                    "timed out waiting for optional sunrise:data_map_sync"
+                    "timed out waiting for sunrise:data_map_sync governed by the first reply"
                 );
             }
             Err(err) => panic!("unexpected play recv error: {err}"),
@@ -1167,158 +1180,4 @@ fn asymmetric_channel_offer_gates_negotiation_and_play_sync() {
         }
     }
     assert!(saw_login, "cfg-only peer must still enter play");
-}
-
-/// A duplicate `sunrise:data_map_known_reply` sent after the server validates and freezes the
-/// first answer must not replace it: the first validated reply still governs play-phase sync
-/// (`RegistryManager.handleKnownDataMapsReply`, #7122).
-#[test]
-#[ignore = "daily"]
-fn duplicate_known_data_maps_reply_cannot_replace_validated_answer() {
-    use sunrise_protocol::payload_negotiation::{Control, Flow, Manifest, RegistrationPhase};
-
-    let _publication = data_map_net::isolate_server_publication();
-    let mandatory_known =
-        LocalDataMaps::from_entries(vec![known("minecraft:item", "chemlib:fuel", true)]);
-    let mut published = BTreeMap::new();
-    published.insert(
-        "minecraft:item".to_owned(),
-        vec![(
-            "chemlib:fuel".to_owned(),
-            vec![("minecraft:coal".to_owned(), Tag::Int(77))],
-        )],
-    );
-    data_map_net::serve(Some(Arc::new(SyncedDataMapsSnapshot {
-        registries: published,
-    })));
-
-    let mut host = Host::start(SyncData::empty(), "Duplicate reply", mandatory_known);
-    let mut c = connect_sunrise_raw(host.port(), "DupReplyPeer");
-    let mut manifest = Manifest::builder();
-    manifest
-        .register(
-            RegistrationPhase::Configuration,
-            data_map_net::KNOWN_CHANNEL,
-            Flow::ToClient,
-            "1",
-            true,
-        )
-        .unwrap();
-    manifest
-        .register(
-            RegistrationPhase::Configuration,
-            data_map_net::KNOWN_REPLY_CHANNEL,
-            Flow::ToServer,
-            "1",
-            true,
-        )
-        .unwrap();
-    manifest
-        .register(
-            RegistrationPhase::Play,
-            data_map_net::SYNC_CHANNEL,
-            Flow::ToClient,
-            "1",
-            true,
-        )
-        .unwrap();
-    let offer = Control::Offer(manifest.finish().unwrap()).encode().unwrap();
-    let mut offered = false;
-    let mut replied = false;
-
-    loop {
-        let (id, payload) = c.recv().unwrap();
-        match cfg::Clientbound::decode(id, &payload).unwrap() {
-            cfg::Clientbound::CustomPayload(p)
-                if p.channel == sunrise_protocol::payload_negotiation::CHANNEL && !offered =>
-            {
-                offered = true;
-                c.send(
-                    &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
-                        channel: sunrise_protocol::payload_negotiation::CHANNEL.into(),
-                        data: offer.clone(),
-                    })
-                    .encode(),
-                )
-                .unwrap();
-            }
-            cfg::Clientbound::SelectKnownPacks(_) => c
-                .send(
-                    &cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: vec![] })
-                        .encode(),
-                )
-                .unwrap(),
-            cfg::Clientbound::Ping(p) => c.send(&cfg::Serverbound::Pong(p).encode()).unwrap(),
-            cfg::Clientbound::CustomPayload(p) if p.channel == data_map_net::KNOWN_CHANNEL => {
-                let mut first = data_map_net::KnownDataMaps::new();
-                first
-                    .entry("minecraft:item".to_owned())
-                    .or_default()
-                    .insert("chemlib:fuel".to_owned());
-                c.send(
-                    &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
-                        channel: data_map_net::KNOWN_REPLY_CHANNEL.into(),
-                        data: data_map_net::encode_known_reply(&first).unwrap(),
-                    })
-                    .try_encode()
-                    .unwrap(),
-                )
-                .unwrap();
-                replied = true;
-            }
-            cfg::Clientbound::FinishConfiguration(_) => {
-                assert!(replied, "server finished before sending KNOWN_CHANNEL");
-                // Send a duplicate reply dropping the required map before acknowledging finish;
-                // the server must read it in configuration without replacing the frozen first answer.
-                c.send(
-                    &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
-                        channel: data_map_net::KNOWN_REPLY_CHANNEL.into(),
-                        data: data_map_net::encode_known_reply(&data_map_net::KnownDataMaps::new())
-                            .unwrap(),
-                    })
-                    .try_encode()
-                    .unwrap(),
-                )
-                .unwrap();
-                c.send(&cfg::Serverbound::FinishConfiguration(Empty).encode())
-                    .unwrap();
-                break;
-            }
-            cfg::Clientbound::Disconnect(d) => {
-                panic!("unexpected disconnect: {:?}", d.reason);
-            }
-            _ => {}
-        }
-    }
-
-    c.reader
-        .set_read_timeout(Some(Duration::from_millis(25)))
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        host.tick();
-        match c.recv() {
-            Ok((id, payload)) => {
-                if let play::Clientbound::CustomPayload(p) =
-                    play::Clientbound::decode(id, &payload).unwrap()
-                    && p.channel == data_map_net::SYNC_CHANNEL
-                {
-                    let (registry, maps) = data_map_net::decode_sync_payload(&p.data).unwrap();
-                    assert_eq!(registry, "minecraft:item");
-                    assert_eq!(
-                        maps["chemlib:fuel"],
-                        vec![("minecraft:coal".to_owned(), Tag::Int(77))]
-                    );
-                    break;
-                }
-            }
-            Err(err) if err.is_timed_out() => {
-                assert!(
-                    Instant::now() < deadline,
-                    "timed out waiting for sunrise:data_map_sync governed by first validated reply"
-                );
-            }
-            Err(err) => panic!("unexpected play recv error: {err}"),
-        }
-    }
 }
