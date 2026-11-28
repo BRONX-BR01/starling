@@ -808,8 +808,8 @@ pub(in crate::game) mod tests {
             game.tick_remote_entities(true);
             assert_eq!(seen.lock().unwrap().sizes.len(), 2, "the answer holds");
             let [width, height, _] = doubled(scaled);
-            let m = game.entities.mobs.iter().find(|m| m.id == 31).unwrap();
-            let p = m.position;
+            let m = game.entities.mobs.iter().find(|m| m.core.id == 31).unwrap();
+            let p = m.core.position;
             let half = f64::from(width) / 2.0;
             let min = [p.x - half, p.y, p.z - half];
             let max = [p.x + half, p.y + f64::from(height), p.z + half];
@@ -849,7 +849,7 @@ pub(in crate::game) mod tests {
                 assert_eq!(seen.sizes.len(), before + 1, "one call per lid move");
                 let (_, pose, _, vanilla) = *seen.sizes.last().unwrap();
                 assert_eq!(pose, Pose::Standing);
-                let m = game.entities.mobs.iter().find(|m| m.id == 51).unwrap();
+                let m = game.entities.mobs.iter().find(|m| m.core.id == 51).unwrap();
                 assert_eq!(m.vanilla_dims(), vanilla);
                 assert_eq!(m.height(), vanilla[1] * 2.0, "the lid's answer is applied");
                 heights.push(vanilla[1]);

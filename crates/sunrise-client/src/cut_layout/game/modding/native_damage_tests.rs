@@ -1659,7 +1659,7 @@ fn borrowed_mod_effect_posts_before_the_next_action() {
             ]
         );
         assert_eq!(applied.load(Relaxed), 1);
-        let pig = game.entities.mobs.iter().find(|m| m.id == 225046).unwrap();
+        let pig = game.entities.mobs.iter().find(|m| m.core.id == 225046).unwrap();
         assert_eq!(pig.health, 4.0, "revived to 5, lost 2, healed once for 1");
         assert_eq!(
             sunrise_gameplay_common::game::creatures::source_damage_type(
