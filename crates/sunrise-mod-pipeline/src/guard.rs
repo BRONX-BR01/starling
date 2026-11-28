@@ -1,8 +1,28 @@
-//! Runs mod-pipeline GLSL translation and validation on a 64 MiB stack thread ([`guarded`]).
-//! The lexical GLSL nesting and operator-chain guard lives in [`sunrise_glsl::guard`].
+//! Runs mod-pipeline GLSL translation and validation on a 64 MiB stack thread ([`guarded`]) and
+//! enforces the mod-pipeline 1 MiB expanded stage-size cap ([`MAX_EXPANDED_BYTES`]).
+//! Parser recursion and expression height are bounded directly in the vendored naga GLSL frontend
+//! (`naga::front::glsl::MAX_RECURSION_DEPTH`).
 
 /// Stack size of the checking thread; address space committed lazily by the OS.
 const STACK_BYTES: usize = 64 << 20;
+
+/// The most bytes an expanded mod-pipeline GLSL stage may hold (1 MiB, matching
+/// [`sunrise_glsl::MAX_EXPANDED`]).
+pub const MAX_EXPANDED_BYTES: usize = sunrise_glsl::MAX_EXPANDED;
+
+/// Why an expanded mod-pipeline GLSL stage may not be handed to naga.
+pub fn refusal(text: &str) -> Option<(Option<usize>, String)> {
+    if text.len() > MAX_EXPANDED_BYTES {
+        return Some((
+            None,
+            format!(
+                "{} bytes of expanded shader; a stage may hold {MAX_EXPANDED_BYTES}",
+                text.len()
+            ),
+        ));
+    }
+    None
+}
 
 /// Runs `work` on a thread with a 64 MiB stack and returns its result, or why it failed (the
 /// thread failed to spawn or `work` panicked).
@@ -29,7 +49,6 @@ pub fn guarded<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sunrise_glsl::guard::{MAX_EXPANDED_BYTES, refusal};
 
     #[test]
     fn guarded_runs_on_large_stack_and_catches_panics() {
@@ -48,8 +67,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn expanded_stage_over_one_mib_is_refused() {
+        let long = format!("// {}", "x".repeat(MAX_EXPANDED_BYTES));
+        let (at, msg) = refusal(&long).unwrap();
+        assert_eq!(at, None);
+        assert!(
+            msg.contains(&format!("a stage may hold {MAX_EXPANDED_BYTES}")),
+            "{msg}"
+        );
+    }
+
     /// Daily test (§6 & §13 Q1): every vanilla 26.3 core shader (expanded with its includes)
-    /// passes `sunrise_glsl::guard::refusal` with comfortable margin under `MAX_EXPANDED_BYTES`.
+    /// passes `guard::refusal` with comfortable margin under `MAX_EXPANDED_BYTES`.
     #[test]
     #[ignore = "daily"]
     fn vanilla_core_shaders_pass_guard_with_margin() {

@@ -72,6 +72,11 @@ impl Default for InterfaceLimits {
 /// is capped (`auxil/mod.rs:141`).
 pub const MAX_FRAGMENT_OUTPUTS: u32 = 8;
 
+/// Implementation stack-safety limit on live GLSL parser recursion, array-dimension chains, and
+/// HIR expression tree height before lowering. Matches the vendored WGSL parser's
+/// `recursion_depth >= 200` precedent as a stack-safety bound, not a GLSL specification limit.
+pub const MAX_RECURSION_DEPTH: u32 = 200;
+
 /// Per-shader options passed to [`parse`](Frontend::parse).
 ///
 /// The [`From`] trait is implemented for [`ShaderStage`] to provide a quick way

@@ -610,15 +610,14 @@ const OPERATORS: [&str; 18] = [
     "||", "&&", "==", "!=", "<=", ">=", "<", ">", "+", "-", "*", "/", "%", "!", "(", ")", ",", ".",
 ];
 
+const MAX_EXPR_DEPTH: usize = naga::front::glsl::MAX_RECURSION_DEPTH as usize;
+
 fn nesting_error() -> String {
-    format!(
-        "expression nesting exceeds {} levels",
-        sunrise_glsl::guard::MAX_NESTING
-    )
+    format!("expression nesting exceeds {MAX_EXPR_DEPTH} levels")
 }
 
 fn check_depth(depth: usize) -> Result<usize, String> {
-    if depth > sunrise_glsl::guard::MAX_NESTING {
+    if depth > MAX_EXPR_DEPTH {
         Err(nesting_error())
     } else {
         Ok(depth)
@@ -674,7 +673,7 @@ impl<'a> Parser<'a> {
     }
     fn enter<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
         self.depth += 1;
-        if self.depth > sunrise_glsl::guard::MAX_NESTING {
+        if self.depth > MAX_EXPR_DEPTH {
             self.depth -= 1;
             return Err(nesting_error());
         }
@@ -699,7 +698,7 @@ impl<'a> Parser<'a> {
     }
     /// Precedence levels from the loosest: `||`, `&&`, equality, relations, sums, products.
     /// Returns the parsed expression and its AST height, both bounded by
-    /// `sunrise_glsl::guard::MAX_NESTING` so later recursive walkers (`names_in`, `ty`, `value`,
+    /// `MAX_EXPR_DEPTH` so later recursive walkers (`names_in`, `ty`, `value`,
     /// `Drop`) stay within the same depth.
     fn binary(&mut self, level: usize) -> Result<(Expr, usize), String> {
         const LEVELS: [&[&str]; 6] = [
@@ -1706,12 +1705,12 @@ mod tests {
 
     #[test]
     fn deeply_nested_custom_expression_is_refused_with_key_note() {
-        let over = sunrise_glsl::guard::MAX_NESTING + 1;
-        // Interleaved unary and parentheses: neither category alone exceeds `MAX_NESTING`,
+        let over = MAX_EXPR_DEPTH + 1;
+        // Interleaved unary and parentheses: neither category alone exceeds `MAX_EXPR_DEPTH`,
         // but together their live frames exceed the bound.
-        let mixed_pairs = sunrise_glsl::guard::MAX_NESTING / 2 + 1;
+        let mixed_pairs = MAX_EXPR_DEPTH / 2 + 1;
         // Left-skewed parens + short binary additions: neither parens nor any single chain
-        // exceeds `MAX_NESTING`, but the constructed `Expr::Bin` tree height does.
+        // exceeds `MAX_EXPR_DEPTH`, but the constructed `Expr::Bin` tree height does.
         let skewed_levels = 50;
         let skewed_adds = 5;
         let text = format!(
@@ -1754,7 +1753,7 @@ mod tests {
         let handle = std::thread::Builder::new()
             .stack_size(SHADER_PACK_STACK_BYTES)
             .spawn(|| {
-                let depth = sunrise_glsl::guard::MAX_NESTING;
+                let depth = MAX_EXPR_DEPTH;
                 let mixed_pairs = depth / 2;
                 let broad_branches = depth + 50;
                 let text = format!(

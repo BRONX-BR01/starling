@@ -39,7 +39,16 @@ impl ParsingContext<'_> {
         span: &mut Span,
         ty: &mut Handle<Type>,
     ) -> Result<()> {
-        while self.parse_array_specifier_single(frontend, ctx, span, ty)? {}
+        let mut dims = 0u32;
+        while self.parse_array_specifier_single(frontend, ctx, span, ty)? {
+            dims += 1;
+            if self.recursion_depth.saturating_add(dims) > super::super::MAX_RECURSION_DEPTH {
+                return Err(Error {
+                    kind: ErrorKind::RecursionLimitExceeded,
+                    meta: *span,
+                });
+            }
+        }
         Ok(())
     }
 
@@ -107,12 +116,14 @@ impl ParsingContext<'_> {
                 let mut members = Vec::new();
                 // Std430 strides match those of array types declared outside a struct, so
                 // `S(float[2](a, b))` composes; uniform blocks lay out their own members.
-                let span = self.parse_struct_declaration_list(
-                    frontend,
-                    ctx,
-                    &mut members,
-                    StructLayout::Std430,
-                )?;
+                let span = self.track_recursion(meta, |this| {
+                    this.parse_struct_declaration_list(
+                        frontend,
+                        ctx,
+                        &mut members,
+                        StructLayout::Std430,
+                    )
+                })?;
                 let end_meta = self.expect(frontend, TokenValue::RightBrace)?.meta;
                 meta.subsume(end_meta);
                 let ty = ctx.module.types.insert(

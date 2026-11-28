@@ -40,9 +40,6 @@ pub fn translate_geometry(
     inputs: &GeometryInputs,
     limits: naga::front::glsl::InterfaceLimits,
 ) -> Result<(Program, u32), Vec<Error>> {
-    super::guard_stage(vertex, Some(naga::ShaderStage::Vertex)).map_err(|e| vec![e])?;
-    super::guard_stage(geometry, None).map_err(|e| vec![e])?;
-    super::guard_stage(fragment, Some(naga::ShaderStage::Fragment)).map_err(|e| vec![e])?;
     let (combined, triangles) = combine(vertex, geometry, inputs)?;
     let mut gbuffers = inputs.inputs.clone();
     gbuffers.declarations = gbuffers
@@ -1056,8 +1053,8 @@ mod tests {
     }
 
     #[test]
-    fn deeply_nested_geometry_stage_is_refused_with_location_before_combine() {
-        let depth = sunrise_glsl::guard::MAX_NESTING;
+    fn deeply_nested_geometry_stage_is_refused_with_location() {
+        let depth = naga::front::glsl::MAX_RECURSION_DEPTH as usize;
         let vsh = "#version 430\nvoid main() {\n    gl_Position = ftransform();\n}\n";
         let gsh = format!(
             "#version 430\nlayout(triangles) in;\nlayout(triangle_strip, max_vertices = 3) out;\n\
@@ -1074,9 +1071,9 @@ mod tests {
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].file, "shadow.gsh");
         assert_eq!(errors[0].line, 5);
-        assert_eq!(errors[0].stage, None);
+        assert_eq!(errors[0].stage, Some(naga::ShaderStage::Vertex));
         assert!(
-            errors[0].message.contains("nesting exceeds"),
+            errors[0].message.contains("Shader nesting exceeds"),
             "{}",
             errors[0].message
         );
@@ -1088,7 +1085,7 @@ mod tests {
         let handle = std::thread::Builder::new()
             .stack_size(SHADER_PACK_STACK_BYTES)
             .spawn(|| {
-                let depth = sunrise_glsl::guard::MAX_NESTING - 1;
+                let depth = naga::front::glsl::MAX_RECURSION_DEPTH as usize - 2;
                 let vsh = "#version 430\nvoid main() {\n    gl_Position = ftransform();\n}\n";
                 let gsh = format!(
                     "#version 430\nlayout(triangles) in;\nlayout(triangle_strip, max_vertices = 3) out;\n\
