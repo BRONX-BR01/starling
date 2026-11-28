@@ -126,14 +126,26 @@ impl ClientGame<'_> {
                 Arc::default()
             }
         };
-        if let Some(remote) = &mut self.client.remote {
+        let effective = if let Some(remote) = self.client.remote.as_ref() {
+            match self.build_client_effective_transformers(&built, |reg, map_id| {
+                remote.client_data_maps.entries(reg, map_id).ok()
+            }) {
+                Ok(effective) => Some(effective),
+                Err(error) => {
+                    log::error!("Sunrise: remote data-map block transformers: {error}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(effective) = effective
+            && let Some(remote) = &mut self.client.remote
+        {
             remote.client_base_transformers = Some(built.clone());
-            remote.client_effective_transformers = Some(built.clone());
+            remote.client_effective_transformers = Some(effective);
         }
         self.common.res.set_transformers(built);
-        if let Err(error) = self.rebuild_client_transformers() {
-            log::error!("Sunrise: remote data-map block transformers: {error}");
-        }
         let tags = self
             .common
             .server_items

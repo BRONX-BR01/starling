@@ -59,12 +59,9 @@ impl SideOps for crate::game::server_side::ServerState {
     }
     fn side_professions<'__side_g>(
         game: &'__side_g Self::Game<'_>,
-    ) -> &'__side_g sunrise_sim::mobs::villager::ResolvedProfessions {
-        if let Some(tables) = game.server_world_tables() {
-            &tables.stations.professions
-        } else {
-            &game.common.res.stations().professions
-        }
+    ) -> Option<&'__side_g sunrise_sim::mobs::villager::ResolvedProfessions> {
+        game.server_world_tables()
+            .map(|tables| &tables.stations.professions)
     }
     fn side_transformers<'__side_g>(
         game: &'__side_g Self::Game<'_>,

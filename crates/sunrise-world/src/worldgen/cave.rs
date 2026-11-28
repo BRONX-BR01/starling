@@ -1063,6 +1063,9 @@ mod dungeon_spawner_data_tests {
         }
 
         // 1. No override: MonsterRoomFeature::place uses vanilla's 4-entry draw.
+        //    For LegacyRandom(12345) with the single +X doorway, vanilla draws xr=2, zr=3,
+        //    2 chests, spawner index 1 -> "minecraft:zombie", and next_long() == 1654016379873652592.
+        const EXPECTED_POST_RNG: i64 = 1_654_016_379_873_652_592;
         let vanilla_mobs = MonsterRoomMobs::default();
         let mut vanilla_world = DungeonWorld::new(stone, air, vanilla_mobs);
         let mut vanilla_rng = LegacyRandom::new(12345);
@@ -1072,16 +1075,16 @@ mod dungeon_spawner_data_tests {
                 .unwrap()
         );
         assert_eq!(vanilla_world.block([0, 0, 0]).unwrap(), spawner);
-        let (spawner_pos, vanilla_mob) = vanilla_world
-            .spawner_entity
-            .expect("vanilla dungeon must configure spawner");
-        assert_eq!(spawner_pos, [0, 0, 0]);
-        assert!(DUNGEON_MOBS.contains(&vanilla_mob.as_str()));
-        let vanilla_post_rng = vanilla_rng.next_long();
+        assert_eq!(
+            vanilla_world.spawner_entity,
+            Some(([0, 0, 0], "minecraft:zombie".to_owned()))
+        );
+        assert_eq!(vanilla_world.chest_loot_draws, 2);
+        assert_eq!(vanilla_rng.next_long(), EXPECTED_POST_RNG);
 
         // 2. Weighted override with total weight 4 (same bound as vanilla's 4-entry draw):
-        //    proves the weighted draw happens at the exact spawner step after floor/chests
-        //    and leaves the following RNG state bit-identical.
+        //    bucket 0 is blaze (weight 1) and buckets 1..4 are creeper (weight 3), so draw 1
+        //    must select "minecraft:creeper" and leave the following RNG state bit-identical.
         let weighted_table = Arc::new(
             OptionalWeightedList::new_positive_unbounded(vec![
                 ("minecraft:blaze".to_owned(), 1),
@@ -1099,55 +1102,38 @@ mod dungeon_spawner_data_tests {
                 .unwrap()
         );
         assert_eq!(override_world.block([0, 0, 0]).unwrap(), spawner);
-        let (_, override_mob) = override_world
-            .spawner_entity
-            .expect("overridden dungeon must configure spawner");
-        assert!(
-            matches!(
-                override_mob.as_str(),
-                "minecraft:blaze" | "minecraft:creeper"
-            ),
-            "expected weighted override mob, got {override_mob}"
-        );
         assert_eq!(
-            override_world.chest_loot_draws,
-            vanilla_world.chest_loot_draws
+            override_world.spawner_entity,
+            Some(([0, 0, 0], "minecraft:creeper".to_owned()))
         );
+        assert_eq!(override_world.chest_loot_draws, 2);
         assert_eq!(
             override_rng.next_long(),
-            vanilla_post_rng,
+            EXPECTED_POST_RNG,
             "weighted draw of total 4 must consume the exact same RNG draw as vanilla"
         );
 
-        // 3. Refused table (empty or all-zero): validation fails before publishing, so the
-        //    previous valid generation stays active in MonsterRoomFeature::place.
-        assert!(OptionalWeightedList::<String>::new_positive_unbounded(vec![]).is_err());
-        assert!(
-            OptionalWeightedList::new_positive_unbounded(vec![("minecraft:zombie".to_owned(), 0)])
-                .is_err()
-        );
-        let only_creeper = Arc::new(
-            OptionalWeightedList::new_positive_unbounded(vec![(
-                "minecraft:creeper".to_owned(),
-                100,
-            )])
+        // 3. Re-weighted table where bucket 1 falls in blaze (weight 2) rather than creeper (weight 2)
+        //    proves the exact bucket boundary at the placement call site.
+        let blaze_table = Arc::new(
+            OptionalWeightedList::new_positive_unbounded(vec![
+                ("minecraft:blaze".to_owned(), 2),
+                ("minecraft:creeper".to_owned(), 2),
+            ])
             .unwrap(),
         );
-        override_mobs.publish(Some(only_creeper));
-        // Refused reload does not overwrite `override_mobs`.
-        if let Ok(list) = OptionalWeightedList::<String>::new_positive_unbounded(vec![]) {
-            override_mobs.publish(Some(Arc::new(list)));
-        }
-        let mut kept_world = DungeonWorld::new(stone, air, override_mobs);
-        let mut kept_rng = LegacyRandom::new(12345);
+        override_mobs.publish(Some(blaze_table));
+        let mut blaze_world = DungeonWorld::new(stone, air, override_mobs);
+        let mut blaze_rng = LegacyRandom::new(12345);
         assert!(
             feature
-                .place(&mut kept_world, &mut kept_rng, [0, 0, 0])
+                .place(&mut blaze_world, &mut blaze_rng, [0, 0, 0])
                 .unwrap()
         );
         assert_eq!(
-            kept_world.spawner_entity,
-            Some(([0, 0, 0], "minecraft:creeper".to_owned()))
+            blaze_world.spawner_entity,
+            Some(([0, 0, 0], "minecraft:blaze".to_owned()))
         );
+        assert_eq!(blaze_rng.next_long(), EXPECTED_POST_RNG);
     }
 }

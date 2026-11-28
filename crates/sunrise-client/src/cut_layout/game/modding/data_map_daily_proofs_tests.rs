@@ -77,6 +77,28 @@ impl DataMap for SecretMap {
     }
 }
 
+struct BlobMap;
+
+impl DataMap for BlobMap {
+    type Entry = ItemKey;
+    type Value = String;
+
+    fn id(&self) -> &str {
+        "proof:blob"
+    }
+
+    fn decode(&self, value: &Tag) -> Option<String> {
+        match value {
+            Tag::String(s) => s.to_string().ok(),
+            _ => None,
+        }
+    }
+
+    fn sync(&self) -> DataMapSync {
+        DataMapSync::Optional
+    }
+}
+
 type ClientSyncSnapshot = (
     Result<Option<i32>, DataMapError>,
     Result<Option<i32>, DataMapError>,
@@ -92,6 +114,7 @@ impl Hooks for ProofMod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         r.register_data_map(FuelMap);
         r.register_data_map(SecretMap);
+        r.register_data_map(BlobMap);
         r.declare_datapack_registry(
             "proof_spell",
             DatapackRegistrySync::ServerOnly,
@@ -401,6 +424,69 @@ fn failed_reload_leaves_server_and_client_data_maps_unchanged() {
                 1,
                 "failed reload must not fire ClientSync"
             );
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn large_snapshot_above_one_mib_syncs_and_replaces_on_joined_client() {
+    with_joined_data_map_pair(
+        "cut_layout::game::data_map_daily_proofs_tests::large_snapshot_above_one_mib_syncs_and_replaces_on_joined_client",
+        |pack, server, client, client_syncs| {
+            // Build a >1 MiB synced snapshot (~200 items x 6 KiB = ~1.2 MiB) and deliver it
+            // through real `/reload` -> TCP -> joined client receive path -> typed mod API.
+            let mut item_ids: Vec<String> = server.items().items.keys().cloned().collect();
+            item_ids.sort();
+            item_ids.truncate(200);
+            assert!(
+                item_ids.len() == 200,
+                "prepared resources must provide at least 200 items"
+            );
+            let big_value = "x".repeat(6 * 1024);
+            let mut values = serde_json::Map::new();
+            for id in &item_ids {
+                values.insert(id.clone(), serde_json::Value::String(big_value.clone()));
+            }
+            let payload_json =
+                serde_json::to_string(&serde_json::json!({ "values": values })).unwrap();
+            assert!(
+                payload_json.len() > sunrise_protocol::packets::custom_payload::CLIENTBOUND_LIMIT,
+                "test snapshot must exceed vanilla's 1 MiB CLIENTBOUND_LIMIT"
+            );
+            write(
+                &pack.join("data/proof/data_maps/item/blob.json"),
+                &payload_json,
+            );
+            assert!(server.run_command("reload"));
+
+            pump_until(server, client, |_| client_syncs.lock().unwrap().len() >= 2);
+
+            let first = item(client, &item_ids[0]);
+            let last = item(client, &item_ids[199]);
+            assert_eq!(first.data(client, &BlobMap), Ok(Some(big_value.clone())));
+            assert_eq!(last.data(client, &BlobMap), Ok(Some(big_value)));
+            let entries =
+                mod_api::data_map_entries(client, "minecraft:item", "proof:blob").unwrap();
+            assert_eq!(entries.len(), 200);
+
+            // Second `/reload` replaces the >1 MiB snapshot with a single small row.
+            write(
+                &pack.join("data/proof/data_maps/item/blob.json"),
+                r#"{"values":{"minecraft:coal":"replaced"}}"#,
+            );
+            assert!(server.run_command("reload"));
+
+            pump_until(server, client, |_| client_syncs.lock().unwrap().len() >= 3);
+
+            let coal = item(client, "minecraft:coal");
+            assert_eq!(coal.data(client, &BlobMap), Ok(Some("replaced".to_owned())));
+            let entries_after =
+                mod_api::data_map_entries(client, "minecraft:item", "proof:blob").unwrap();
+            assert_eq!(entries_after.len(), 1);
+            if item_ids[199] != "minecraft:coal" {
+                assert_eq!(last.data(client, &BlobMap), Ok(None));
+            }
         },
     );
 }

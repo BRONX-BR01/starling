@@ -610,9 +610,7 @@ impl crate::game::ClientGame<'_> {
                 return Some(Verb::Place);
             }
             if self.may_build()
-                && self
-                    .block_transform(&stack, hit, self.held_mapping(Action::Sneak))
-                    .is_some()
+                && self.may_hint_block_transform(&stack, hit, self.held_mapping(Action::Sneak))
             {
                 return Some(Verb::Use);
             }

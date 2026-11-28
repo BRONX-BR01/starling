@@ -86,16 +86,6 @@ impl EngineChannels {
                 .map_err(|error| error.to_string())?;
             return Ok(true);
         }
-        if payload.channel == crate::data_map_net::KNOWN_REPLY_CHANNEL {
-            let reply = crate::data_map_net::decode_known_reply(&payload.data)?;
-            // Freeze the first valid reply (NeoForge's `RegistryManager.handleKnownDataMapsReply`
-            // finishes the configuration task on handling so a duplicate answer cannot drop a
-            // validated required map before play).
-            if self.known_data_maps.is_none() {
-                self.known_data_maps = Some(reply);
-            }
-            return Ok(true);
-        }
         Ok(false)
     }
 }

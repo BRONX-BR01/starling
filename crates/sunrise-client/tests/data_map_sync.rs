@@ -970,3 +970,201 @@ fn negotiation_with_channel_on_optional_only_server_waits_for_reply_before_regis
         }
     }
 }
+
+/// Partial/asymmetric channel offers must be gated by negotiated directions:
+/// 1. Offering `KNOWN_CHANNEL` without `KNOWN_REPLY_CHANNEL` is treated as non-capable:
+///    mandatory server disconnects; optional-only server skips negotiation.
+/// 2. Offering `KNOWN_CHANNEL` + `KNOWN_REPLY_CHANNEL` without Play `SYNC_CHANNEL` completes
+///    configuration negotiation but sends NO `sunrise:data_map_sync` packet in Play (#7122).
+#[test]
+#[ignore = "daily"]
+fn asymmetric_channel_offer_gates_negotiation_and_play_sync() {
+    use sunrise_protocol::payload_negotiation::{Control, Flow, Manifest, RegistrationPhase};
+
+    let _publication = data_map_net::isolate_server_publication();
+    let mandatory_known =
+        LocalDataMaps::from_entries(vec![known("minecraft:item", "chemlib:fuel", true)]);
+    let optional_known =
+        LocalDataMaps::from_entries(vec![known("minecraft:item", "chemlib:opt_hint", false)]);
+    let mut published = BTreeMap::new();
+    published.insert(
+        "minecraft:item".to_owned(),
+        vec![(
+            "chemlib:opt_hint".to_owned(),
+            vec![("minecraft:coal".to_owned(), Tag::Int(77))],
+        )],
+    );
+    data_map_net::serve(Some(Arc::new(SyncedDataMapsSnapshot {
+        registries: published,
+    })));
+
+    // 1. Half-duplex offer (`KNOWN_CHANNEL` only, no `KNOWN_REPLY_CHANNEL`) on mandatory server
+    //    must disconnect naming the mandatory map rather than waiting for an unnegotiated reply.
+    let mut known_only_manifest = Manifest::builder();
+    known_only_manifest
+        .register(
+            RegistrationPhase::Configuration,
+            data_map_net::KNOWN_CHANNEL,
+            Flow::ToClient,
+            "1",
+            true,
+        )
+        .unwrap();
+    let known_only_offer = Control::Offer(known_only_manifest.finish().unwrap())
+        .encode()
+        .unwrap();
+
+    let host_req = Host::start(SyncData::empty(), "Half-duplex req", mandatory_known);
+    let mut c_req = connect_sunrise_raw(host_req.port(), "HalfDuplexReq");
+    let mut offered = false;
+    loop {
+        let (id, payload) = c_req.recv().unwrap();
+        match cfg::Clientbound::decode(id, &payload).unwrap() {
+            cfg::Clientbound::CustomPayload(p)
+                if p.channel == sunrise_protocol::payload_negotiation::CHANNEL && !offered =>
+            {
+                offered = true;
+                c_req
+                    .send(
+                        &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                            channel: sunrise_protocol::payload_negotiation::CHANNEL.into(),
+                            data: known_only_offer.clone(),
+                        })
+                        .encode(),
+                    )
+                    .unwrap();
+            }
+            cfg::Clientbound::SelectKnownPacks(_) => c_req
+                .send(
+                    &cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: vec![] })
+                        .encode(),
+                )
+                .unwrap(),
+            cfg::Clientbound::Ping(p) => c_req.send(&cfg::Serverbound::Pong(p).encode()).unwrap(),
+            cfg::Clientbound::CustomPayload(p) if p.channel == data_map_net::KNOWN_CHANNEL => {
+                panic!(
+                    "half-duplex peer without KNOWN_REPLY_CHANNEL must not receive KNOWN_CHANNEL"
+                );
+            }
+            cfg::Clientbound::Disconnect(d) => {
+                let text = sunrise_protocol::text::plain(&d.reason, &Default::default());
+                assert!(
+                    text.contains("chemlib:fuel"),
+                    "expected mandatory map refusal on half-duplex peer, got: {text}"
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+
+    // 2. Configuration channels negotiated, but Play `SYNC_CHANNEL` omitted: configuration
+    //    negotiation runs and completes, yet Play sends NO `sunrise:data_map_sync`.
+    let mut cfg_only_manifest = Manifest::builder();
+    cfg_only_manifest
+        .register(
+            RegistrationPhase::Configuration,
+            data_map_net::KNOWN_CHANNEL,
+            Flow::ToClient,
+            "1",
+            true,
+        )
+        .unwrap();
+    cfg_only_manifest
+        .register(
+            RegistrationPhase::Configuration,
+            data_map_net::KNOWN_REPLY_CHANNEL,
+            Flow::ToServer,
+            "1",
+            true,
+        )
+        .unwrap();
+    let cfg_only_offer = Control::Offer(cfg_only_manifest.finish().unwrap())
+        .encode()
+        .unwrap();
+
+    let mut host_opt = Host::start(SyncData::empty(), "Cfg-only opt", optional_known);
+    let mut c_opt = connect_sunrise_raw(host_opt.port(), "CfgOnlyPeer");
+    let mut offered = false;
+    loop {
+        let (id, payload) = c_opt.recv().unwrap();
+        match cfg::Clientbound::decode(id, &payload).unwrap() {
+            cfg::Clientbound::CustomPayload(p)
+                if p.channel == sunrise_protocol::payload_negotiation::CHANNEL && !offered =>
+            {
+                offered = true;
+                c_opt
+                    .send(
+                        &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                            channel: sunrise_protocol::payload_negotiation::CHANNEL.into(),
+                            data: cfg_only_offer.clone(),
+                        })
+                        .encode(),
+                    )
+                    .unwrap();
+            }
+            cfg::Clientbound::SelectKnownPacks(_) => c_opt
+                .send(
+                    &cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: vec![] })
+                        .encode(),
+                )
+                .unwrap(),
+            cfg::Clientbound::Ping(p) => c_opt.send(&cfg::Serverbound::Pong(p).encode()).unwrap(),
+            cfg::Clientbound::CustomPayload(p) if p.channel == data_map_net::KNOWN_CHANNEL => {
+                let mut reply = data_map_net::KnownDataMaps::new();
+                reply
+                    .entry("minecraft:item".to_owned())
+                    .or_default()
+                    .insert("chemlib:opt_hint".to_owned());
+                c_opt
+                    .send(
+                        &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                            channel: data_map_net::KNOWN_REPLY_CHANNEL.into(),
+                            data: data_map_net::encode_known_reply(&reply).unwrap(),
+                        })
+                        .try_encode()
+                        .unwrap(),
+                    )
+                    .unwrap();
+            }
+            cfg::Clientbound::FinishConfiguration(_) => {
+                c_opt
+                    .send(&cfg::Serverbound::FinishConfiguration(Empty).encode())
+                    .unwrap();
+                break;
+            }
+            cfg::Clientbound::Disconnect(d) => {
+                panic!("unexpected disconnect for cfg-only peer: {:?}", d.reason);
+            }
+            _ => {}
+        }
+    }
+
+    c_opt
+        .reader
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let mut saw_login = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        host_opt.tick();
+        match c_opt.recv() {
+            Ok((id, payload)) => match play::Clientbound::decode(id, &payload).unwrap() {
+                play::Clientbound::Login(_) => saw_login = true,
+                play::Clientbound::CustomPayload(p) if p.channel == data_map_net::SYNC_CHANNEL => {
+                    panic!(
+                        "peer that did not negotiate Play SYNC_CHANNEL must not receive sunrise:data_map_sync"
+                    );
+                }
+                _ => {}
+            },
+            Err(err) if err.is_timed_out() => {
+                if saw_login {
+                    break;
+                }
+            }
+            Err(err) => panic!("unexpected play recv error: {err}"),
+        }
+    }
+    assert!(saw_login, "cfg-only peer must still enter play");
+}

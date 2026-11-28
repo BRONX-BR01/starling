@@ -69,12 +69,11 @@ impl SideOps for crate::game::client_side::ClientState {
     }
     fn side_professions<'__side_g>(
         game: &'__side_g Self::Game<'_>,
-    ) -> &'__side_g sunrise_sim::mobs::villager::ResolvedProfessions {
-        if let Some(remote) = &game.client.remote {
-            &remote.professions
-        } else {
-            &game.common.res.stations().professions
-        }
+    ) -> Option<&'__side_g sunrise_sim::mobs::villager::ResolvedProfessions> {
+        game.client
+            .remote
+            .as_ref()
+            .map(|remote| &remote.professions)
     }
     fn side_transformers<'__side_g>(
         game: &'__side_g Self::Game<'_>,

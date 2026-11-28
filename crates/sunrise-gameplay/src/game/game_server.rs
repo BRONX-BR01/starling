@@ -1890,6 +1890,13 @@ impl crate::game::ServerGame<'_> {
         else {
             return Ok(false);
         };
+        // BlockTransformer.transformBlock: neighbor-shaped result is computed before action effects.
+        let new = if kind.update_from_neighbors {
+            let at = sunrise_core::position::BlockPos::new(pos[0], pos[1], pos[2]);
+            self.with_level(|b, level, ticks| b.update_from_neighbour_shapes(level, ticks, at, new))
+        } else {
+            new
+        };
         // BlockTransformer.transformBlock: ITEM_USED_ON_BLOCK before the swap.
         self.trigger_block("minecraft:item_used_on_block", pos, stack);
         if let Some(table) = loot {
@@ -1904,12 +1911,6 @@ impl crate::game::ServerGame<'_> {
             }
         }
         let old = self.common.world.block(pos[0], pos[1], pos[2]);
-        let new = if kind.update_from_neighbors {
-            let at = sunrise_core::position::BlockPos::new(pos[0], pos[1], pos[2]);
-            self.with_level(|b, level, ticks| b.update_from_neighbour_shapes(level, ticks, at, new))
-        } else {
-            new
-        };
         self.level_set(pos, new)?;
         // BlockTransformer.TransformParticle.send.
         self.transform_particle(&particle, pos);
@@ -1929,22 +1930,24 @@ impl crate::game::ServerGame<'_> {
         }
         // ItemStack.useOn: a use that acted counts as one of the item.
         self.award_stat("used", &stack.item, 1);
-        if kind.consume_on_use {
-            let items = self
-                .common
-                .server_items
-                .as_deref()
-                .unwrap_or_else(|| self.common.res.items());
-            let damageable = items
-                .get(&stack.item)
-                .is_some_and(|item| item.max_damage > 0);
-            if damageable {
-                if damage > 0 {
-                    self.damage_held(damage);
-                }
-            } else {
+        // BlockTransformer.transformBlock: branch on effective `ItemStack.isStackable`:
+        // stackable stacks shrink only when `consume_on_use` is set; non-stackable stacks
+        // apply configured durability damage independently of `consume_on_use`.
+        let items = self
+            .common
+            .server_items
+            .as_deref()
+            .unwrap_or_else(|| self.common.res.items());
+        let info = items.get(&stack.item);
+        let is_damageable = items.stack_max_damage(stack) > 0;
+        let is_stackable = stack.effective_max_stack_size(info).unwrap_or(1) > 1
+            && (!is_damageable || stack.damage == 0);
+        if is_stackable {
+            if kind.consume_on_use {
                 self.consume_held();
             }
+        } else if damage > 0 {
+            self.damage_held(damage);
         }
         self.post_block_game_event("minecraft:block_change", pos, self.sculk_actor(), Some(new));
         if kind.transform_type == "copper_chest" {

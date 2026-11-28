@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use sunrise_core::{identifier::Identifier, nbt::Tag};
 use sunrise_gameplay_common::game::native_data_maps_common::{MapRegistries, load_maps};
-use sunrise_sim::block_transform::{Transform, parse_transform};
+use sunrise_sim::block_transform::{
+    Transform, assemble_extra_transformers, parse_transform_bound, provider_bindings,
+};
 use sunrise_world::{
     level::{BlockMapValue, BlockMaps},
     registry::BlockRegistry,
@@ -66,6 +68,20 @@ pub(in crate::game::server_side) fn load_transform_maps<'providers>(
         )),
     ];
 
+    let Ok(bindings) = provider_bindings(block_registry, None) else {
+        return LoadedTransformMaps {
+            values: vec![
+                ("minecraft:block", TRANSFORMABLES_ID, Vec::new()),
+                (
+                    "minecraft:block_transformer",
+                    BLOCK_TRANSFORM_APPENDERS_ID,
+                    Vec::new(),
+                ),
+            ],
+            extra_transformers: HashMap::new(),
+        };
+    };
+
     let mut loaded = load_maps(
         &types,
         overlay,
@@ -86,7 +102,7 @@ pub(in crate::game::server_side) fn load_transform_maps<'providers>(
                         .map_err(|error| format!("transformer: {error}"))?
                         .to_string();
                     let parsed =
-                        parse_transform(data, block_registry, named_providers, sound_exists)?;
+                        parse_transform_bound(data, &bindings, named_providers, sound_exists)?;
                     entries.insert(transformer_id, parsed);
                 } else if let Some(transformers) = object.get("transformers") {
                     let Some(map) = transformers.as_object() else {
@@ -97,7 +113,7 @@ pub(in crate::game::server_side) fn load_transform_maps<'providers>(
                             .map_err(|error| format!("transformers.{raw_id}: {error}"))?
                             .to_string();
                         let parsed =
-                            parse_transform(data, block_registry, named_providers, sound_exists)?;
+                            parse_transform_bound(data, &bindings, named_providers, sound_exists)?;
                         entries.insert(transformer_id, parsed);
                     }
                 } else {
@@ -115,7 +131,7 @@ pub(in crate::game::server_side) fn load_transform_maps<'providers>(
                 let mut entries = Vec::with_capacity(items.len());
                 for item in items {
                     let parsed =
-                        parse_transform(item, block_registry, named_providers, sound_exists)?;
+                        parse_transform_bound(item, &bindings, named_providers, sound_exists)?;
                     entries.push(parsed);
                 }
                 Ok(TransformMapValue::Appender(entries))
@@ -171,8 +187,8 @@ pub(in crate::game::server_side) fn load_transform_maps<'providers>(
         },
     );
 
-    let mut extra_transformers: HashMap<String, Vec<Transform>> = HashMap::new();
     let mut appender_tags = Vec::new();
+    let mut appenders = Vec::new();
     if let Some(mut by_map) = loaded.remove("minecraft:block_transformer")
         && let Some(entries) = by_map.remove(BLOCK_TRANSFORM_APPENDERS_ID)
     {
@@ -180,25 +196,17 @@ pub(in crate::game::server_side) fn load_transform_maps<'providers>(
             if let TransformMapValue::Appender(items) = value {
                 let tag = Tag::List(items.iter().map(Transform::to_tag).collect());
                 appender_tags.push((transformer_id.clone(), tag));
-                extra_transformers
-                    .entry(transformer_id)
-                    .or_default()
-                    .extend(items);
+                appenders.push((transformer_id, items));
             }
         }
     }
 
-    if let Some(block_maps) = block_maps {
-        let (oxidizables, waxables) = block_maps.generated_axe_transforms();
-        sunrise_sim::block_transform::append_generated_axe_transforms(
-            &mut extra_transformers,
-            oxidizables,
-            waxables,
-            block_registry,
-        );
-    }
+    let (oxidizables, waxables) = block_maps
+        .map(BlockMaps::generated_axe_transforms)
+        .unwrap_or((&[], &[]));
 
     let mut transformable_tags = Vec::new();
+    let mut transformables = Vec::new();
     if let Some(mut by_map) = loaded.remove("minecraft:block")
         && let Some(entries) = by_map.remove(TRANSFORMABLES_ID)
     {
@@ -218,15 +226,13 @@ pub(in crate::game::server_side) fn load_transform_maps<'providers>(
                     Tag::compound([("transformers", obj)])
                 };
                 transformable_tags.push((block_id, tag));
-                for (transformer_id, transform) in map {
-                    extra_transformers
-                        .entry(transformer_id)
-                        .or_default()
-                        .push(transform);
-                }
+                transformables.extend(map);
             }
         }
     }
+
+    let extra_transformers =
+        assemble_extra_transformers(appenders, oxidizables, waxables, transformables, &bindings);
 
     LoadedTransformMaps {
         values: vec![
@@ -1059,12 +1065,25 @@ mod tests {
         .unwrap();
         let named_provider = json!({
             "type": "minecraft:rule_based",
+            "fallback": {
+                "type": "minecraft:simple",
+                "state": "minecraft:cobblestone"
+            },
             "rules": [{
                 "if_true": {
                     "type": "minecraft:matching_blocks",
                     "blocks": "minecraft:andesite"
                 },
-                "then": { "id": "minecraft:cobblestone" }
+                "then": {
+                    "type": "minecraft:rule_based",
+                    "rules": [{
+                        "if_true": {
+                            "type": "minecraft:matching_blocks",
+                            "blocks": "minecraft:cobblestone"
+                        },
+                        "then": { "id": "minecraft:air" }
+                    }]
+                }
             }]
         });
         let named_providers =
@@ -1079,12 +1098,13 @@ mod tests {
         let files = vec![(
             "data_maps/neoforge:block_transformer/block_transform_appenders".to_owned(),
             layers(&[
-                // Layer 1: valid named provider reference + ignored null field (S6).
+                // Layer 1: valid named provider reference (with matched-rule exhaustion +
+                // fallback `minecraft:simple`), unqualified canonical sound, and ignored null field.
                 json!({
                     "values": {
                         "minecraft:shovel": [{
                             "block_state_provider": "test:andesite_to_cobble",
-                            "sound": "minecraft:item.shovel.flatten",
+                            "sound": "item.shovel.flatten",
                             "unused_comment": null
                         }]
                     }

@@ -760,46 +760,31 @@ impl crate::game::ClientGame<'_> {
                 .into());
             }
         }
-        if let Some(remote) = &mut self.client.remote {
-            let needs_transforms =
-                registry == "minecraft:block" || registry == "minecraft:block_transformer";
-            let next_effective = if needs_transforms {
-                let candidate_entries = |reg: &str, map_id: &str| {
+        let next_effective = if let Some(remote) = self.client.remote.as_ref()
+            && (registry == "minecraft:block" || registry == "minecraft:block_transformer")
+        {
+            let base = remote
+                .client_base_transformers
+                .clone()
+                .unwrap_or_else(|| self.common.res.transformers());
+            Some(
+                self.build_client_effective_transformers(&base, |reg, map_id| {
                     if reg == registry {
                         maps.get(map_id).map(Vec::as_slice)
                     } else {
                         remote.client_data_maps.entries(reg, map_id).ok()
                     }
-                };
-                let block_table = &self.common.res.behaviours().table;
-                let extra = sunrise_sim::block_transform::build_extra_from_synced_maps(
-                    candidate_entries(
-                        "minecraft:block_transformer",
-                        "neoforge:block_transform_appenders",
-                    ),
-                    candidate_entries("minecraft:block", "neoforge:oxidizables"),
-                    candidate_entries("minecraft:block", "neoforge:waxables"),
-                    candidate_entries("minecraft:block", "neoforge:transformables"),
-                    self.common.pack.assets.registry,
-                    |name| {
-                        block_table
-                            .block_by_name(name)
-                            .map_or(u32::MAX, |id| u32::from(id.0))
-                    },
-                )
+                })
                 .map_err(|error| {
                     DetailedPacketError(format!(
                         "Failed to handle registry data map sync for {registry}: {error}"
                     ))
-                })?;
-                let base = remote
-                    .client_base_transformers
-                    .clone()
-                    .unwrap_or_else(|| self.common.res.transformers());
-                Some(Arc::new((*base).clone().with_extra(extra)))
-            } else {
-                None
-            };
+                })?,
+            )
+        } else {
+            None
+        };
+        if let Some(remote) = &mut self.client.remote {
             remote
                 .client_data_maps
                 .replace_registry(registry.clone(), maps);
@@ -812,33 +797,22 @@ impl crate::game::ClientGame<'_> {
         Ok(())
     }
 
-    /// Rebuild `remote.client_effective_transformers` from `client_base_transformers` and
-    /// any already-received synced transform / oxidizable / waxable data-map rows.
-    pub(in crate::game::client_side) fn rebuild_client_transformers(&mut self) -> Result<()> {
-        let Some(remote) = &mut self.client.remote else {
-            return Ok(());
-        };
+    /// Build client-side effective transformers from `base` and synced transform / oxidizable /
+    /// waxable data-map rows via the shared `sunrise_sim::block_transform` precedence assembler.
+    pub(in crate::game::client_side) fn build_client_effective_transformers(
+        &self,
+        base: &Arc<sunrise_sim::block_transform::Transformers>,
+        lookup: impl Fn(&str, &str) -> Option<&[(String, sunrise_core::nbt::Tag)]>,
+    ) -> Result<Arc<sunrise_sim::block_transform::Transformers>> {
         let block_table = &self.common.res.behaviours().table;
         let extra = sunrise_sim::block_transform::build_extra_from_synced_maps(
-            remote
-                .client_data_maps
-                .entries(
-                    "minecraft:block_transformer",
-                    "neoforge:block_transform_appenders",
-                )
-                .ok(),
-            remote
-                .client_data_maps
-                .entries("minecraft:block", "neoforge:oxidizables")
-                .ok(),
-            remote
-                .client_data_maps
-                .entries("minecraft:block", "neoforge:waxables")
-                .ok(),
-            remote
-                .client_data_maps
-                .entries("minecraft:block", "neoforge:transformables")
-                .ok(),
+            lookup(
+                "minecraft:block_transformer",
+                "neoforge:block_transform_appenders",
+            ),
+            lookup("minecraft:block", "neoforge:oxidizables"),
+            lookup("minecraft:block", "neoforge:waxables"),
+            lookup("minecraft:block", "neoforge:transformables"),
             self.common.pack.assets.registry,
             |name| {
                 block_table
@@ -847,12 +821,7 @@ impl crate::game::ClientGame<'_> {
             },
         )
         .map_err(DetailedPacketError)?;
-        let base = remote
-            .client_base_transformers
-            .clone()
-            .unwrap_or_else(|| self.common.res.transformers());
-        remote.client_effective_transformers = Some(Arc::new((*base).clone().with_extra(extra)));
-        Ok(())
+        Ok(Arc::new((**base).clone().with_extra(extra)))
     }
     /// One vanilla active cache: `(2 * (max(2, client_view_distance) + 3) + 1)^2` columns
     /// (`ClientChunkCache.calculateStorageRange`), times the active dimension's sections,

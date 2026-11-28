@@ -81,11 +81,10 @@ fn honeycomb_and_the_axe_read_the_block_maps_before_vanillas_tables() {
             Some(waxed_copper_stairs)
         );
 
-        let mut extra = std::collections::HashMap::new();
         let (ox, wax) = block_maps.generated_axe_transforms();
-        sunrise_sim::block_transform::append_generated_axe_transforms(
-            &mut extra, ox, wax, registry,
-        );
+        let bindings = sunrise_sim::block_transform::provider_bindings(registry, None).unwrap();
+        let extra =
+            sunrise_sim::block_transform::assemble_extra_transformers([], ox, wax, [], &bindings);
         let transformers = Transformers::default().with_extra(extra);
         struct One(BlockState);
         impl Around for One {

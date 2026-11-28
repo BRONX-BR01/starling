@@ -25,36 +25,20 @@ pub use sunrise_protocol::packets::custom_payload::DATA_MAP_KNOWN_REPLY_CHANNEL 
 /// (`RegistryDataMapSyncPayload`).
 pub use sunrise_protocol::packets::custom_payload::DATA_MAP_SYNC_CHANNEL as SYNC_CHANNEL;
 
-/// The bounds of one data-map entry's NBT value, shared by sender and receiver so any
-/// value the server writes is accepted by the client: the engine's NBT defaults (64 MiB,
-/// 1,000,000 nodes, depth 512, matching vanilla's `NbtAccounter.MAX_STACK_DEPTH`).
+/// The NBT nesting bound of one data-map entry's value, shared by sender and receiver:
+/// vanilla `NbtAccounter.unlimitedHeap()` (depth 512 matching `NbtAccounter.MAX_STACK_DEPTH`,
+/// with no separate per-value byte or node cap; whole-packet wire size is bounded by the
+/// vanilla/Sunrise frame limits).
 pub fn value_limits() -> sunrise_core::nbt::Limits {
-    sunrise_core::nbt::Limits::default()
+    sunrise_core::nbt::Limits::unlimited_heap()
 }
 
-/// Built-in synced block and block-transformer NeoForge data maps (`NeoForgeDataMaps.java`,
-/// all `.synced(..., false)` / `Optional`). Synced mob, biome, profession, and game-event
-/// built-in maps come from [`crate::neoforge_mob_maps::MAPS`] (excluding
-/// `neoforge:villager_compostables`, which has no network codec in NeoForge).
-const BUILTIN_BLOCK_SYNCED_MAPS: &[(&str, &str)] = &[
-    ("minecraft:block", "neoforge:flammable"),
-    ("minecraft:block", "neoforge:oxidizables"),
-    ("minecraft:block", "neoforge:waxables"),
-    ("minecraft:block", "neoforge:transformables"),
-    (
-        "minecraft:block_transformer",
-        "neoforge:block_transform_appenders",
-    ),
-];
-
-/// Whether `(registry, map_id)` is one of NeoForge's built-in synced data maps.
+/// Whether `(registry, map_id)` is one of NeoForge's built-in synced data maps, read from
+/// the single authoritative [`mod_api::__private::BUILTIN_DATA_MAPS`] catalog.
 pub fn is_builtin_synced_map(registry: &str, map_id: &str) -> bool {
-    BUILTIN_BLOCK_SYNCED_MAPS.contains(&(registry, map_id))
-        || crate::neoforge_mob_maps::MAPS.iter().any(|map| {
-            map.id != "neoforge:villager_compostables"
-                && map.registry == registry
-                && map.id == map_id
-        })
+    mod_api::__private::BUILTIN_DATA_MAPS
+        .iter()
+        .any(|spec| spec.synced && spec.registry == registry && spec.id == map_id)
 }
 
 /// Vanilla string length limit (`FriendlyByteBuf.DEFAULT_MAX_STRING_LENGTH`).
@@ -175,18 +159,12 @@ pub fn served() -> Option<Arc<SyncedDataMapsSnapshot>> {
 }
 
 fn installed_synced_entries() -> Vec<KnownEntry> {
-    let mut entries: Vec<KnownEntry> = BUILTIN_BLOCK_SYNCED_MAPS
+    let mut entries: Vec<KnownEntry> = mod_api::__private::BUILTIN_DATA_MAPS
         .iter()
-        .copied()
-        .chain(
-            crate::neoforge_mob_maps::MAPS
-                .iter()
-                .filter(|map| map.id != "neoforge:villager_compostables")
-                .map(|map| (map.registry, map.id)),
-        )
-        .map(|(registry, map_id)| KnownEntry {
-            registry: registry.to_owned(),
-            map_id: map_id.to_owned(),
+        .filter(|spec| spec.synced)
+        .map(|spec| KnownEntry {
+            registry: spec.registry.to_owned(),
+            map_id: spec.id.to_owned(),
             mandatory: false,
         })
         .collect();
@@ -522,6 +500,9 @@ pub fn decode_sync_payload(
 /// only registries present in the served snapshot are synced, and empty admitted maps are
 /// already represented in `snapshot.registries` so `/reload` clears removed rows.
 pub fn sync_connection(sender: &crate::lan::PlayerSender) {
+    if !crate::raw_payloads::negotiated(sender.payload_transport(), SYNC_CHANNEL) {
+        return;
+    }
     let Some(known) = sender.known_data_maps.as_ref() else {
         return;
     };
@@ -805,5 +786,38 @@ mod tests {
         let (decoded_reg, decoded_maps) = decode_sync_payload(&decoded_pkt.data).unwrap();
         assert_eq!(decoded_reg, "minecraft:block");
         assert_eq!(decoded_maps["neoforge:flammable"].len(), 20_000);
+
+        // `value_limits()` uses `NbtAccounter.unlimitedHeap()`: depth 512 passes, depth 513 fails.
+        assert_eq!(value_limits().max_depth, 512);
+        assert_eq!(value_limits().max_bytes, usize::MAX);
+        assert_eq!(value_limits().max_nodes, usize::MAX);
+        let nested = |depth: usize| {
+            let mut tag = Tag::Int(1);
+            for _ in 0..depth {
+                tag = Tag::List(vec![tag]);
+            }
+            tag
+        };
+        let depth_512 = encode_sync_payload(
+            "minecraft:item",
+            &[(
+                "chemlib:deep".to_owned(),
+                vec![("minecraft:coal".to_owned(), nested(512))],
+            )],
+        )
+        .unwrap();
+        let (_, deep_maps) = decode_sync_payload(&depth_512).unwrap();
+        assert_eq!(deep_maps["chemlib:deep"].len(), 1);
+        // Depth 513 is omitted on encode (exceeds MAX_STACK_DEPTH) and rejected on decode.
+        let depth_513_encoded = encode_sync_payload(
+            "minecraft:item",
+            &[(
+                "chemlib:too_deep".to_owned(),
+                vec![("minecraft:coal".to_owned(), nested(513))],
+            )],
+        )
+        .unwrap();
+        let (_, omitted_maps) = decode_sync_payload(&depth_513_encoded).unwrap();
+        assert!(omitted_maps["chemlib:too_deep"].is_empty());
     }
 }

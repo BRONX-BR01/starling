@@ -653,10 +653,15 @@ pub(crate) mod tests {
                 game.res
                     .behaviours()
                     .set_block_maps(Some(block_maps.clone()));
-                let mut extra = std::collections::HashMap::new();
                 let (ox, wax) = block_maps.generated_axe_transforms();
-                sunrise_sim::block_transform::append_generated_axe_transforms(
-                    &mut extra, ox, wax, registry,
+                let bindings =
+                    sunrise_sim::block_transform::provider_bindings(registry, None).unwrap();
+                let extra = sunrise_sim::block_transform::assemble_extra_transformers(
+                    [],
+                    ox,
+                    wax,
+                    [],
+                    &bindings,
                 );
                 game.res.set_transformers(Arc::new(
                     sunrise_sim::block_transform::Transformers::default().with_extra(extra),

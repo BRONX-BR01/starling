@@ -161,11 +161,13 @@ fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_nei
         let state = |name: &str| registry.default_state(name).unwrap();
 
         let mut items = game.common.res.items().clone();
-        items
-            .items
-            .get_mut("minecraft:stick")
-            .expect("minecraft:stick must exist")
-            .block_transformer = Some("test:wand".into());
+        for item_id in ["minecraft:stick", "minecraft:iron_axe", "minecraft:saddle"] {
+            items
+                .items
+                .get_mut(item_id)
+                .unwrap_or_else(|| panic!("{item_id} must exist"))
+                .block_transformer = Some("test:wand".into());
+        }
         game.common.server_items = Some(Arc::new(items));
 
         let wand_rules = json!([
@@ -199,7 +201,7 @@ fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_nei
                 "sound": "minecraft:item.axe.strip",
                 "update_from_neighbors": false,
                 "consume_on_use": false,
-                "item_damage_per_use": 0
+                "item_damage_per_use": 2
             }
         ]);
         let transformers = Transformers::build([("test:wand", &wand_rules)], registry).unwrap();
@@ -254,6 +256,41 @@ fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_nei
             disconnected.properties.get("east").map(String::as_str),
             Some("false")
         );
+
+        // 3. Non-stackable damageable tool (iron_axe) with consume_on_use=false still takes
+        //    configured item_damage_per_use=2.
+        game.world.set(0, 64, 0, state("minecraft:dirt")).unwrap();
+        game.server.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+            g.inventory[0] = Some(ItemStack::new("minecraft:iron_axe", 1))
+        });
+        game.as_guest(12, |game| {
+            let held = game.common.inventory[0].clone().unwrap();
+            assert!(
+                game.use_block_transformer(&held, &hit_on([0, 64, 0]))
+                    .unwrap()
+            );
+            let after = game.common.inventory[0].as_ref().unwrap();
+            assert_eq!(after.count, 1);
+            assert_eq!(after.damage, 2);
+        })
+        .unwrap();
+
+        // 4. Non-stackable non-damageable item (saddle) with consume_on_use=true is NOT consumed.
+        game.world.set(4, 64, 0, state("minecraft:stone")).unwrap();
+        game.server.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+            g.inventory[0] = Some(ItemStack::new("minecraft:saddle", 1))
+        });
+        game.as_guest(12, |game| {
+            let held = game.common.inventory[0].clone().unwrap();
+            assert!(
+                game.use_block_transformer(&held, &hit_on([4, 64, 0]))
+                    .unwrap()
+            );
+            let after = game.common.inventory[0].as_ref().unwrap();
+            assert_eq!(after.count, 1);
+            assert_eq!(after.damage, 0);
+        })
+        .unwrap();
     });
 }
 

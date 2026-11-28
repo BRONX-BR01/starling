@@ -3103,6 +3103,45 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         None
     }
 
+    /// Fast load-time HUD hint for whether `stack`'s block transformer may act on `hit`,
+    /// without traversing pack-defined transformer rules or predicates during draw.
+    fn may_hint_block_transform(&self, stack: &ItemStack, hit: &Hit, sneaking: bool) -> bool {
+        let blocking = self
+            .offhand
+            .as_ref()
+            .is_some_and(|s| self.blocks_attacks(s).is_some())
+            && !sneaking;
+        if blocking {
+            return false;
+        }
+        let Some(id) = self
+            .items()
+            .get(&stack.item)
+            .and_then(|i| i.block_transformer.as_deref())
+        else {
+            return false;
+        };
+        let block = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
+        let Some(block_name) = self
+            .pack
+            .assets
+            .registry
+            .state(block)
+            .map(|s| s.name.as_str())
+        else {
+            return false;
+        };
+        let fallback;
+        let transformers = match self.side_transformers() {
+            Some(transformers) => transformers,
+            None => {
+                fallback = self.res.transformers();
+                &*fallback
+            }
+        };
+        transformers.may_transform_hint(id, block_name, self.items())
+    }
+
     /// What `BlockTransformer.transformBlock` would do with a held axe, hoe
     /// or shovel on the block at `pos`, without doing it: the new state, its
     /// sound, loot table, the durability it costs, its particle and its

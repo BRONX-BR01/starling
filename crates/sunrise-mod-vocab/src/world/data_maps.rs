@@ -32,9 +32,12 @@ pub enum DataMapSync {
 /// and mod-declared custom static registries ([`EntryKey<T>`] where `T: CustomRegistryEntry`)
 /// (NeoForge's `DataMapType<R, T>` / `AdvancedDataMapType<R, T, V>`).
 ///
-/// Builtin maps are already registered. They return canonical codec NBT compounds,
-/// including Float distances (with infinity preserved) and Int frequencies.
-/// Mod-defined maps retain the JSON-to-NBT mapping below.
+/// Built-in NeoForge maps are already registered. They return each map's canonical
+/// codec NBT representation (compounds for object codecs such as Float distances with
+/// infinity preserved and Int frequencies, scalar `Int` weights for
+/// `neoforge:monster_room_mobs`, and a `List` of transform compounds for
+/// `neoforge:block_transform_appenders`). Mod-defined maps retain the JSON-to-NBT
+/// mapping below.
 ///
 /// Register a mod-defined map during [`Hooks::register`](crate::Hooks::register) with
 /// [`Registrar::register_data_map`](crate::Registrar::register_data_map), then read an
@@ -540,7 +543,7 @@ mod entry {
         fn enchantment_key_id(&self, key: EnchantmentKey) -> Option<RegistryName>;
         fn block_entity_type_key_id(&self, key: BlockEntityTypeKey) -> Option<&str>;
         fn biome_key_id(&self, key: &BiomeKey) -> Result<&str, crate::BiomeKeyError>;
-        fn profession_key_id(&self, key: &ProfessionKey) -> Option<&str>;
+        fn profession_key_id(&self, key: &ProfessionKey) -> Result<&str, DataMapError>;
     }
 
     impl DataMapReader for &(dyn Backend + '_) {
@@ -582,7 +585,7 @@ mod entry {
         fn biome_key_id(&self, key: &BiomeKey) -> Result<&str, crate::BiomeKeyError> {
             crate::prelude::KeysBackend::biome_view(*self, key).map(|view| view.id())
         }
-        fn profession_key_id(&self, key: &ProfessionKey) -> Option<&str> {
+        fn profession_key_id(&self, key: &ProfessionKey) -> Result<&str, DataMapError> {
             crate::prelude::KeysBackend::profession_key_id(*self, key)
         }
     }
@@ -626,7 +629,7 @@ mod entry {
         fn biome_key_id(&self, key: &BiomeKey) -> Result<&str, crate::BiomeKeyError> {
             crate::ReloadContext::biome_key_id(*self, key)
         }
-        fn profession_key_id(&self, key: &ProfessionKey) -> Option<&str> {
+        fn profession_key_id(&self, key: &ProfessionKey) -> Result<&str, DataMapError> {
             crate::ReloadContext::profession_key_id(*self, key)
         }
     }
@@ -764,16 +767,14 @@ impl DataMapEntry for ProfessionKey {}
 impl entry::Entry for ProfessionKey {
     const REGISTRY: &'static str = "minecraft:villager_profession";
     fn id<'a>(&self, reader: &'a dyn entry::DataMapReader) -> Result<EntryName<'a>, DataMapError> {
-        reader
-            .profession_key_id(self)
-            .map(EntryName::Borrowed)
-            .ok_or(DataMapError::InvalidKey)
+        reader.profession_key_id(self).map(EntryName::Borrowed)
     }
 }
 impl ProfessionKey {
     /// This profession's value in data map `map`, as for [`ItemKey::data`], validating the
-    /// key against the installed villager profession table. Unknown professions return
-    /// [`DataMapError::InvalidKey`].
+    /// key's name against the installed villager profession table. Returns
+    /// [`DataMapError::Unavailable`] if no profession table is installed, or
+    /// [`DataMapError::InvalidKey`] if the profession is not registered in the active table.
     pub fn data<M: DataMap<Entry = ProfessionKey>>(
         &self,
         host: &dyn Host,
@@ -1211,6 +1212,7 @@ mod tests {
 
         struct Builtins {
             biomes: crate::world::biome_key::BiomeKeys,
+            professions: Option<Vec<&'static str>>,
             entries: std::collections::BTreeMap<(&'static str, &'static str, &'static str), Tag>,
         }
         impl Builtins {
@@ -1283,6 +1285,7 @@ mod tests {
                         1,
                         [BiomeKey::parse("minecraft:desert").unwrap()],
                     ),
+                    professions: Some(vec!["minecraft:farmer", "test:smith"]),
                     entries,
                 }
             }
@@ -1325,8 +1328,17 @@ mod tests {
             fn biome_view_id(&self, view: BiomeView<'_>) -> Result<&str, BiomeKeyError> {
                 self.biomes.id(view)
             }
-            fn profession_key_id(&self, key: &ProfessionKey) -> Option<&str> {
-                (key.0.to_string() == "minecraft:farmer").then_some("minecraft:farmer")
+            fn profession_key_id(&self, key: &ProfessionKey) -> Result<&str, DataMapError> {
+                let table = self
+                    .professions
+                    .as_deref()
+                    .ok_or(DataMapError::Unavailable)?;
+                let id = key.0.to_string();
+                table
+                    .iter()
+                    .copied()
+                    .find(|known| *known == id)
+                    .ok_or(DataMapError::InvalidKey)
             }
         }
         impl Host for Builtins {
@@ -1424,7 +1436,7 @@ mod tests {
             }
         );
 
-        let host = Builtins::new();
+        let mut host = Builtins::new();
         assert_eq!(
             EntityTypeKey(0).data(&host, &VillagerDistances),
             Ok(Some(8.0))
@@ -1443,16 +1455,36 @@ mod tests {
             Ok(Some("minecraft:desert".into()))
         );
         let farmer = ProfessionKey(Identifier::parse("minecraft:farmer").unwrap());
+        let smith = ProfessionKey(Identifier::parse("test:smith").unwrap());
         assert_eq!(
             farmer.data(&host, &RaidHeroGifts),
             Ok(Some(
                 "minecraft:gameplay/hero_of_the_village/farmer_gift".into()
             ))
         );
+        assert_eq!(smith.data(&host, &RaidHeroGifts), Ok(None));
         let unknown_profession = ProfessionKey(Identifier::parse("test:ghost").unwrap());
         assert_eq!(
             unknown_profession.data(&host, &RaidHeroGifts),
             Err(DataMapError::InvalidKey)
+        );
+        // Reload dropping `test:smith` invalidates the dropped profession key while keeping `farmer`.
+        host.professions = Some(vec!["minecraft:farmer"]);
+        assert_eq!(
+            smith.data(&host, &RaidHeroGifts),
+            Err(DataMapError::InvalidKey)
+        );
+        assert_eq!(
+            farmer.data(&host, &RaidHeroGifts),
+            Ok(Some(
+                "minecraft:gameplay/hero_of_the_village/farmer_gift".into()
+            ))
+        );
+        // Pre-publication (backend present, no profession table installed) returns `Unavailable`.
+        host.professions = None;
+        assert_eq!(
+            farmer.data(&host, &RaidHeroGifts),
+            Err(DataMapError::Unavailable)
         );
         assert_eq!(
             farmer.data(&Bare, &RaidHeroGifts),

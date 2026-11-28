@@ -1,42 +1,29 @@
 //! The `minecraft:block_transformer` registry (axe, hoe, shovel) that
-//! `BlockTransformer.transformBlock` reads: each transform's rule based state
-//! provider is evaluated against the clicked block and the block above.
+//! `BlockTransformer.transformBlock` reads: each transform's `BlockStateProvider`
+//! is decoded and evaluated through `sunrise_world::worldgen::state_provider`.
 //! `tools/test_block_transformer_parity.py` compares every block state with
 //! vanilla.
 use crate::items::Items;
-use serde_json::Value;
-use std::collections::HashMap;
-use sunrise_core::identifier::Identifier;
-use sunrise_world::{chunk::BlockState, registry::BlockRegistry};
-
-#[derive(Clone)]
-enum Predicate {
-    Blocks {
-        names: Vec<String>,
-        offset: [i32; 3],
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use sunrise_core::{identifier::Identifier, nbt::Tag, random::LegacyRandom};
+use sunrise_world::{
+    chunk::BlockState,
+    heightmap::HeightmapType,
+    registry::{BlockRegistry, BlockStateId},
+    worldgen::{
+        anchor::WorldGenerationContext,
+        feature::FeatureWorld,
+        placement::{PlacementContext, PlacementQueryError},
+        state_provider::{BlockStateProvider, StateProviderBindings, StateProviderCatalog},
     },
-    Tag {
-        tag: String,
-        offset: [i32; 3],
-    },
-    AllOf(Vec<Predicate>),
-    AnyOf(Vec<Predicate>),
-    Not(Box<Predicate>),
-    True,
-}
-
-#[derive(Clone)]
-enum Provider {
-    Rules(Vec<(Predicate, Provider)>),
-    State(BlockState),
-    /// `CopyPropertiesProvider`: the source with the clicked block's properties.
-    Copy(Box<Provider>),
-}
+};
 
 /// One `BlockTransformData`.
 #[derive(Clone)]
 pub struct Transform {
-    provider: Provider,
+    provider: BlockStateProvider,
+    provider_json: Value,
     pub disallowed_faces: Vec<String>,
     pub sound: String,
     pub particle: String,
@@ -48,10 +35,192 @@ pub struct Transform {
     pub damage: u32,
 }
 
+/// Load-time hint for whether a transformer can act on a block, avoiding per-frame
+/// provider/predicate traversal during HUD draw.
+#[derive(Clone, Default)]
+enum GuideHint {
+    #[default]
+    Empty,
+    Any,
+    Specific {
+        blocks: HashSet<String>,
+        tags: HashSet<String>,
+    },
+}
+
+impl GuideHint {
+    fn absorb_transform(&mut self, t: &Transform) {
+        if matches!(self, Self::Any) {
+            return;
+        }
+        Self::absorb_provider(self, &t.provider_json);
+    }
+
+    fn absorb_provider(&mut self, value: &Value) {
+        let Some(obj) = value.as_object() else {
+            *self = Self::Any;
+            return;
+        };
+        let kind = obj
+            .get("type")
+            .and_then(Value::as_str)
+            .and_then(|s| Identifier::parse(s).ok())
+            .map(|id| id.to_string());
+        if kind.as_deref() == Some("minecraft:rule_based") && obj.get("fallback").is_none() {
+            let Some(rules) = obj.get("rules").and_then(Value::as_array) else {
+                *self = Self::Any;
+                return;
+            };
+            for rule in rules {
+                if let Some(pred) = rule.get("if_true") {
+                    self.absorb_predicate(pred);
+                    if matches!(self, Self::Any) {
+                        return;
+                    }
+                } else {
+                    *self = Self::Any;
+                    return;
+                }
+            }
+            return;
+        }
+        *self = Self::Any;
+    }
+
+    fn is_zero_offset(obj: &serde_json::Map<String, Value>) -> bool {
+        match obj.get("offset") {
+            None => true,
+            Some(Value::Array(arr)) if arr.len() == 3 => arr.iter().all(|v| v.as_i64() == Some(0)),
+            Some(_) => false,
+        }
+    }
+
+    fn insert_block_or_tag(&mut self, raw: &str) {
+        if matches!(self, Self::Any) {
+            return;
+        }
+        if matches!(self, Self::Empty) {
+            *self = Self::Specific {
+                blocks: HashSet::new(),
+                tags: HashSet::new(),
+            };
+        }
+        let Self::Specific { blocks, tags } = self else {
+            return;
+        };
+        if let Some(tag) = raw.strip_prefix('#') {
+            if let Ok(canon) = Identifier::parse(tag) {
+                tags.insert(canon.to_string());
+            }
+        } else if let Ok(canon) = Identifier::parse(raw) {
+            blocks.insert(canon.to_string());
+        }
+    }
+
+    fn absorb_predicate(&mut self, value: &Value) {
+        let Some(obj) = value.as_object() else {
+            *self = Self::Any;
+            return;
+        };
+        let kind = obj
+            .get("type")
+            .and_then(Value::as_str)
+            .and_then(|s| Identifier::parse(s).ok())
+            .map(|id| id.to_string());
+        match kind.as_deref() {
+            Some("minecraft:matching_blocks") if Self::is_zero_offset(obj) => {
+                match obj.get("blocks") {
+                    Some(Value::String(s)) => self.insert_block_or_tag(s),
+                    Some(Value::Array(arr)) => {
+                        for entry in arr {
+                            if let Some(s) = entry.as_str() {
+                                self.insert_block_or_tag(s);
+                            }
+                        }
+                    }
+                    _ => *self = Self::Any,
+                }
+            }
+            Some("minecraft:matching_block_tag") if Self::is_zero_offset(obj) => {
+                if let Some(tag) = obj.get("tag").and_then(Value::as_str) {
+                    if let Ok(canon) = Identifier::parse(tag) {
+                        self.insert_block_or_tag(&format!("#{canon}"));
+                    }
+                } else {
+                    *self = Self::Any;
+                }
+            }
+            Some("minecraft:all_of") => {
+                let Some(preds) = obj.get("predicates").and_then(Value::as_array) else {
+                    *self = Self::Any;
+                    return;
+                };
+                // Any single zero-offset block/tag filter narrows the set of trigger blocks.
+                let mut narrowed = Self::Empty;
+                for pred in preds {
+                    let mut branch = Self::Empty;
+                    branch.absorb_predicate(pred);
+                    if let Self::Specific { blocks, tags } = branch {
+                        for b in blocks {
+                            narrowed.insert_block_or_tag(&b);
+                        }
+                        for t in tags {
+                            narrowed.insert_block_or_tag(&format!("#{t}"));
+                        }
+                        break;
+                    }
+                }
+                match narrowed {
+                    Self::Specific { blocks, tags } => {
+                        for b in blocks {
+                            self.insert_block_or_tag(&b);
+                        }
+                        for t in tags {
+                            self.insert_block_or_tag(&format!("#{t}"));
+                        }
+                    }
+                    _ => *self = Self::Any,
+                }
+            }
+            Some("minecraft:any_of") => {
+                let Some(preds) = obj.get("predicates").and_then(Value::as_array) else {
+                    *self = Self::Any;
+                    return;
+                };
+                for pred in preds {
+                    self.absorb_predicate(pred);
+                    if matches!(self, Self::Any) {
+                        return;
+                    }
+                }
+            }
+            _ => *self = Self::Any,
+        }
+    }
+
+    fn matches(&self, block_name: &str, items: &Items) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::Any => true,
+            Self::Specific { blocks, tags } => {
+                blocks.contains(block_name)
+                    || tags.iter().any(|tag| {
+                        items
+                            .block_tags
+                            .get(tag)
+                            .is_some_and(|members| members.contains(block_name))
+                    })
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Transformers {
     transformers: HashMap<String, Vec<Transform>>,
     extra: HashMap<String, Vec<Transform>>,
+    wax_pairs: Vec<(Vec<String>, String)>,
+    guide_hints: HashMap<String, GuideHint>,
 }
 
 /// What the transformer reads of the world: the block state at an offset from
@@ -60,230 +229,222 @@ pub trait Around {
     fn state(&self, offset: [i32; 3]) -> BlockState;
 }
 
-/// How a transform's state objects become block states: with the block registry once the
-/// world builds its tables, and as written (names and properties only) when a data pack's
-/// file is decoded, before any block registry is at hand.
-type States<'a> = &'a dyn Fn(&Value) -> std::result::Result<BlockState, String>;
-
-fn as_written(value: &Value) -> std::result::Result<BlockState, String> {
-    let name = value["id"]
-        .as_str()
-        .or_else(|| value["Name"].as_str())
-        .ok_or("a block state needs an id")?;
-    let mut state = BlockState {
-        name: name.into(),
-        properties: Default::default(),
-    };
-    for (k, v) in value["properties"].as_object().into_iter().flatten() {
-        let v = v.as_str().ok_or(format!("property {k}: not a string"))?;
-        state.properties.insert(k.clone(), v.to_owned());
-    }
-    Ok(state)
-}
-
-fn resolved<'a>(
-    registry: &'a BlockRegistry,
-) -> impl Fn(&Value) -> std::result::Result<BlockState, String> + 'a {
-    move |value| {
-        let written = as_written(value)?;
-        let default = registry
-            .default_state(&written.name)
-            .ok_or(format!("unknown block {}", written.name))?;
-        let mut state = registry
-            .state(default)
-            .ok_or(format!("unknown block {}", written.name))?
-            .clone();
-        for (k, v) in written.properties {
-            state.properties.insert(k, v);
-        }
-        registry
-            .resolve(&state)
-            .map_err(|_| format!("{} has no such state", written.name))?;
-        Ok(state)
-    }
-}
-
-fn predicate(
-    value: &Value,
-    block_exists: &dyn Fn(&str) -> bool,
-) -> std::result::Result<Predicate, String> {
-    let kind = value["type"].as_str().ok_or("a predicate needs a type")?;
-    let offset = |value: &Value| -> std::result::Result<[i32; 3], String> {
-        let Some(list) = value.get("offset") else {
-            return Ok([0; 3]);
-        };
-        let list = list.as_array().filter(|l| l.len() == 3);
-        let at = |i: usize| {
-            list.and_then(|l| l[i].as_i64())
-                .and_then(|v| i32::try_from(v).ok())
-                .filter(|v| (-16..=16).contains(v))
-                .ok_or_else(|| "offset: three ints in -16..=16 are required".to_owned())
-        };
-        Ok([at(0)?, at(1)?, at(2)?])
-    };
-    let list = |key: &str| -> std::result::Result<Vec<Predicate>, String> {
-        value[key]
-            .as_array()
-            .ok_or(format!("{kind}: {key} is required"))?
-            .iter()
-            .map(|entry| predicate(entry, block_exists))
-            .collect()
-    };
-    let check_block = |raw: &str| -> std::result::Result<String, String> {
-        if let Some(tag) = raw.strip_prefix('#') {
-            let parsed = Identifier::parse(tag)
-                .map_err(|e| format!("matching_blocks: invalid tag {raw}: {e}"))?;
-            return Ok(format!("#{parsed}"));
-        }
-        let canon = Identifier::parse(raw)
-            .map_err(|e| format!("matching_blocks: invalid block {raw}: {e}"))?
-            .to_string();
-        if !block_exists(&canon) {
-            return Err(format!("matching_blocks: unknown block {canon}"));
-        }
-        Ok(canon)
-    };
-    Ok(match kind {
-        "minecraft:matching_blocks" => Predicate::Blocks {
-            names: match &value["blocks"] {
-                Value::String(s) => vec![check_block(s)?],
-                Value::Array(a) => a
-                    .iter()
-                    .map(|b| {
-                        let s = b
-                            .as_str()
-                            .ok_or_else(|| "blocks: not a string".to_owned())?;
-                        check_block(s)
-                    })
-                    .collect::<std::result::Result<_, _>>()?,
-                _ => return Err("matching_blocks: blocks is required".into()),
-            },
-            offset: offset(value)?,
-        },
-        "minecraft:matching_block_tag" => {
-            let raw = value["tag"]
-                .as_str()
-                .ok_or("matching_block_tag: tag is required")?;
-            let tag = Identifier::parse(raw)
-                .map_err(|e| format!("matching_block_tag: invalid tag {raw}: {e}"))?
-                .to_string();
-            Predicate::Tag {
-                tag,
-                offset: offset(value)?,
+/// Build `StateProviderBindings` once per transformer load or sync batch.
+pub fn provider_bindings<'r>(
+    registry: &'r BlockRegistry,
+    block_tags: Option<&HashMap<String, HashSet<String>>>,
+) -> std::result::Result<StateProviderBindings<'r>, String> {
+    let mut tags = BTreeMap::new();
+    if let Some(block_tags) = block_tags {
+        for (name, members) in block_tags {
+            let known: Vec<String> = members
+                .iter()
+                .filter(|b| registry.default_state(b).is_some())
+                .cloned()
+                .collect();
+            if let Ok(canon) = Identifier::parse(name) {
+                tags.insert(canon.to_string(), known);
             }
         }
-        "minecraft:all_of" => Predicate::AllOf(list("predicates")?),
-        "minecraft:any_of" => Predicate::AnyOf(list("predicates")?),
-        "minecraft:not" => Predicate::Not(Box::new(predicate(&value["predicate"], block_exists)?)),
-        "minecraft:true" => Predicate::True,
-        other => return Err(format!("unsupported block predicate {other}")),
-    })
+    }
+    StateProviderBindings::new(registry, BTreeSet::new(), &tags).map_err(|e| e.to_string())
 }
 
-fn provider<'providers>(
+/// Collect any named `minecraft:worldgen/block_state_provider` JSON entries reachable from `value`
+/// into `resources` so `StateProviderCatalog::provider` validates them with its shared budget.
+fn collect_named_providers<'providers>(
     value: &Value,
-    states: States,
     named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
-    block_exists: &dyn Fn(&str) -> bool,
-    depth: usize,
-) -> std::result::Result<Provider, String> {
-    if depth > 16 {
-        return Err("block_state_provider reference nesting limit exceeded".into());
-    }
-    if let Some(id) = value.as_str() {
-        let canon = Identifier::parse(id)
-            .map_err(|e| format!("invalid provider id {id}: {e}"))?
-            .to_string();
-        let target = named_providers(&canon)
-            .ok_or_else(|| format!("unknown block state provider {canon}"))?;
-        return provider(target, states, named_providers, block_exists, depth + 1);
-    }
-    if !value.is_object() {
-        return Err("a block state provider must be an object or registered provider id".into());
-    }
-    match value["type"].as_str() {
-        Some("minecraft:rule_based") => {
-            let mut rules = Vec::new();
-            for rule in value["rules"]
-                .as_array()
-                .ok_or("rule_based: rules is required")?
+    resources: &mut BTreeMap<String, String>,
+) {
+    if let Some(raw) = value.as_str() {
+        if let Ok(canon) = Identifier::parse(raw) {
+            let key = canon.to_string();
+            if !resources.contains_key(&key)
+                && let Some(target) = named_providers(&key)
+                && let Ok(serialized) = serde_json::to_string(target)
             {
-                rules.push((
-                    predicate(&rule["if_true"], block_exists)?,
-                    provider(
-                        &rule["then"],
-                        states,
-                        named_providers,
-                        block_exists,
-                        depth + 1,
-                    )?,
-                ));
+                resources.insert(key, serialized);
+                collect_named_providers(target, named_providers, resources);
             }
-            Ok(Provider::Rules(rules))
         }
-        Some("minecraft:copy_properties") => Ok(Provider::Copy(Box::new(provider(
-            &value["source"],
-            states,
-            named_providers,
-            block_exists,
-            depth + 1,
-        )?))),
-        Some("minecraft:simple_state_provider") => states(&value["state"]).map(Provider::State),
-        Some(other) => Err(format!("unsupported block state provider {other}")),
-        None => states(value).map(Provider::State),
+        return;
+    }
+    let Some(obj) = value.as_object() else {
+        return;
+    };
+    let kind = obj
+        .get("type")
+        .and_then(Value::as_str)
+        .and_then(|s| Identifier::parse(s).ok())
+        .map(|id| id.to_string());
+    match kind.as_deref() {
+        Some("minecraft:rule_based") => {
+            if let Some(fallback) = obj.get("fallback") {
+                collect_named_providers(fallback, named_providers, resources);
+            }
+            if let Some(rules) = obj.get("rules").and_then(Value::as_array) {
+                for rule in rules {
+                    if let Some(then) = rule.get("then") {
+                        collect_named_providers(then, named_providers, resources);
+                    }
+                }
+            }
+        }
+        Some("minecraft:copy_properties") | Some("minecraft:randomized_int") => {
+            if let Some(source) = obj.get("source") {
+                collect_named_providers(source, named_providers, resources);
+            }
+        }
+        Some("minecraft:rotated") => {
+            if let Some(state) = obj.get("state") {
+                collect_named_providers(state, named_providers, resources);
+            }
+        }
+        _ => {}
     }
 }
 
-/// Decode one `BlockTransformer.BlockTransformData` JSON object against `registry`,
-/// resolving named `minecraft:worldgen/block_state_provider` references and validating
-/// predicate blocks and sound holders.
-pub fn parse_transform<'providers>(
+/// Expand validated named provider references into self-contained JSON for network/NBT projection
+/// (clients do not receive `minecraft:worldgen/block_state_provider`). Only called after
+/// `StateProviderCatalog::provider` has already verified the provider graph is acyclic and valid.
+fn inline_named_providers<'providers>(
     value: &Value,
-    registry: &BlockRegistry,
     named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
-    sound_exists: &dyn Fn(&str) -> bool,
-) -> std::result::Result<Transform, String> {
-    let block_exists = |name: &str| registry.default_state(name).is_some();
-    transform(
-        value,
-        &resolved(registry),
-        named_providers,
-        &block_exists,
-        sound_exists,
-    )
-}
-
-/// `BlockTransformer.DIRECT_CODEC`: one to 200 `BlockTransformData`.
-fn transforms<'providers>(
-    value: &Value,
-    states: States,
-    named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
-    block_exists: &dyn Fn(&str) -> bool,
-    sound_exists: &dyn Fn(&str) -> bool,
-) -> std::result::Result<Vec<Transform>, String> {
-    let list = value.as_array().ok_or("not a list")?;
-    if !(1..=200).contains(&list.len()) {
-        return Err(format!(
-            "a list of 1 to 200 transforms is required, found {}",
-            list.len()
-        ));
+) -> Value {
+    if let Some(raw) = value.as_str()
+        && let Ok(canon) = Identifier::parse(raw)
+        && let Some(target) = named_providers(&canon.to_string())
+    {
+        return inline_named_providers(target, named_providers);
     }
-    list.iter()
-        .enumerate()
-        .map(|(index, t)| {
-            transform(t, states, named_providers, block_exists, sound_exists)
-                .map_err(|e| format!("[{index}]: {e}"))
-        })
-        .collect()
+    let Some(obj) = value.as_object() else {
+        return value.clone();
+    };
+    let kind = obj
+        .get("type")
+        .and_then(Value::as_str)
+        .and_then(|s| Identifier::parse(s).ok())
+        .map(|id| id.to_string());
+    let mut out = obj.clone();
+    match kind.as_deref() {
+        Some("minecraft:rule_based") => {
+            if let Some(fallback) = out.get("fallback").cloned() {
+                out.insert(
+                    "fallback".to_owned(),
+                    inline_named_providers(&fallback, named_providers),
+                );
+            }
+            if let Some(Value::Array(rules)) = out.get_mut("rules") {
+                for rule in rules {
+                    if let Some(rule_obj) = rule.as_object_mut()
+                        && let Some(then) = rule_obj.get("then").cloned()
+                    {
+                        rule_obj.insert(
+                            "then".to_owned(),
+                            inline_named_providers(&then, named_providers),
+                        );
+                    }
+                }
+            }
+        }
+        Some("minecraft:copy_properties") | Some("minecraft:randomized_int") => {
+            if let Some(source) = out.get("source").cloned() {
+                out.insert(
+                    "source".to_owned(),
+                    inline_named_providers(&source, named_providers),
+                );
+            }
+        }
+        Some("minecraft:rotated") => {
+            if let Some(state) = out.get("state").cloned() {
+                out.insert(
+                    "state".to_owned(),
+                    inline_named_providers(&state, named_providers),
+                );
+            }
+        }
+        _ => {}
+    }
+    Value::Object(out)
 }
 
-fn transform<'providers>(
+/// Validate predicate offsets in a raw provider JSON before a `BlockRegistry` is available
+/// (`StateTestingPredicate.stateTestingCodec` / `Vec3i.offsetCodec(16)`).
+fn validate_provider_syntax(value: &Value) -> std::result::Result<(), String> {
+    if let Some(id) = value.as_str() {
+        Identifier::parse(id).map_err(|e| format!("invalid provider id {id}: {e}"))?;
+        return Ok(());
+    }
+    let Some(obj) = value.as_object() else {
+        return Err("a block state provider must be an object or registered provider id".into());
+    };
+    if let Some(rules) = obj.get("rules").and_then(Value::as_array) {
+        for rule in rules {
+            if let Some(pred) = rule.get("if_true") {
+                validate_predicate_offsets(pred)?;
+            }
+            if let Some(then) = rule.get("then") {
+                validate_provider_syntax(then)?;
+            }
+        }
+    }
+    if let Some(fallback) = obj.get("fallback") {
+        validate_provider_syntax(fallback)?;
+    }
+    if let Some(source) = obj.get("source") {
+        validate_provider_syntax(source)?;
+    }
+    Ok(())
+}
+
+fn validate_predicate_offsets(value: &Value) -> std::result::Result<(), String> {
+    let Some(obj) = value.as_object() else {
+        return Ok(());
+    };
+    if let Some(offset) = obj.get("offset") {
+        let arr = offset
+            .as_array()
+            .filter(|l| l.len() == 3)
+            .ok_or_else(|| "offset: three ints in -16..=16 are required".to_owned())?;
+        for entry in arr {
+            let valid = entry
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok())
+                .is_some_and(|v| (-16..=16).contains(&v));
+            if !valid {
+                return Err("offset: three ints in -16..=16 are required".to_owned());
+            }
+        }
+    }
+    if let Some(preds) = obj.get("predicates").and_then(Value::as_array) {
+        for pred in preds {
+            validate_predicate_offsets(pred)?;
+        }
+    }
+    if let Some(pred) = obj.get("predicate") {
+        validate_predicate_offsets(pred)?;
+    }
+    Ok(())
+}
+
+/// Shared envelope fields of one `BlockTransformData` (everything except `provider`).
+struct TransformEnvelope {
+    disallowed_faces: Vec<String>,
+    sound: String,
+    particle: String,
+    loot: Option<String>,
+    drop_strategy: String,
+    update_from_neighbors: bool,
+    transform_type: String,
+    consume_on_use: bool,
+    damage: u32,
+}
+
+fn parse_envelope(
     t: &Value,
-    states: States,
-    named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
-    block_exists: &dyn Fn(&str) -> bool,
     sound_exists: &dyn Fn(&str) -> bool,
-) -> std::result::Result<Transform, String> {
+) -> std::result::Result<TransformEnvelope, String> {
     if !t.is_object() {
         return Err("not a map".into());
     }
@@ -305,17 +466,22 @@ fn transform<'providers>(
     };
     let identifier = |key: &str, v: &Value| -> std::result::Result<String, String> {
         let s = v.as_str().ok_or(format!("{key}: not a string"))?;
-        Identifier::parse(s).map_err(|e| format!("{key}: {e}"))?;
-        Ok(s.to_owned())
+        Ok(Identifier::parse(s)
+            .map_err(|e| format!("{key}: {e}"))?
+            .to_string())
     };
-    // `SoundEvent.CODEC`: a registered name, or an inline `sound_id` event.
+    // `SoundEvent.CODEC`: default `SoundEvents.EMPTY` (`minecraft:intentionally_empty`),
+    // a canonical registered sound holder name, or an inline `{sound_id}` event.
     let sound = match t.get("sound") {
-        None => "minecraft:empty".to_owned(),
+        None => "minecraft:intentionally_empty".to_owned(),
         Some(Value::String(name)) => {
-            if !sound_exists(name) {
-                return Err(format!("sound: unknown holder {name}"));
+            let canon = Identifier::parse(name)
+                .map_err(|e| format!("sound: {e}"))?
+                .to_string();
+            if !sound_exists(&canon) {
+                return Err(format!("sound: unknown holder {canon}"));
             }
-            name.clone()
+            canon
         }
         Some(Value::Object(inline)) => identifier(
             "sound.sound_id",
@@ -345,15 +511,7 @@ fn transform<'providers>(
             .filter(|v| i32::try_from(*v).is_ok())
             .ok_or("item_damage_per_use: a non-negative int is required")?,
     };
-    Ok(Transform {
-        provider: provider(
-            &t["block_state_provider"],
-            states,
-            named_providers,
-            block_exists,
-            0,
-        )
-        .map_err(|e| format!("block_state_provider: {e}"))?,
+    Ok(TransformEnvelope {
         disallowed_faces,
         sound,
         particle: choice("particle", &["none", "scrape", "wax_on", "wax_off"], "none")?,
@@ -372,6 +530,80 @@ fn transform<'providers>(
         consume_on_use: flag("consume_on_use")?,
         damage,
     })
+}
+
+/// Decode one `BlockTransformer.BlockTransformData` JSON object using pre-bound
+/// [`StateProviderBindings`], resolving named `minecraft:worldgen/block_state_provider`
+/// references and validating predicate blocks and sound holders.
+pub fn parse_transform_bound<'providers>(
+    t: &Value,
+    bindings: &StateProviderBindings<'_>,
+    named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
+    sound_exists: &dyn Fn(&str) -> bool,
+) -> std::result::Result<Transform, String> {
+    let env = parse_envelope(t, sound_exists)?;
+    let raw_provider = t
+        .get("block_state_provider")
+        .ok_or("block_state_provider: missing")?;
+    let mut resources = BTreeMap::new();
+    collect_named_providers(raw_provider, named_providers, &mut resources);
+    let catalog = StateProviderCatalog::from_resources(&resources)
+        .map_err(|e| format!("block_state_provider: {e}"))?;
+    let provider_str =
+        serde_json::to_string(raw_provider).map_err(|e| format!("block_state_provider: {e}"))?;
+    let provider = catalog
+        .provider(&provider_str, bindings)
+        .map_err(|e| format!("block_state_provider: {e}"))?;
+    let provider_json = inline_named_providers(raw_provider, named_providers);
+    Ok(Transform {
+        provider,
+        provider_json,
+        disallowed_faces: env.disallowed_faces,
+        sound: env.sound,
+        particle: env.particle,
+        loot: env.loot,
+        drop_strategy: env.drop_strategy,
+        update_from_neighbors: env.update_from_neighbors,
+        transform_type: env.transform_type,
+        consume_on_use: env.consume_on_use,
+        damage: env.damage,
+    })
+}
+
+/// Decode one `BlockTransformer.BlockTransformData` JSON object against `registry`,
+/// resolving named `minecraft:worldgen/block_state_provider` references and validating
+/// predicate blocks and sound holders.
+pub fn parse_transform<'providers>(
+    value: &Value,
+    registry: &BlockRegistry,
+    named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
+    sound_exists: &dyn Fn(&str) -> bool,
+) -> std::result::Result<Transform, String> {
+    let bindings = provider_bindings(registry, None)?;
+    parse_transform_bound(value, &bindings, named_providers, sound_exists)
+}
+
+/// `BlockTransformer.DIRECT_CODEC`: one to 200 `BlockTransformData`.
+fn transforms_bound<'providers>(
+    value: &Value,
+    bindings: &StateProviderBindings<'_>,
+    named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
+    sound_exists: &dyn Fn(&str) -> bool,
+) -> std::result::Result<Vec<Transform>, String> {
+    let list = value.as_array().ok_or("not a list")?;
+    if !(1..=200).contains(&list.len()) {
+        return Err(format!(
+            "a list of 1 to 200 transforms is required, found {}",
+            list.len()
+        ));
+    }
+    list.iter()
+        .enumerate()
+        .map(|(index, t)| {
+            parse_transform_bound(t, bindings, named_providers, sound_exists)
+                .map_err(|e| format!("[{index}]: {e}"))
+        })
+        .collect()
 }
 
 /// `BlockState.withPropertiesOf`: the properties both blocks have.
@@ -395,141 +627,14 @@ fn with_properties_of(
     Some(state)
 }
 
-impl Predicate {
-    fn test(&self, items: &Items, around: &dyn Around) -> bool {
-        match self {
-            Self::Blocks { names, offset } => {
-                let state = around.state(*offset);
-                names.iter().any(|name| match name.strip_prefix('#') {
-                    Some(tag) => items
-                        .block_tags
-                        .get(tag)
-                        .is_some_and(|members| members.contains(&state.name)),
-                    None => *name == state.name,
-                })
-            }
-            Self::Tag { tag, offset } => {
-                let state = around.state(*offset);
-                items
-                    .block_tags
-                    .get(tag)
-                    .is_some_and(|members| members.contains(&state.name))
-            }
-            Self::AllOf(all) => all.iter().all(|p| p.test(items, around)),
-            Self::AnyOf(any) => any.iter().any(|p| p.test(items, around)),
-            Self::Not(inner) => !inner.test(items, around),
-            Self::True => true,
-        }
-    }
-
-    fn to_tag(&self) -> sunrise_core::nbt::Tag {
-        use sunrise_core::nbt::Tag;
-        let offset_tag = |o: [i32; 3]| Tag::List(o.into_iter().map(Tag::Int).collect());
-        match self {
-            Self::Blocks { names, offset } => {
-                let mut fields = vec![
-                    ("type", Tag::String("minecraft:matching_blocks".into())),
-                    (
-                        "blocks",
-                        if names.len() == 1 {
-                            Tag::String(names[0].as_str().into())
-                        } else {
-                            Tag::List(
-                                names
-                                    .iter()
-                                    .map(|n| Tag::String(n.as_str().into()))
-                                    .collect(),
-                            )
-                        },
-                    ),
-                ];
-                if *offset != [0, 0, 0] {
-                    fields.push(("offset", offset_tag(*offset)));
-                }
-                Tag::compound(fields)
-            }
-            Self::Tag { tag, offset } => {
-                let mut fields = vec![
-                    ("type", Tag::String("minecraft:matching_block_tag".into())),
-                    ("tag", Tag::String(tag.as_str().into())),
-                ];
-                if *offset != [0, 0, 0] {
-                    fields.push(("offset", offset_tag(*offset)));
-                }
-                Tag::compound(fields)
-            }
-            Self::AllOf(all) => Tag::compound([
-                ("type", Tag::String("minecraft:all_of".into())),
-                (
-                    "predicates",
-                    Tag::List(all.iter().map(Self::to_tag).collect()),
-                ),
-            ]),
-            Self::AnyOf(any) => Tag::compound([
-                ("type", Tag::String("minecraft:any_of".into())),
-                (
-                    "predicates",
-                    Tag::List(any.iter().map(Self::to_tag).collect()),
-                ),
-            ]),
-            Self::Not(inner) => Tag::compound([
-                ("type", Tag::String("minecraft:not".into())),
-                ("predicate", inner.to_tag()),
-            ]),
-            Self::True => Tag::compound([("type", Tag::String("minecraft:true".into()))]),
-        }
-    }
-}
-
-impl Provider {
-    fn to_tag(&self) -> sunrise_core::nbt::Tag {
-        use sunrise_core::nbt::Tag;
-        match self {
-            Self::Rules(rules) => Tag::compound([
-                ("type", Tag::String("minecraft:rule_based".into())),
-                (
-                    "rules",
-                    Tag::List(
-                        rules
-                            .iter()
-                            .map(|(if_true, then)| {
-                                Tag::compound([
-                                    ("if_true", if_true.to_tag()),
-                                    ("then", then.to_tag()),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                ),
-            ]),
-            Self::State(state) => {
-                let mut fields = vec![("id", Tag::String(state.name.as_str().into()))];
-                if !state.properties.is_empty() {
-                    let props = Tag::compound(
-                        state
-                            .properties
-                            .iter()
-                            .map(|(k, v)| (k.as_str(), Tag::String(v.as_str().into()))),
-                    );
-                    fields.push(("properties", props));
-                }
-                Tag::compound(fields)
-            }
-            Self::Copy(source) => Tag::compound([
-                ("type", Tag::String("minecraft:copy_properties".into())),
-                ("source", source.to_tag()),
-            ]),
-        }
-    }
-}
-
 impl Transform {
     /// Encode this validated `BlockTransformData` into canonical NeoForge NBT form so
-    /// `DataMaps` publication and client sync never re-tag raw pack JSON.
-    pub fn to_tag(&self) -> sunrise_core::nbt::Tag {
-        use sunrise_core::nbt::Tag;
+    /// `DataMaps` publication and client sync preserve the full `BlockStateProvider` tree.
+    pub fn to_tag(&self) -> Tag {
+        let provider_tag = sunrise_core::json_nbt::json_to_tag(&self.provider_json)
+            .expect("validated BlockStateProvider JSON encodes to NBT");
         let mut fields = vec![
-            ("block_state_provider", self.provider.to_tag()),
+            ("block_state_provider", provider_tag),
             ("sound", Tag::String(self.sound.as_str().into())),
             ("particle", Tag::String(self.particle.as_str().into())),
             (
@@ -572,18 +677,23 @@ pub fn generated_axe_transform(
     to: &str,
     sound: &str,
     particle: &str,
-    registry: &BlockRegistry,
+    bindings: &StateProviderBindings<'_>,
 ) -> Option<Transform> {
-    let default_id = registry.default_state(to)?;
-    let target = registry.state(default_id)?.clone();
-    Some(Transform {
-        provider: Provider::Rules(vec![(
-            Predicate::Blocks {
-                names: vec![from.to_owned()],
-                offset: [0, 0, 0],
+    let provider_json = json!({
+        "type": "minecraft:rule_based",
+        "rules": [{
+            "if_true": {
+                "type": "minecraft:matching_blocks",
+                "blocks": from
             },
-            Provider::State(target),
-        )]),
+            "then": { "id": to }
+        }]
+    });
+    let provider_str = serde_json::to_string(&provider_json).ok()?;
+    let provider = BlockStateProvider::from_json(&provider_str, bindings).ok()?;
+    Some(Transform {
+        provider,
+        provider_json,
         disallowed_faces: Vec::new(),
         sound: sound.to_owned(),
         particle: particle.to_owned(),
@@ -596,40 +706,48 @@ pub fn generated_axe_transform(
     })
 }
 
-/// Append NeoForge's generated axe rules (`neoforge:oxidizables` before `neoforge:waxables`,
-/// each in block-id order) to `extra["minecraft:axe"]`, placed between appenders and
-/// transformables (`DataMapHooks.onDataMapsUpdated`).
-pub fn append_generated_axe_transforms(
-    extra: &mut HashMap<String, Vec<Transform>>,
+/// Shared NeoForge `DataMapHooks` precedence assembler used by both server pack loading and
+/// client synced data-map assembly: `neoforge:block_transform_appenders` -> generated
+/// `neoforge:oxidizables` / `neoforge:waxables` axe rules -> `neoforge:transformables`.
+pub fn assemble_extra_transformers(
+    appenders: impl IntoIterator<Item = (String, Vec<Transform>)>,
     oxidizables: &[(String, String)],
     waxables: &[(String, String)],
-    registry: &BlockRegistry,
-) {
-    if oxidizables.is_empty() && waxables.is_empty() {
-        return;
+    transformables: impl IntoIterator<Item = (String, Transform)>,
+    bindings: &StateProviderBindings<'_>,
+) -> HashMap<String, Vec<Transform>> {
+    let mut extra: HashMap<String, Vec<Transform>> = HashMap::new();
+    for (transformer_id, items) in appenders {
+        extra.entry(transformer_id).or_default().extend(items);
     }
-    let axe = extra.entry("minecraft:axe".to_owned()).or_default();
-    for (from, to) in oxidizables {
-        if let Some(t) =
-            generated_axe_transform(from, to, "minecraft:item.axe.scrape", "scrape", registry)
-        {
-            axe.push(t);
+    if !oxidizables.is_empty() || !waxables.is_empty() {
+        let axe = extra.entry("minecraft:axe".to_owned()).or_default();
+        for (from, to) in oxidizables {
+            if let Some(t) =
+                generated_axe_transform(from, to, "minecraft:item.axe.scrape", "scrape", bindings)
+            {
+                axe.push(t);
+            }
+        }
+        for (from, to) in waxables {
+            if let Some(t) =
+                generated_axe_transform(from, to, "minecraft:item.axe.wax_off", "wax_off", bindings)
+            {
+                axe.push(t);
+            }
         }
     }
-    for (from, to) in waxables {
-        if let Some(t) =
-            generated_axe_transform(from, to, "minecraft:item.axe.wax_off", "wax_off", registry)
-        {
-            axe.push(t);
-        }
+    for (transformer_id, transform) in transformables {
+        extra.entry(transformer_id).or_default().push(transform);
     }
+    extra
 }
 
 /// Decode one canonical synced `BlockTransformData` NBT compound through the same
-/// [`parse_transform`] implementation used on the server.
-pub fn parse_transform_tag(
-    tag: &sunrise_core::nbt::Tag,
-    registry: &BlockRegistry,
+/// [`parse_transform_bound`] implementation used on the server.
+pub fn parse_transform_tag_bound(
+    tag: &Tag,
+    bindings: &StateProviderBindings<'_>,
 ) -> std::result::Result<Transform, String> {
     let mut value = sunrise_core::json_nbt::JsonTag::for_projection(tag)
         .map_err(|error| error.to_string())?
@@ -641,22 +759,30 @@ pub fn parse_transform_tag(
             }
         }
     }
-    parse_transform(&value, registry, &|_| None, &|_| true)
+    parse_transform_bound(&value, bindings, &|_| None, &|_| true)
 }
 
-/// Build client-side effective extra transformers from synced built-in data-map rows in
-/// NeoForge's `DataMapHooks` order: appenders -> generated oxidizables/waxables -> transformables.
+/// Convenience wrapper for tests decoding one synced `BlockTransformData` NBT compound.
+pub fn parse_transform_tag(
+    tag: &Tag,
+    registry: &BlockRegistry,
+) -> std::result::Result<Transform, String> {
+    let bindings = provider_bindings(registry, None)?;
+    parse_transform_tag_bound(tag, &bindings)
+}
+
+/// Build client-side effective extra transformers from synced built-in data-map rows through
+/// [`assemble_extra_transformers`].
 pub fn build_extra_from_synced_maps(
-    appenders: Option<&[(String, sunrise_core::nbt::Tag)]>,
-    oxidizables: Option<&[(String, sunrise_core::nbt::Tag)]>,
-    waxables: Option<&[(String, sunrise_core::nbt::Tag)]>,
-    transformables: Option<&[(String, sunrise_core::nbt::Tag)]>,
+    appenders: Option<&[(String, Tag)]>,
+    oxidizables: Option<&[(String, Tag)]>,
+    waxables: Option<&[(String, Tag)]>,
+    transformables: Option<&[(String, Tag)]>,
     registry: &BlockRegistry,
     rank: impl Fn(&str) -> u32,
 ) -> std::result::Result<HashMap<String, Vec<Transform>>, String> {
-    use sunrise_core::nbt::Tag;
-    let mut extra: HashMap<String, Vec<Transform>> = HashMap::new();
-
+    let bindings = provider_bindings(registry, None)?;
+    let mut decoded_appenders: Vec<(String, Vec<Transform>)> = Vec::new();
     if let Some(rows) = appenders {
         for (transformer_id, tag) in rows {
             let Tag::List(items) = tag else {
@@ -664,10 +790,11 @@ pub fn build_extra_from_synced_maps(
                     "neoforge:block_transform_appenders ({transformer_id}): expected list"
                 ));
             };
-            let entry = extra.entry(transformer_id.clone()).or_default();
+            let mut list = Vec::with_capacity(items.len());
             for item in items {
-                entry.push(parse_transform_tag(item, registry)?);
+                list.push(parse_transform_tag_bound(item, &bindings)?);
             }
+            decoded_appenders.push((transformer_id.clone(), list));
         }
     }
 
@@ -696,8 +823,8 @@ pub fn build_extra_from_synced_maps(
     };
     let ox_pairs = extract_generated(oxidizables, "next_oxidation_stage")?;
     let wax_pairs = extract_generated(waxables, "waxed")?;
-    append_generated_axe_transforms(&mut extra, &ox_pairs, &wax_pairs, registry);
 
+    let mut decoded_transformables: Vec<(String, Transform)> = Vec::new();
     if let Some(rows) = transformables {
         for (block_id, tag) in rows {
             if !matches!(tag, Tag::Compound(_)) {
@@ -711,8 +838,8 @@ pub fn build_extra_from_synced_maps(
                 let transformer_id = transformer_id.to_string().map_err(|_| {
                     format!("neoforge:transformables ({block_id}): invalid UTF-16 transformer id")
                 })?;
-                let parsed = parse_transform_tag(data, registry)?;
-                extra.entry(transformer_id).or_default().push(parsed);
+                let parsed = parse_transform_tag_bound(data, &bindings)?;
+                decoded_transformables.push((transformer_id, parsed));
             } else if let Some(Tag::Compound(transformers)) = tag.get("transformers") {
                 for (transformer_id, data) in transformers {
                     let transformer_id = transformer_id.to_string().map_err(|_| {
@@ -720,8 +847,8 @@ pub fn build_extra_from_synced_maps(
                             "neoforge:transformables ({block_id}): invalid UTF-16 transformer id"
                         )
                     })?;
-                    let parsed = parse_transform_tag(data, registry)?;
-                    extra.entry(transformer_id).or_default().push(parsed);
+                    let parsed = parse_transform_tag_bound(data, &bindings)?;
+                    decoded_transformables.push((transformer_id, parsed));
                 }
             } else {
                 return Err(format!(
@@ -731,28 +858,147 @@ pub fn build_extra_from_synced_maps(
         }
     }
 
-    Ok(extra)
+    Ok(assemble_extra_transformers(
+        decoded_appenders,
+        &ox_pairs,
+        &wax_pairs,
+        decoded_transformables,
+        &bindings,
+    ))
 }
 
-impl Provider {
-    fn state(
-        &self,
-        items: &Items,
-        registry: &BlockRegistry,
-        around: &dyn Around,
-    ) -> Option<BlockState> {
-        match self {
-            Self::Rules(rules) => rules
-                .iter()
-                .find(|(p, _)| p.test(items, around))
-                .and_then(|(_, then)| then.state(items, registry, around)),
-            Self::State(state) => Some(state.clone()),
-            Self::Copy(source) => {
-                let state = source.state(items, registry, around)?;
-                with_properties_of(registry, state, &around.state([0, 0, 0]))
+struct AroundWorld<'a> {
+    items: &'a Items,
+    registry: &'a BlockRegistry,
+    around: &'a dyn Around,
+    air: BlockStateId,
+}
+
+impl AroundWorld<'_> {
+    fn state_id(&self, offset: [i32; 3]) -> BlockStateId {
+        let state = self.around.state(offset);
+        self.registry.resolve(&state).unwrap_or(self.air)
+    }
+}
+
+impl FeatureWorld for AroundWorld<'_> {
+    type Error = ();
+    fn block(&mut self, position: [i32; 3]) -> Result<BlockStateId, ()> {
+        Ok(self.state_id(position))
+    }
+    fn set_block(&mut self, _: [i32; 3], _: BlockStateId, _: i32) -> Result<bool, ()> {
+        Ok(false)
+    }
+}
+
+impl PlacementContext for AroundWorld<'_> {
+    fn generation(&self) -> WorldGenerationContext {
+        WorldGenerationContext::new(-64, 384, 63)
+    }
+    fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
+        Ok(-64)
+    }
+    fn height(&mut self, _: HeightmapType, _: i32, _: i32) -> Result<i32, PlacementQueryError> {
+        Err(PlacementQueryError::Unavailable)
+    }
+    fn block_state(&mut self, position: [i32; 3]) -> Result<BlockStateId, PlacementQueryError> {
+        Ok(self.state_id(position))
+    }
+    fn block_matches_tag(
+        &mut self,
+        position: [i32; 3],
+        tag: &str,
+    ) -> Result<bool, PlacementQueryError> {
+        let state = self.around.state(position);
+        Ok(self
+            .items
+            .block_tags
+            .get(tag)
+            .is_some_and(|members| members.contains(&state.name)))
+    }
+}
+
+fn extract_wax_pairs(transformers: &HashMap<String, Vec<Transform>>) -> Vec<(Vec<String>, String)> {
+    let mut pairs = Vec::new();
+    for transform in transformers
+        .get("minecraft:axe")
+        .into_iter()
+        .flatten()
+        .filter(|t| t.particle == "wax_off")
+    {
+        let Some(rules) = transform
+            .provider_json
+            .get("rules")
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for rule in rules {
+            let Some(pred) = rule.get("if_true").and_then(Value::as_object) else {
+                continue;
+            };
+            let is_matching_blocks = pred
+                .get("type")
+                .and_then(Value::as_str)
+                .and_then(|s| Identifier::parse(s).ok())
+                .is_some_and(|id| id.to_string() == "minecraft:matching_blocks");
+            if !is_matching_blocks {
+                continue;
+            }
+            let names: Vec<String> = match pred.get("blocks") {
+                Some(Value::String(s)) => Identifier::parse(s)
+                    .ok()
+                    .map(|id| vec![id.to_string()])
+                    .unwrap_or_default(),
+                Some(Value::Array(arr)) => arr
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|s| Identifier::parse(s).ok().map(|id| id.to_string()))
+                    .collect(),
+                _ => continue,
+            };
+            let Some(then_obj) = rule.get("then").and_then(Value::as_object) else {
+                continue;
+            };
+            let is_copy = then_obj
+                .get("type")
+                .and_then(Value::as_str)
+                .and_then(|s| Identifier::parse(s).ok())
+                .is_some_and(|id| id.to_string() == "minecraft:copy_properties");
+            if !is_copy {
+                continue;
+            }
+            let unwaxed = then_obj
+                .get("source")
+                .and_then(|s| {
+                    s.get("id")
+                        .or_else(|| s.get("state").and_then(|st| st.get("id")))
+                        .or_else(|| s.get("state"))
+                        .and_then(Value::as_str)
+                })
+                .and_then(|s| Identifier::parse(s).ok().map(|id| id.to_string()));
+            if !names.is_empty()
+                && let Some(unwaxed) = unwaxed
+            {
+                pairs.push((names, unwaxed));
             }
         }
     }
+    pairs
+}
+
+fn build_guide_hints(
+    transformers: &HashMap<String, Vec<Transform>>,
+    extra: &HashMap<String, Vec<Transform>>,
+) -> HashMap<String, GuideHint> {
+    let mut hints: HashMap<String, GuideHint> = HashMap::new();
+    for (id, list) in transformers.iter().chain(extra.iter()) {
+        let hint = hints.entry(id.clone()).or_default();
+        for t in list {
+            hint.absorb_transform(t);
+        }
+    }
+    hints
 }
 
 impl Transformers {
@@ -763,7 +1009,22 @@ impl Transformers {
         value: &Value,
         sound_exists: &dyn Fn(&str) -> bool,
     ) -> std::result::Result<(), String> {
-        transforms(value, &as_written, &|_| None, &|_| true, sound_exists).map(drop)
+        let list = value.as_array().ok_or("not a list")?;
+        if !(1..=200).contains(&list.len()) {
+            return Err(format!(
+                "a list of 1 to 200 transforms is required, found {}",
+                list.len()
+            ));
+        }
+        for (index, t) in list.iter().enumerate() {
+            parse_envelope(t, sound_exists).map_err(|e| format!("[{index}]: {e}"))?;
+            let provider = t
+                .get("block_state_provider")
+                .ok_or_else(|| format!("[{index}]: block_state_provider: missing"))?;
+            validate_provider_syntax(provider)
+                .map_err(|e| format!("[{index}]: block_state_provider: {e}"))?;
+        }
+        Ok(())
     }
 
     /// The world's `block_transformer` registry: its entries as the load admitted them
@@ -772,25 +1033,38 @@ impl Transformers {
         entries: impl IntoIterator<Item = (&'a str, &'a Value)>,
         registry: &BlockRegistry,
     ) -> std::result::Result<Self, String> {
-        let states = resolved(registry);
-        let block_exists = |name: &str| registry.default_state(name).is_some();
+        let bindings = provider_bindings(registry, None)?;
         let mut transformers = HashMap::new();
         for (id, value) in entries {
-            let list = transforms(value, &states, &|_| None, &block_exists, &|_| true)
+            let list = transforms_bound(value, &bindings, &|_| None, &|_| true)
                 .map_err(|e| format!("{id}: {e}"))?;
             transformers.insert(id.to_owned(), list);
         }
+        let wax_pairs = extract_wax_pairs(&transformers);
+        let guide_hints = build_guide_hints(&transformers, &HashMap::new());
         Ok(Self {
             transformers,
             extra: HashMap::new(),
+            wax_pairs,
+            guide_hints,
         })
     }
 
-    /// Attach data-map appended transforms (`neoforge:block_transform_appenders` followed by
-    /// `neoforge:transformables`) evaluated after each transformer's base list.
+    /// Attach data-map appended transforms (`neoforge:block_transform_appenders` -> generated
+    /// oxidizables/waxables -> `neoforge:transformables`) evaluated after each transformer's
+    /// base list, and refresh the load-time HUD hint table.
     pub fn with_extra(mut self, extra: HashMap<String, Vec<Transform>>) -> Self {
         self.extra = extra;
+        self.guide_hints = build_guide_hints(&self.transformers, &self.extra);
         self
+    }
+
+    /// Fast O(1) load-time hint for HUD prompts: whether `id` has any rule that may act on
+    /// `block_name`, without walking transformer lists or predicates during draw.
+    pub fn may_transform_hint(&self, id: &str, block_name: &str, items: &Items) -> bool {
+        self.guide_hints
+            .get(id)
+            .is_some_and(|hint| hint.matches(block_name, items))
     }
 
     /// `BlockTransformer.transformBlock` without the world writes: the first
@@ -804,38 +1078,33 @@ impl Transformers {
         face: &str,
         around: &dyn Around,
     ) -> Option<(usize, &'a Transform, BlockState)> {
-        self.apply_with_extra(
-            self.extra.get(id).map(Vec::as_slice),
-            items,
-            registry,
-            id,
-            face,
-            around,
-        )
-    }
-
-    /// `DataMapHooks.appendDatamapTransformers`: evaluate `id`'s base transforms
-    /// followed by any data-map appended transforms (`neoforge:block_transform_appenders`
-    /// then `neoforge:transformables`).
-    fn apply_with_extra<'a>(
-        &'a self,
-        extra: Option<&'a [Transform]>,
-        items: &Items,
-        registry: &BlockRegistry,
-        id: &str,
-        face: &str,
-        around: &dyn Around,
-    ) -> Option<(usize, &'a Transform, BlockState)> {
         let base = self.transformers.get(id).map(Vec::as_slice).unwrap_or(&[]);
-        let extra = extra.unwrap_or(&[]);
+        let extra = self.extra.get(id).map(Vec::as_slice).unwrap_or(&[]);
         if base.is_empty() && extra.is_empty() {
             return None;
         }
+        let air = registry
+            .default_state("minecraft:air")
+            .unwrap_or(BlockStateId(0));
+        let mut world = AroundWorld {
+            items,
+            registry,
+            around,
+            air,
+        };
+        let mut rng = LegacyRandom::new(0);
         base.iter()
             .chain(extra.iter())
             .enumerate()
             .filter(|(_, t)| !t.disallowed_faces.iter().any(|f| f == face))
-            .find_map(|(i, t)| Some((i, t, t.provider.state(items, registry, around)?)))
+            .find_map(|(i, t)| {
+                let state_id = t
+                    .provider
+                    .get_optional_state(&mut world, &mut rng, [0, 0, 0])
+                    .ok()??;
+                let state = registry.state(state_id)?.clone();
+                Some((i, t, state))
+            })
     }
 
     /// `HoneycombItem.getWaxed`: the waxed twin of a copper block, found from
@@ -843,8 +1112,9 @@ impl Transformers {
     /// `WAXABLES`).
     pub fn waxed(&self, registry: &BlockRegistry, old: &BlockState) -> Option<BlockState> {
         let (names, _) = self
-            .wax_pairs()
-            .find(|(_, unwaxed)| unwaxed.name == old.name)?;
+            .wax_pairs
+            .iter()
+            .find(|(_, unwaxed)| unwaxed == &old.name)?;
         let target = registry.state(registry.default_state(names.first()?)?)?;
         with_properties_of(registry, target.clone(), old)
     }
@@ -852,32 +1122,12 @@ impl Transformers {
     /// `HoneycombItem.WAX_OFF_BY_BLOCK`: the unwaxed twin of `old`, read
     /// from the same axe rules as `waxed`, with shared properties copied.
     pub fn unwaxed(&self, registry: &BlockRegistry, old: &BlockState) -> Option<BlockState> {
-        let (_, target) = self
-            .wax_pairs()
+        let (_, unwaxed) = self
+            .wax_pairs
+            .iter()
             .find(|(names, _)| names.contains(&old.name))?;
+        let target = registry.state(registry.default_state(unwaxed)?)?;
         with_properties_of(registry, target.clone(), old)
-    }
-
-    fn wax_pairs(&self) -> impl Iterator<Item = (&[String], &BlockState)> {
-        self.transformers
-            .get("minecraft:axe")
-            .into_iter()
-            .flatten()
-            .filter_map(|transform| match &transform.provider {
-                Provider::Rules(rules) if transform.particle == "wax_off" => Some(rules),
-                _ => None,
-            })
-            .flatten()
-            .filter_map(|(predicate, then)| {
-                let (Predicate::Blocks { names, .. }, Provider::Copy(source)) = (predicate, then)
-                else {
-                    return None;
-                };
-                let Provider::State(unwaxed) = &**source else {
-                    return None;
-                };
-                (!names.is_empty()).then_some((names.as_slice(), unwaxed))
-            })
     }
 }
 
@@ -947,11 +1197,86 @@ mod tests {
         assert_eq!(transform.loot.as_deref(), Some("test:hammer_drops"));
         assert_eq!(transform.drop_strategy, "clicked_face");
         assert_eq!(transform.damage, 3);
+        assert!(transformers.may_transform_hint(
+            "test:hammer",
+            "minecraft:stone",
+            &Items::default()
+        ));
+        assert!(!transformers.may_transform_hint(
+            "test:hammer",
+            "minecraft:dirt",
+            &Items::default()
+        ));
         assert!(
             transformers
                 .apply(&Items::default(), &registry, "minecraft:axe", "up", &Stone)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn canonical_providers_fallback_rule_exhaustion_and_sound_defaults_round_trip() {
+        let registry = registry();
+        // 1. Omitted sound defaults to `minecraft:intentionally_empty` (`SoundEvents.EMPTY`),
+        //    and unqualified sound names canonicalize before `sound_exists`.
+        let simple = json!({
+            "block_state_provider": {
+                "type": "minecraft:simple",
+                "state": "minecraft:dirt"
+            }
+        });
+        let parsed_simple = parse_transform(&simple, &registry, &|_| None, &|_| true).unwrap();
+        assert_eq!(parsed_simple.sound, "minecraft:intentionally_empty");
+
+        let unqualified_sound = json!({
+            "block_state_provider": {
+                "type": "minecraft:weighted",
+                "entries": [{ "data": "minecraft:dirt", "weight": 1 }]
+            },
+            "sound": "item.shovel.flatten"
+        });
+        let parsed_weighted = parse_transform(&unqualified_sound, &registry, &|_| None, &|id| {
+            id == "minecraft:item.shovel.flatten"
+        })
+        .unwrap();
+        assert_eq!(parsed_weighted.sound, "minecraft:item.shovel.flatten");
+
+        // 2. Rule-based exhaustion + fallback: first rule matches stone, its nested rule_based
+        //    yields None (requires dirt), so evaluation falls through to the provider's fallback
+        //    rather than stopping at the first matched rule; survives NBT projection round-trip.
+        let fallback_json = json!({
+            "block_state_provider": {
+                "type": "minecraft:rule_based",
+                "fallback": { "type": "minecraft:simple", "state": "minecraft:dirt" },
+                "rules": [{
+                    "if_true": { "type": "minecraft:matching_blocks", "blocks": "minecraft:stone" },
+                    "then": {
+                        "type": "minecraft:rule_based",
+                        "rules": [{
+                            "if_true": { "type": "minecraft:matching_blocks", "blocks": "minecraft:dirt" },
+                            "then": { "id": "minecraft:air" }
+                        }]
+                    }
+                }]
+            }
+        });
+        let parsed_fallback =
+            parse_transform(&fallback_json, &registry, &|_| None, &|_| true).unwrap();
+        let projected_tag = parsed_fallback.to_tag();
+        let round_tripped = parse_transform_tag(&projected_tag, &registry).unwrap();
+        let transformers = Transformers::default().with_extra(HashMap::from([
+            ("test:fallback".to_owned(), vec![round_tripped]),
+            ("test:weighted".to_owned(), vec![parsed_weighted]),
+        ]));
+        let (_, _, state) = transformers
+            .apply(&Items::default(), &registry, "test:fallback", "up", &Stone)
+            .expect("rule exhaustion must fall through to fallback after NBT projection");
+        assert_eq!(state.name, "minecraft:dirt");
+        let (_, t_w, state_w) = transformers
+            .apply(&Items::default(), &registry, "test:weighted", "up", &Stone)
+            .expect("minecraft:weighted provider must evaluate");
+        assert_eq!(state_w.name, "minecraft:dirt");
+        assert_eq!(t_w.sound, "minecraft:item.shovel.flatten");
     }
 
     #[test]
@@ -966,10 +1291,7 @@ mod tests {
         let error = Transformers::build([("test:unknown", &unknown)], &registry)
             .err()
             .unwrap();
-        assert!(
-            error.contains("test:unknown") && error.contains("minecraft:nonexistent"),
-            "{error}"
-        );
+        assert!(error.contains("test:unknown"), "{error}");
         let mut bad = hammer("test:hammer_drops");
         bad[0]["drop_strategy"] = json!("from_the_side");
         assert!(

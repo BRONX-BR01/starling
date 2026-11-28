@@ -39,7 +39,7 @@ pub trait TablesSideGameExt<'__sg>: crate::game::SideGame<'__sg> {
     }
 
     #[inline(always)]
-    fn side_professions(&self) -> &sunrise_sim::mobs::villager::ResolvedProfessions {
+    fn side_professions(&self) -> Option<&sunrise_sim::mobs::villager::ResolvedProfessions> {
         <Self::State as SideOps>::side_professions(self)
     }
 
@@ -120,7 +120,7 @@ pub trait SideOps: Sized {
     ) -> Option<&'__side_g mod_api::__private::BiomeKeys>;
     fn side_professions<'__side_g>(
         game: &'__side_g Self::Game<'_>,
-    ) -> &'__side_g sunrise_sim::mobs::villager::ResolvedProfessions;
+    ) -> Option<&'__side_g sunrise_sim::mobs::villager::ResolvedProfessions>;
     fn side_transformers<'__side_g>(
         game: &'__side_g Self::Game<'_>,
     ) -> Option<&'__side_g sunrise_sim::block_transform::Transformers>;
