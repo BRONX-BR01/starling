@@ -4337,13 +4337,13 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             // 3) Programmatic press(id) on an Inventory widget must not leak skip_release into
             // a subsequent real slot click/release, and a physical bound widget press/release
             // consumes its own skip_release on release.
-            // Plain `with_client_game` has no `remote` server, so use a carried stack to exercise
-            // the local menu engine's press+release slot placement directly.
+            let saved_player = game.player.take();
+            let _inv_pipe = sunrise_client_gameplay::game::client_side::native_client_session::tests::logged_client(game);
+            game.player = saved_player;
             game.common.creative = false;
-            game.common.carried = Some(ItemStack::new("minecraft:stone", 8));
-            game.common.inventory[0] = None;
+            game.common.carried = None;
+            game.common.inventory[0] = Some(ItemStack::new("minecraft:stone", 8));
             game.common.inventory[1] = None;
-            game.common.inventory[2] = None;
             game.common.level.recipe_book.open = [false; 4];
             game.set_screen(Screen::Inventory);
             game.observe_screen();
@@ -4381,7 +4381,6 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             let (inv_ox, inv_oy) = game.inventory_origin(&inv_batch);
             let (inv_s0x, inv_s0y) = game.slot_position(0);
             let (inv_s1x, inv_s1y) = game.slot_position(1);
-            let (inv_s2x, inv_s2y) = game.slot_position(2);
             move_mouse(
                 game,
                 win_id,
@@ -4392,19 +4391,19 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             send_mouse_button(game, win_id, MouseButton::Left, true);
             send_mouse_button(game, win_id, MouseButton::Left, false);
             assert_eq!(
-                game.common.carried, None,
-                "real left click/release on slot 0 after press(id) must place the carried stack"
+                game.common.inventory[0], None,
+                "real left click/release on slot 0 after press(id) must pick up the stack"
             );
             assert_eq!(
-                game.common.inventory[0]
+                game.common
+                    .carried
                     .as_ref()
                     .map(|s| (s.item.as_ref(), s.count)),
                 Some(("minecraft:stone", 8)),
-                "carried stack must land in slot 0 after press(id)"
+                "slot 0 stack must move into carried after press(id)"
             );
             // Press slot 1 with a carried stack, invoke programmatic press(filter_id) (no physical
             // release), then release slot 1: the stack must still place normally.
-            game.common.carried = Some(ItemStack::new("minecraft:stone", 8));
             move_mouse(
                 game,
                 win_id,
@@ -4427,7 +4426,6 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
                 "slot 1 release must place carried stack normally after programmatic press(id)"
             );
             // Physical press + release on a bound inventory widget consumes its own skip_release.
-            game.common.carried = Some(ItemStack::new("minecraft:stone", 8));
             move_mouse(
                 game,
                 win_id,
@@ -4439,29 +4437,31 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             move_mouse(
                 game,
                 win_id,
-                f64::from(inv_ox + inv_s2x + 8.0),
-                f64::from(inv_oy + inv_s2y + 8.0),
+                f64::from(inv_ox + inv_s1x + 8.0),
+                f64::from(inv_oy + inv_s1y + 8.0),
             );
-            assert_eq!(game.inventory_target(), (Some(2), false));
+            assert_eq!(game.inventory_target(), (Some(1), false));
             send_mouse_button(game, win_id, MouseButton::Left, true);
             send_mouse_button(game, win_id, MouseButton::Left, false);
             assert_eq!(
-                game.common.carried, None,
-                "slot click after physical bound widget press/release must place carried stack"
+                game.common.inventory[1], None,
+                "slot 1 click after physical bound widget press/release must pick up stack"
             );
             assert_eq!(
-                game.common.inventory[2]
+                game.common
+                    .carried
                     .as_ref()
                     .map(|s| (s.item.as_ref(), s.count)),
                 Some(("minecraft:stone", 8)),
-                "slot 2 must receive carried stack after physical bound widget press/release"
+                "slot click after physical bound widget press/release must move stack into carried"
             );
             game.common.carried = None;
             game.common.inventory[0] = None;
             game.common.inventory[1] = None;
-            game.common.inventory[2] = None;
             game.common.level.recipe_book.open = [false; 4];
             game.close_container_client();
+            game.client.remote = None;
+            drop(_inv_pipe);
             game.set_screen(Screen::Playing);
             game.observe_screen();
 
