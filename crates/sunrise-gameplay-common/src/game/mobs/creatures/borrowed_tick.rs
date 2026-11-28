@@ -24,6 +24,7 @@ mod projection_check {
     }
 
     impl MobProjection<'_> {
+        #[inline(always)]
         pub fn assert_rebuilt(
             &self,
             before_rows: &[Seen],
@@ -65,6 +66,7 @@ mod projection_check {
                 .assert_same_projection(&SeenGrid::new(rows.iter().map(|row| row.bounds)));
         }
 
+        #[inline(always)]
         fn assert_parts(
             &self,
             rows: &[Seen],
