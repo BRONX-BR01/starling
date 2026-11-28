@@ -36,6 +36,12 @@ STEPS:
   the same chunks and batches, nearest first in the same order of nearness; equally near chunks go in the order their
   promotions joined the pending set, which the jar's own runs don't agree on, so that order is checked with
   `--vanilla-runs`: Sunrise's must be one the jar gave.
+- The "neighbour" step, still a spectator: the client is moved to NEIGHBOUR, far from anything generated, where
+  nothing loads for it; then that chunk is forced. It and its ring tick, and each of those nine waits for its 3×3 at
+  FULL (`ChunkMap.prepareTickingChunk`): the last thing each waits for is a neighbour that generation has just
+  finished, several of them released by the same neighbours. Both servers must send exactly those nine chunks, each
+  once, nothing before the forceload and nothing forgotten; their order is when each server's generation finishes
+  the neighbours, so Sunrise's must follow every packet the jar's runs agree on (`--vanilla-runs`).
   With `--vanilla-runs N` the jar serves the world N times: Sunrise's packets must follow every
   packet all N runs agree on (vanilla's own order past that differs run to run), and every distinct order is kept.
 
@@ -77,6 +83,8 @@ RULES = ('spawn_mobs', 'spawn_monsters', 'spawn_patrols', 'spawn_wandering_trade
          'spawn_wardens', 'advance_time', 'advance_weather')
 # The forced square, in chunks: -12..12 on both axes, as /forceload's 256-chunk commands.
 FORCED = 12
+# The neighbour step's chunk, far from anything the world has generated.
+NEIGHBOUR = (80, 0)
 # (kind, chunk x, chunk z): where the console puts the client, in order. A view reaches VIEW + 1 chunks from its
 # centre (ChunkTrackingView's buffer), so an order step's centre stays within FORCED - VIEW - 1 of the origin.
 STEPS = [
@@ -84,7 +92,7 @@ STEPS = [
     ('order', 3, 0), ('order', 3, 3), ('order', 0, 5), ('order', -5, -5), ('order', 6, -2), ('order', -7, 7),
     ('order', 0, 0),
     ('edge', 10, 0), ('edge', 12, 12), ('edge', -11, 4),
-    ('spectator', 16, 0), ('promotion', 42, 0),
+    ('spectator', 16, 0), ('promotion', 42, 0), ('neighbour', NEIGHBOUR[0], NEIGHBOUR[1]),
 ]
 # The promotion step's chunk strips, by chunk x, z from -PROMOTION_Z to PROMOTION_Z - 1: two forced first, then the
 # one between them, already at FULL's level from both and lit, forced so that it ticks with no new chunk to wait for.
@@ -277,6 +285,14 @@ def run_side(label, command, build, world, bots):
                 wait_until(capture, client, lambda ps: any(k == 'chunk' for k, _ in ps[marks[0]:]),
                            'a chunk of the promoted strip')
                 wait_quiet(capture, client)
+            if kind == 'neighbour':
+                mark = len(marks)
+                marks[mark] = len(captured(capture))
+                server.console(f'forceload add {cx * 16 + 8} {cz * 16 + 8}')
+                ticking = set(neighbour_ticking())
+                wait_until(capture, client, lambda ps: ticking <= holding(ps[marks[mark]:]),
+                           'the forced chunk and its ring', limit=240.0)
+                wait_quiet(capture, client)
             if kind == 'held':
                 held = captured(capture)[before:]
                 if any(k == 'chunk' for k, _ in held) or not any(k == 'forget' for k, _ in held):
@@ -300,6 +316,12 @@ def run_side(label, command, build, world, bots):
     for at in sorted(marks.values(), reverse=True):
         packets.insert(at, ('mark', None))
     return steps_of(packets)
+
+
+def neighbour_ticking():
+    """The neighbour step's ticking chunks: the forced one (level 31) and its ring (32); the next ring is at FULL's
+    level (33) and doesn't tick."""
+    return [(NEIGHBOUR[0] + dx, NEIGHBOUR[1] + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)]
 
 
 def forceload(chunk_x):
@@ -330,7 +352,22 @@ def compare(vanilla, sunrise):
             problems.append(f'centre: vanilla {vc}, sunrise {sc}')
             continue
         rel = lambda items: [(k, v if k == 'batch' else (v[0] - vc[0], v[1] - vc[1])) for k, v in items]
-        if kind == 'promotion':
+        if kind == 'neighbour':
+            # Nothing is loaded around a spectator who generates nothing, so nothing comes before the forceload.
+            # After it each of the nine ticking chunks goes once, when the last chunk of its 3×3 reaches FULL
+            # (ChunkMap.prepareTickingChunk); in what order is when each server's generation finishes them, so the
+            # order is --vanilla-runs's (`edge_orders`).
+            cut = lambda ps: ps.index(('mark', None)) if ('mark', None) in ps else len(ps)
+            want = set(neighbour_ticking())
+            for label, ps in (('vanilla', v), ('sunrise', s)):
+                before, after = ps[:cut(ps)], ps[cut(ps) + 1:]
+                sent = [p for k, p in after if k == 'chunk']
+                if any(k == 'chunk' for k, _ in before):
+                    problems.append(f'neighbour at centre {vc}: {label} sent chunks before the forceload')
+                if sorted(sent) != sorted(want) or any(k == 'forget' for k, _ in after):
+                    problems.append(f'neighbour at centre {vc}: {label} sent {sorted(sent)}, forgot '
+                                    f'{[p for k, p in after if k == "forget"]}; the ticking 3×3 is {sorted(want)}')
+        elif kind == 'promotion':
             cut = lambda ps: ps.index(('mark', None)) if ('mark', None) in ps else len(ps)
             (va, vb), (sa, sb) = (v[:cut(v)], v[cut(v) + 1:]), (s[:cut(s)], s[cut(s) + 1:])
             for what in ('chunk', 'forget'):
@@ -389,9 +426,9 @@ def edge_orders(build, vanilla_runs, sunrise):
     # The promotion step's part after its middle strip is forced, its order by the promotions alone.
     promoted = lambda ps: ps[ps.index(('mark', None)) + 1:] if ('mark', None) in ps else ps
     kinds = [kind for kind, _, _ in [('join', None, None)] + STEPS]
-    steps = [(i, kind) for i, kind in enumerate(kinds) if kind in ('edge', 'promotion')]
+    steps = [(i, kind) for i, kind in enumerate(kinds) if kind in ('edge', 'promotion', 'neighbour')]
     for i, kind in steps:
-        part = promoted if kind == 'promotion' else (lambda ps: ps)
+        part = promoted if kind in ('promotion', 'neighbour') else (lambda ps: ps)
         traces = {}
         for run in vanilla_runs:
             centre, packets = run[i]
