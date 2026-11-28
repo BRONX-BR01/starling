@@ -489,7 +489,7 @@ class FakeGame:
 
     def __init__(self, view, picture, refusals=(), pack=None, day_after=None, writes=True, clock=None, log=None,
                  loads_on_teleport=(), loads_before_move=(), loaded=True, failing=(), move_line=True,
-                 loads_during_capture=(), stops_after_capture=False, stops_at_capture=False):
+                 loads_during_capture=(), stops_after_capture=False, stops_at_capture=False, after_refusal=None):
         self.view, self.picture, self.refusals, self.writes = view, picture, list(refusals), writes
         self.clock = clock or {}
         # What the game logs (pack_events' events): a teleport logs `loads_before_move` (a load finishing while the
@@ -501,6 +501,8 @@ class FakeGame:
         self.move_line, self.loads_during_capture = move_line, list(loads_during_capture)
         self.stops_after_capture, self.captured = stops_after_capture, False
         self.stops_at_capture = stops_at_capture
+        # after_refusal: state fields that change once the first refusal was given (the scene changed under it).
+        self.after_refusal, self.refused = after_refusal or {}, False
         # loaded: the status shows the camera at the view (else 100 blocks off, so it never counts as loaded);
         # failing: commands that fail.
         self.loaded, self.failing = loaded, set(failing)
@@ -532,12 +534,15 @@ class FakeGame:
                                                          "pitch": self.view["pitch"]},
                      "time": {"day_time": self.day}, "weather": {"raining": self.view["weather"] == "rain",
                                                                   "thundering": False}}
+            if self.refused:
+                state.update(self.after_refusal)
             return state
         if words[0] == "screenshot-sequence":
             self.sequences += 1
             if self.stops_at_capture:
                 raise subprocess.TimeoutExpired("sunrise-ctl", 600)
             if self.refusals:
+                self.refused = True
                 return {"error": self.refusals.pop(0)}
             if self.writes:
                 Path(words[3]).write_bytes(self.picture)
@@ -596,6 +601,15 @@ class CaptureViewTests(unittest.TestCase):
         record, *_ = self.capture(game)
         self.assertEqual((record["attempts"], record["sha256"]), (1, None))
         self.assertEqual(record["problems"], ["screenshot-sequence: screenshot-sequence needs SUNRISE_STILL=1"])
+
+    def test_a_shot_taken_again_is_checked_against_the_state_it_was_taken_in(self):
+        changed = "screenshot-sequence: the world, settings, shader pack or window size changed while it ran"
+        # The scene changed under the first attempt: a screen opened. The second attempt's checks see it.
+        record, *_ = self.capture(FakeGame(self.view, self.picture, refusals=[changed],
+                                           after_refusal={"screen": "paused"}))
+        self.assertEqual((record["attempts"], record["refusals"]), (2, [changed]))
+        self.assertEqual(record["problems"], ["screen paused is open"])
+        self.assertEqual(record["camera"]["screen"], "paused")
 
     def test_another_pack_a_moved_clock_or_no_file_is_a_problem(self):
         record, *_ = self.capture(FakeGame(self.view, self.picture, pack={"kind": "shaders", "name": "/x/Other.zip"}),

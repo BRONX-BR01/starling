@@ -86,7 +86,8 @@ first view in the End and any view after an End view in another dimension: End v
   a second (`tools/perf_bench.py`'s `wait_loaded`; `wait-ready` alone can answer right after a teleport, before
   loading starts). At the place of the previous view (only time, weather or setup changed) only steady, drawn chunks
   are waited for. `screenshot-sequence` itself refuses while anything is left to load; the capture then waits and
-  tries again until `load_timeout_seconds`.
+  tries again until `load_timeout_seconds`. Every attempt (after a refusal for loading, or for a scene that
+  changed while it drew) reads the checks below again first, and the run records each refusal.
 - Before each capture the game reads back the camera (dimension, position, yaw, pitch, open screen, spectator mode,
   frozen: `tick query`), the time and weather, and the drawing settings (render and simulation distance, field of
   view), which must equal the scene's: the position exactly as sent, the angles exactly as the game holds them

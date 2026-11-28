@@ -836,22 +836,20 @@ def pack_reply_problems(reply, staged_name):
     return []
 
 
-def capture(game, scenes, path, limit, view, now=time.time):
-    """screenshot-sequence FRAMES STEP_MS PATH, taken again while the game still loads (until `limit`) or after the
-    scene changed under it (CAPTURE_ATTEMPTS in all). Returns (reply, attempts)."""
-    deadline, attempts, changed = now() + limit, 0, 0
-    while True:
-        attempts += 1
-        reply = game("screenshot-sequence", scenes["frames"], _coordinate(scenes["step_ms"]), path, check=False,
-                     timeout=limit + REPLY_GRACE)
-        error = str(reply.get("error", ""))
-        if LOADING_REFUSAL in error and now() < deadline:
-            wait_loaded(game, view, max(1.0, deadline - now()), moved=False)
-            continue
-        if CHANGED_REFUSAL in error and changed + 1 < CAPTURE_ATTEMPTS:
-            changed += 1
-            continue
-        return reply, attempts
+def capture(game, scenes, path, limit):
+    """One screenshot-sequence FRAMES STEP_MS PATH; its reply."""
+    return game("screenshot-sequence", scenes["frames"], _coordinate(scenes["step_ms"]), path, check=False,
+                timeout=limit + REPLY_GRACE)
+
+
+def retry_wait(error, deadline, changed):
+    """Whether a refused capture is taken again, and how: "loading" while the game still loads (until the
+    deadline), "changed" after the scene changed under it (CAPTURE_ATTEMPTS in all), else None."""
+    if LOADING_REFUSAL in error and time.time() < deadline:
+        return "loading"
+    if CHANGED_REFUSAL in error and changed + 1 < CAPTURE_ATTEMPTS:
+        return "changed"
+    return None
 
 
 def sequence_clock(frames, step_ms):
@@ -914,14 +912,29 @@ def capture_view(game, scenes, view, previous, folder, watch, staged_name, expec
     else:
         skipped = setup_commands(view)
     sleep(settle_time(scenes, view, previous))
-    camera = sunrise_camera(game("state"))
-    camera["frozen"] = sunrise_frozen(game("command", "tick query", check=False))
-    camera["settings"] = sunrise_settings(game("status"), game("options-get", "simulationDistance", "fov"))
-    mine, before = watch.before_capture(limit)
-    if flag_previous is not None and before:
-        flag_previous(before)
     name = f"{view['name']}.png"
-    reply, attempts = capture(game, scenes, Path(folder) / name, limit, view)
+    deadline, attempts, changed, mine, refusals = time.time() + limit, 0, 0, [], []
+    while True:
+        # The checks are read again before each attempt: a shot is scored against the state it was taken in, never
+        # against checks from before a refused attempt.
+        camera = sunrise_camera(game("state"))
+        camera["frozen"] = sunrise_frozen(game("command", "tick query", check=False))
+        camera["settings"] = sunrise_settings(game("status"), game("options-get", "simulationDistance", "fov"))
+        found, before = watch.before_capture(limit)
+        mine += [p for p in found if p not in mine]
+        if flag_previous is not None and before:
+            flag_previous(before)
+        attempts += 1
+        reply = capture(game, scenes, Path(folder) / name, limit)
+        error = str(reply.get("error", ""))
+        retry = retry_wait(error, deadline, changed)
+        if retry is None:
+            break
+        refusals.append(error)
+        if retry == "loading":
+            wait_loaded(game, view, max(1.0, deadline - time.time()), moved=False)
+        else:
+            changed += 1
     # Hashed as soon as the reply says the file is written, before anything else can touch it.
     picture = Path(folder) / name
     digest = sha256_file(picture) if picture.is_file() and "error" not in reply else None
@@ -938,6 +951,7 @@ def capture_view(game, scenes, view, previous, folder, watch, staged_name, expec
         problems.append(f"{name} was not written")
     record = {"camera": camera, "failed_commands": failed, "skipped_commands": skipped,
               "setup_complete": not failed and not skipped, "ready": ready, "attempts": attempts,
+              "refusals": refusals,
               "reply": {k: reply.get(k) for k in ("pack", "frame", "frames", "step_ms", "size", "error")},
               "picture": name if digest else None, "sha256": digest, "problems": problems}
     return record, before, ready
