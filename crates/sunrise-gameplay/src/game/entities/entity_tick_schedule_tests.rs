@@ -1232,6 +1232,7 @@ fn measure_mob_cuts(
     cuts: usize,
     legacy: bool,
 ) -> (f64, ProjectionOutcome) {
+    const WARMUP: usize = 20;
     const TICKS: usize = 200;
     let mut result = None;
     with_level(|game| {
@@ -1252,12 +1253,11 @@ fn measure_mob_cuts(
         assert!(game.entity_ticking_area()(62, 62));
         direct_bench_bodies(game, mobs, stands, cuts);
         let previous = FORCE_LEGACY_MOB_REFRESH.replace(legacy);
-        for _ in 0..20 {
+        for _ in 0..WARMUP {
             game.tick_world(true).unwrap();
         }
         FORCE_LEGACY_MOB_REFRESH.set(previous);
 
-        let time = game.world.game_time;
         let before = BORROWED_MOB_YIELDS.get();
         let mut elapsed = 0.0;
         let counts = refresh_counts(legacy, || {
@@ -1267,9 +1267,14 @@ fn measure_mob_cuts(
             }
             elapsed = start.elapsed().as_secs_f64();
         });
-        assert_eq!(game.world.game_time - time, TICKS as i64);
         assert_eq!(game.entities.mobs.len(), mobs);
         assert_eq!(game.entities.armor_stands.len(), stands);
+        assert!(
+            game.entities
+                .armor_stands
+                .iter()
+                .all(|stand| stand.tick_count == (WARMUP + TICKS) as i32)
+        );
         assert_eq!(BORROWED_MOB_YIELDS.get() - before, cuts * TICKS);
         let expected = match (legacy, cuts) {
             (_, 0) => [0, 0, 0, 0],
@@ -1299,7 +1304,7 @@ fn measure_mob_projection_cuts() {
                 (1000, &[100, 500]),
                 (2000, &[100, 500, 1000]),
             ] {
-                let stands = *cuts.last().unwrap();
+                let stands = 1000;
                 let mut unmixed = (0.0, 0.0);
                 let mut first = (0.0, 0.0);
                 for k in [0, 1].into_iter().chain(cuts.iter().copied()) {
