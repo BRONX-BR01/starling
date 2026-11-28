@@ -755,7 +755,12 @@ pub(crate) mod tests {
             let plan =
                 game.prepare_knockback_credit(pig as i32, None, game.server.combat.0.attack());
             let mut credit = plan.lend(&mut game.server.last_hurt_by_player);
-            let i = game.entities.mobs.iter().position(|m| m.core.id == pig).unwrap();
+            let i = game
+                .entities
+                .mobs
+                .iter()
+                .position(|m| m.core.id == pig)
+                .unwrap();
             let mob = &mut game.entities.mobs[i];
             mob.knockback(
                 sunrise_gameplay::game::server_side::entity_server::damage_level_of!(
