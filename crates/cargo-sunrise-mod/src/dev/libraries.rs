@@ -83,6 +83,7 @@ impl Source<'_> {
 type Take<'a> = Result<Result<Taken<'a>, String>, String>;
 
 impl Libraries {
+    #[cfg(test)]
     pub(super) fn read(
         project: &Manifest,
         paths: &[&Path],
@@ -174,7 +175,9 @@ impl Libraries {
             for dep in edges {
                 let (id, optional) = (dep.id.clone(), dep.optional);
                 needs.push((owner.clone(), dep));
-                if id == project.id || chosen.contains_key(&id) || self.sdk_builtins.contains_key(&id)
+                if id == project.id
+                    || chosen.contains_key(&id)
+                    || self.sdk_builtins.contains_key(&id)
                 {
                     continue;
                 }

@@ -400,6 +400,7 @@ mod tests {
             painting: None,
             item_frame: None,
             attachments: None,
+            render_data: crate::RenderStateData::default(),
         };
         let (mut bolt, mut dart) = (Light::default(), Light::default());
         assert_eq!(renderers["mymod:bolt"].0, None);

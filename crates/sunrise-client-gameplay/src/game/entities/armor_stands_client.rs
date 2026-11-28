@@ -648,15 +648,7 @@ impl ClientGame<'_> {
             skin.as_deref_mut(),
             out,
         );
-        self.armor_stand_armor_geometry(
-            a,
-            base,
-            partial,
-            packed,
-            resolved.hidden,
-            skin.as_deref_mut(),
-            out,
-        );
+        self.armor_stand_armor_geometry(a, base, partial, packed, resolved.hidden, skin, out);
         // WingsLayer: ArmorStandRenderer adds it after the armour layers. A stand
         // never crouches or glides, so its wings rest folded.
         if !resolved.hidden.contains(mod_api::StockLayer::Wings) {
@@ -719,9 +711,8 @@ impl ClientGame<'_> {
                     }
                     match stock_layer {
                         mod_api::StockLayer::Armor(_, _) => {
-                            let only_this =
-                                super::stock_layer_mask::StockLayerMask::ALL_ARMOR
-                                    .without(stock_layer);
+                            let only_this = super::stock_layer_mask::StockLayerMask::ALL_ARMOR
+                                .without(stock_layer);
                             self.armor_stand_armor_geometry(
                                 a, base, partial, packed, only_this, None, stock_out,
                             );
@@ -751,10 +742,8 @@ impl ClientGame<'_> {
                         }
                         mod_api::StockLayer::CustomHead => {
                             let mut only_head = super::stock_layer_mask::StockLayerMask::EMPTY;
-                            only_head
-                                .insert(mod_api::StockLayer::HeldItem(mod_api::Hand::Main));
-                            only_head
-                                .insert(mod_api::StockLayer::HeldItem(mod_api::Hand::Off));
+                            only_head.insert(mod_api::StockLayer::HeldItem(mod_api::Hand::Main));
+                            only_head.insert(mod_api::StockLayer::HeldItem(mod_api::Hand::Off));
                             self.armor_stand_items(
                                 a,
                                 model,
@@ -1150,6 +1139,53 @@ use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 
 use sunrise_gameplay_common::game::player_equip::PlayerEquipGameExt2 as _;
 
+fn armor_stand_render_state(
+    a: &ArmorStand,
+    at: [f64; 3],
+    body_rot: f32,
+    partial: f32,
+    game_time: i64,
+) -> mod_api::EntityRenderState {
+    let living = mod_api::__private::built::LivingRenderState {
+        body_rot,
+        y_rot: 0.0,
+        x_rot: a.pitch,
+        death_time: 0.0,
+        walk_animation_pos: 0.0,
+        walk_animation_speed: 0.0,
+        scale: 1.0,
+        age_scale: if a.small { 0.5 } else { 1.0 },
+        is_upside_down: false,
+        is_baby: a.small,
+        is_in_water: false,
+        has_red_overlay: false,
+        pose: mod_api::Pose::Standing,
+        bed_orientation: None,
+    };
+    mod_api::__private::built::EntityRenderState {
+        id: a.id,
+        partial,
+        age: game_time as f32 + partial,
+        yaw: body_rot,
+        pitch: a.pitch,
+        position: at,
+        size: if a.small {
+            [0.25, 0.9875]
+        } else {
+            [0.5, 1.975]
+        },
+        eye_height: if a.small { 0.8875 } else { 1.775 },
+        distance_to_camera_sq: 0.0,
+        living: Some(living.into()),
+        tnt_fuse: None,
+        orb_value: None,
+        painting: None,
+        item_frame: None,
+        attachments: None,
+    }
+    .into()
+}
+
 #[cfg(test)]
 pub(in crate::game) mod setup_anim_tests {
     use super::*;
@@ -1215,8 +1251,8 @@ pub(in crate::game) mod setup_anim_tests {
     fn armor_stand_entity_layer_replaces_hidden_armor_slot_once_while_ordinary_armor_draws_once() {
         use mod_api::{
             ArmorLayerPass, ArmorLayerSlot, BlockEntityDrawContext, CubeFace, EntityRenderLayer,
-            EntityRenderState, FrameModel, Hooks, LayerTarget, ModEntry,
-            RegisterEntityLayersEvent, RegistrationContext, StockLayer, StockLayerDraw,
+            EntityRenderState, FrameModel, Hooks, LayerTarget, ModEntry, RegisterEntityLayersEvent,
+            RegistrationContext, StockLayer, StockLayerDraw,
         };
         use std::sync::{
             Arc,
@@ -1271,7 +1307,10 @@ pub(in crate::game) mod setup_anim_tests {
                     event
                         .layers
                         .stock_layers(&target)
-                        .contains(&StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Base)),
+                        .contains(&StockLayer::Armor(
+                            ArmorLayerSlot::Chest,
+                            ArmorLayerPass::Base
+                        )),
                     "armor_stand must advertise its stock armor layers"
                 );
                 event
@@ -1307,7 +1346,14 @@ pub(in crate::game) mod setup_anim_tests {
                 // Baseline: no layers registered (helmet + chestplate both draw once).
                 game.resolve_entity_layers(&rows, &std::collections::BTreeMap::new());
                 let mut baseline = Vec::new();
-                game.armor_stand_vertices(&stand, Some(0.0), glam::Mat4::IDENTITY, 0xf0f0, None, &mut baseline);
+                game.armor_stand_vertices(
+                    &stand,
+                    Some(0.0),
+                    glam::Mat4::IDENTITY,
+                    0xf0f0,
+                    None,
+                    &mut baseline,
+                );
                 plain_verts = baseline.len();
 
                 // With our layer hiding Chest/Base: either replaces it with 1 custom cube (24 verts)
@@ -1321,7 +1367,14 @@ pub(in crate::game) mod setup_anim_tests {
                     || {
                         game.resolve_entity_layers(&rows, &std::collections::BTreeMap::new());
                         let mut out = Vec::new();
-                        game.armor_stand_vertices(&stand, Some(0.0), glam::Mat4::IDENTITY, 0xf0f0, None, &mut out);
+                        game.armor_stand_vertices(
+                            &stand,
+                            Some(0.0),
+                            glam::Mat4::IDENTITY,
+                            0xf0f0,
+                            None,
+                            &mut out,
+                        );
                         layered_verts = out.len();
                     },
                 );
@@ -1337,7 +1390,10 @@ pub(in crate::game) mod setup_anim_tests {
         //    and the custom cube (24 vertices) replaces the hidden chestplate pass once.
         let (baseline, replaced) = run_case(false);
         assert_eq!(layer_calls.load(Ordering::Relaxed), 1);
-        assert_ne!(replaced, baseline, "replacing chestplate pass must change geometry");
+        assert_ne!(
+            replaced, baseline,
+            "replacing chestplate pass must change geometry"
+        );
 
         // 2. Conditional ordinary redraw: layer redraws hidden Chest/Base once, matching baseline exactly.
         let (baseline2, redrawn) = run_case(true);
@@ -1347,47 +1403,4 @@ pub(in crate::game) mod setup_anim_tests {
             "redrawing hidden ordinary armor pass once must match baseline vertex count"
         );
     }
-}
-
-fn armor_stand_render_state(
-    a: &ArmorStand,
-    at: [f64; 3],
-    body_rot: f32,
-    partial: f32,
-    game_time: i64,
-) -> mod_api::EntityRenderState {
-    let living = mod_api::__private::built::LivingRenderState {
-        body_rot,
-        y_rot: 0.0,
-        x_rot: a.pitch,
-        death_time: 0.0,
-        walk_animation_pos: 0.0,
-        walk_animation_speed: 0.0,
-        scale: 1.0,
-        age_scale: if a.small { 0.5 } else { 1.0 },
-        is_upside_down: false,
-        is_baby: a.small,
-        is_in_water: false,
-        has_red_overlay: false,
-        pose: mod_api::Pose::Standing,
-        bed_orientation: None,
-    };
-    mod_api::__private::built::EntityRenderState {
-        id: a.id,
-        partial,
-        age: game_time as f32 + partial,
-        yaw: body_rot,
-        pitch: a.pitch,
-        position: at,
-        size: if a.small { [0.25, 0.9875] } else { [0.5, 1.975] },
-        eye_height: if a.small { 0.8875 } else { 1.775 },
-        distance_to_camera_sq: 0.0,
-        living: Some(living.into()),
-        tnt_fuse: None,
-        orb_value: None,
-        painting: None,
-        item_frame: None,
-        attachments: None,
-    }
-    .into()
 }
