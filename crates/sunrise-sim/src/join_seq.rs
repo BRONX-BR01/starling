@@ -24,7 +24,7 @@ pub mod visibility;
 static NEXT: AtomicU64 = AtomicU64::new(1);
 static NEXT_LIST: AtomicU64 = AtomicU64::new(1);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 std::thread_local! {
     static TEST_JOIN_ALLOCATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -57,10 +57,16 @@ impl JoinSeq {
     pub const UNJOINED: Self = Self(0);
     /// Assign the next number when an entity joins, with one relaxed add.
     pub fn next() -> Self {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         TEST_JOIN_ALLOCATIONS.set(TEST_JOIN_ALLOCATIONS.get() + 1);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
+    /// Count allocations on this thread without interference from parallel tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn thread_allocations() -> u64 {
+        TEST_JOIN_ALLOCATIONS.get()
+    }
+
     /// The latest sequence assigned anywhere in this process.
     pub fn latest() -> Self {
         Self(NEXT.load(Ordering::Relaxed) - 1)
@@ -2132,6 +2138,93 @@ mod tests {
             Some([1, 2, 3, 4])
         );
         slot.discard();
+        let mut events = Vec::new();
+        observer.drain_into(&mut events);
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn pending_wrapper_promotion_publishes_the_dragon_and_all_parts() {
+        use residency::{
+            Change, Kind, Owner, Source,
+            table::{EntityTable, MembershipSnapshot},
+        };
+
+        let journal = residency::Journal::default();
+        let observer = journal.observe_structural_events();
+        let table = EntityTable::new(journal.clone());
+        let mut scratch = MembershipSnapshot::default();
+        let owner = Owner {
+            kind: Kind::Dragon,
+            ..journal_owner()
+        };
+        let parts = Owner {
+            kind: Kind::DragonPart,
+            ..owner
+        };
+        let mut slot = ResidentSlot::default();
+        slot.bind_residency_specialized(
+            &journal,
+            owner,
+            |e: &Entity| (e.value, e.join),
+            Source::Ordinary,
+            Some((Kind::DragonPart, 8, |_, offset| {
+                Some([i32::from(offset); 4])
+            })),
+            None,
+        );
+        slot.replace(entity(0));
+        let join = slot.as_ref().unwrap().join;
+        let view = table.membership_snapshot(owner.dimension, &mut scratch);
+        assert_eq!(view.records().count(), 1);
+        assert_eq!(view.by_owner_join(owner, join).unwrap().id, None);
+
+        slot.as_mut().unwrap().value = 80;
+        slot.id_assigned();
+        let view = table.membership_snapshot(owner.dimension, &mut scratch);
+        assert_eq!(view.records().count(), 9);
+        assert_eq!(
+            view.by_owner_join(owner, join).unwrap().id.unwrap().get(),
+            80
+        );
+        for offset in 0..8 {
+            let part = view.by_part(parts, join, offset).unwrap();
+            assert_eq!(part.id.unwrap().get(), 81 + u32::from(offset));
+            assert_eq!(part.details.known_uuid, Some([i32::from(offset); 4]));
+        }
+        let mut events = Vec::new();
+        observer.drain_into(&mut events);
+        assert_eq!(events.len(), 9);
+        for (index, event) in events.into_iter().enumerate() {
+            let Change::Spawned(identity) = event.change else {
+                panic!("unexpected event: {event:?}")
+            };
+            assert_eq!(event.owner, if index == 0 { owner } else { parts });
+            assert_eq!(identity.id.get(), 80 + index as u32);
+            assert_eq!(identity.join, join);
+        }
+
+        let mut list = ResidentList::default();
+        let projectiles = Owner {
+            kind: Kind::Projectile,
+            ..owner
+        };
+        list.bind_residency(&journal, projectiles, |e: &Entity| (e.value, e.join));
+        list.push(entity(0));
+        let pending = list[0].join;
+        assert!(
+            table
+                .membership_snapshot(owner.dimension, &mut scratch)
+                .by_owner_join(projectiles, pending)
+                .is_some()
+        );
+        list.clear();
+        assert!(
+            table
+                .membership_snapshot(owner.dimension, &mut scratch)
+                .by_owner_join(projectiles, pending)
+                .is_none()
+        );
         let mut events = Vec::new();
         observer.drain_into(&mut events);
         assert!(events.is_empty());

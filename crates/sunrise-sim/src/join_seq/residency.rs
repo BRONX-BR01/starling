@@ -703,6 +703,22 @@ mod tests {
     }
 
     #[test]
+    fn disabled_membership_keeps_zero_id_binding_and_drain_idle() {
+        let journal = Journal::with_membership(false);
+        let owner = Owner {
+            dimension: DimensionKey::OVERWORLD,
+            kind: Kind::Projectile,
+        };
+        let binding = journal.bind(owner, |value: &(u32, JoinSeq)| *value);
+        let entity = (0, JoinSeq::next());
+        binding.transition_entity(&entity, PendingIdChange::Install);
+        binding.transition_entity(&entity, PendingIdChange::Remove);
+        assert!(!journal.0.ready.load(Ordering::Acquire));
+        assert!(journal.0.events.lock().unwrap().is_empty());
+        assert_idle_drain_does_not_wait_for_the_pending_mutex(journal);
+    }
+
+    #[test]
     fn idle_drain_after_consuming_a_batch_does_not_lock() {
         let journal = Journal::default();
         journal.push(event(DimensionKey::OVERWORLD, Kind::Mob, Change::Lifted));
