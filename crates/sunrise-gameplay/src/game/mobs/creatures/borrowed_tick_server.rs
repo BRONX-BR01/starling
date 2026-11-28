@@ -1,5 +1,5 @@
 use super::*;
-use crate::game::server_side::tick_schedule::{drain_ordered_cut, stand_cut_before_mob};
+use crate::game::server_side::tick_schedule::{drain_stand_cut, stand_cut_before_mob};
 use std::collections::hash_map::Entry;
 use sunrise_gameplay_common::game::{
     combat_common::PlayerCredit, entity_memory::OffLevel, native_ticks,
@@ -252,6 +252,7 @@ impl crate::game::ServerGame<'_> {
         let laps = state.laps;
         let uuid = state.uuid;
         let level_id = state.level_id;
+        let dimension = self.common.dim.key();
         let round = state.round;
         // Each mob's position updates in its tick, in order, filed and told before the next mob
         // is examined. The small record remains separate from `Mob` because teleports update
@@ -1000,7 +1001,7 @@ impl crate::game::ServerGame<'_> {
                             resume_selection = selection;
                             pause = Some(TurnFrame {
                                 token: TurnToken {
-                                    dimension: level_id,
+                                    dimension,
                                     kind: Kind::Mob,
                                     id: mobs[i].id,
                                     join: mobs[i].join,
@@ -1476,7 +1477,7 @@ impl crate::game::ServerGame<'_> {
                                 game.server_shulker_lid_push(shulker, area, delta);
                             }
                             if let Some(cut) = stand_cut {
-                                *state.stand_result = drain_ordered_cut(game, cut);
+                                *state.stand_result = drain_stand_cut(game, cut);
                             }
                             if !stinging && let Some((id, kind)) = &tell_post {
                                 game.native_tick_post_one(round, *id, &kind.id);

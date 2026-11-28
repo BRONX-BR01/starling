@@ -14,6 +14,6 @@ pub(in crate::game) fn stand_cut_before_mob(
 }
 
 #[inline(always)]
-pub(in crate::game) fn drain_ordered_cut(game: &mut ServerGame<'_>, cut: StandCut) -> Result<()> {
+pub(in crate::game) fn drain_stand_cut(game: &mut ServerGame<'_>, cut: StandCut) -> Result<()> {
     game.tick_armor_stands_before(cut.before)
 }
