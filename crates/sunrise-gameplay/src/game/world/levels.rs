@@ -10,6 +10,7 @@
 //! Every level shares the Overworld's clocks, weather parameters, rules, scoreboard, maps and portal arrivals.
 
 use super::entity_residency::{define_resident_access, resident_owners};
+use super::resident_walk::MembershipSources;
 use super::{
     Dim, Mob,
     creaking::CreakingLevelState,
@@ -485,6 +486,21 @@ impl crate::game::ServerGame<'_> {
 }
 
 impl crate::game::ServerGame<'_> {
+    /// Share the parked stores, world and tickets and the game's transaction/admission records for the lifetime of the result; other shared game borrows remain available.
+    #[inline(always)]
+    pub(in crate::game) fn parked_membership_sources(&self, dim: Dim) -> Option<MembershipSources<'_>> {
+        let parked = self.server.levels.0.parked.get(&dim)?;
+        Some(MembershipSources {
+            entities: &parked.entities,
+            others: &parked.others,
+            persist: &parked.persist,
+            world: &parked.world,
+            tickets: &parked.chunk_ticking.tickets,
+            transactions: &self.common.transactions,
+            native_lifecycle: &self.common.native_lifecycle,
+        })
+    }
+
     /// Resolve through the exact owner, never by trying dimension swaps.
     pub(in crate::game) fn locate_server_resident_owner(
         &self,
