@@ -863,4 +863,269 @@ mod dungeon_spawner_data_tests {
         );
         assert_eq!(actual_rng.next_long(), expected_rng.next_long());
     }
+
+    #[test]
+    fn monster_room_feature_place_uses_vanilla_draw_weighted_override_and_preserves_prior_on_refusal()
+     {
+        use crate::{
+            block_placement::BlockPlacementBindings,
+            block_properties::BlockPropertiesRegistry,
+            collision::CachedCollisionRegistry,
+            heightmap::HeightmapType,
+            registry::{BlockRegistry, BlockStateId},
+            worldgen::{
+                anchor::WorldGenerationContext,
+                block_feature::FeatureBlockBindings,
+                state_provider::{StateProviderBindings, StateProviderCatalog},
+            },
+        };
+        use std::collections::{BTreeMap, BTreeSet};
+        use sunrise_core::nbt::{Compound, Tag};
+
+        let base_names = [
+            "minecraft:air",
+            "minecraft:cave_air",
+            "minecraft:void_air",
+            "minecraft:stone",
+            "minecraft:cobblestone",
+            "minecraft:mossy_cobblestone",
+            "minecraft:spawner",
+        ];
+        let mut states: Vec<Tag> = base_names
+            .iter()
+            .map(|name| Tag::String((*name).into()))
+            .collect();
+        let mut defaults: Compound = base_names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ((*name).into(), Tag::Int(i as i32)))
+            .collect();
+        defaults.insert("minecraft:chest".into(), Tag::Int(states.len() as i32));
+        for facing in ["north", "south", "west", "east"] {
+            states.push(Tag::compound([
+                ("id", Tag::String("minecraft:chest".into())),
+                (
+                    "properties",
+                    Tag::compound([("facing", Tag::String(facing.into()))]),
+                ),
+            ]));
+        }
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+            ("states", Tag::List(states.clone())),
+            ("defaults", Tag::Compound(defaults)),
+        ]))
+        .unwrap();
+        let empty = Tag::compound([
+            ("x", Tag::LongArray(vec![0])),
+            ("y", Tag::LongArray(vec![0])),
+            ("z", Tag::LongArray(vec![0])),
+            ("occupied", Tag::ByteArray(vec![])),
+            ("cube", Tag::Byte(0)),
+            ("cube_axes", Tag::Byte(0)),
+            ("discrete_min", Tag::IntArray(vec![0; 3])),
+            ("discrete_max", Tag::IntArray(vec![0; 3])),
+        ]);
+        let collision_tag = Tag::compound([
+            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+            ("states", Tag::List(states.clone())),
+            ("shapes", Tag::List(vec![empty])),
+            ("cached_shapes", Tag::IntArray(vec![0; states.len()])),
+        ]);
+        let collisions = CachedCollisionRegistry::from_nbt(&collision_tag, &registry).unwrap();
+        // Solid (1) | SolidRender (8) = 9 for stone, cobble, mossy cobble, spawner.
+        let mut blocks_prop = Compound::new();
+        for name in base_names {
+            let mask = if name.ends_with("air") { 0 } else { 9 };
+            blocks_prop.insert(name.into(), Tag::Byte(mask));
+        }
+        blocks_prop.insert("minecraft:chest".into(), Tag::Byte(0));
+        let properties = BlockPropertiesRegistry::from_nbt(
+            &Tag::compound([
+                ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+                ("states", Tag::List(states)),
+                ("blocks", Tag::Compound(blocks_prop)),
+                ("occlusion", collision_tag),
+            ]),
+            &collisions,
+        )
+        .unwrap();
+        let placement =
+            BlockPlacementBindings::new(&registry, &properties, &BTreeSet::new(), &BTreeSet::new())
+                .unwrap();
+        let providers =
+            StateProviderBindings::new(&registry, BTreeSet::new(), &BTreeMap::new()).unwrap();
+        let catalog = StateProviderCatalog::from_resources(&BTreeMap::new()).unwrap();
+        let bindings = FeatureBlockBindings::new(&registry, BTreeSet::new())
+            .unwrap()
+            .with_block_properties(&properties)
+            .unwrap()
+            .with_simple_blocks(providers, catalog, placement);
+        let feature = MonsterRoomFeature::new(&bindings).unwrap();
+
+        let air = registry.default_state("minecraft:air").unwrap();
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        let spawner = registry.default_state("minecraft:spawner").unwrap();
+
+        struct DungeonWorld {
+            blocks: BTreeMap<[i32; 3], BlockStateId>,
+            default: BlockStateId,
+            mobs: MonsterRoomMobs,
+            spawner_entity: Option<([i32; 3], String)>,
+            chest_loot_draws: usize,
+        }
+        impl DungeonWorld {
+            fn new(stone: BlockStateId, air: BlockStateId, mobs: MonsterRoomMobs) -> Self {
+                let mut blocks = BTreeMap::new();
+                // Carve a single 2-block doorway on the +X wall (both xr=2 -> x=3 and xr=3 -> x=4)
+                // so MonsterRoomFeature always sees exactly 1 doorway hole (1..=5).
+                for x in 3..=4 {
+                    blocks.insert([x, 0, 0], air);
+                    blocks.insert([x, 1, 0], air);
+                }
+                Self {
+                    blocks,
+                    default: stone,
+                    mobs,
+                    spawner_entity: None,
+                    chest_loot_draws: 0,
+                }
+            }
+        }
+        impl FeatureWorld for DungeonWorld {
+            type Error = ();
+            fn block(&mut self, p: [i32; 3]) -> Result<BlockStateId, ()> {
+                Ok(self.blocks.get(&p).copied().unwrap_or(self.default))
+            }
+            fn set_block(&mut self, p: [i32; 3], state: BlockStateId, _: i32) -> Result<bool, ()> {
+                self.blocks.insert(p, state);
+                Ok(true)
+            }
+        }
+        impl PlacementContext for DungeonWorld {
+            fn generation(&self) -> WorldGenerationContext {
+                WorldGenerationContext::new(-64, 384, 63)
+            }
+            fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
+                Ok(-64)
+            }
+            fn height(
+                &mut self,
+                _: HeightmapType,
+                _: i32,
+                _: i32,
+            ) -> Result<i32, PlacementQueryError> {
+                Err(PlacementQueryError::Unavailable)
+            }
+            fn set_block_entity_loot_table(
+                &mut self,
+                _: [i32; 3],
+                _: &str,
+                random: &mut dyn RandomSource,
+            ) -> Result<(), PlacementQueryError> {
+                let _ = random.next_long();
+                self.chest_loot_draws += 1;
+                Ok(())
+            }
+            fn configure_spawner(
+                &mut self,
+                position: [i32; 3],
+                entity_id: &str,
+            ) -> Result<(), PlacementQueryError> {
+                self.spawner_entity = Some((position, entity_id.to_owned()));
+                Ok(())
+            }
+            fn monster_room_mobs(&self) -> Option<Arc<OptionalWeightedList<String>>> {
+                self.mobs.current()
+            }
+        }
+
+        // 1. No override: MonsterRoomFeature::place uses vanilla's 4-entry draw.
+        let vanilla_mobs = MonsterRoomMobs::default();
+        let mut vanilla_world = DungeonWorld::new(stone, air, vanilla_mobs);
+        let mut vanilla_rng = LegacyRandom::new(12345);
+        assert!(
+            feature
+                .place(&mut vanilla_world, &mut vanilla_rng, [0, 0, 0])
+                .unwrap()
+        );
+        assert_eq!(vanilla_world.block([0, 0, 0]).unwrap(), spawner);
+        let (spawner_pos, vanilla_mob) = vanilla_world
+            .spawner_entity
+            .expect("vanilla dungeon must configure spawner");
+        assert_eq!(spawner_pos, [0, 0, 0]);
+        assert!(DUNGEON_MOBS.contains(&vanilla_mob.as_str()));
+        let vanilla_post_rng = vanilla_rng.next_long();
+
+        // 2. Weighted override with total weight 4 (same bound as vanilla's 4-entry draw):
+        //    proves the weighted draw happens at the exact spawner step after floor/chests
+        //    and leaves the following RNG state bit-identical.
+        let weighted_table = Arc::new(
+            OptionalWeightedList::new_positive_unbounded(vec![
+                ("minecraft:blaze".to_owned(), 1),
+                ("minecraft:creeper".to_owned(), 3),
+            ])
+            .unwrap(),
+        );
+        let override_mobs = MonsterRoomMobs::default();
+        override_mobs.publish(Some(weighted_table));
+        let mut override_world = DungeonWorld::new(stone, air, override_mobs.clone());
+        let mut override_rng = LegacyRandom::new(12345);
+        assert!(
+            feature
+                .place(&mut override_world, &mut override_rng, [0, 0, 0])
+                .unwrap()
+        );
+        assert_eq!(override_world.block([0, 0, 0]).unwrap(), spawner);
+        let (_, override_mob) = override_world
+            .spawner_entity
+            .expect("overridden dungeon must configure spawner");
+        assert!(
+            matches!(
+                override_mob.as_str(),
+                "minecraft:blaze" | "minecraft:creeper"
+            ),
+            "expected weighted override mob, got {override_mob}"
+        );
+        assert_eq!(
+            override_world.chest_loot_draws,
+            vanilla_world.chest_loot_draws
+        );
+        assert_eq!(
+            override_rng.next_long(),
+            vanilla_post_rng,
+            "weighted draw of total 4 must consume the exact same RNG draw as vanilla"
+        );
+
+        // 3. Refused table (empty or all-zero): validation fails before publishing, so the
+        //    previous valid generation stays active in MonsterRoomFeature::place.
+        assert!(OptionalWeightedList::<String>::new_positive_unbounded(vec![]).is_err());
+        assert!(
+            OptionalWeightedList::new_positive_unbounded(vec![("minecraft:zombie".to_owned(), 0)])
+                .is_err()
+        );
+        let only_creeper = Arc::new(
+            OptionalWeightedList::new_positive_unbounded(vec![(
+                "minecraft:creeper".to_owned(),
+                100,
+            )])
+            .unwrap(),
+        );
+        override_mobs.publish(Some(only_creeper));
+        // Refused reload does not overwrite `override_mobs`.
+        if let Ok(list) = OptionalWeightedList::<String>::new_positive_unbounded(vec![]) {
+            override_mobs.publish(Some(Arc::new(list)));
+        }
+        let mut kept_world = DungeonWorld::new(stone, air, override_mobs);
+        let mut kept_rng = LegacyRandom::new(12345);
+        assert!(
+            feature
+                .place(&mut kept_world, &mut kept_rng, [0, 0, 0])
+                .unwrap()
+        );
+        assert_eq!(
+            kept_world.spawner_entity,
+            Some(([0, 0, 0], "minecraft:creeper".to_owned()))
+        );
+    }
 }
