@@ -153,8 +153,15 @@ impl Menu {
             .map_or(36, crate::containers::ModMenuType::player_slots)
     }
 
+    /// The player's armour and off-hand slots after the inventory: a mod menu type's
+    /// `player_equipment`, none for any other menu.
+    pub fn equipment_slots(&self) -> usize {
+        self.mod_type
+            .map_or(0, crate::containers::ModMenuType::equipment_slots)
+    }
+
     pub fn slot_count(&self) -> usize {
-        self.size + self.player_slots()
+        self.size + self.player_slots() + self.equipment_slots()
     }
 
     /// Stack limits for an explicitly declared transient container; owned types are blockless.
@@ -2290,6 +2297,7 @@ pub(crate) mod tests {
             owner: "test",
             slots: 5,
             player_inventory: true,
+            player_equipment: false,
             data_slots: 0,
             owned_slots: None,
             results: vec![],
@@ -2453,6 +2461,7 @@ pub(crate) mod tests {
             owner: "test",
             slots: 6,
             player_inventory: true,
+            player_equipment: false,
             data_slots: 0,
             owned_slots: None,
             results: vec![],
@@ -3687,6 +3696,7 @@ pub(crate) mod tests {
             owner: "test",
             slots: 1,
             player_inventory: true,
+            player_equipment: false,
             data_slots: 0,
             owned_slots: None,
             results: vec![0],
@@ -4181,6 +4191,7 @@ pub(crate) mod tests {
                 owner: "test",
                 slots: 2,
                 player_inventory: true,
+                player_equipment: false,
                 data_slots: 0,
                 owned_slots: None,
                 results: Vec::new(),
@@ -4355,6 +4366,7 @@ pub(crate) mod tests {
                 owner: "test",
                 slots: 3,
                 player_inventory: true,
+                player_equipment: false,
                 data_slots: 0,
                 owned_slots: Some(vec![64, 64, 64]),
                 results: vec![2],
@@ -4368,6 +4380,7 @@ pub(crate) mod tests {
                 owner: "test",
                 slots: 2,
                 player_inventory: true,
+                player_equipment: false,
                 data_slots: 0,
                 owned_slots: Some(vec![1, 1]),
                 results: Vec::new(),

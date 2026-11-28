@@ -1671,18 +1671,19 @@ pub(in crate::game) fn register_menu_types(
             from: l.from.into(),
             count: l.count.into(),
         });
-        (
-            m.id.clone(),
-            owner.to_owned(),
-            m.slots.into(),
-            m.data_slots,
+        containers::ModMenuType {
+            id: Box::leak(m.id.clone().into_boxed_str()),
+            owner: Box::leak(owner.to_owned().into_boxed_str()),
+            slots: m.slots.into(),
+            player_inventory: m.player_inventory,
+            player_equipment: m.player_equipment,
+            data_slots: m.data_slots,
+            owned_slots: m.owned_slots.clone(),
             results,
             inputs,
             crafting,
             links,
-            m.player_inventory,
-            m.owned_slots.clone(),
-        )
+        }
     }));
     if !set
         && containers::mod_menu_types()

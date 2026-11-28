@@ -665,6 +665,8 @@ impl crate::game::ClientGame<'_> {
                 inventory_x + ((i - 9) % 9) as f32 * 18.0,
                 84.0 + shift + ((i - 9) / 9) as f32 * 18.0,
             ),
+            // A mod screen's armour and off hand (`player_equipment`).
+            500..505 if let Some(p) = self.native_screen_equipment_slot(i) => p,
             500..504 => (8.0, 8.0 + (i - 500) as f32 * 18.0),
             // InventoryMenu: the shield slot.
             504 => (77.0, 62.0),

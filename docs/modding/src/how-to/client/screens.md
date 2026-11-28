@@ -272,7 +272,9 @@ inventory). `0..container_len` indexes `MenuScreenLayout::slots` (including slot
 start inactive and can be activated later with `Some([x, y])`). The menu's player slots follow in menu order, the
 main inventory's three rows and then the hotbar, as the menu appends them
 (`AbstractContainerMenu.addStandardInventorySlots`); each starts at its place on the `inventory_x`/`inventory_y`
-grid. A position is GUI pixels from the screen's top-left corner and names the item's top-left
+grid. A menu type declaring `player_equipment` has 5 more after them: the armour column from head to feet,
+starting at `armor_x`/`armor_y` with each slot 18 below the last, then the off hand at `offhand_x`/`offhand_y`
+(`InventoryMenu`'s are `[8, 8]` and `[77, 62]`). An empty one shows vanilla's empty armour or shield sprite. A position is GUI pixels from the screen's top-left corner and names the item's top-left
 corner, as in `MenuScreenLayout::slots`; `None` hides the slot. The call takes `&self`, so a screen hook such as
 `screen_render_post` can move slots every frame; a call that repeats a slot's current place changes nothing and
 costs no layout work. The change lasts for that opening, for container and player slots alike: closing the
@@ -305,7 +307,7 @@ Each refusal changes nothing and is named by `ScreenSlotRefusal`:
 | Refusal | When |
 |---|---|
 | `NoScreen` | No mod screen is shown, or the shown one belongs to another menu type |
-| `NoSuchSlot` | `slot` is `container_len + player_slots` or more (a menu with no player inventory has no player slots) |
+| `NoSuchSlot` | `slot` is past the menu's slots: `container_len + player_slots`, plus 5 for `player_equipment` (a menu with no player inventory has no player slots) |
 | `BadPosition` | An `x` or `y` that is NaN or infinite |
 | `Unavailable` | No game backend: screens are the client's |
 

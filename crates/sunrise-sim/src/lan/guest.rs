@@ -1368,6 +1368,13 @@ impl Guest {
             self.menu_sent[slot] = self.menu_slot(slot);
         }
     }
+    /// The same for the armour and off hand, which a mod menu type with
+    /// `player_equipment` shows.
+    pub fn equipment_told(&mut self) {
+        for slot in [5, 6, 7, 8, 45] {
+            self.menu_sent[slot] = self.menu_slot(slot);
+        }
+    }
     /// `ServerPlayer.drop(boolean)`: `setRemoteSlot` on the selected hotbar
     /// slot of the open menu (the inventory menu without one) records what the
     /// dropping client already predicted, so the next broadcast sends the slot
