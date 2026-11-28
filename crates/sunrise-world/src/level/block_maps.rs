@@ -131,9 +131,8 @@ impl BlockMaps {
         let mut ox_rows: Vec<(u32, String, String)> = maps
             .oxidizes_to
             .iter()
-            .filter_map(|(block, (next, generate))| {
-                (*generate).then(|| (rank(block), next.clone(), block.clone()))
-            })
+            .filter(|(_, (_, generate))| *generate)
+            .map(|(block, (next, _))| (rank(block), next.clone(), block.clone()))
             .collect();
         ox_rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
         maps.oxidizable_transforms = ox_rows
@@ -144,9 +143,8 @@ impl BlockMaps {
         let mut wax_rows: Vec<(u32, String, String)> = maps
             .waxes_to
             .iter()
-            .filter_map(|(block, (waxed, generate))| {
-                (*generate).then(|| (rank(block), waxed.clone(), block.clone()))
-            })
+            .filter(|(_, (_, generate))| *generate)
+            .map(|(block, (waxed, _))| (rank(block), waxed.clone(), block.clone()))
             .collect();
         wax_rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
         maps.waxable_transforms = wax_rows
