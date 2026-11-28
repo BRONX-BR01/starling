@@ -39,6 +39,7 @@ pub fn reply_text<T: serde::Serialize>(reply: &T) -> String {
 }
 
 /// Includes sample loss in the game's stop reply when the saved file reports it.
+#[inline(always)]
 pub fn stopped_reply(stopped: Stopped, samples_missing: bool) -> String {
     #[derive(serde::Serialize)]
     struct Reply {

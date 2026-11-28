@@ -84,4 +84,4 @@ surface = "sha256:b0e4c01feaf3bd1484c95a815b3d5686bcd8d5970e2d011a85d633d6a48bbf
 launcher = "bench"
 sources = ["crates/sunrise-bench/src", "crates/sunrise-perf-format/src"]
 note = "the benchmark report format"
-surface = "sha256:956c13ef967a4ed4a8ad8421913cd2bfa9210a973daef0bd7465b9bb5d080db0"
+surface = "sha256:88e7fea77bb781f393aef7c427fb34095149ba415a40e5c3db827d0fff4238f2"

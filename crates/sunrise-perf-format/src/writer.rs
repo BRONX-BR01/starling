@@ -172,6 +172,13 @@ pub enum RawSend {
     Closed,
 }
 
+#[derive(Debug, PartialEq)]
+pub enum StringSend {
+    Sent,
+    Full(v1::StringEntry),
+    Closed,
+}
+
 /// The producers' end of a writer thread's bounded channel.
 #[derive(Clone)]
 pub struct FieldSender {
@@ -188,25 +195,26 @@ impl FieldSender {
         match self.tx.try_send(Item::Field(field)) {
             Ok(()) => true,
             Err(TrySendError::Full(Item::Field(field))) => {
-                self.dropped
-                    .slot(field.side())
-                    .fetch_add(1, Ordering::Relaxed);
+                self.record_drop(field.side());
                 false
             }
             Err(TrySendError::Full(Item::Raw(_)) | TrySendError::Disconnected(_)) => false,
         }
     }
 
-    /// Offers a string definition without waiting, returning it for the producer to retry at stop.
-    pub fn try_send_string(&self, entry: v1::StringEntry) -> Result<(), v1::StringEntry> {
+    /// Offers a string without waiting and returns it only when the channel is full.
+    pub fn try_send_string(&self, entry: v1::StringEntry) -> StringSend {
         match self.tx.try_send(Item::Field(Field::String(entry))) {
-            Ok(()) => Ok(()),
-            Err(
-                TrySendError::Full(Item::Field(Field::String(entry)))
-                | TrySendError::Disconnected(Item::Field(Field::String(entry))),
-            ) => Err(entry),
-            Err(_) => unreachable!(),
+            Ok(()) => StringSend::Sent,
+            Err(TrySendError::Full(Item::Field(Field::String(entry)))) => StringSend::Full(entry),
+            Err(TrySendError::Disconnected(_)) => StringSend::Closed,
+            Err(TrySendError::Full(_)) => unreachable!(),
         }
+    }
+
+    /// Accounts for an ordinary field skipped while its definitions are waiting for space.
+    pub fn record_drop(&self, side: Side) {
+        self.dropped.slot(side).fetch_add(1, Ordering::Relaxed);
     }
 
     /// Waits for room in the bounded channel while finalizing a capture.
@@ -265,15 +273,18 @@ impl<W: Write + Send + 'static> WriterThread<W> {
 
     /// Writes what is queued and closes the stream; waits until every other `FieldSender` is dropped.
     pub fn finish(self) -> io::Result<W> {
-        self.finish_with_sample_status().map(|(out, _)| out)
+        self.finish_with_sample_status(Ok(())).map(|(out, _)| out)
     }
 
-    /// Finishes the stream and reports whether any local side declared its sample table missing.
-    pub fn finish_with_sample_status(self) -> io::Result<(W, bool)> {
+    /// Joins the writer, gives its error precedence over the final send, and reports any missing sample table.
+    pub fn finish_with_sample_status(self, sent: io::Result<()>) -> io::Result<(W, bool)> {
         drop(self.sender);
-        self.handle
+        let finished = self
+            .handle
             .join()
-            .map_err(|_| io::Error::other("the capture writer thread panicked"))?
+            .map_err(|_| io::Error::other("the capture writer thread panicked"))??;
+        sent?;
+        Ok(finished)
     }
 }
 

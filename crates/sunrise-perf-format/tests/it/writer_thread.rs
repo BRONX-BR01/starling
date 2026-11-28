@@ -7,7 +7,7 @@ use prost::Message;
 use sunrise_perf_format::v1::{
     Capture, HealthSample, SampleProfile, Side, Stop, StringEntry, Warning, WarningCode,
 };
-use sunrise_perf_format::{Field, PartMerger, WriterThread};
+use sunrise_perf_format::{Field, PartMerger, StringSend, WriterThread};
 
 /// A file that blocks every write until the test opens it, standing in for a stalled disk.
 #[derive(Clone, Default)]
@@ -127,7 +127,9 @@ fn final_samples_and_deferred_strings_survive_a_full_writer_channel() {
         id: 1,
         text: "sampled function".into(),
     };
-    let deferred = tx.try_send_string(entry.clone()).unwrap_err();
+    let StringSend::Full(deferred) = tx.try_send_string(entry.clone()) else {
+        panic!("expected backpressure");
+    };
 
     let (result, completion) = std::sync::mpsc::channel();
     let sender = std::thread::spawn(move || {
@@ -147,7 +149,7 @@ fn final_samples_and_deferred_strings_survive_a_full_writer_channel() {
         Err(std::sync::mpsc::RecvTimeoutError::Timeout)
     ));
     completion.recv().unwrap().unwrap();
-    let (_, samples_missing) = writer.finish_with_sample_status().unwrap();
+    let (_, samples_missing) = writer.finish_with_sample_status(Ok(())).unwrap();
     assert!(!samples_missing);
 
     let mut inflated = Vec::new();
@@ -171,11 +173,39 @@ fn a_missing_sample_table_is_reported_for_local_and_transferred_captures() {
             ..Default::default()
         }))
         .unwrap();
-    let (bytes, samples_missing) = writer.finish_with_sample_status().unwrap();
+    let (bytes, samples_missing) = writer.finish_with_sample_status(Ok(())).unwrap();
     assert!(samples_missing);
 
     let mut transferred = PartMerger::new();
     transferred.push(&bytes[..]).unwrap();
     transferred.finish().unwrap();
     assert!(transferred.samples_missing());
+}
+
+#[test]
+fn a_dead_writer_returns_its_own_error_after_a_failed_final_send() {
+    struct FailedDisk;
+    impl Write for FailedDisk {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::other("capture disk failed"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let writer = WriterThread::spawn(FailedDisk).unwrap();
+    let tx = writer.sender();
+    let sent = (0..=4096).try_for_each(|i| tx.send_required(health(Side::Client, f64::from(i))));
+    assert_eq!(sent.as_ref().unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(
+        tx.try_send_string(StringEntry::default()),
+        StringSend::Closed
+    );
+    drop(tx);
+    let Err(error) = writer.finish_with_sample_status(sent) else {
+        panic!("expected the disk error");
+    };
+    assert_eq!(error.to_string(), "capture disk failed");
 }

@@ -435,6 +435,7 @@ impl ClientGame<'_> {
                     if !held.is_empty() {
                         let _ = sink.sender.try_send_raw(held);
                     }
+                    self.client.profile.remote_samples_missing |= merger.samples_missing();
                     sink.incomplete(&merger);
                 }
                 Dest::Own { file, path } => {
