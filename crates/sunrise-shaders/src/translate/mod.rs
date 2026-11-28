@@ -150,6 +150,38 @@ pub struct Program {
     pub notes: Vec<Error>,
 }
 
+/// The corners of the quad a composite-style program draws (`hz_quad`, one per vertex of a
+/// six-vertex triangle list): triangles (0, 1, 2) and (3, 4, 5) split the unit square along its
+/// diagonal from (0, 0) to (1, 1).
+pub const COMPOSITE_QUAD: [[f32; 2]; 6] = [
+    [0.0, 0.0],
+    [1.0, 0.0],
+    [1.0, 1.0],
+    [0.0, 0.0],
+    [1.0, 1.0],
+    [0.0, 1.0],
+];
+
+/// The function the pack's `main` becomes in a translated stage.
+pub const PACK_MAIN: &str = "hz_main";
+
+/// The function of a translated vertex stage that sets the vertex's inputs, runs
+/// [`PACK_MAIN`] and takes its `gl_Position` to wgpu's clip space.
+pub const VERTEX_RUN: &str = "hz_vertex";
+
+/// What the input `global` of a composite-style vertex stage holds at quad corner `p` when the
+/// pack's `main` starts, as [`VERTEX_RUN`] sets it: `gl_Vertex` and `gl_MultiTexCoord0`
+/// (`hz_Vertex`, `hz_MultiTexCoord0`) are `vec4(p, 0, 1)`, the core profile's `vaPosition`
+/// is `vec3(p, 0)` and its `vaUV0` is `p` (`rewrite::attribute_value`).
+pub fn composite_input(global: &str, p: [f32; 2]) -> Option<Vec<f32>> {
+    match global {
+        "hz_Vertex" | "hz_MultiTexCoord0" => Some(vec![p[0], p[1], 0.0, 1.0]),
+        "vaPosition" => Some(vec![p[0], p[1], 0.0]),
+        "vaUV0" => Some(p.to_vec()),
+        _ => None,
+    }
+}
+
 /// Where the program draws, which decides the conventions of 5.5.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Target {
@@ -658,7 +690,7 @@ fn translate(
     // The pack's vertex stage for one vertex: its inputs, its `main`, `gl_Position` in wgpu's
     // clip space. Ours runs it once, for `hz_vertex_index` in a gbuffers program; the game's
     // `after` may run it again (`GbuffersInputs::after`).
-    let mut vertex_main = String::from("\nvoid hz_vertex() {\n");
+    let mut vertex_main = format!("\nvoid {VERTEX_RUN}() {{\n");
     match gbuffers {
         None => vertex_main.push_str(
             "    vec2 hz_p = hz_quad[gl_VertexIndex];\n    hz_Vertex = vec4(hz_p, 0.0, 1.0);\n    \
@@ -697,7 +729,7 @@ fn translate(
     }
     write!(
         vertex_main,
-        "    hz_main();\n    gl_Position = vec4(gl_Position.x, {flip}gl_Position.y, (gl_Position.z + gl_Position.w) * 0.5, gl_Position.w);\n}}\n\nvoid main() {{\n"
+        "    {PACK_MAIN}();\n    gl_Position = vec4(gl_Position.x, {flip}gl_Position.y, (gl_Position.z + gl_Position.w) * 0.5, gl_Position.w);\n}}\n\nvoid main() {{\n"
     )
     .unwrap();
     if gbuffers.is_some() {

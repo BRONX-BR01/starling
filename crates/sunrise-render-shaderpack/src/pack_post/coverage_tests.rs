@@ -38,34 +38,49 @@ fn covers(body: &str) -> bool {
     covers_screen(&program(&vsh, FRAGMENT).vertex)
 }
 
+/// The position `main`'s body stores at each corner, when proven to be the only one.
 fn positions(body: &str) -> Option<Vec<[f32; 4]>> {
     let vsh = format!(
-        "#version 120\nvarying vec2 uv;\nuniform float frameTimeCounter;\nvoid main() {{\n{body}\n}}\n"
+        "#version 120\nvarying vec2 uv;\nuniform float frameTimeCounter;\n\
+         vec4 same(vec4 v) {{ return v; }}\nvoid main() {{\n{body}\n}}\n"
     );
     quad_positions(&program(&vsh, FRAGMENT).vertex)
 }
 
-/// `hz_quad`'s corners through GL's quad projection, in wgpu's clip space: rows flipped for a
-/// buffer, z from GL's -1..1 to 0..1.
+/// The translator's quad corners through GL's quad projection: the viewport's corners, in GL's
+/// clip space before the translator's own y flip and z mapping.
 #[test]
-fn the_quad_runs_through_the_translated_vertex_stage() {
-    let quad = vec![
-        [-1.0, 1.0, 0.5, 1.0],
-        [1.0, 1.0, 0.5, 1.0],
-        [1.0, -1.0, 0.5, 1.0],
-        [-1.0, 1.0, 0.5, 1.0],
-        [1.0, -1.0, 0.5, 1.0],
-        [-1.0, -1.0, 0.5, 1.0],
+fn the_quad_runs_through_the_pack_s_position() {
+    let viewport = vec![
+        [-1.0, -1.0, 0.0, 1.0],
+        [1.0, -1.0, 0.0, 1.0],
+        [1.0, 1.0, 0.0, 1.0],
+        [-1.0, -1.0, 0.0, 1.0],
+        [1.0, 1.0, 0.0, 1.0],
+        [-1.0, 1.0, 0.0, 1.0],
     ];
-    assert_eq!(positions("gl_Position = ftransform();"), Some(quad));
-    // The right half: known, and short of the screen.
-    let half = positions("gl_Position = ftransform(); gl_Position.x = gl_Position.x * 0.5 + 0.5;");
-    let xs: Vec<f32> = half.unwrap().iter().map(|p| p[0]).collect();
+    assert_eq!(positions("gl_Position = ftransform();"), Some(viewport));
+    // The right half: known, and short of the viewport.
+    let half = "gl_Position = ftransform() * vec4(0.5, 1.0, 1.0, 1.0) + vec4(0.5, 0.0, 0.0, 0.0);";
+    let xs: Vec<f32> = positions(half).unwrap().iter().map(|p| p[0]).collect();
     assert_eq!(xs, [0.0, 1.0, 1.0, 0.0, 1.0, 0.0]);
+    assert!(!covers(half));
     assert_eq!(
-        positions("gl_Position = ftransform(); gl_Position.x += frameTimeCounter;"),
+        positions("gl_Position = ftransform() + vec4(frameTimeCounter);"),
         None
     );
+}
+
+/// The quad has two triangles (0, 1, 2) and (3, 4, 5) splitting the unit square along one
+/// diagonal, the corners `covers_screen` maps onto the viewport's.
+#[test]
+fn the_translator_s_quad_is_the_unit_square_split_on_its_diagonal() {
+    let q = sunrise_shaders::COMPOSITE_QUAD;
+    assert_eq!(QUAD_VERTICES as usize, q.len());
+    assert_eq!((q[0], q[2]), (q[3], q[4]));
+    let mut corners = vec![q[0], q[1], q[2], q[5]];
+    corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(corners, [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]);
 }
 
 #[test]
@@ -75,14 +90,13 @@ fn the_quad_transforms_packs_use_cover_the_screen() {
         "gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;",
         "gl_Position = gl_ProjectionMatrix * (gl_ModelViewMatrix * gl_Vertex);",
         "gl_Position = vec4(gl_Vertex.xy * 2.0 - 1.0, 0.0, 1.0);",
-        "gl_Position = same(ftransform());",
-        // What the position doesn't read may be anything.
-        "gl_Position = ftransform(); uv = gl_MultiTexCoord0.xy * frameTimeCounter;",
+        "gl_Position = vec4(gl_MultiTexCoord0.xy * 2.0 - 1.0, 0.0, 1.0);",
+        // What the position doesn't read may be anything, before or after it.
+        "uv = gl_MultiTexCoord0.xy * frameTimeCounter; gl_Position = ftransform();",
         "gl_Position = ftransform(); if (frameTimeCounter > 1.0) uv = vec2(0.5);",
         "gl_Position = ftransform(); for (int i = 0; i < 4; i++) uv += vec2(0.25);",
-        // One triangle over the screen; the second one has no area.
-        "float x = float(gl_VertexID == 1) * 4.0 - 1.0; float y = float(gl_VertexID == 2) * 4.0 - 1.0;\n\
-         gl_Position = vec4(x, y, 0.0, 1.0);",
+        // The last store is what `main` leaves.
+        "gl_Position = vec4(frameTimeCounter); gl_Position = ftransform();",
     ] {
         assert!(covers(body), "{body}");
     }
@@ -110,25 +124,49 @@ fn a_core_profile_quad_covers_the_screen() {
 }
 
 #[test]
-fn a_quad_that_leaves_pixels_out_or_isnt_known_is_not_proven() {
+fn a_position_that_isnt_the_viewport_quad_is_not_proven() {
     for body in [
-        // The right half of the screen.
-        "gl_Position = ftransform(); gl_Position.x = gl_Position.x * 0.5 + 0.5;",
         // Moved by a uniform.
         "gl_Position = ftransform(); gl_Position.x += frameTimeCounter;",
-        "gl_Position = ftransform(); if (frameTimeCounter > 1.0) gl_Position.x = 0.0;",
-        "gl_Position = ftransform(); for (int i = 0; i < 2; i++) gl_Position.x *= 1.0;",
-        // The same quad, but through a division a GPU needn't round exactly.
+        // Stored in part, or last by something else.
+        "gl_Position = ftransform(); gl_Position.x *= 1.0;",
+        "gl_Position = ftransform(); gl_Position = vec4(frameTimeCounter);",
+        // Under a branch or in a loop.
+        "if (frameTimeCounter > 1.0) gl_Position = ftransform();",
+        "for (int i = 0; i < 2; i++) gl_Position = ftransform();",
+        // After a return that may skip it.
+        "if (frameTimeCounter > 1.0) return;\ngl_Position = ftransform();",
+        // Through a function, or through a division a GPU needn't round exactly.
+        "gl_Position = same(ftransform());",
         "gl_Position = vec4(gl_Vertex.xy * 2.0 - 1.0, 0.0, 1.0) / 1.0;",
-        // A function's second call isn't run.
-        "gl_Position = same(same(ftransform()));",
         // w of 2: the same square, through the GPU's own division.
         "gl_Position = ftransform() * 2.0;",
-        // Beyond the far plane: z ends at (2 + 1) / 2.
+        "gl_Position = vec4(gl_Vertex.xy * 2.0 - 1.0, 0.0, 2.0);",
+        // A sum that rounds: its bits are the GPU's.
+        "gl_Position = vec4(gl_Vertex.xy * 2.0 - 1.0 + 1e-30, 0.0, 1.0);",
+        // Beyond GL's far plane.
         "gl_Position = vec4(gl_Vertex.xy * 2.0 - 1.0, 2.0, 1.0);",
+        // A full-screen triangle covers the viewport only once clipped: not this shape.
+        "vec2 p = gl_VertexID == 1 ? vec2(3.0, -1.0) : gl_VertexID == 2 ? vec2(-1.0, 3.0)\n\
+         : vec2(-1.0, -1.0);\ngl_Position = vec4(p, 0.0, 1.0);",
+        // The shared corners' x and y the same, their z not: they come from the vertex index.
+        "gl_Position = vec4(gl_Vertex.xy * 2.0 - 1.0, gl_VertexID == 3 ? 0.5 : 0.0, 1.0);",
     ] {
         assert!(!covers(body), "{body}");
     }
+}
+
+/// The pack's `main` can't rewrite the quad's inputs, or hand the position to a function.
+#[test]
+fn a_rewritten_input_or_a_position_handed_on_is_not_proven() {
+    let vsh = "#version 120\nuniform float frameTimeCounter;\n\
+               void shift(inout vec4 p) { p.x += frameTimeCounter; }\n\
+               void main() { gl_Position = ftransform(); shift(gl_Position); }\n";
+    assert!(!covers_screen(&program(vsh, FRAGMENT).vertex));
+    let vsh = "#version 120\nuniform float frameTimeCounter;\n\
+               void main() { gl_MultiTexCoord0.x = frameTimeCounter; \
+               gl_Position = vec4(gl_MultiTexCoord0.xy * 2.0 - 1.0, 0.0, 1.0); }\n";
+    assert!(!covers_screen(&program(vsh, FRAGMENT).vertex));
 }
 
 #[test]
@@ -217,189 +255,23 @@ fn a_program_some_frames_skip_settles_nothing() {
     assert_eq!(swaps(frame, 0b100), 0);
 }
 
-/// Calls nest as deep as the pack writes them: the interpreter keeps its own stack of frames.
+/// A module of the translator's shape whose `main` hands the position to a function through a
+/// pointer: naga's GLSL reader copies an `inout` argument through a local, so the shape comes
+/// from WGSL.
 #[test]
-fn a_deep_chain_of_calls_runs_without_recursion() {
-    let depth = 2000;
-    let mut vsh = String::from("#version 120\nvec4 f0(vec4 v) { return v; }\n");
-    for n in 1..depth {
-        vsh.push_str(&format!("vec4 f{n}(vec4 v) {{ return f{}(v); }}\n", n - 1));
-    }
-    vsh.push_str(&format!(
-        "void main() {{ gl_Position = f{}(ftransform()); }}\n",
-        depth - 1
-    ));
-    assert!(covers_screen(&program(&vsh, FRAGMENT).vertex));
-}
-
-/// A triangle far off screen holds the square exactly, but its f32 clipping isn't: vertices
-/// past ±4 aren't proven. One at ±3 (the usual full-screen triangle) is.
-#[test]
-fn a_quad_far_off_the_screen_is_not_proven() {
-    let far = "vec2 p = gl_VertexID == 0 ? vec2(-16777216.0, -16777242.0)\n\
-               : gl_VertexID == 1 ? vec2(16777216.0, 16777248.0)\n\
-               : gl_VertexID == 2 ? vec2(16777216.0, -16777216.0) : vec2(0.0);\n\
-               gl_Position = vec4(p, 0.0, 1.0);";
-    let xy: Vec<[f32; 2]> = positions(far)
-        .unwrap()
-        .iter()
-        .map(|p| [p[0], p[1]])
-        .collect();
-    assert_eq!(
-        xy[..3],
-        [
-            [-16777216.0, 16777242.0],
-            [16777216.0, -16777248.0],
-            [16777216.0, 16777216.0]
-        ]
-    );
-    assert!(!covers(far));
-    let triangle = "vec2 p = gl_VertexID == 1 ? vec2(3.0, -1.0) : gl_VertexID == 2 ? vec2(-1.0, 3.0)\n\
-                    : vec2(-1.0, -1.0);\ngl_Position = vec4(p, 0.0, 1.0);";
-    assert!(covers(triangle));
-}
-
-/// Stores into one big array copy nothing: each takes the same time, so 20000 of them take
-/// little.
-#[test]
-fn many_stores_into_one_array_run_in_linear_time() {
-    let n = 20_000;
-    let mut body = format!("float a[{n}];\n");
-    for i in 0..n {
-        body.push_str(&format!("a[{i}] = 1.0;\n"));
-    }
-    body.push_str("gl_Position = ftransform();");
-    let vertex = program(
-        &format!("#version 120\nvoid main() {{\n{body}\n}}\n"),
-        FRAGMENT,
-    )
-    .vertex;
-    let start = std::time::Instant::now();
-    assert!(covers_screen(&vertex));
-    let took = start.elapsed();
-    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
-}
-
-/// A chain of functions each storing a global of its own: the sets of globals each may store
-/// to hold at most the module's size together, and the stage runs in time.
-#[test]
-fn store_sets_hold_at_most_the_modules_size() {
-    let chain = 1200;
-    let mut vsh = String::from("#version 120\nfloat g0;\nvoid f0() { g0 = 1.0; }\n");
-    for i in 1..chain {
-        vsh.push_str(&format!(
-            "float g{i};\nvoid f{i}() {{ g{i} = 1.0; f{}(); }}\n",
-            i - 1
-        ));
-    }
-    let last = chain - 1;
-    vsh.push_str(&format!(
-        "void main() {{ f{last}(); f{last}(); gl_Position = ftransform(); }}\n"
-    ));
-    let vertex = program(&vsh, FRAGMENT).vertex;
-    let start = std::time::Instant::now();
-    let context = Context::new(&vertex);
-    let held: u64 = (context.stores.iter().flatten())
-        .map(|set| set.len() as u64)
-        .sum();
-    assert!(held <= context.size, "{held} > {}", context.size);
-    // The second call doesn't run; the position is written after it.
-    assert!(covers_screen(&vertex));
-    let took = start.elapsed();
-    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
-}
-
-/// An access chain far deeper than any value followed is unknown: the pointer stops at
-/// [`MAX_DEPTH`] accesses, so loads and stores give up on it.
-#[test]
-fn a_deep_access_chain_is_unknown() {
-    let depth = 200;
-    let mut vsh = String::from("#version 120\nstruct S0 { vec4 p; };\n");
-    for i in 1..depth {
-        vsh.push_str(&format!("struct S{i} {{ S{} s; }};\n", i - 1));
-    }
-    let chain = ".s".repeat(depth - 1);
-    vsh.push_str(&format!(
-        "S{} v;\nvoid main() {{ v{chain}.p = ftransform(); gl_Position = v{chain}.p; }}\n",
-        depth - 1
-    ));
-    assert!(!covers_screen(&program(&vsh, FRAGMENT).vertex));
-    // The same position through a struct as deep as values are followed is known.
-    let shallow = "#version 120\nstruct A { vec4 p; };\nstruct B { A a; };\nB v;\n\
-                   void main() { v.a.p = ftransform(); gl_Position = v.a.p; }\n";
-    assert!(covers_screen(&program(shallow, FRAGMENT).vertex));
-}
-
-/// A path walk takes no stack per access: a million accesses into an unknown value.
-#[test]
-fn a_long_path_walks_without_recursion() {
-    let path = vec![0u32; 1_000_000];
-    let vsh = "#version 120\nvoid main() { gl_Position = ftransform(); }\n";
-    let module = program(vsh, FRAGMENT).vertex;
-    assert_eq!(Context::new(&module).at(&Val::Unknown, &path), Val::Unknown);
-    let (global, _) = module.global_variables.iter().next().unwrap();
-    let start = Val::Ptr(Root::Global(global), Vec::new());
-    let pointer = (0..1_000_000).fold(start, |p, _| match p {
-        Val::Ptr(root, path) => super::pointer(root, &path, 0),
-        other => other,
-    });
-    assert!(matches!(pointer, Val::Somewhere(_)));
-}
-
-/// Whether every quad position through one context is known, the most value slots one vertex
-/// made, and the module's size.
-fn slots_made(vertex: &naga::Module) -> (bool, u64, u64) {
-    let context = Context::new(vertex);
-    let entry = &vertex.entry_points[0].function;
-    let (mut known, mut most) = (true, 0);
-    for i in 0..QUAD_VERTICES {
-        let before = context.slots.get();
-        known &= context.position(entry, i).is_some();
-        most = most.max(context.slots.get() - before);
-    }
-    (known, most, context.size)
-}
-
-/// A struct four levels deep of 128 members each is 128^4 floats: its zero value, as naga
-/// gives a function's fallback return, is one node, not that many.
-#[test]
-fn a_huge_zero_struct_takes_no_room() {
-    let members = |ty: &str| (0..64).map(|i| format!("{ty} m{i};")).collect::<String>();
-    let vsh = format!(
-        "#version 120\nstruct A {{ {} }};\nstruct B {{ {} }};\nstruct C {{ {} }};\nstruct D {{ {} }};\n\
-         uniform float frameTimeCounter;\n\
-         D make() {{ if (frameTimeCounter > 1.0) {{ D d; return d; }} }}\n\
-         void main() {{ make(); gl_Position = ftransform(); }}\n",
-        members("float"),
-        members("A"),
-        members("B"),
-        members("C")
-    );
-    let vertex = program(&vsh, FRAGMENT).vertex;
-    let start = std::time::Instant::now();
-    let (known, slots, size) = slots_made(&vertex);
-    let took = start.elapsed();
-    assert!(known);
-    assert!(slots <= size, "{slots} slots for a module of {size}");
-    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
-}
-
-/// One field written in each element of an array of wide structs: each store makes one slot,
-/// not one per member.
-#[test]
-fn field_stores_into_wide_structs_take_room_for_what_they_write() {
-    let n = 2000;
-    let fields: String = (0..n).map(|i| format!("float f{i};")).collect();
-    let stores: String = (0..n).map(|i| format!("a[{i}].f{i} = 1.0;\n")).collect();
-    let vsh = format!(
-        "#version 120\nstruct S {{ {fields} }};\nS a[{n}];\n\
-         void main() {{\n{stores}gl_Position = ftransform();\n}}\n"
-    );
-    let vertex = program(&vsh, FRAGMENT).vertex;
-    let start = std::time::Instant::now();
-    let (known, slots, size) = slots_made(&vertex);
-    let took = start.elapsed();
-    assert!(known);
-    assert!(slots <= size, "{slots} slots for a module of {size}");
-    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+fn a_position_handed_to_a_function_by_pointer_is_not_proven() {
+    let module = |call: &str| {
+        let wgsl = format!(
+            "var<private> gl_Position: vec4<f32>;\nvar<private> hz_Vertex: vec4<f32>;\n\
+             fn shift(p: ptr<private, vec4<f32>>) {{ (*p).x += 1.0; }}\n\
+             fn {main}() {{ gl_Position = vec4(hz_Vertex.xy * 2.0 - 1.0, 0.0, 1.0); {call} }}\n\
+             fn {run}() {{ hz_Vertex = vec4(0.0, 0.0, 0.0, 1.0); {main}(); }}\n\
+             @vertex fn main() -> @builtin(position) vec4<f32> {{ {run}(); return gl_Position; }}\n",
+            main = sunrise_shaders::PACK_MAIN,
+            run = sunrise_shaders::VERTEX_RUN,
+        );
+        naga::front::wgsl::parse_str(&wgsl).unwrap()
+    };
+    assert!(covers_screen(&module("")));
+    assert!(!covers_screen(&module("shift(&gl_Position);")));
 }
