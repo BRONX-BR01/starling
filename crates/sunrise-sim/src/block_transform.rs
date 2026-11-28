@@ -799,22 +799,7 @@ pub fn generated_axe_transform(
     });
     let provider_str = serde_json::to_string(&provider_json).ok()?;
     let provider = BlockStateProvider::from_json(&provider_str, bindings).ok()?;
-    let provider_tag = Tag::compound([
-        ("type", Tag::String("minecraft:rule_based".into())),
-        (
-            "rules",
-            Tag::List(vec![Tag::compound([
-                (
-                    "if_true",
-                    Tag::compound([
-                        ("type", Tag::String("minecraft:matching_blocks".into())),
-                        ("blocks", Tag::String(from.into())),
-                    ]),
-                ),
-                ("then", Tag::compound([("id", Tag::String(to.into()))])),
-            ])]),
-        ),
-    ]);
+    let provider_tag = project_provider_to_tag(&provider_json, &|_| None).ok()?;
     Some(Transform {
         provider,
         provider_tag,
