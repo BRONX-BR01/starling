@@ -146,8 +146,8 @@ class SceneFileTests(unittest.TestCase):
         self.assertEqual(ss.settings_expected(ss.parse_scenes(scene(options={
             "fov": "-1.0", "renderDistance": "128", "simulationDistance": "5"}))),
             {"render_distance": 128, "simulation_distance": 5, "fov": 30})
-        # (degrees - 70) / 40 read back as an int: 0.0125 is 70.5 degrees, held as 70.
-        self.assertEqual(ss.settings_expected(ss.parse_scenes(scene(options={"fov": "0.0125"}))), {"fov": 70})
+        # (degrees - 70) / 40 read back as an int (truncated): 0.0375 is 71.5 degrees, held as 71.
+        self.assertEqual(ss.settings_expected(ss.parse_scenes(scene(options={"fov": "0.0375"}))), {"fov": 71})
         self.refused(view(yaw="90"), "yaw")
         self.refused(view(weather="snow"), "weather")
         self.refused(view(time=-1), "time")
@@ -537,7 +537,8 @@ class FakeGame:
 
     def __init__(self, view, picture, refusals=(), pack=None, day_after=None, writes=True, clock=None, log=None,
                  loads_on_teleport=(), loads_before_move=(), loaded=True, failing=(), move_line=True,
-                 loads_during_capture=(), stops_after_capture=False, stops_at_capture=False, after_refusal=None):
+                 loads_during_capture=(), stops_after_capture=False, stops_at_capture=False, after_refusal=None,
+                 loads_on_refusal=()):
         self.view, self.picture, self.refusals, self.writes = view, picture, list(refusals), writes
         self.clock = clock or {}
         # What the game logs (pack_events' events): a teleport logs `loads_before_move` (a load finishing while the
@@ -551,6 +552,7 @@ class FakeGame:
         self.stops_at_capture = stops_at_capture
         # after_refusal: state fields that change once the first refusal was given (the scene changed under it).
         self.after_refusal, self.refused = after_refusal or {}, False
+        self.loads_on_refusal = list(loads_on_refusal)  # logged while a refused attempt ran
         # loaded: the status shows the camera at the view (else 100 blocks off, so it never counts as loaded);
         # failing: commands that fail.
         self.loaded, self.failing = loaded, set(failing)
@@ -594,6 +596,7 @@ class FakeGame:
                 raise subprocess.TimeoutExpired("sunrise-ctl", 600)
             if self.refusals:
                 self.refused = True
+                self.log += self.loads_on_refusal
                 return {"error": self.refusals.pop(0)}
             if self.writes:
                 Path(words[3]).write_bytes(self.picture)
@@ -680,6 +683,16 @@ class CaptureViewTests(unittest.TestCase):
         self.assertEqual((record["attempts"], record["refusals"]), (2, [changed]))
         self.assertEqual(record["problems"], ["screen paused is open"])
         self.assertEqual(record["camera"]["screen"], "paused")
+
+    def test_the_log_is_read_again_before_a_shot_taken_again(self):
+        changed = "screenshot-sequence: the world, settings, shader pack or window size changed while it ran"
+        # A load logged while the refused attempt ran: the second attempt's read of the log finds it, before the
+        # shot, and it is a problem of this view and the one before.
+        record, before, *_ = self.capture(FakeGame(self.view, self.picture, refusals=[changed],
+                                                   loads_on_refusal=[("programs", 41)]))
+        unasked = "1 pack load(s) came that no dimension change asked for"
+        self.assertEqual(record["problems"], [unasked])
+        self.assertEqual(before, [f"{unasked} after this capture; it may have run during it"])
 
     def test_another_pack_a_moved_clock_or_no_file_is_a_problem(self):
         record, *_ = self.capture(FakeGame(self.view, self.picture, pack={"kind": "shaders", "name": "/x/Other.zip"}),
