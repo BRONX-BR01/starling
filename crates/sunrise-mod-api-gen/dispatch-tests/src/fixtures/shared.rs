@@ -846,10 +846,10 @@ impl EntityPart for Mod {
         self.calls.lock().unwrap().push(self.id);
         // The first part answers and the second only asks for the game event.
         if self.id == 1 {
-            *event.accepted = true;
-            *event.mark_requested = true;
+            event.accepted = true;
+            event.mark_requested = true;
         } else {
-            *event.damage_event_requested = true;
+            event.damage_event_requested = true;
         }
     }
 }

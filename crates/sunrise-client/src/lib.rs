@@ -28,6 +28,9 @@ pub mod game_facade;
 pub use cut_layout::game;
 #[cfg(all(test, not(feature = "client")))]
 pub(crate) use sunrise_client_lib::settings;
+#[cfg(test)]
+#[path = "../../sunrise-core/src/prepared_test_root.rs"]
+pub(crate) mod prepared_test_root;
 #[cfg(all(test, not(feature = "client")))]
 pub(crate) use sunrise_game_data::scoreboard;
 #[cfg(all(test, not(feature = "client")))]
