@@ -30,7 +30,7 @@ pub use search::{SearchEntry, SearchPrefix, SearchQuery, SearchTerm};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-/// Mod ID matching `builtin/jei/sunrise-mod.toml`.
+/// Mod ID matching `extras/mods/jei/sunrise-mod.toml`.
 pub const MOD_ID: &str = "jei";
 /// Mod version matching `builtin/jei/sunrise-mod.toml`.
 pub const MOD_VERSION: &str = env!("CARGO_PKG_VERSION");
