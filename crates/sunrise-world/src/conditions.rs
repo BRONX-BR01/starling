@@ -173,7 +173,7 @@ impl LoadConditions {
     /// element conditions (a loot table's pools, data-map values, overlays and
     /// atlas sources, each read by its own reader); anywhere else a nested
     /// `neoforge:conditions` key is ordinary data and is never evaluated.
-    fn filter_list_with(
+    fn filter_list(
         &self,
         elements: &mut Vec<Value>,
         path: &dyn Fn(usize) -> String,
@@ -204,15 +204,11 @@ impl LoadConditions {
         valid
     }
 
-    fn filter_list(&self, elements: &mut Vec<Value>, path: &dyn Fn(usize) -> String) -> bool {
-        self.filter_list_with(elements, path, |_, _| {})
-    }
-
     /// Filter a JSON list's elements by NeoForge's element conditions (`neoforge:conditions`),
     /// dropping failing elements, stripping the key from passing ones, invoking `on_keep` with
     /// each kept element's original index, and naming each element's diagnostic path as
     /// `data/<namespace>/<kind>/<path>.json#<index>`.
-    pub fn filter_list_id_each(
+    pub fn filter_list_id(
         &self,
         elements: &mut Vec<Value>,
         kind: &str,
@@ -223,14 +219,7 @@ impl LoadConditions {
             let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
             format!("data/{namespace}/{kind}/{path}.json#{index}")
         };
-        self.filter_list_with(elements, &path, on_keep)
-    }
-
-    /// Filter a JSON list's elements by NeoForge's element conditions (`neoforge:conditions`),
-    /// dropping failing elements, stripping the key from passing ones, and naming each element's
-    /// diagnostic path as `data/<namespace>/<kind>/<path>.json#<index>`.
-    pub fn filter_list_id(&self, elements: &mut Vec<Value>, kind: &str, id: &str) -> bool {
-        self.filter_list_id_each(elements, kind, id, |_, _| {})
+        self.filter_list(elements, &path, on_keep)
     }
 
     /// `allows_id` for a loot table, then its `pools` filtered by their own
@@ -243,7 +232,7 @@ impl LoadConditions {
         }
         file.get_mut("pools")
             .and_then(Value::as_array_mut)
-            .is_none_or(|pools| self.filter_list_id(pools, "loot_table", id))
+            .is_none_or(|pools| self.filter_list_id(pools, "loot_table", id, |_, _| {}))
     }
 
     /// Attach the engine's immutable registration table to this candidate load.
@@ -1474,9 +1463,11 @@ mod tests {
     fn unconditioned_elements_never_build_a_diagnostic_path() {
         let mut entries = vec![json!(1), json!({"name": "test:entry"})];
         let expected = entries.clone();
-        LoadConditions::vanilla().filter_list(&mut entries, &|_| {
-            panic!("an unconditioned element has no diagnostic path")
-        });
+        LoadConditions::vanilla().filter_list(
+            &mut entries,
+            &|_| panic!("an unconditioned element has no diagnostic path"),
+            |_, _| {},
+        );
         assert_eq!(entries, expected);
     }
 

@@ -88,7 +88,7 @@ impl RecipeFilters {
             let Some(entries) = v.get_mut("filters").and_then(Value::as_array_mut) else {
                 continue;
             };
-            conditions.filter_list_id_each(entries, "recipe_filter", &file, |i, f| {
+            conditions.filter_list_id(entries, "recipe_filter", &file, |i, f| {
                 match parse_filter(f) {
                     Ok(f) => filters.push(f),
                     Err(e) => warn(format!("Sunrise: recipe filter {file} #{i} skipped: {e}")),
