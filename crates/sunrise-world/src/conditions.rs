@@ -173,7 +173,12 @@ impl LoadConditions {
     /// element conditions (a loot table's pools, data-map values, overlays and
     /// atlas sources, each read by its own reader); anywhere else a nested
     /// `neoforge:conditions` key is ordinary data and is never evaluated.
-    fn filter_list(&self, elements: &mut Vec<Value>, path: &dyn Fn(usize) -> String) -> bool {
+    fn filter_list_with(
+        &self,
+        elements: &mut Vec<Value>,
+        path: &dyn Fn(usize) -> String,
+        mut on_keep: impl FnMut(usize, &Value),
+    ) -> bool {
         let mut valid = true;
         let mut index = 0usize;
         // Element conditions are NeoForge's alone: Fabric reads its key on whole files only.
@@ -186,6 +191,7 @@ impl LoadConditions {
                     if let Some(fields) = element.as_object_mut() {
                         fields.remove(NEOFORGE_KEY);
                     }
+                    on_keep(current, element);
                     true
                 }
                 Some(false) => false,
@@ -198,15 +204,33 @@ impl LoadConditions {
         valid
     }
 
+    fn filter_list(&self, elements: &mut Vec<Value>, path: &dyn Fn(usize) -> String) -> bool {
+        self.filter_list_with(elements, path, |_, _| {})
+    }
+
     /// Filter a JSON list's elements by NeoForge's element conditions (`neoforge:conditions`),
-    /// dropping failing elements, stripping the key from passing ones, and naming each element's
-    /// diagnostic path as `data/<namespace>/<kind>/<path>.json#<index>`.
-    pub fn filter_list_id(&self, elements: &mut Vec<Value>, kind: &str, id: &str) -> bool {
+    /// dropping failing elements, stripping the key from passing ones, invoking `on_keep` with
+    /// each kept element's original index, and naming each element's diagnostic path as
+    /// `data/<namespace>/<kind>/<path>.json#<index>`.
+    pub fn filter_list_id_each(
+        &self,
+        elements: &mut Vec<Value>,
+        kind: &str,
+        id: &str,
+        on_keep: impl FnMut(usize, &Value),
+    ) -> bool {
         let path = |index: usize| {
             let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
             format!("data/{namespace}/{kind}/{path}.json#{index}")
         };
-        self.filter_list(elements, &path)
+        self.filter_list_with(elements, &path, on_keep)
+    }
+
+    /// Filter a JSON list's elements by NeoForge's element conditions (`neoforge:conditions`),
+    /// dropping failing elements, stripping the key from passing ones, and naming each element's
+    /// diagnostic path as `data/<namespace>/<kind>/<path>.json#<index>`.
+    pub fn filter_list_id(&self, elements: &mut Vec<Value>, kind: &str, id: &str) -> bool {
+        self.filter_list_id_each(elements, kind, id, |_, _| {})
     }
 
     /// `allows_id` for a loot table, then its `pools` filtered by their own

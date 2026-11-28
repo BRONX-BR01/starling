@@ -65,12 +65,20 @@ impl RecipeFilters {
         files: std::collections::BTreeMap<String, Vec<u8>>,
         conditions: &sunrise_world::conditions::LoadConditions,
     ) -> Self {
+        Self::parse_with_warnings(files, conditions, &mut |warning| log::warn!("{warning}"))
+    }
+
+    fn parse_with_warnings(
+        files: std::collections::BTreeMap<String, Vec<u8>>,
+        conditions: &sunrise_world::conditions::LoadConditions,
+        warn: &mut dyn FnMut(String),
+    ) -> Self {
         let mut filters = Vec::new();
         for (file, bytes) in files {
             let mut v: Value = match serde_json::from_slice(&bytes) {
                 Ok(v) => v,
                 Err(e) => {
-                    log::warn!("Sunrise: recipe filter {file} not loaded: {e}");
+                    warn(format!("Sunrise: recipe filter {file} not loaded: {e}"));
                     continue;
                 }
             };
@@ -80,13 +88,12 @@ impl RecipeFilters {
             let Some(entries) = v.get_mut("filters").and_then(Value::as_array_mut) else {
                 continue;
             };
-            conditions.filter_list_id(entries, "recipe_filter", &file);
-            for (i, f) in entries.iter().enumerate() {
+            conditions.filter_list_id_each(entries, "recipe_filter", &file, |i, f| {
                 match parse_filter(f) {
                     Ok(f) => filters.push(f),
-                    Err(e) => log::warn!("Sunrise: recipe filter {file} #{i} skipped: {e}"),
+                    Err(e) => warn(format!("Sunrise: recipe filter {file} #{i} skipped: {e}")),
                 }
-            }
+            });
         }
         Self { filters }
     }
@@ -577,6 +584,42 @@ mod tests {
             err.contains("data/mymod/recipe_filter/bad_element.json#0")
                 && err.contains("unknown:elem_cond"),
             "{err}"
+        );
+
+        // When element #0 is conditionally omitted and element #1 is malformed, the parse warning
+        // still reports original index #1 rather than the compacted index #0.
+        let mut warn_files = std::collections::BTreeMap::new();
+        warn_files.insert(
+            "mymod:omitted_first".to_owned(),
+            json!({
+                "filters": [
+                    {
+                        "neoforge:conditions": [{"type": "neoforge:mod_loaded", "modid": "absent"}],
+                        "id": "minecraft:stick",
+                        "remove": true
+                    },
+                    {
+                        "bogus_key": "nope",
+                        "remove": true
+                    }
+                ]
+            })
+            .to_string()
+            .into_bytes(),
+        );
+        let warn_cond = sunrise_world::conditions::LoadConditions::new(["chemlib"]);
+        let mut warnings = Vec::new();
+        let parsed = RecipeFilters::parse_with_warnings(warn_files, &warn_cond, &mut |w| {
+            warnings.push(w);
+        });
+        assert!(parsed.is_empty());
+        assert!(warn_cond.check_errors().is_ok());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("mymod:omitted_first #1")
+                && warnings[0].contains("unknown key `bogus_key`"),
+            "{}",
+            warnings[0]
         );
     }
 }
