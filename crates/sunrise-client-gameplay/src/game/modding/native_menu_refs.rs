@@ -245,10 +245,7 @@ impl ClientGame<'_> {
         ))
     }
 
-    pub(in crate::game) fn client_menu_opening(
-        &self,
-        menu: MenuRef,
-    ) -> Option<mod_api::MenuOpening> {
+    pub(in crate::game) fn menu_opening(&self, menu: MenuRef) -> Option<mod_api::MenuOpening> {
         self.native_client_menu_name(menu)?;
         let remote = self.client.remote.as_ref()?;
         let window = menu.fields().window;
@@ -258,7 +255,10 @@ impl ClientGame<'_> {
         {
             return None;
         }
-        Some(menu_opening(window, remote.menu.opening?))
+        Some(mod_api::__private::game::menu_opening(
+            window,
+            remote.menu.opening?,
+        ))
     }
 
     pub(in crate::game) fn client_menu_kind(&self, menu: MenuRef) -> Option<Option<String>> {
