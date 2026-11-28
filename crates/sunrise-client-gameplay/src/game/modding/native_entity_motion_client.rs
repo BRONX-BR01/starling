@@ -21,7 +21,13 @@ impl crate::game::ClientGame<'_> {
         if let Some(i) = self.common.entities.carts.iter().position(|e| e.id == id) {
             return Some(EntityHandle::Cart(i));
         }
-        if let Some(i) = self.common.entities.armor_stands.iter().position(|e| e.id == id) {
+        if let Some(i) = self
+            .common
+            .entities
+            .armor_stands
+            .iter()
+            .position(|e| e.id == id)
+        {
             return Some(EntityHandle::ArmorStand(i));
         }
         if let Some(i) = self.common.entities.tnts.iter().position(|e| e.id == id) {
@@ -35,7 +41,8 @@ impl crate::game::ClientGame<'_> {
         }
         if let Some(i) = self
             .common
-            .entities.projectiles
+            .entities
+            .projectiles
             .iter()
             .position(|e| e.id == id)
         {
@@ -44,11 +51,18 @@ impl crate::game::ClientGame<'_> {
         if let Some(i) = self.common.entities.rockets.iter().position(|e| e.id == id) {
             return Some(EntityHandle::Rocket(i));
         }
-        if let Some(i) = self.common.entities.tridents.iter().position(|e| e.id == id) {
+        if let Some(i) = self
+            .common
+            .entities
+            .tridents
+            .iter()
+            .position(|e| e.id == id)
+        {
             return Some(EntityHandle::Trident(i));
         }
         self.common
-            .entities.general
+            .entities
+            .general
             .rows
             .iter()
             .position(|e| e.id == id)
@@ -205,7 +219,8 @@ mod tests {
             );
             let (lo, hi) = game
                 .common
-                .entities.paintings
+                .entities
+                .paintings
                 .iter()
                 .find(|p| p.id == id)
                 .unwrap()

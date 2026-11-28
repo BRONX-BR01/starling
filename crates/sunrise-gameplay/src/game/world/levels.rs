@@ -3830,7 +3830,8 @@ mod departure_order_tests {
             let rider = game.take_entity_id();
             let at = Vec3::new(0.5, 64.0, 0.5);
             game.common
-                .entities.boats
+                .entities
+                .boats
                 .push(Boat::new(boat, "oak".into(), at, 0.0));
             let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
             let mut mob = Mob::new(rider, kind, at, 0.0);
@@ -3855,7 +3856,13 @@ mod departure_order_tests {
             assert!(game.server.portals.arrivals.is_empty());
             assert_eq!(game.common.world.loaded_entities.len(), 1);
             assert_eq!(game.common.world.loaded_entities[0].0, (5, 5));
-            assert_eq!((game.common.entities.boats.len(), game.common.entities.mobs.len()), (1, 1));
+            assert_eq!(
+                (
+                    game.common.entities.boats.len(),
+                    game.common.entities.mobs.len()
+                ),
+                (1, 1)
+            );
             let boat = &game.common.entities.boats[0];
             let rider = &game.common.entities.mobs[0];
             assert_eq!(rider.extra.mount, Some(boat.id));

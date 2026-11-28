@@ -294,10 +294,7 @@ impl crate::game::ServerGame<'_> {
             if transient {
                 self.common.persist.transient.insert(row.id);
             }
-            self.common
-                .entities.general
-                .rows
-                .insert(index, row);
+            self.common.entities.general.rows.insert(index, row);
         }
     }
 
@@ -666,7 +663,8 @@ mod tests {
                 .extend([root, unrelated, rider].map(|id| (id, "test:transfer_row".into(), true)));
             let rows = |game: &crate::game::ServerGame<'_>| {
                 game.common
-                    .entities.general
+                    .entities
+                    .general
                     .rows
                     .iter()
                     .map(|row| (row.id, row.join, row.uuid, row.mount))

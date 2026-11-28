@@ -276,7 +276,8 @@ impl ServerGame<'_> {
             }
             if let Some(driver) = self
                 .common
-                .entities.mobs
+                .entities
+                .mobs
                 .iter()
                 .find(|m| m.id == vehicle as u32)
                 .and_then(|m| m.extra.rider)
@@ -439,7 +440,13 @@ impl ServerGame<'_> {
                 _ => {}
             }
         });
-        for a in self.common.entities.armor_stands.iter().filter(|a| a.id > after) {
+        for a in self
+            .common
+            .entities
+            .armor_stands
+            .iter()
+            .filter(|a| a.id > after)
+        {
             let p = a.position;
             let e = add_state(
                 out,
@@ -513,7 +520,13 @@ impl ServerGame<'_> {
             }
             self.stand_attributes(&a.live, &mut e.attributes);
         }
-        for f in self.common.entities.item_frames.iter().filter(|f| f.id > after) {
+        for f in self
+            .common
+            .entities
+            .item_frames
+            .iter()
+            .filter(|f| f.id > after)
+        {
             // ItemFrame.getAddEntityPacket: the block it hangs in and its direction.
             let e = add_state(out, f.id, f.kind(), f.pos.map(f64::from), 0.0, false);
             e.pitch = match f.facing {
@@ -570,7 +583,13 @@ impl ServerGame<'_> {
                 false,
             );
         }
-        for p in self.common.entities.paintings.iter().filter(|p| p.id > after) {
+        for p in self
+            .common
+            .entities
+            .paintings
+            .iter()
+            .filter(|p| p.id > after)
+        {
             let e = add_state(
                 out,
                 p.id,
@@ -626,7 +645,13 @@ impl ServerGame<'_> {
                 ));
             }
         }
-        for c in self.common.entities.cushions.iter().filter(|c| c.id > after) {
+        for c in self
+            .common
+            .entities
+            .cushions
+            .iter()
+            .filter(|c| c.id > after)
+        {
             let p = c.position;
             let e = add_state(
                 out,
@@ -643,7 +668,13 @@ impl ServerGame<'_> {
             }
         }
         // DATA_ITEM, `ItemStack.EMPTY` by default.
-        for o in self.common.entities.ominous_spawners.iter().filter(|o| o.id > after) {
+        for o in self
+            .common
+            .entities
+            .ominous_spawners
+            .iter()
+            .filter(|o| o.id > after)
+        {
             let e = add_state(
                 out,
                 o.id,
@@ -717,13 +748,15 @@ impl ServerGame<'_> {
             p.sync_velocity = false;
         });
         self.common
-            .entities.falling
+            .entities
+            .falling
             .for_each_mut(|f| f.sync_velocity = false);
         for d in &mut self.common.entities.dropped {
             d.needs_sync = false;
         }
         self.common
-            .entities.tridents
+            .entities
+            .tridents
             .iter_mut()
             .for_each(|t| t.needs_sync = false);
     }
@@ -738,7 +771,12 @@ impl ServerGame<'_> {
         let next = &mut self.server.next_entity;
         use super::entity_residency::assign_resident_ids;
         assign_resident_ids!(self.common.entities.tnts, t, next, None);
-        assign_resident_ids!(self.common.entities.falling, f, next, Some(&f.attachment_lifetime));
+        assign_resident_ids!(
+            self.common.entities.falling,
+            f,
+            next,
+            Some(&f.attachment_lifetime)
+        );
         assign_resident_ids!(
             self.common.entities.projectiles,
             p,
@@ -748,7 +786,12 @@ impl ServerGame<'_> {
         assign_resident_ids!(self.common.entities.tridents, t, next, None);
         assign_resident_ids!(self.common.entities.rockets, r, next, None);
         assign_resident_ids!(self.common.entities.crystals, c, next, None);
-        assign_resident_ids!(self.common.entities.bolts, b, next, Some(&b.attachment_lifetime));
+        assign_resident_ids!(
+            self.common.entities.bolts,
+            b,
+            next,
+            Some(&b.attachment_lifetime)
+        );
         assign_resident_ids!(self.common.entities.ominous_spawners, o, next, None);
         assign_thrown_potion_ids(next, &mut self.common.potions);
         assign_thrown_eye_ids(next, &mut self.common.end);
@@ -832,7 +875,14 @@ impl ServerGame<'_> {
             Some(sunrise_sim::mobs::Who::Player) | None => 0,
         };
         let at = |p: sunrise_core::geometry::Vec3| [p.x, p.y, p.z];
-        for f in self.common.entities.fangs.list.iter().filter(|f| f.id > after) {
+        for f in self
+            .common
+            .entities
+            .fangs
+            .list
+            .iter()
+            .filter(|f| f.id > after)
+        {
             let e = add_state(out, f.id, "minecraft:evoker_fangs", f.pos, f.yaw, false);
             if f.synced_fire {
                 e.meta.push((0, serializer::BYTE, Value::Byte(1)));
@@ -930,7 +980,8 @@ impl ServerGame<'_> {
         }
         for p in self
             .common
-            .entities.projectiles
+            .entities
+            .projectiles
             .iter()
             .filter(|p| p.id > after)
         {
@@ -1060,7 +1111,13 @@ impl ServerGame<'_> {
             let e = add_state(out, id, "minecraft:eye_of_ender", position, 0.0, false);
             e.velocity = velocity;
         }
-        for t in self.common.entities.tridents.iter().filter(|t| t.id > after) {
+        for t in self
+            .common
+            .entities
+            .tridents
+            .iter()
+            .filter(|t| t.id > after)
+        {
             let data = match t.guest.and_then(|conn| hub.guest(conn)) {
                 Some(g) => g.entity_id,
                 None => owner(Some(sunrise_sim::mobs::Who::Player)),
@@ -1139,7 +1196,13 @@ impl ServerGame<'_> {
                 e.meta.push((10, serializer::BOOLEAN, Value::Bool(true)));
             }
         }
-        for c in self.common.entities.crystals.iter().filter(|c| c.id > after) {
+        for c in self
+            .common
+            .entities
+            .crystals
+            .iter()
+            .filter(|c| c.id > after)
+        {
             let e = add_state(
                 out,
                 c.id,
@@ -1170,7 +1233,13 @@ impl ServerGame<'_> {
             ),
             None,
         );
-        for b in self.common.entities.breath_clouds.iter().filter(|b| b.id > after) {
+        for b in self
+            .common
+            .entities
+            .breath_clouds
+            .iter()
+            .filter(|b| b.id > after)
+        {
             // The hub is out of `self.lan` while these states are built, so
             // the particle must be encoded through the hub passed in: going
             // through `network_particle` would drop it and leave the client
@@ -1412,9 +1481,13 @@ mod tests {
             let mut events = Vec::new();
             journal.drain_into(&mut events);
             events.clear();
-            game.common.entities.dragon.replace(Dragon::new(Vec3::ZERO, 0.0, 7));
             game.common
-                .entities.crystals
+                .entities
+                .dragon
+                .replace(Dragon::new(Vec3::ZERO, 0.0, 7));
+            game.common
+                .entities
+                .crystals
                 .push(Crystal::new(0, Vec3::ZERO, false, 0));
             let dragon_join = game.common.entities.dragon.as_ref().unwrap().join;
             let crystal_join = game.common.entities.crystals[0].join;
@@ -1512,15 +1585,21 @@ mod tests {
                 None,
             ));
             game.common
-                .entities.tridents
+                .entities
+                .tridents
                 .push(ThrownTrident::remote(0, Vec3::ZERO, 0.0, 0.0));
             game.common
-                .entities.rockets
+                .entities
+                .rockets
                 .push(Rocket::remote(0, Vec3::ZERO, Vec3::ZERO));
             game.common
-                .entities.crystals
+                .entities
+                .crystals
                 .push(Crystal::new(0, Vec3::ZERO, false, 0));
-            game.common.entities.bolts.push(Bolt::new(0, [0.0; 3], false).0);
+            game.common
+                .entities
+                .bolts
+                .push(Bolt::new(0, [0.0; 3], false).0);
             game.common.add_remote_ominous_item_spawner(0, [0.0; 3]);
             game.common.potions.thrown.push(ThrownPotion {
                 id: 0,
@@ -1790,7 +1869,10 @@ mod tests {
 
             game.dispense_armor_stand((8, 70, 5), Direction::East, stack);
             assert_eq!(game.server.next_entity, next + 2);
-            let [placed, dispensed] = [&game.common.entities.armor_stands[0], &game.common.entities.armor_stands[1]];
+            let [placed, dispensed] = [
+                &game.common.entities.armor_stands[0],
+                &game.common.entities.armor_stands[1],
+            ];
             assert_eq!((placed.id, dispensed.id), (next + 1, next + 2));
             assert!(placed.join < dispensed.join);
             for stand in [placed, dispensed] {
@@ -1946,7 +2028,12 @@ mod tests {
                 "teleport" => ("teleport @e[tag=turn_me,limit=1] 4 64 5 135 0", [96, 96]),
                 "teleport_without_rotation" => {
                     // The head can be turned independently of view before /tp.
-                    game.entities.armor_stands.iter_mut().next().unwrap().head_yaw = 90.0;
+                    game.entities
+                        .armor_stands
+                        .iter_mut()
+                        .next()
+                        .unwrap()
+                        .head_yaw = 90.0;
                     ("teleport @e[tag=turn_me,limit=1] 4 64 5", [32, 32])
                 }
                 _ => unreachable!(),

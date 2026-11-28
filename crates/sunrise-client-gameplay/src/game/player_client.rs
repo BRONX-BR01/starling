@@ -302,7 +302,12 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game) fn client_mob_hit(&self) -> Option<(usize, f64, [f64; 3])> {
         if let Some(hit) = self.cached_entity_pick() {
             let (entity, distance, point) = hit?;
-            let index = self.common.entities.mobs.iter().position(|m| m.id == entity.id())?;
+            let index = self
+                .common
+                .entities
+                .mobs
+                .iter()
+                .position(|m| m.id == entity.id())?;
             let feet = self.common.entities.mobs[index].position;
             return Some((
                 index,
@@ -316,7 +321,10 @@ impl crate::game::ClientGame<'_> {
         let CrosshairDecision::Entity(hit) = self.compute_crosshair_decision() else {
             return None;
         };
-        let i = self.common.mob_index.find_ref(&self.common.entities.mobs, hit.id)?;
+        let i = self
+            .common
+            .mob_index
+            .find_ref(&self.common.entities.mobs, hit.id)?;
         let feet = self.common.entities.mobs[i].position;
         Some((
             i,
@@ -350,7 +358,8 @@ impl crate::game::ClientGame<'_> {
             let (entity, distance, _) = hit?;
             let index = self
                 .common
-                .entities.item_frames
+                .entities
+                .item_frames
                 .iter()
                 .position(|f| f.id == entity.id())?;
             return Some((index, distance));
@@ -371,7 +380,12 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game) fn client_boat_hit(&self) -> Option<(usize, f64)> {
         if let Some(hit) = self.cached_entity_pick() {
             let (entity, distance, _) = hit?;
-            let index = self.common.entities.boats.iter().position(|f| f.id == entity.id())?;
+            let index = self
+                .common
+                .entities
+                .boats
+                .iter()
+                .position(|f| f.id == entity.id())?;
             return Some((index, distance));
         }
         let (eye, dir) = self.client_aim()?;
@@ -396,7 +410,12 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game) fn client_cart_hit(&self) -> Option<(usize, f64)> {
         if let Some(hit) = self.cached_entity_pick() {
             let (entity, distance, _) = hit?;
-            let index = self.common.entities.carts.iter().position(|f| f.id == entity.id())?;
+            let index = self
+                .common
+                .entities
+                .carts
+                .iter()
+                .position(|f| f.id == entity.id())?;
             return Some((index, distance));
         }
         let (eye, dir) = self.client_aim()?;
@@ -423,7 +442,8 @@ impl crate::game::ClientGame<'_> {
             let (entity, distance, point) = hit?;
             let index = self
                 .common
-                .entities.armor_stands
+                .entities
+                .armor_stands
                 .iter()
                 .position(|f| f.id == entity.id())?;
             return Some((index, distance, point));
@@ -456,7 +476,8 @@ impl crate::game::ClientGame<'_> {
             let (entity, distance, _) = hit?;
             let index = self
                 .common
-                .entities.paintings
+                .entities
+                .paintings
                 .iter()
                 .position(|f| f.id == entity.id())?;
             return Some((index, distance));
@@ -480,7 +501,8 @@ impl crate::game::ClientGame<'_> {
             let id = entity.id();
             if let Some(d) = self
                 .common
-                .entities.dragon
+                .entities
+                .dragon
                 .as_ref()
                 .filter(|d| d.id != 0 || self.client.remote.is_some())
                 && let Some(part) = dragon_part_index(d.id, id)

@@ -875,78 +875,135 @@ pub fn with_common_entity_projection<R>(
 ) -> Option<R> {
     match target {
         Target::Player => common.player.as_ref().map(|p| visit(p)),
-        Target::Mob(id) => common.entities.mobs.iter().find(|e| e.id == id).map(|e| visit(e)),
-        Target::Item(id) => common.entities.dropped.iter().find(|e| e.id == id).map(|e| visit(e)),
-        Target::Orb(id) => common.entities.orbs.iter().find(|e| e.id == id).map(|e| visit(e)),
+        Target::Mob(id) => common
+            .entities
+            .mobs
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| visit(e)),
+        Target::Item(id) => common
+            .entities
+            .dropped
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| visit(e)),
+        Target::Orb(id) => common
+            .entities
+            .orbs
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| visit(e)),
         Target::Projectile(id) => common
-            .entities.projectiles
+            .entities
+            .projectiles
             .iter()
             .find(|e| e.id == id)
             .map(|e| visit(e)),
         Target::Stand(id) => common
-            .entities.armor_stands
+            .entities
+            .armor_stands
             .iter()
             .find(|e| e.id == id)
             .map(|e| visit(e)),
         Target::Frame(id) => common
-            .entities.item_frames
+            .entities
+            .item_frames
             .iter()
             .find(|e| e.id == id)
             .map(|e| visit(e)),
         Target::Painting(id) => common
-            .entities.paintings
+            .entities
+            .paintings
             .iter()
             .find(|e| e.id == id)
             .map(|e| visit(e)),
-        Target::Boat(id) => common.entities.boats.iter().find(|e| e.id == id).map(|e| visit(e)),
-        Target::Cart(id) => common.entities.carts.iter().find(|e| e.id == id).map(|e| visit(e)),
+        Target::Boat(id) => common
+            .entities
+            .boats
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| visit(e)),
+        Target::Cart(id) => common
+            .entities
+            .carts
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| visit(e)),
         Target::Crystal(id) => common
-            .entities.crystals
+            .entities
+            .crystals
             .iter()
             .find(|e| e.id == id)
             .map(|e| visit(e)),
         Target::Dragon(id) => common
-            .entities.dragon
+            .entities
+            .dragon
             .as_ref()
             .filter(|d| d.id == id)
             .map(|d| visit(d)),
         Target::Cushion(id) => common
-            .entities.cushions
+            .entities
+            .cushions
             .iter()
             .find(|e| e.id == id)
             .map(|e| visit(e)),
-        Target::Tnt(id) => common.entities.tnts.iter().find(|e| e.id == id).map(|e| visit(e)),
-        Target::Falling(id) => common.entities.falling.iter().find(|e| e.id == id).map(|e| visit(e)),
-        Target::Rocket(id) => common.entities.rockets.iter().find(|e| e.id == id).map(|e| visit(e)),
+        Target::Tnt(id) => common
+            .entities
+            .tnts
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| visit(e)),
+        Target::Falling(id) => common
+            .entities
+            .falling
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| visit(e)),
+        Target::Rocket(id) => common
+            .entities
+            .rockets
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| visit(e)),
         Target::Cloud(id) => common
-            .entities.breath_clouds
+            .entities
+            .breath_clouds
             .iter()
             .find(|e| e.id == id)
             .map(|e| visit(e)),
-        Target::Bolt(id) => common.entities.bolts.iter().find(|e| e.id == id).map(|e| visit(e)),
+        Target::Bolt(id) => common
+            .entities
+            .bolts
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| visit(e)),
         Target::Hook(id) => common
             .hook
             .as_ref()
             .filter(|h| h.id() == id)
             .map(|h| visit(h)),
         Target::Trident(id) => common
-            .entities.tridents
+            .entities
+            .tridents
             .iter()
             .find(|e| e.id == id)
             .map(|e| visit(e)),
         Target::Fangs(id) => common
-            .entities.fangs
+            .entities
+            .fangs
             .list
             .iter()
             .find(|e| e.id == id)
             .map(|e| visit(e)),
         Target::Spawner(id) => common
-            .entities.ominous_spawners
+            .entities
+            .ominous_spawners
             .iter()
             .find(|e| e.id == id)
             .map(|e| visit(e)),
         Target::Knot(id) => common
-            .entities.knots
+            .entities
+            .knots
             .iter()
             .find(|e| e.id == id)
             .map(|e| visit(e)),

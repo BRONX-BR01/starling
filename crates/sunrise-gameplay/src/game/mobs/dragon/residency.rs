@@ -18,7 +18,8 @@ impl crate::game::ServerGame<'_> {
     fn forget_dragon_sidecars_before_discard(&mut self) {
         if let Some(id) = self
             .common
-            .entities.dragon
+            .entities
+            .dragon
             .as_ref()
             .filter(|dragon| dragon.id != 0)
             .map(|dragon| dragon.id)

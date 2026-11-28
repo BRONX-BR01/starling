@@ -228,7 +228,8 @@ impl crate::game::ServerGame<'_> {
             && live_heart(self)
             && let Some(mob) = self
                 .common
-                .entities.mobs
+                .entities
+                .mobs
                 .iter_mut()
                 .find(|m| m.id == id && m.join == join && !m.removed)
         {

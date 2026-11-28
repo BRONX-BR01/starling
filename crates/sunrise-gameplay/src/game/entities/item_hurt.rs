@@ -16,7 +16,13 @@ impl crate::game::ServerGame<'_> {
         causing: Option<Target>,
         position: Option<[f64; 3]>,
     ) -> bool {
-        let Some(index) = self.common.entities.dropped.iter().position(|item| item.id == id) else {
+        let Some(index) = self
+            .common
+            .entities
+            .dropped
+            .iter()
+            .position(|item| item.id == id)
+        else {
             return false;
         };
         let (hurt, deferred) = self.with_lifted_dropped(|game, items| {
@@ -45,13 +51,24 @@ impl crate::game::ServerGame<'_> {
             (hurt, deferred)
         });
         if let Some((ty, at)) = deferred {
-            let contents =
-                if let Some(k) = self.common.entities.dropped.iter().position(|item| item.id == id) {
-                    self.destroy_item_entity_drops(k, &ty)
-                } else {
-                    Vec::new()
-                };
-            if let Some(k) = self.common.entities.dropped.iter().position(|item| item.id == id) {
+            let contents = if let Some(k) = self
+                .common
+                .entities
+                .dropped
+                .iter()
+                .position(|item| item.id == id)
+            {
+                self.destroy_item_entity_drops(k, &ty)
+            } else {
+                Vec::new()
+            };
+            if let Some(k) = self
+                .common
+                .entities
+                .dropped
+                .iter()
+                .position(|item| item.id == id)
+            {
                 self.common.entities.dropped.remove(k);
             }
             self.spawn_destroyed_contents(contents.into_iter().map(|stack| (stack, at)).collect());

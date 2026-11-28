@@ -113,7 +113,13 @@ impl crate::game::ServerGame<'_> {
         &mut self,
         decision: &sunrise_sim::mobs::fox::Consumption,
     ) -> bool {
-        if !self.common.entities.mobs.iter().any(|m| decision.still_valid(m)) {
+        if !self
+            .common
+            .entities
+            .mobs
+            .iter()
+            .any(|m| decision.still_valid(m))
+        {
             return false;
         }
         let Some(consumer) = self.entity(decision.mob).and_then(|e| self.living(e)) else {
@@ -163,7 +169,8 @@ impl crate::game::ServerGame<'_> {
                     return Ok(false);
                 }
                 if let Some(mob) = game
-                    .entities.mobs
+                    .entities
+                    .mobs
                     .iter()
                     .find(|m| m.id == decision.mob && m.alive() && !m.removed)
                 {
@@ -189,7 +196,13 @@ impl crate::game::ServerGame<'_> {
             if mod_api::runtime::isolated_failures() != failures {
                 return Err(());
             }
-            let Some(m) = game.common.entities.mobs.iter_mut().find(|m| m.id == decision.mob) else {
+            let Some(m) = game
+                .common
+                .entities
+                .mobs
+                .iter_mut()
+                .find(|m| m.id == decision.mob)
+            else {
                 return Ok(false);
             };
             let position = m.position;
@@ -245,7 +258,8 @@ impl crate::game::ServerGame<'_> {
                 | ConsumeEffect::RemoveEffects(_) => {
                     if self
                         .common
-                        .entities.mobs
+                        .entities
+                        .mobs
                         .iter()
                         .any(|m| m.id == id && m.alive() && !m.removed)
                     {
@@ -294,7 +308,8 @@ impl crate::game::ServerGame<'_> {
         let usage = MobConsumption::Drink(stack);
         if !self
             .common
-            .entities.mobs
+            .entities
+            .mobs
             .iter()
             .any(|mob| mob.id == id && usage.still_valid(mob, mob.position))
         {
@@ -309,7 +324,8 @@ impl crate::game::ServerGame<'_> {
             if stack.potion().unwrap_or(&stack.item) == "minecraft:healing" {
                 if let Some(mob) = game
                     .common
-                    .entities.mobs
+                    .entities
+                    .mobs
                     .iter_mut()
                     .find(|m| m.id == id && !m.removed)
                 {
@@ -339,7 +355,8 @@ impl crate::game::ServerGame<'_> {
                 return Err(());
             }
             if let Some(mob) = game
-                .entities.mobs
+                .entities
+                .mobs
                 .iter_mut()
                 .find(|mob| mob.id == id && usage.still_valid(mob, mob.position))
             {
@@ -470,7 +487,8 @@ impl crate::game::ServerGame<'_> {
                     || self.common.persist.destroying_vehicles.contains(&boat)
                 {
                     self.common
-                        .entities.boats
+                        .entities
+                        .boats
                         .iter()
                         .find(|vehicle| vehicle.id == id)
                         .map(|vehicle| vehicle.position.y)
@@ -478,7 +496,8 @@ impl crate::game::ServerGame<'_> {
                     || self.common.persist.destroying_vehicles.contains(&cart)
                 {
                     self.common
-                        .entities.carts
+                        .entities
+                        .carts
                         .iter()
                         .find(|vehicle| vehicle.id == id)
                         .map(|vehicle| vehicle.position.y)
@@ -494,7 +513,14 @@ impl crate::game::ServerGame<'_> {
             self.dismount(i);
         } else if let Some(i) = self.common.entities.carts.iter().position(|c| c.id == id) {
             self.dismount_cart(i);
-        } else if let Some(c) = self.common.entities.cushions.iter().find(|c| c.id == id).cloned() {
+        } else if let Some(c) = self
+            .common
+            .entities
+            .cushions
+            .iter()
+            .find(|c| c.id == id)
+            .cloned()
+        {
             self.get_up_from_cushion(&c);
         } else if self.seat(id).is_some() {
             self.get_off_seat();
@@ -795,7 +821,8 @@ pub(in crate::game) struct MobTeleporter<'a, 'g> {
 impl MobTeleporter<'_, '_> {
     pub(in crate::game) fn at(&self) -> Result<Vec3, ()> {
         self.game
-            .entities.mobs
+            .entities
+            .mobs
             .iter()
             .find(|m| m.id == self.id && m.alive() && !m.removed)
             .map(|m| m.position)
@@ -819,7 +846,8 @@ impl TeleportConsumeWorld for MobTeleporter<'_, '_> {
     fn random_source(&mut self, id: u32) -> &mut LegacyRandom {
         &mut self
             .game
-            .entities.mobs
+            .entities
+            .mobs
             .iter_mut()
             .find(|m| m.id == id)
             .expect("get_random validated the actor without an intervening callback")
@@ -833,7 +861,8 @@ impl TeleportConsumeWorld for MobTeleporter<'_, '_> {
     }
     fn is_passenger(&mut self) -> Result<bool, ()> {
         self.game
-            .entities.mobs
+            .entities
+            .mobs
             .iter()
             .find(|m| m.id == self.id)
             .map(|m| m.extra.passenger)
@@ -864,7 +893,8 @@ impl TeleportConsumeWorld for MobTeleporter<'_, '_> {
                 Some(super::commands_common::Target::Mob(id)) if id == self.id)
             || !self
                 .game
-                .entities.mobs
+                .entities
+                .mobs
                 .iter()
                 .any(|m| m.id == self.id && self.usage.still_valid(m, from))
         {
@@ -921,7 +951,8 @@ impl TeleportConsumeWorld for MobTeleporter<'_, '_> {
     fn reset_fall_distance(&mut self) -> Result<(), ()> {
         let m = self
             .game
-            .entities.mobs
+            .entities
+            .mobs
             .iter_mut()
             .find(|m| m.id == self.id)
             .ok_or(())?;
