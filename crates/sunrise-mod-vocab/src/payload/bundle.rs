@@ -103,6 +103,36 @@ impl PayloadBundle {
         self
     }
 
+    /// Validate the bundle's entry limit and all typed tokens once at the send boundary,
+    /// before any player or tracking lookup runs.
+    fn validate(&self, host: &dyn ServerHost) -> Result<(), PayloadSendError> {
+        if self.entries.len() > PAYLOAD_BUNDLE_LIMIT {
+            return Err(PayloadSendError::BundleTooLarge {
+                count: self.entries.len() as u64,
+                limit: PAYLOAD_BUNDLE_LIMIT as u64,
+            });
+        }
+        for entry in &self.entries {
+            if let Some(token) = &entry.token {
+                host.check_payload_token(token)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn deliver(
+        &self,
+        host: &mut dyn ServerHost,
+        players: &[PlayerRef],
+    ) -> Result<u32, PayloadSendError> {
+        if players.is_empty() {
+            return Ok(0);
+        }
+        Ok(crate::backend_mut_of(host)
+            .ok_or(PayloadSendError::Unavailable)?
+            .players_send_bundled_payloads(players, self))
+    }
+
     /// Queue this bundle to `player` through [`PlayerRef::send_bundled_payloads`].
     pub fn send(
         &self,
@@ -116,12 +146,13 @@ impl PayloadBundle {
     /// mirroring [`ToClient::send_to_all`]. Returns how many players accepted the bundle.
     ///
     /// The bundle size limit and all typed tokens are checked once up front; a bundle over
-    /// [`PAYLOAD_BUNDLE_LIMIT`] or carrying a stale token returns `Err` without sending to anyone.
-    /// Each player is then checked atomically for every entry: a player who fails any entry is
-    /// skipped for the whole bundle and not counted.
+    /// [`PAYLOAD_BUNDLE_LIMIT`] or carrying a stale token returns `Err` without looking up
+    /// recipients or sending to anyone. Each player is then checked atomically for every entry:
+    /// a player who fails any entry is skipped for the whole bundle and not counted.
     pub fn send_to_all(&self, host: &mut dyn ServerHost) -> Result<u32, PayloadSendError> {
+        self.validate(host)?;
         let players = host.players().server_players();
-        host.players_send_bundled_payloads(&players, self)
+        self.deliver(host, &players)
     }
 
     /// Send this bundle to the players visited by [`LevelRef::visit_online_players`], mirroring
@@ -132,8 +163,11 @@ impl PayloadBundle {
         host: &mut dyn ServerHost,
         level: LevelRef,
     ) -> Result<u32, PayloadSendError> {
-        let players = typed::collect_in_level(host, level).unwrap_or_default();
-        host.players_send_bundled_payloads(&players, self)
+        self.validate(host)?;
+        let Some(players) = typed::collect_in_level(host, level) else {
+            return Ok(0);
+        };
+        self.deliver(host, &players)
     }
 
     /// Send this bundle to the players in `level`, other than `except`, strictly inside `radius`
@@ -147,8 +181,11 @@ impl PayloadBundle {
         radius: f64,
         except: Option<PlayerRef>,
     ) -> Result<u32, PayloadSendError> {
-        let players = typed::collect_near(host, level, pos, radius, except).unwrap_or_default();
-        host.players_send_bundled_payloads(&players, self)
+        self.validate(host)?;
+        let Some(players) = typed::collect_near(host, level, pos, radius, except) else {
+            return Ok(0);
+        };
+        self.deliver(host, &players)
     }
 
     /// Send this bundle to the players watching `chunk` ([`ChunkRef::visit_watchers`]), mirroring
@@ -160,13 +197,11 @@ impl PayloadBundle {
         host: &mut dyn ServerHost,
         chunk: ChunkRef,
     ) -> Result<u32, PayloadSendError> {
-        match typed::collect_tracking_chunk(host, chunk) {
-            Ok(watchers) => host.players_send_bundled_payloads(&watchers.unwrap_or_default(), self),
-            Err(err) => {
-                host.players_send_bundled_payloads(&[], self)?;
-                Err(err)
-            }
-        }
+        self.validate(host)?;
+        let Some(watchers) = typed::collect_tracking_chunk(host, chunk)? else {
+            return Ok(0);
+        };
+        self.deliver(host, &watchers)
     }
 
     /// Send this bundle to the players tracking `entity` ([`EntityRef::visit_trackers`]), and to
@@ -180,13 +215,11 @@ impl PayloadBundle {
         entity: EntityRef,
         and_self: bool,
     ) -> Result<u32, PayloadSendError> {
-        match typed::collect_tracking_entity(host, entity, and_self) {
-            Ok(players) => host.players_send_bundled_payloads(&players.unwrap_or_default(), self),
-            Err(err) => {
-                host.players_send_bundled_payloads(&[], self)?;
-                Err(err)
-            }
-        }
+        self.validate(host)?;
+        let Some(players) = typed::collect_tracking_entity(host, entity, and_self)? else {
+            return Ok(0);
+        };
+        self.deliver(host, &players)
     }
 }
 

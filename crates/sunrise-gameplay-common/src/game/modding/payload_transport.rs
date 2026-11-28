@@ -59,24 +59,24 @@ pub trait PayloadTransportGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         let validated = ValidatedBundle::validate(bundle)?;
         self.queue_checked_bundle_to_player(player, &validated)
     }
-    /// `player_send_bundled_payloads` to each of `players`; validates `bundle` once up front
-    /// (even when `players` is empty), then skips any player who fails per-connection checks.
+    /// Queue an already-validated `bundle` to each of `players`, skipping any player who fails
+    /// per-connection checks.
     fn players_send_bundled_payloads(
         &mut self,
         players: &[PlayerRef],
         bundle: &PayloadBundle,
-    ) -> Result<u32, PayloadSendError> {
-        let validated = ValidatedBundle::validate(bundle)?;
+    ) -> u32 {
         if players.is_empty() {
-            return Ok(0);
+            return 0;
         }
-        Ok(players
+        let validated = ValidatedBundle::from_checked(bundle);
+        players
             .iter()
             .filter(|player| {
                 self.queue_checked_bundle_to_player(**player, &validated)
                     .is_ok()
             })
-            .count() as u32)
+            .count() as u32
     }
     fn queue_checked_bundle_to_player(
         &mut self,
