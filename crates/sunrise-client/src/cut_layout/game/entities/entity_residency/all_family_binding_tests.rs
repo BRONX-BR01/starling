@@ -67,7 +67,7 @@ fn every_ordinary_resident_family_binds_its_actual_owned_slot() {
                 bind(game, id, Kind::$kind);
             }};
         }
-        summon!("pig", Mob, entities.mobs);
+        summon!("pig", Mob, entities.mobs; core);
         game.summon_with_nbt(
             "minecraft:item",
             [0.5, 70.0, 0.5],

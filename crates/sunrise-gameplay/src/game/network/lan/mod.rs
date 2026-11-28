@@ -1017,18 +1017,19 @@ impl crate::game::ServerGame<'_> {
                 Holder::Mob(id) | Holder::Boat(id) => Some(id as i32),
                 Holder::Knot(p) => self.server.knot_state.knot_ids.get(&p).map(|&id| id as i32),
             });
-            let idle = idle_at(m.position);
+            let idle = idle_at(m.core.position);
             let place = super::lan_idle::Place {
-                position: [m.position.x, m.position.y, m.position.z],
+                position: [m.core.position.x, m.core.position.y, m.core.position.z],
                 rotation: (m.yaw, m.head_pitch, m.head_yaw),
                 on_ground: m.ground.on_ground,
-                velocity: [m.velocity.x, m.velocity.y, m.velocity.z],
+                velocity: [m.core.velocity.x, m.core.velocity.y, m.core.velocity.z],
             };
             let kind = m.kind.id.as_str();
             let bare = idle
-                && (kept.as_deref_mut()).is_some_and(|k| k.bare(hub, m.id as i32, kind, &place))
+                && (kept.as_deref_mut())
+                    .is_some_and(|k| k.bare(hub, m.core.id as i32, kind, &place))
                 && !m.needs_sync;
-            let e = out.add(m.id as i32, entity_uuid(m.id), kind);
+            let e = out.add(m.core.id as i32, entity_uuid(m.core.id), kind);
             e.position = place.position;
             (e.yaw, e.pitch, e.head_yaw) = place.rotation;
             e.on_ground = place.on_ground;

@@ -30,7 +30,7 @@ pub(in crate::game) trait RenderEntityBounds: RenderEntity {
 
 impl RenderEntity for Mob {
     fn render_id(&self) -> u32 {
-        self.id
+        self.core.id
     }
 
     #[cfg(feature = "client")]
