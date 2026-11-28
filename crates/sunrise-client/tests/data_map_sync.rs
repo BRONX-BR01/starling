@@ -690,7 +690,12 @@ fn large_combined_snapshot_above_one_mib_syncs_over_loopback() {
 #[test]
 #[ignore = "daily"]
 fn negotiation_without_channel_disconnects_on_mandatory_and_skips_on_optional() {
+    use sunrise_protocol::payload_negotiation::{Control, Manifest};
+
     let _publication = data_map_net::isolate_server_publication();
+    let empty_offer = Control::Offer(Manifest::builder().finish().unwrap())
+        .encode()
+        .unwrap();
 
     // 1. Mandatory map on server + peer without data-map channel => disconnect naming map.
     let mandatory_known =
@@ -701,9 +706,23 @@ fn negotiation_without_channel_disconnects_on_mandatory_and_skips_on_optional() 
     };
     let lan = Lan::start_with_data_maps(Arc::new(SyncData::empty()), net, mandatory_known).unwrap();
     let mut c = connect_sunrise_raw(lan.port, "NoChanMand");
+    let mut offered = false;
     let reason = loop {
         let (id, payload) = c.recv().unwrap();
         match cfg::Clientbound::decode(id, &payload).unwrap() {
+            cfg::Clientbound::CustomPayload(p)
+                if p.channel == sunrise_protocol::payload_negotiation::CHANNEL && !offered =>
+            {
+                offered = true;
+                c.send(
+                    &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                        channel: sunrise_protocol::payload_negotiation::CHANNEL.into(),
+                        data: empty_offer.clone(),
+                    })
+                    .encode(),
+                )
+                .unwrap();
+            }
             cfg::Clientbound::SelectKnownPacks(_) => c
                 .send(
                     &cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: vec![] })
@@ -737,9 +756,23 @@ fn negotiation_without_channel_disconnects_on_mandatory_and_skips_on_optional() 
     };
     let lan = Lan::start_with_data_maps(Arc::new(SyncData::empty()), net, optional_known).unwrap();
     let mut c = connect_sunrise_raw(lan.port, "NoChanOpt");
+    let mut offered = false;
     loop {
         let (id, payload) = c.recv().unwrap();
         match cfg::Clientbound::decode(id, &payload).unwrap() {
+            cfg::Clientbound::CustomPayload(p)
+                if p.channel == sunrise_protocol::payload_negotiation::CHANNEL && !offered =>
+            {
+                offered = true;
+                c.send(
+                    &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                        channel: sunrise_protocol::payload_negotiation::CHANNEL.into(),
+                        data: empty_offer.clone(),
+                    })
+                    .encode(),
+                )
+                .unwrap();
+            }
             cfg::Clientbound::SelectKnownPacks(_) => c
                 .send(
                     &cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: vec![] })
