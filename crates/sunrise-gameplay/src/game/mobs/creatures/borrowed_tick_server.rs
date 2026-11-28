@@ -2,10 +2,14 @@ use super::*;
 use crate::game::server_side::tick_schedule::{drain_stand_cut, stand_cut_before_mob};
 use std::collections::hash_map::Entry;
 use sunrise_gameplay_common::game::{
-    combat_common::PlayerCredit, entity_memory::OffLevel, native_ticks,
+    combat_common::PlayerCredit,
+    creatures::{borrowed_tick::MobRefresh, with_unreplaced_seen},
+    entity_memory::OffLevel,
+    native_ticks,
 };
 use sunrise_gameplay_common::lan::mob_players::{GuestViews, acts_on_player};
-use sunrise_sim::join_seq::residency::Kind;
+use sunrise_sim::join_seq::{WriteObserver, residency::Kind};
+use sunrise_sim::mobs::seen_grid::{SeenGrid, SnapshotWidths};
 use sunrise_sim::mobs::{
     ai::Pause,
     player_selection::{PlayerSelection, TickPlayer},
@@ -181,6 +185,111 @@ pub(in crate::game) struct BorrowedMobTick<'a> {
     pub(in crate::game) stand_result: &'a mut Result<()>,
 }
 
+struct ProjectionBaseline {
+    rows: Vec<(u32, JoinSeq, Species)>,
+    items: Arc<Items>,
+    widths: SnapshotWidths,
+}
+
+impl ProjectionBaseline {
+    #[inline(always)]
+    fn row_matches(&self, physical: usize, mob: &Mob) -> bool {
+        self.rows.get(physical).copied() == Some((mob.id, mob.join, mob.species()))
+    }
+
+    #[inline(always)]
+    fn new(
+        mobs: &[Mob],
+        snapshot: &[Seen],
+        index: &FxHashMap<u32, u32>,
+        keep: &[bool],
+        items: &Arc<Items>,
+    ) -> Option<Self> {
+        if snapshot.len() != index.len()
+            || mobs.iter().any(|mob| {
+                index.get(&mob.id).is_none_or(|&slot| {
+                    snapshot
+                        .get(slot as usize)
+                        .is_none_or(|row| row.id != mob.id)
+                        || keep.get(slot as usize) == Some(&false)
+                })
+            })
+        {
+            return None;
+        }
+        Some(Self {
+            rows: mobs.iter().map(|m| (m.id, m.join, m.species())).collect(),
+            items: Arc::clone(items),
+            widths: SnapshotWidths::new(snapshot.iter().map(|seen| seen.bounds))?,
+        })
+    }
+}
+
+#[inline(always)]
+fn distinct_mob_rows(mobs: &[Mob]) -> bool {
+    use sunrise_level::fast_hash::FxHashSet;
+    let mut ids = FxHashSet::default();
+    let mut joins = FxHashSet::default();
+    mobs.iter().all(|mob| {
+        mob.id != 0 && mob.join.is_joined() && ids.insert(mob.id) && joins.insert(mob.join)
+    })
+}
+
+#[inline(always)]
+fn projection_items<'a>(game: &'a ServerGame<'_>) -> Option<&'a Arc<Items>> {
+    game.common.server_items.as_ref().or_else(|| {
+        game.server
+            .world_tables
+            .0
+            .as_ref()
+            .map(|tables| &tables.items)
+    })
+}
+
+#[inline(always)]
+fn repair_projection(
+    baseline: &mut ProjectionBaseline,
+    observer: &WriteObserver,
+    mobs: &sunrise_sim::join_seq::JoinList<Mob>,
+    snapshot: &mut [Seen],
+    index: &FxHashMap<u32, u32>,
+    uuid: Option<[i32; 4]>,
+    grid: &mut SeenGrid,
+) -> Option<MobRefresh> {
+    if !observer.is_classified(mobs.stamp()) || baseline.rows.len() != mobs.len() {
+        return None;
+    }
+    let mut repairs = Vec::new();
+    for physical in observer.dirty_slots() {
+        let mob = mobs.get(physical)?;
+        if !baseline.row_matches(physical, mob) {
+            return None;
+        }
+        let slot = *index.get(&mob.id)? as usize;
+        let projected = mob.seen(uuid, &baseline.items);
+        if !SnapshotWidths::accepts(projected.bounds) {
+            return None;
+        }
+        repairs.push((slot, projected));
+    }
+    let refresh = if repairs.is_empty() {
+        MobRefresh::Reused
+    } else {
+        MobRefresh::Repaired
+    };
+    for (slot, projected) in repairs {
+        let old = snapshot[slot].bounds;
+        baseline.widths.replace(old, projected.bounds)?;
+        grid.update(slot, projected.bounds);
+        snapshot[slot] = projected;
+    }
+    grid.reset_reach(&baseline.widths);
+    if refresh == MobRefresh::Repaired {
+        observer.reset(mobs.stamp());
+    }
+    Some(refresh)
+}
+
 impl crate::game::ServerGame<'_> {
     pub(in crate::game) fn retained_passenger_snapshot(&self, uuid: Option<[i32; 4]>) -> Vec<Seen> {
         if self.common.persist.off_level.is_empty() {
@@ -308,6 +417,16 @@ impl crate::game::ServerGame<'_> {
                 villager_slots.push(i as u32);
             }
         }
+        let recording =
+            !self.server.ordered.armor_stands.is_empty() && with_unreplaced_seen(|| ()).is_some();
+        #[cfg(any(test, feature = "test-support"))]
+        let recording = recording && !FORCE_LEGACY_MOB_REFRESH.get();
+        let mut ambiguous = recording && (index.len() != original_len || !distinct_mob_rows(&mobs));
+        let observer = (recording && !ambiguous).then(|| WriteObserver::start(mobs.stamp()));
+        let mut baseline = None::<ProjectionBaseline>;
+        #[cfg(any(test, feature = "test-support"))]
+        let mut had_baseline = false;
+        let mut false_keep = false;
         let mut cursor = 0;
         // Sounds the tick's hits queued, appended to the level's queue once the level is dropped.
         let mut hit_sounds: Vec<super::NativeSound> = Vec::new();
@@ -427,6 +546,7 @@ impl crate::game::ServerGame<'_> {
                         i
                     } else {
                         keep[slot] = false;
+                        false_keep = true;
                         snapshot[slot].alive = false;
                         snapshot[slot].removed = true;
                         let equipment_finished = matches!(
@@ -447,6 +567,9 @@ impl crate::game::ServerGame<'_> {
                     };
                     let m = &mut mobs[i];
                     if let Some(cut) = stand_cut_before_mob(&self.server.ordered.armor_stands, m) {
+                        if let Some(observer) = &observer {
+                            observer.forget_unwritten_grant(i);
+                        }
                         stand_cut = Some(cut);
                         break;
                     }
@@ -470,6 +593,7 @@ impl crate::game::ServerGame<'_> {
                     }
                     if m.removed && !resuming {
                         keep[slot] = false;
+                        false_keep = true;
                         gone_rows = true;
                         snapshot[slot].alive = false;
                         // `removed` is the view's authoritative gone: a dead body
@@ -504,6 +628,7 @@ impl crate::game::ServerGame<'_> {
                     if !checked && !base.world.loaded(bx, bz) {
                         keep[slot] = !m.hostile() || m.persistent;
                         gone_rows |= !keep[slot];
+                        false_keep |= !keep[slot];
                         cursor += 1;
                         let id = m.id;
                         if !keep[slot]
@@ -602,6 +727,7 @@ impl crate::game::ServerGame<'_> {
                             snapshot[slot].removed = true;
                         }
                         keep[slot] = kept;
+                        false_keep |= !kept;
                         gone_rows |= !kept;
                         cursor += 1;
                         let id = m.id;
@@ -1124,6 +1250,7 @@ impl crate::game::ServerGame<'_> {
                         died.remove(&m.id);
                     }
                     keep[slot] = kept;
+                    false_keep |= !kept;
                     gone_rows |= !kept;
                     // Its own Post, right after its tick, also when it died or went in it.
                     if round.post() {
@@ -1131,10 +1258,25 @@ impl crate::game::ServerGame<'_> {
                     }
                     // ServerLevel ticks entities one after another: the ones
                     // after this mob see it as it is now.
-                    snapshot[slot] = seen(m, uuid, world_items!(self));
+                    let old_bounds = snapshot[slot].bounds;
+                    let items = world_items!(self);
+                    snapshot[slot] = seen(m, uuid, items);
                     snapshot[slot].alive &= kept;
                     snapshot[slot].removed |= !kept;
                     grid.update(slot, snapshot[slot].bounds);
+                    if let Some(current) = &mut baseline {
+                        if !std::ptr::eq(items, current.items.as_ref())
+                            || !current.row_matches(i, m)
+                            || current
+                                .widths
+                                .replace(old_bounds, snapshot[slot].bounds)
+                                .is_none()
+                        {
+                            baseline = None;
+                        } else if kept && let Some(observer) = &observer {
+                            observer.projected(i);
+                        }
+                    }
                     let id = m.id;
                     brain_from = from;
                     let before_brain = mobs.stamp();
@@ -1230,7 +1372,29 @@ impl crate::game::ServerGame<'_> {
                 }
             }
             let same_rows = !settle && !gone_rows && pending_effects.is_empty();
-            if !same_rows {
+            if !same_rows
+                && pushes.is_empty()
+                && !applied_pushes
+                && !gone_rows
+                && !false_keep
+                && let (Some(baseline), Some(observer)) = (&baseline, &observer)
+                && baseline.rows.len() == mobs.len()
+                && observer.is_classified(mobs.stamp())
+                && observer.dirty_slots_match(|slot| {
+                    mobs.get(slot)
+                        .is_some_and(|mob| baseline.row_matches(slot, mob))
+                })
+            {
+                #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+                assert!(mobs.iter().all(|m| {
+                    index
+                        .get(&m.id)
+                        .and_then(|&slot| keep.get(slot as usize))
+                        .copied()
+                        .unwrap_or(true)
+                }));
+                mobs.retain_all();
+            } else if !same_rows {
                 retain_mob_rows(&mut mobs, &mut player_credit, |m| {
                     // Give the departing vehicle back for its pre-removal effects
                     // and for marking it removed before the dismount hooks.
@@ -1245,8 +1409,10 @@ impl crate::game::ServerGame<'_> {
                 gone_rows = false;
             }
             // Mobs that joined during the pass go first on a restore: the rows move.
-            let (relifted, (callback_panic, unchanged)) =
-                self.hand_back_mob_batch(mobs, |game, restored_offset, restored| {
+            let (relifted, (callback_panic, legacy_unchanged)) = self.hand_back_mob_batch(
+                mobs,
+                observer.as_ref(),
+                |game, restored_offset, restored| {
                     let same_rows = same_rows && restored_offset == 0;
                     game.file_mob_section_entries(&mut section_entered);
                     std::mem::swap(&mut game.server.last_hurt_by_player, &mut player_credit);
@@ -1529,7 +1695,8 @@ impl crate::game::ServerGame<'_> {
                         blocked = std::borrow::Cow::Owned(game.mobs_below_off_level());
                     }
                     (callback_panic, unchanged)
-                });
+                },
+            );
             mobs = relifted;
             std::mem::swap(&mut self.server.last_hurt_by_player, &mut player_credit);
             std::mem::swap(&mut self.server.died, &mut died);
@@ -1557,39 +1724,108 @@ impl crate::game::ServerGame<'_> {
                 })
                 .unwrap_or_default();
             spare = guests.first().map(|g| g.1.clone());
-            if !unchanged || applied_pushes {
-                positions.clear();
-                positions.resize(snapshot.len(), None);
-                for (i, m) in mobs.iter().enumerate() {
-                    let current = seen(m, uuid, world_items!(self));
-                    match index.entry(m.id) {
-                        Entry::Occupied(entry) => {
-                            let slot = *entry.get() as usize;
-                            snapshot[slot] = current;
-                            positions[slot] = Some(i);
+            if !legacy_unchanged || applied_pushes {
+                let items = projection_items(self);
+                #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+                let original = baseline.as_ref().map(|_| snapshot.clone());
+                let recycled = if !applied_pushes
+                    && !false_keep
+                    && let (Some(current), Some(observer), Some(items)) =
+                        (baseline.as_mut(), observer.as_ref(), items)
+                    && Arc::ptr_eq(items, &current.items)
+                {
+                    repair_projection(
+                        current,
+                        observer,
+                        &mobs,
+                        &mut snapshot,
+                        &index,
+                        uuid,
+                        &mut grid,
+                    )
+                } else {
+                    None
+                };
+                if let Some(_refresh) = recycled {
+                    #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+                    {
+                        use sunrise_gameplay_common::game::creatures::borrowed_tick::MobProjection;
+                        MobProjection {
+                            rows: &snapshot,
+                            positions: &positions,
+                            index: &index,
+                            villagers: &villager_slots,
+                            solids: &solid_slots,
+                            grid: &grid,
                         }
-                        Entry::Vacant(entry) => {
-                            entry.insert(snapshot.len() as u32);
-                            snapshot.push(current);
-                            positions.push(Some(i));
+                        .assert_rebuilt(
+                            original.as_deref().expect("retained projection"),
+                            &index,
+                            &mobs,
+                            &keep,
+                            uuid,
+                            items.expect("retained items"),
+                        );
+                    }
+                    #[cfg(any(test, feature = "test-support"))]
+                    count_mob_refresh(_refresh);
+                } else {
+                    positions.clear();
+                    positions.resize(snapshot.len(), None);
+                    for (i, m) in mobs.iter().enumerate() {
+                        let current = seen(m, uuid, world_items!(self));
+                        match index.entry(m.id) {
+                            Entry::Occupied(entry) => {
+                                let slot = *entry.get() as usize;
+                                snapshot[slot] = current;
+                                positions[slot] = Some(i);
+                            }
+                            Entry::Vacant(entry) => {
+                                entry.insert(snapshot.len() as u32);
+                                snapshot.push(current);
+                                positions.push(Some(i));
+                            }
                         }
+                    }
+                    villager_slots.clear();
+                    solid_slots.clear();
+                    for (slot, (s, position)) in snapshot.iter_mut().zip(&positions).enumerate() {
+                        let present = position.is_some() && keep.get(slot).copied().unwrap_or(true);
+                        s.alive &= present;
+                        s.removed |= !present;
+                        if s.species == Species::Villager {
+                            villager_slots.push(slot as u32);
+                        }
+                        if s.may_block_mobs() {
+                            solid_slots.push(slot as u32);
+                        }
+                    }
+                    grid = SeenGrid::new(snapshot.iter().map(|s| s.bounds));
+                    baseline = None;
+                    if let Some(observer) = &observer {
+                        if !ambiguous {
+                            ambiguous = index.len() != snapshot.len() || !distinct_mob_rows(&mobs);
+                        }
+                        if !ambiguous && let Some(items) = items {
+                            baseline =
+                                ProjectionBaseline::new(&mobs, &snapshot, &index, &keep, items);
+                            if baseline.is_some() {
+                                false_keep = false;
+                            }
+                        }
+                        observer.reset(mobs.stamp());
+                    }
+                    #[cfg(any(test, feature = "test-support"))]
+                    {
+                        let refresh = if !had_baseline && baseline.is_some() {
+                            had_baseline = true;
+                            MobRefresh::Baseline
+                        } else {
+                            MobRefresh::Full
+                        };
+                        count_mob_refresh(refresh);
                     }
                 }
-                villager_slots.clear();
-                solid_slots.clear();
-                for (slot, (s, position)) in snapshot.iter_mut().zip(&positions).enumerate() {
-                    let present = position.is_some() && keep.get(slot).copied().unwrap_or(true);
-                    s.alive &= present;
-                    s.removed |= !present;
-                    if s.species == Species::Villager {
-                        villager_slots.push(slot as u32);
-                    }
-                    if s.may_block_mobs() {
-                        solid_slots.push(slot as u32);
-                    }
-                }
-                grid =
-                    sunrise_sim::mobs::seen_grid::SeenGrid::new(snapshot.iter().map(|s| s.bounds));
             }
             if let Some(writes) = self.common.world.path_writes.as_mut() {
                 path_writes.append(writes);
@@ -1659,16 +1895,32 @@ impl crate::game::ServerGame<'_> {
     fn hand_back_mob_batch<R>(
         &mut self,
         mobs: sunrise_sim::join_seq::JoinList<Mob>,
+        observer: Option<&WriteObserver>,
         run: impl FnOnce(&mut Self, usize, &mut Option<sunrise_sim::join_seq::ListStamp>) -> R,
     ) -> (sunrise_sim::join_seq::JoinList<Mob>, R) {
         let restored_offset = self.common.entities.mobs.len();
+        let before_restore = mobs.stamp();
+        if let Some(observer) = observer {
+            observer.pause(before_restore);
+        }
         self.common
             .entities
             .mobs
             .restore(mobs, sunrise_sim::join_seq::RestoreOrder::SpawnsFirst);
-        let mut restored = Some(self.common.entities.mobs.stamp());
+        let pre_callback_stamp = self.common.entities.mobs.stamp();
+        if let Some(observer) = observer {
+            observer.resume_after(before_restore, pre_callback_stamp, 0);
+        }
+        let mut restored = Some(pre_callback_stamp);
         let result = run(self, restored_offset, &mut restored);
+        let before_lift = self.common.entities.mobs.stamp();
+        if let Some(observer) = observer {
+            observer.pause(before_lift);
+        }
         let mobs = self.common.entities.mobs.lift();
+        if let Some(observer) = observer {
+            observer.resume_after(before_lift, mobs.stamp(), 1);
+        }
         (mobs, result)
     }
 
@@ -2024,6 +2276,24 @@ impl mod_api::InsideEntityAccess for GameMobInsideAccess<'_, '_> {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static BORROWED_MOB_YIELDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static BORROWED_MOB_REFRESHES: std::cell::Cell<[usize; 4]> = const { std::cell::Cell::new([0; 4]) };
+    pub static FORCE_LEGACY_MOB_REFRESH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[inline(always)]
+fn count_mob_refresh(refresh: MobRefresh) {
+    let slot = match refresh {
+        MobRefresh::Baseline => 0,
+        MobRefresh::Full => 1,
+        MobRefresh::Reused => 2,
+        MobRefresh::Repaired => 3,
+    };
+    BORROWED_MOB_REFRESHES.with(|counts| {
+        let mut current = counts.get();
+        current[slot] += 1;
+        counts.set(current);
+    });
 }
 
 #[cfg(test)]

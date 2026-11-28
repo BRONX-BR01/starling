@@ -1,6 +1,8 @@
 //! The tick's mob snapshot indexed by where the boxes are, so a box query
 //! (`LivingEntity.pushEntities`) reads the mobs near it instead of every
 //! mob, and still meets them in snapshot order.
+use std::collections::BTreeMap;
+
 use crate::fast_hash::FxHashMap;
 use sunrise_core::geometry::{Aabb, Axis};
 
@@ -28,6 +30,44 @@ fn corner(b: Aabb) -> (i32, i32) {
 }
 fn width(b: Aabb) -> f64 {
     (b.max(Axis::X) - b.min(Axis::X)).max(b.max(Axis::Z) - b.min(Axis::Z))
+}
+
+pub struct SnapshotWidths(BTreeMap<u64, usize>);
+
+impl SnapshotWidths {
+    fn key(bounds: Aabb) -> Option<u64> {
+        let width = width(bounds);
+        if !width.is_finite() || width.to_bits() == (-0.0_f64).to_bits() {
+            return None;
+        }
+        Some(width.max(0.0).to_bits())
+    }
+
+    pub fn new(boxes: impl Iterator<Item = Aabb>) -> Option<Self> {
+        let mut widths = BTreeMap::new();
+        for bounds in boxes {
+            *widths.entry(Self::key(bounds)?).or_insert(0) += 1;
+        }
+        Some(Self(widths))
+    }
+
+    pub fn accepts(bounds: Aabb) -> bool {
+        Self::key(bounds).is_some()
+    }
+
+    pub fn replace(&mut self, old: Aabb, new: Aabb) -> Option<()> {
+        let old = Self::key(old)?;
+        let new = Self::key(new)?;
+        if old != new {
+            let count = self.0.get_mut(&old)?;
+            *count -= 1;
+            if *count == 0 {
+                self.0.remove(&old);
+            }
+            *self.0.entry(new).or_insert(0) += 1;
+        }
+        Some(())
+    }
 }
 
 impl SeenGrid {
@@ -98,6 +138,12 @@ impl SeenGrid {
             Ok(k) | Err(k) => k,
         };
         list.insert(idx, i as u32);
+    }
+    pub fn reset_reach(&mut self, widths: &SnapshotWidths) {
+        self.reach = widths
+            .0
+            .last_key_value()
+            .map_or(0.0, |(&key, _)| f64::from_bits(key));
     }
     /// The indices, ascending, of every entry whose box can meet `area`
     /// (a superset: callers still test it). False when the area spans more
