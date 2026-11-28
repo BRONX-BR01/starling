@@ -72,6 +72,10 @@ enum Act {
     Everything,
     Retry,
     Install(usize),
+    /// Installs the row's project again, at the version an install takes now.
+    Update(usize),
+    /// Turns the automatic updates of content mods on or off.
+    AutoUpdate,
     /// Asks to remove the row's project.
     Remove(usize),
     /// Answers the question: delete it, or leave it.
@@ -88,6 +92,11 @@ struct Shared {
     line: String,
     fraction: f32,
     finished: Option<(String, Result<Done, String>)>,
+    /// The installed registry projects with a newer version to install, by id
+    /// (`starling_catalog::updates`): looked at by the searches and after each install.
+    updates: HashSet<String>,
+    /// What the start's automatic update did, for the screen to say (once).
+    auto_report: Option<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -105,10 +114,16 @@ pub(super) struct Catalog {
     /// The projects installed from here whose file is there, by id, and when that was looked at.
     installed: HashSet<String>,
     checked_at: Option<Instant>,
+    /// The game folder, for the footer's On/Off (set as the screen opens).
+    home: std::path::PathBuf,
     /// The project the player was asked about removing: nothing else takes a touch meanwhile.
     removing: Option<Project>,
     /// What the last install said, and whether it failed.
     notice: Option<(String, bool)>,
+    /// The start's automatic update of content mods was started (once a start).
+    auto_started: bool,
+    /// What it updated, said when the screen opens next.
+    auto_notice: Option<String>,
     shared: Arc<Mutex<Shared>>,
     /// The buttons as last drawn (UI units), with what each does.
     buttons: RefCell<Vec<([f32; 4], Act)>>,
@@ -219,6 +234,15 @@ fn loading_line(shelf: Shelf, first: bool) -> String {
     } else {
         format!("Loading more {what}...")
     }
+}
+
+/// The file whose presence in the game folder turns the automatic updates of content mods off.
+const AUTO_UPDATES_OFF: &str = "mod-browser/auto-update.off";
+
+/// Whether content mods from the registry update by themselves at each start (on unless the
+/// player turned it off on the Mods shelf).
+fn auto_updates_on(home: &std::path::Path) -> bool {
+    !home.join(AUTO_UPDATES_OFF).exists()
 }
 
 /// An installed row's button area: the word Installed over a Remove button.
@@ -374,7 +398,14 @@ fn draw_list(
             label(ui, rect, color::MUTED, "Installing");
         } else if card.installed.contains(&project.id) {
             let (state, remove) = installed_parts(rect);
-            label(ui, state, color::MUTED, "Installed");
+            if shared.updates.contains(&project.id) {
+                plate(ui, state, "Update", true);
+                if let Some(part) = list::shown_part(state, top, bottom) {
+                    drawn.push((part, Act::Update(i)));
+                }
+            } else {
+                label(ui, state, color::MUTED, "Installed");
+            }
             ui.rounded(
                 remove[0],
                 remove[1],
@@ -528,6 +559,25 @@ fn draw_foot(
 ) {
     let foot = ui.h - FOOT_H + 7.0;
     let mut right = edge;
+    if card.shelf == Shelf::Mods {
+        let on = auto_updates_on(&card.home);
+        let name = if on {
+            "Update mods automatically: On"
+        } else {
+            "Update mods automatically: Off"
+        };
+        let width = ui.measure(Face::Semibold, BUTTON_TEXT, name) + 44.0;
+        right -= width;
+        button(
+            ui,
+            [right, foot, width, 64.0],
+            name,
+            on,
+            Act::AutoUpdate,
+            drawn,
+        );
+        right -= 12.0;
+    }
     if card.shelf == Shelf::ResourcePacks {
         let name = if card.everything {
             "Other game versions: On"
@@ -581,8 +631,9 @@ impl Game<'_> {
         let _ = starling_catalog::browser::sunrise::BUILT
             .set(sunrise_client::starling_store::built_here);
         let card = &mut self.catalog;
+        card.home = Self::game_dir();
         card.shown = true;
-        card.notice = None;
+        card.notice = card.auto_notice.take().map(|said| (said, false));
         card.installed = starling_catalog::installed_projects(&Self::game_dir());
         self.catalog_search();
     }
@@ -747,6 +798,7 @@ impl Game<'_> {
         let shared = card.shared.clone();
         let worker = shared.clone();
         let (shelf, query, everything) = (card.shelf, card.query.clone(), card.everything);
+        let home = Self::game_dir();
         let started = std::thread::Builder::new()
             .name("catalog search".into())
             .spawn(move || {
@@ -761,11 +813,10 @@ impl Game<'_> {
                 let found =
                     starling_catalog::search(shelf, &query, everything, ask.offset, list::PAGE)
                         .map_err(|e| search_failed(&e));
-                worker
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .feed
-                    .answer(ask, found);
+                let updates = starling_catalog::updates(&home);
+                let mut s = worker.lock().unwrap_or_else(PoisonError::into_inner);
+                s.feed.answer(ask, found);
+                s.updates = updates;
             });
         if let Err(e) = started {
             shared
@@ -831,6 +882,7 @@ impl Game<'_> {
         if self.catalog.shown {
             self.catalog_keep_up();
         }
+        self.catalog_auto_update();
         self.catalog_check_files();
         let finished = self
             .catalog
@@ -861,6 +913,7 @@ impl Game<'_> {
                     Done::ContentMod => self.refresh_mods_page(None),
                 }
                 self.refresh_installed();
+                self.catalog_look_for_updates();
                 (done_notice(done, &title), false)
             }
             Err(e) => (install_failed(&title, &e), true),
@@ -912,6 +965,65 @@ impl Game<'_> {
             let why = format!("Installing {title} didn't start: {e}");
             s.finished = Some((title, Err(why)));
         }
+    }
+
+    /// Once a start, unless turned off: the content mods installed from the registry move to their
+    /// newest version for this game (Sunrise's automatic updates; a native mod only when the
+    /// player taps Update, then Compile), on a thread. A new version plays from the next start.
+    fn catalog_auto_update(&mut self) {
+        if let Some(lines) = self
+            .catalog
+            .shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .auto_report
+            .take()
+            .filter(|lines| !lines.is_empty())
+        {
+            for line in &lines {
+                log::info!("Sunrise: catalog: {line}");
+            }
+            let said = lines.join(" ");
+            if self.catalog.shown {
+                self.catalog.notice = Some((said, false));
+            } else {
+                self.catalog.auto_notice = Some(said);
+            }
+        }
+        if self.catalog.auto_started {
+            return;
+        }
+        self.catalog.auto_started = true;
+        let home = Self::game_dir();
+        if !auto_updates_on(&home) {
+            return;
+        }
+        let shared = self.catalog.shared.clone();
+        let _ = std::thread::Builder::new()
+            .name("catalog auto update".into())
+            .spawn(move || {
+                starling_catalog::set_game_home(home.clone());
+                let lines = starling_catalog::update_content_mods(&home);
+                shared
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .auto_report = Some(lines);
+            });
+    }
+
+    /// Which installed projects have a newer version, on a thread (it may read the registry).
+    fn catalog_look_for_updates(&self) {
+        let shared = self.catalog.shared.clone();
+        let home = Self::game_dir();
+        let _ = std::thread::Builder::new()
+            .name("catalog updates".into())
+            .spawn(move || {
+                let updates = starling_catalog::updates(&home);
+                shared
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .updates = updates;
+            });
     }
 
     /// The screen, over everything else while it is open.
@@ -1015,7 +1127,18 @@ impl Game<'_> {
                     self.catalog_ask(ask);
                 }
             }
-            Act::Install(index) => self.catalog_install(index),
+            Act::Install(index) | Act::Update(index) => self.catalog_install(index),
+            Act::AutoUpdate => {
+                let off = card.home.join(AUTO_UPDATES_OFF);
+                if auto_updates_on(&card.home) {
+                    if let Some(parent) = off.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(&off, b"");
+                } else {
+                    let _ = std::fs::remove_file(&off);
+                }
+            }
             Act::Remove(index) => self.catalog_ask_remove(index),
             Act::ConfirmRemove => {
                 if let Some(project) = card.removing.take() {

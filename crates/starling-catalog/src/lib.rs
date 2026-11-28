@@ -230,6 +230,65 @@ pub fn installed_projects(home: &Path) -> HashSet<String> {
     ids
 }
 
+/// The registry projects installed in `home` that have a newer version to install, by id: the
+/// version an install takes now (for a native mod, the newest the store built for this game,
+/// `browser::sunrise::BUILT`; else the newest for this game, not taken down) stands before the
+/// installed one in the registry's list. It reads the registry (once every few minutes).
+pub fn updates(home: &Path) -> HashSet<String> {
+    let Ok(index) = browser::sunrise::index() else {
+        return HashSet::new();
+    };
+    let built = browser::sunrise::BUILT
+        .get()
+        .map(|built| built())
+        .unwrap_or_default();
+    Installed::load(home)
+        .entries
+        .iter()
+        .filter(|entry| entry.source == SourceId::Sunrise && home.join(&entry.file).exists())
+        .filter_map(|entry| {
+            let p = index.project(&entry.project)?;
+            let open = |v: &&sunrise_mod_package::index::Version| {
+                v.game == GAME && index.revoked(&p.id, &v.file.sha256).is_none()
+            };
+            let newest = p.versions.iter().find(open)?;
+            let target = match p.kind {
+                sunrise_mod_package::index::Kind::NativeMod => p
+                    .versions
+                    .iter()
+                    .filter(open)
+                    .find(|v| built.contains(&v.file.sha256))
+                    .unwrap_or(newest),
+                _ => newest,
+            };
+            let at = |version: &str| p.versions.iter().position(|v| v.version == version);
+            let (now, next) = (at(&entry.version)?, at(&target.version)?);
+            (next < now).then(|| entry.project.clone())
+        })
+        .collect()
+}
+
+/// Sunrise's automatic updates (`browser::sunrise::auto`) of what the catalogs installed from
+/// the registry into `home`: content mods move to their newest version for this game, never a
+/// native mod (the player updates those, then compiles). The lines to tell the player, if any.
+pub fn update_content_mods(home: &Path) -> Vec<String> {
+    use browser::sunrise::auto;
+    // Nothing from the registry: the registry isn't read.
+    if !Installed::load(home)
+        .entries
+        .iter()
+        .any(|entry| entry.source == SourceId::Sunrise)
+    {
+        return Vec::new();
+    }
+    let ctx = auto::Context {
+        in_pack: auto::in_pack(home),
+    };
+    auto::run(home, &ctx, true, &|_, _| {})
+        .map(|report| report.lines())
+        .unwrap_or_default()
+}
+
 /// The folders mods are in: content mods, and native ones waiting for a compile.
 const MOD_FOLDERS: [&str; 2] = [browser::java::MODS_DIR, native_mods::INSTALLED];
 
