@@ -28,14 +28,8 @@ pub struct Rocket {
     /// `Entity.yRotO` and `xRotO`: the rotation when its tick began (`setOldPosAndRot`), which
     /// `Projectile.updateRotation` eases from and a deflection turns with the rotation.
     pub previous_rotation: [f32; 2],
-    /// When it joined its list (`sunrise_client::join_seq`); set by the list.
-    pub join: sunrise_sim::join_seq::JoinSeq,
-    /// Its entity id: from the entity counter on the server, the server's on
-    /// a client.
-    pub id: u32,
-    pub position: Vec3,
+    pub core: sunrise_sim::entity_core::EntityCore,
     pub previous: Vec3,
-    pub velocity: Vec3,
     pub life: i32,
     pub lifetime: i32,
     pub explosions: Arc<Vec<FireworkExplosion>>,
@@ -110,11 +104,8 @@ impl Rocket {
             attachment_lifetime: Default::default(),
             rotation: [0.0, 0.0],
             previous_rotation: [0.0, 0.0],
-            join: Default::default(),
-            id,
-            position,
+            core: sunrise_sim::entity_core::EntityCore::new(id, position, velocity),
             previous: position,
-            velocity,
             life: 0,
             lifetime: i32::MAX,
             explosions: explosions.into(),
@@ -187,11 +178,8 @@ impl Rocket {
             attachment_lifetime: Default::default(),
             rotation: r.rotation,
             previous_rotation: r.rotation,
-            join: Default::default(),
-            id: 0,
-            position: r.position,
+            core: sunrise_sim::entity_core::EntityCore::new(0, r.position, r.motion),
             previous: r.position,
-            velocity: r.motion,
             life: r.life,
             lifetime: r.lifetime,
             explosions: explosions.into(),
@@ -474,7 +462,7 @@ pub fn use_on_passes(fall_flying: bool) -> bool {
 #[path = "fireworks/hit_attempt_tests.rs"]
 pub mod hit_attempt_tests;
 
-sunrise_sim::impl_joined!(Rocket);
+sunrise_sim::impl_joined_core!(Rocket);
 sunrise_mod_runtime::impl_attachment_lifetime!(Rocket);
 
 impl sunrise_sim::entity_rules::EntityRules for Rocket {}

@@ -108,22 +108,22 @@ macro_rules! impl_vanilla_typed_projection {
 
 impl_vanilla_typed_projection!(
     Mob,
-    ItemEntity,
-    ExperienceOrb,
-    Boat,
-    Minecart,
-    ArmorStand,
-    PrimedTnt,
-    FallingBlock,
-    Projectile,
-    Rocket,
+    ItemEntity => core,
+    ExperienceOrb => core,
+    Boat => core,
+    Minecart => core,
+    ArmorStand => core,
+    PrimedTnt => core,
+    FallingBlock => core,
+    Projectile => core,
+    Rocket => core,
     ThrownTrident => core,
 );
 
 impl EntityProjection for GeneralRow {
     #[inline(always)]
     fn projected_position(&self) -> Vec3 {
-        self.position
+        self.core.position
     }
     #[inline(always)]
     fn projected_rotation(&self) -> Option<[f32; 2]> {
@@ -541,17 +541,14 @@ mod tests {
             fall_distance: 0.0,
             random: LegacyRandom::new(0),
             rotation: [45.0, -10.0],
-            join: Default::default(),
+            core: sunrise_sim::entity_core::EntityCore::new(101, p, Vec3::new(0.1, 0.2, -0.3)),
             health: 5,
             fire_ticks: 17,
             synced_fire: false,
-            id: 101,
             stack: ItemStack::new("minecraft:stone", 3),
             thrower: None,
             target: None,
-            position: p,
             previous: p,
-            velocity: Vec3::new(0.1, 0.2, -0.3),
             ground: sunrise_world::ground_support::GroundState {
                 on_ground: true,
                 ..Default::default()
@@ -638,11 +635,8 @@ mod tests {
         let tnt = PrimedTnt {
             attachment_lifetime: Default::default(),
             rotation: [30.0, 5.0],
-            join: Default::default(),
-            id: 106,
-            position: pos,
+            core: sunrise_sim::entity_core::EntityCore::new(106, pos, Vec3::new(0.02, 0.2, -0.02)),
             previous: pos,
-            velocity: Vec3::new(0.02, 0.2, -0.02),
             fuse: 80,
             ticks: 1,
             ground: sunrise_world::ground_support::GroundState {
@@ -672,14 +666,11 @@ mod tests {
         let falling = FallingBlock {
             attachment_lifetime: Default::default(),
             rotation: [15.0, -20.0],
-            join: Default::default(),
-            id: 107,
+            core: sunrise_sim::entity_core::EntityCore::new(107, pos, Vec3::new(0.0, -0.04, 0.0)),
             state: sunrise_world::registry::BlockStateId(0),
             blocks_building: true,
             start_pos: BlockPos::new(6, 70, 7),
-            position: pos,
             previous: pos,
-            velocity: Vec3::new(0.0, -0.04, 0.0),
             age: 3,
             no_gravity: false,
             portal: Default::default(),
@@ -754,13 +745,14 @@ mod tests {
         mod_platform::testing::with_mods(entries().into(), || {
             mod_platform::__private::part_tests::install_parts_fixture(&entries()).unwrap();
             let row = GeneralRow {
-                id: 111,
+                core: sunrise_sim::entity_core::EntityCore::new(
+                    111,
+                    Vec3::new(1.0, 64.0, 2.0),
+                    Vec3::new(0.1, 0.0, -0.1),
+                ),
                 uuid: [5, 6, 7, 8],
-                join: sunrise_sim::join_seq::JoinSeq::UNJOINED,
                 type_slot: 0,
-                position: Vec3::new(1.0, 64.0, 2.0),
                 previous: Vec3::new(1.0, 64.0, 2.0),
-                velocity: Vec3::new(0.1, 0.0, -0.1),
                 rotation: [33.0, -11.0],
                 previous_rotation: [33.0, -11.0],
                 owner: None,

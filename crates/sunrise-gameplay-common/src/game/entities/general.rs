@@ -18,7 +18,7 @@ pub use sunrise_core::geometry::{Aabb, Vec3};
 pub use sunrise_core::nbt::Tag;
 use sunrise_game_data::text::Text;
 use sunrise_sim::entity_rules::EntityRules;
-use sunrise_sim::impl_joined;
+use sunrise_sim::impl_joined_core;
 pub use sunrise_sim::join_seq::{JoinList, JoinSeq};
 use sunrise_world::move_gate::MoveGate;
 
@@ -689,20 +689,13 @@ pub fn general_type_catalog() -> &'static GeneralTypeCatalog {
 /// (`entity_lookup`, `server_entity_lookup`), never a second index here.
 #[derive(Clone, Debug)]
 pub struct GeneralRow {
-    /// The row's runtime network id, from the game's one counter.
-    pub id: u32,
+    pub core: sunrise_sim::entity_core::EntityCore,
     /// The row's UUID; a reload continues the identity, not old handles.
     pub uuid: [i32; 4],
-    /// The row's join identity: its admission into the resident table.
-    pub join: JoinSeq,
     /// The frozen registry's slot for the row's type.
     pub type_slot: usize,
-    /// The position in blocks.
-    pub position: Vec3,
     /// Where the row stood when the last tick began.
     pub previous: Vec3,
-    /// The velocity in blocks per tick.
-    pub velocity: Vec3,
     /// The yaw and pitch in degrees.
     pub rotation: [f32; 2],
     /// The yaw and pitch when the last tick began (`Entity.yRotO`, `xRotO`).
@@ -755,7 +748,7 @@ pub struct GeneralRow {
 }
 
 impl EntityRules for GeneralRow {}
-impl_joined!(GeneralRow);
+impl_joined_core!(GeneralRow);
 
 impl GeneralRow {
     /// `Entity.getEyeY`: the feet plus `EntityDimensions.defaultEyeHeight`, `height * 0.85F`.
@@ -1014,22 +1007,22 @@ pub fn quarantined_kind(kind: &str) -> bool {
 
 impl Entity for GeneralRow {
     fn id(&self) -> u32 {
-        self.id
+        self.core.id
     }
     fn position(&self) -> Vec3 {
-        self.position
+        self.core.position
     }
     fn position_mut(&mut self) -> &mut Vec3 {
-        &mut self.position
+        &mut self.core.position
     }
     fn previous_position(&self) -> Vec3 {
         self.previous
     }
     fn velocity(&self) -> Vec3 {
-        self.velocity
+        self.core.velocity
     }
     fn velocity_mut(&mut self) -> &mut Vec3 {
-        &mut self.velocity
+        &mut self.core.velocity
     }
     fn fall_distance(&self) -> f64 {
         self.fall_distance
@@ -1402,13 +1395,14 @@ pub mod tests {
         };
         rows.bind_residency(&journal, owner, |row| (row.id, row.join));
         rows.push(GeneralRow {
-            id: 42,
+            core: sunrise_sim::entity_core::EntityCore::new(
+                42,
+                Vec3::new(0.5, 64.0, 0.5),
+                Vec3::ZERO,
+            ),
             uuid: [1, 2, 3, 4],
-            join: sunrise_sim::join_seq::JoinSeq::UNJOINED,
             type_slot: 0,
-            position: Vec3::new(0.5, 64.0, 0.5),
             previous: Vec3::new(0.5, 64.0, 0.5),
-            velocity: Vec3::ZERO,
             rotation: [0.0, 0.0],
             previous_rotation: [0.0, 0.0],
             owner: None,

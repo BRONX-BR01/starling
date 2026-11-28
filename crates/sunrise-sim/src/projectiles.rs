@@ -356,10 +356,7 @@ fn potion_sprite(item: &str) -> &'static str {
 pub struct Projectile {
     /// Entity-owned registration metadata; content clones are detached.
     pub attachment_lifetime: sunrise_mod_runtime::attachments::AttachmentLifetime,
-    /// When it joined its list ([`crate::join_seq`]); set by the list, not by the spawn site.
-    pub join: crate::join_seq::JoinSeq,
-    /// The entity id a server tracks it by (0 until it is tracked).
-    pub id: u32,
+    pub core: crate::entity_core::EntityCore,
     pub kind: ProjectileKind,
     pub owner: Option<Who>,
     /// A non-living vehicle owner, for collision exclusion only, never hit credit.
@@ -370,9 +367,7 @@ pub struct Projectile {
     /// On a server, the guest (by connection) who shot it: `Who::Player`
     /// then means them, not the host.
     pub guest: Option<u32>,
-    pub position: Vec3,
     pub previous: Vec3,
-    pub velocity: Vec3,
     pub yaw: f32,
     pub pitch: f32,
     /// `Entity.yRotO`/`xRotO`: the rotation the last tick ended with, which
@@ -837,8 +832,7 @@ impl Projectile {
         Self {
             size_answer: None,
             attachment_lifetime: Default::default(),
-            join: Default::default(),
-            id: 0,
+            core: crate::entity_core::EntityCore::new(0, position, Vec3::ZERO),
             thrown_item: None,
             egg_variant: None,
             kind,
@@ -846,9 +840,7 @@ impl Projectile {
             owner_vehicle: None,
             owner_uuid: None,
             guest: None,
-            position,
             previous: position,
-            velocity: Vec3::ZERO,
             yaw: 0.0,
             pitch: 0.0,
             previous_yaw: 0.0,
@@ -4742,7 +4734,7 @@ mod arrow_color_tests {
         assert_eq!(color(&plain), 0x8012_3456u32 as i32);
     }
 }
-crate::impl_joined!(Projectile);
+crate::impl_joined_core!(Projectile);
 sunrise_mod_runtime::impl_attachment_lifetime!(Projectile);
 
 #[cfg(test)]

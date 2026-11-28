@@ -643,24 +643,24 @@ pub(crate) mod transfer_lifetime_tests {
                     assert_eq!(source_ref, destination_ref);
                     game.arrive_vehicle(source, id, Vec3::ZERO, 0.0);
                     macro_rules! transferred {
-                        ($list:ident) => {{
+                        ($list:ident $(, $core:ident)?) => {{
                             let parked = game.server.levels.0.parked_mut(source).unwrap();
                             assert!(
                                 !parked
                                     .entities
                                     .$list
                                     .iter()
-                                    .any(|e| e.id == id || e.join_seq() == old_join)
+                                    .any(|e| e.$($core .)?id == id || e.join_seq() == old_join)
                             );
-                            let arrived = game.entities.$list.iter().find(|e| e.id == id).unwrap();
+                            let arrived = game.entities.$list.iter().find(|e| e.$($core .)?id == id).unwrap();
                             assert!(arrived.join_seq().is_joined());
                             assert_ne!(arrived.join_seq(), old_join);
                             assert!(!game.entities.$list.iter().any(|e| e.join_seq() == old_join));
                         }};
                     }
                     match kind {
-                        "minecraft:minecart" => transferred!(carts),
-                        "minecraft:oak_boat" => transferred!(boats),
+                        "minecraft:minecart" => transferred!(carts, core),
+                        "minecraft:oak_boat" => transferred!(boats, core),
                         _ => transferred!(mobs),
                     }
                     assert!(source_index.lock().unwrap().snapshot(&key).is_empty());

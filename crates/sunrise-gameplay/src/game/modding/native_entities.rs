@@ -72,7 +72,7 @@ impl crate::game::ServerGame<'_> {
                 // Target variant. Select the newly appended root, never an older waiting entity.
                 let root = match kind {
                     "minecraft:tnt" if deferred.0 < game.common.entities.tnts.len() => {
-                        Some(super::entity_residency::assign_resident_id!(
+                        Some(super::entity_residency::assign_resident_core_id!(
                             game.common.entities.tnts,
                             deferred.0,
                             e,
@@ -83,7 +83,7 @@ impl crate::game::ServerGame<'_> {
                     "minecraft:falling_block"
                         if deferred.1 < game.common.entities.falling.len() =>
                     {
-                        Some(super::entity_residency::assign_resident_id!(
+                        Some(super::entity_residency::assign_resident_core_id!(
                             game.common.entities.falling,
                             deferred.1,
                             f,
@@ -94,7 +94,7 @@ impl crate::game::ServerGame<'_> {
                     "minecraft:firework_rocket"
                         if deferred.2 < game.common.entities.rockets.len() =>
                     {
-                        Some(super::entity_residency::assign_resident_id!(
+                        Some(super::entity_residency::assign_resident_core_id!(
                             game.common.entities.rockets,
                             deferred.2,
                             e,
@@ -364,20 +364,20 @@ impl crate::game::ServerGame<'_> {
 
     pub fn assign_pending_join_ids(&mut self) {
         self.assign_dragon_and_crystal_ids();
-        use super::entity_residency::{assign_resident_core_ids, assign_resident_ids};
-        assign_resident_ids!(
+        use super::entity_residency::assign_resident_core_ids;
+        assign_resident_core_ids!(
             self.common.entities.tnts,
             t,
             &mut self.server.next_entity,
             None
         );
-        assign_resident_ids!(
+        assign_resident_core_ids!(
             self.common.entities.falling,
             f,
             &mut self.server.next_entity,
             Some(&f.attachment_lifetime)
         );
-        assign_resident_ids!(
+        assign_resident_core_ids!(
             self.common.entities.projectiles,
             p,
             &mut self.server.next_entity,
@@ -389,7 +389,7 @@ impl crate::game::ServerGame<'_> {
             &mut self.server.next_entity,
             None
         );
-        assign_resident_ids!(
+        assign_resident_core_ids!(
             self.common.entities.rockets,
             r,
             &mut self.server.next_entity,

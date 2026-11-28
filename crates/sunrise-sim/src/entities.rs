@@ -180,21 +180,17 @@ pub struct ItemEntity {
     pub attachment_lifetime: sunrise_mod_runtime::attachments::AttachmentLifetime,
     /// `Entity.yRot` and `xRot` (`/tp`, `/data get ... Rotation`).
     pub rotation: [f32; 2],
-    /// When it joined its list ([`crate::join_seq`]); set by the list, not by the spawn site.
-    pub join: crate::join_seq::JoinSeq,
+    pub core: crate::entity_core::EntityCore,
     pub health: i32,
     pub fire_ticks: i32,
     /// `Entity.DATA_SHARED_FLAGS_ID` bit 0 (`FLAG_ONFIRE`), updated at the
     /// `Entity.baseTick` boundary (`setSharedFlagOnFire`).
     pub synced_fire: bool,
-    pub id: u32,
     pub stack: ItemStack,
     pub thrower: Option<[i32; 4]>,
     /// `ItemEntity.target`: the only player who may pick the item up.
     pub target: Option<[i32; 4]>,
-    pub position: Vec3,
     pub previous: Vec3,
-    pub velocity: Vec3,
     pub ground: sunrise_world::ground_support::GroundState,
     /// `Entity.fallDistance`: grown by each move down outside water, handed to the block's
     /// `fallOn` on landing ([`ItemStep::landed`]), then reset.
@@ -789,13 +785,8 @@ pub struct ExperienceOrb {
     pub attachment_lifetime: sunrise_mod_runtime::attachments::AttachmentLifetime,
     /// `Entity.yRot` and `xRot` (`/tp`, `/data get ... Rotation`).
     pub rotation: [f32; 2],
-    /// When it joined its list ([`crate::join_seq`]); set by the list, not by the spawn site.
-    pub join: crate::join_seq::JoinSeq,
-    /// The entity id servers track it by.
-    pub id: u32,
-    pub position: Vec3,
+    pub core: crate::entity_core::EntityCore,
     pub previous: Vec3,
-    pub velocity: Vec3,
     /// `ExperienceOrb.DATA_VALUE`: an int that a save or command can leave at
     /// 0 or below, which a pickup turns into no experience.
     pub value: i32,
@@ -858,11 +849,8 @@ impl ExperienceOrb {
             size_answer: None,
             attachment_lifetime: Default::default(),
             rotation: [0.0, 0.0],
-            join: Default::default(),
-            id,
-            position,
+            core: crate::entity_core::EntityCore::new(id, position, velocity),
             previous: position,
-            velocity,
             value,
             age: 0,
             ground: Default::default(),
@@ -1814,8 +1802,7 @@ pub struct ArmorStand {
     pub pitch: f32,
     /// `Entity.xRotO`: pitch at the start of the tick for camera interpolation.
     pub previous_pitch: f32,
-    /// When it joined its list ([`crate::join_seq`]); set by the list, not by the spawn site.
-    pub join: crate::join_seq::JoinSeq,
+    pub core: crate::entity_core::EntityCore,
     pub fire_ticks: i32,
     /// Unsaved fire immunity granted on this logical side.
     pub mod_fire_immune: bool,
@@ -1825,14 +1812,11 @@ pub struct ArmorStand {
     pub tick_count: i32,
     /// Transient `LivingEntity.lastHurtMob`; an owned arrow or wind charge can set it.
     pub last_hurt_mob: Option<(u32, i32)>,
-    pub id: u32,
     /// `Entity.getRandom`, after UUID and living construction draws.
     pub random: LegacyRandom,
-    pub position: Vec3,
     /// `Entity.xo`, `yo`, `zo`: the position at the start of the tick, which
     /// the renderer blends toward `position` by the partial tick.
     pub previous: Vec3,
-    pub velocity: Vec3,
     /// `LivingEntity.hurtTime`, counted down each tick.
     pub hurt_time: i32,
     /// `Entity.airSupply`: refilled by 4 a tick up to 300 while it can breathe.
@@ -2157,22 +2141,19 @@ impl ArmorStand {
                 attachment_lifetime: Default::default(),
                 pitch: 0.0,
                 previous_pitch: 0.0,
-                join: Default::default(),
+                core: crate::entity_core::EntityCore::new(id, position, Vec3::ZERO),
                 fire_ticks: 0,
                 mod_fire_immune: false,
                 death_time: 0,
                 health: 20.0,
                 tick_count: 0,
                 last_hurt_mob: None,
-                id,
                 random,
-                position,
                 hurt_time: 0,
                 air: 300,
                 fall_flying: false,
                 impulse_grace: 0,
                 previous: position,
-                velocity: Vec3::ZERO,
                 yaw,
                 body_yaw: yaw,
                 previous_yaw: yaw,
@@ -2758,9 +2739,8 @@ mod fire_environment_tests {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: crate::entity_core::EntityCore::new(1, at, Vec3::ZERO),
             no_gravity: false,
-            id: 1,
             thrower: None,
             target: None,
             stack: ItemStack {
@@ -2771,9 +2751,7 @@ mod fire_environment_tests {
             },
             health: 5,
             fire_ticks: 0,
-            position: at,
             previous: at,
-            velocity: Vec3::ZERO,
             ground: Default::default(),
             vertical_collision: false,
             age: 0,
@@ -2963,17 +2941,14 @@ mod destroyed_bundle_environment_tests {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: crate::entity_core::EntityCore::new(1, at, Vec3::ZERO),
             no_gravity: false,
-            id: 1,
             thrower: None,
             target: None,
             stack,
             health: 5,
             fire_ticks: 0,
-            position: at,
             previous: at,
-            velocity: Vec3::ZERO,
             ground: Default::default(),
             vertical_collision: false,
             age: 0,
@@ -3021,17 +2996,14 @@ mod destroyed_bundle_environment_tests {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: crate::entity_core::EntityCore::new(1, at, Vec3::ZERO),
             no_gravity: false,
-            id: 1,
             thrower: None,
             target: None,
             stack,
             health,
             fire_ticks,
-            position: at,
             previous: at,
-            velocity: Vec3::ZERO,
             ground: Default::default(),
             vertical_collision: false,
             age: 0,
@@ -3345,9 +3317,8 @@ mod merge_tests {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: crate::entity_core::EntityCore::new(0, at, Vec3::ZERO),
             no_gravity: false,
-            id: 0,
             thrower: None,
             target: None,
             stack: ItemStack {
@@ -3358,9 +3329,7 @@ mod merge_tests {
             },
             health: 5,
             fire_ticks: 0,
-            position: at,
             previous: at,
-            velocity: Vec3::ZERO,
             ground: sunrise_world::ground_support::GroundState::from_ground_flag(true),
             vertical_collision: false,
             age,
@@ -3676,12 +3645,13 @@ mod world_border_tests {
                 attachment_lifetime: Default::default(),
                 fall_distance: 0.0,
                 rotation: [0.0, 0.0],
-                join: Default::default(),
+                core: crate::entity_core::EntityCore::new(
+                    2,
+                    Vec3::new(24.0, 4.0, 20.5),
+                    Vec3::new(1.5, 0.0, 0.0),
+                ),
                 no_gravity: false,
-                id: 2,
-                position: Vec3::new(24.0, 4.0, 20.5),
                 previous: Vec3::new(24.0, 4.0, 20.5),
-                velocity: Vec3::new(1.5, 0.0, 0.0),
                 value: 1,
                 age: 0,
                 ground: sunrise_world::ground_support::GroundState::from_ground_flag(true),
@@ -3886,9 +3856,8 @@ mod honey_slide_tests {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: crate::entity_core::EntityCore::new(1, at, Vec3::new(vx, vy, vz)),
             no_gravity: false,
-            id: 1,
             thrower: None,
             target: None,
             stack: ItemStack {
@@ -3899,9 +3868,7 @@ mod honey_slide_tests {
             },
             health: 5,
             fire_ticks: 0,
-            position: at,
             previous: at,
-            velocity: Vec3::new(vx, vy, vz),
             ground: Default::default(),
             vertical_collision: false,
             age: 10,
@@ -3993,9 +3960,8 @@ mod slime_bounce_tests {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: crate::entity_core::EntityCore::new(1, at, Vec3::ZERO),
             no_gravity: false,
-            id: 1,
             thrower: None,
             target: None,
             stack: ItemStack {
@@ -4006,9 +3972,7 @@ mod slime_bounce_tests {
             },
             health: 5,
             fire_ticks: 0,
-            position: at,
             previous: at,
-            velocity: Vec3::ZERO,
             ground: sunrise_world::ground_support::GroundState::from_ground_flag(true),
             vertical_collision: false,
             age: 10,
@@ -4908,17 +4872,14 @@ mod item_destroyed_tests {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: crate::entity_core::EntityCore::new(1, Vec3::new(8.5, 64.0, 8.5), Vec3::ZERO),
             no_gravity: false,
-            id: 1,
             thrower: None,
             target: None,
             stack,
             health: 5,
             fire_ticks: 0,
-            position: Vec3::new(8.5, 64.0, 8.5),
             previous: Vec3::new(8.5, 64.0, 8.5),
-            velocity: Vec3::ZERO,
             ground: Default::default(),
             vertical_collision: false,
             age: 0,
@@ -5068,12 +5029,13 @@ mod orb_underwater_tests {
                     attachment_lifetime: Default::default(),
                     fall_distance: 0.0,
                     rotation: [0.0, 0.0],
-                    join: Default::default(),
+                    core: crate::entity_core::EntityCore::new(
+                        1,
+                        Vec3::ZERO,
+                        Vec3::new(v[0], v[1], v[2]),
+                    ),
                     no_gravity: false,
-                    id: 1,
-                    position: Vec3::ZERO,
                     previous: Vec3::ZERO,
-                    velocity: Vec3::new(v[0], v[1], v[2]),
                     value: 1,
                     age: 0,
                     ground: Default::default(),
@@ -5107,12 +5069,13 @@ mod render_light_tests {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: crate::entity_core::EntityCore::new(
+                1,
+                Vec3::new(0.5, y, 0.5),
+                Vec3::new(0.0, 0.0, 0.0),
+            ),
             no_gravity: false,
-            id: 1,
-            position: Vec3::new(0.5, y, 0.5),
             previous: Vec3::new(0.5, y, 0.5),
-            velocity: Vec3::new(0.0, 0.0, 0.0),
             value: 3,
             age: 0,
             ground: Default::default(),
@@ -5187,9 +5150,8 @@ mod dropped_item_light_tests {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: crate::entity_core::EntityCore::new(1, Vec3::new(0.5, y, 0.5), Vec3::ZERO),
             no_gravity: false,
-            id: 1,
             thrower: None,
             target: None,
             stack: ItemStack {
@@ -5200,9 +5162,7 @@ mod dropped_item_light_tests {
             },
             health: 5,
             fire_ticks: 0,
-            position: Vec3::new(0.5, y, 0.5),
             previous: Vec3::new(0.5, previous_y, 0.5),
-            velocity: Vec3::ZERO,
             ground: Default::default(),
             vertical_collision: false,
             age: 0,
@@ -5245,12 +5205,12 @@ mod dropped_item_light_tests {
         assert_eq!(mid[1].floor(), 64.0);
         assert_eq!(falling.light_probe(1.0)[1].floor(), 65.0);
         // Across x and z too, not just down.
-        let sliding = ItemEntity {
+        let mut sliding = ItemEntity {
             random: sunrise_core::random::LegacyRandom::new(0),
-            position: Vec3::new(1.5, 64.0, 0.5),
             previous: Vec3::new(0.5, 64.0, 0.5),
             ..item(64.0, 64.0)
         };
+        sliding.core.position = Vec3::new(1.5, 64.0, 0.5);
         assert_eq!(sliding.light_probe(0.5)[0], 1.0);
     }
 
@@ -5271,14 +5231,8 @@ mod dropped_item_light_tests {
         assert_eq!(ItemEntity::render_light(light(0, 0), true), (15 * 16) << 8);
     }
 }
-crate::impl_joined!(
-    ItemEntity,
-    ExperienceOrb,
-    ArmorStand,
-    Painting,
-    Cushion,
-    ItemFrame
-);
+crate::impl_joined_core!(ItemEntity, ExperienceOrb, ArmorStand);
+crate::impl_joined!(Painting, Cushion, ItemFrame);
 sunrise_mod_runtime::impl_attachment_lifetime!(
     ItemEntity,
     ExperienceOrb,
@@ -5322,12 +5276,9 @@ mod orb_lava_tests {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: crate::entity_core::EntityCore::new(1, at, Vec3::ZERO),
             no_gravity: false,
-            id: 1,
-            position: at,
             previous: at,
-            velocity: Vec3::ZERO,
             value: 1,
             age: 0,
             ground: Default::default(),

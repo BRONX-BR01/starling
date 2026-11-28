@@ -891,7 +891,7 @@ impl Entity for ItemEntity {
     fn native_type(&self) -> Cow<'_, str> {
         "minecraft:item".into()
     }
-    stored_motion!();
+    stored_core_motion!();
     fn selector_target(&self) -> Option<Target> {
         Some(Target::Item(self.id))
     }
@@ -944,7 +944,7 @@ impl Entity for ExperienceOrb {
     fn native_type(&self) -> Cow<'_, str> {
         "minecraft:experience_orb".into()
     }
-    stored_motion!();
+    stored_core_motion!();
     fn selector_target(&self) -> Option<Target> {
         Some(Target::Orb(self.id))
     }
@@ -995,7 +995,7 @@ impl Entity for Boat {
     fn native_type(&self) -> Cow<'_, str> {
         self.entity_type_name().into()
     }
-    stored_motion!();
+    stored_core_motion!();
     fn is_vehicle(&self) -> bool {
         true
     }
@@ -1059,7 +1059,7 @@ impl Entity for Minecart {
     fn native_type(&self) -> Cow<'_, str> {
         self.kind.id().into()
     }
-    stored_motion!();
+    stored_core_motion!();
     fn is_vehicle(&self) -> bool {
         true
     }
@@ -1148,7 +1148,7 @@ impl Entity for ArmorStand {
     fn native_type(&self) -> Cow<'_, str> {
         super::armor_stands_common::TYPE_ID.into()
     }
-    stored_motion!();
+    stored_core_motion!();
     fn selector_target(&self) -> Option<Target> {
         Some(Target::Stand(self.id))
     }
@@ -1256,7 +1256,7 @@ impl Entity for PrimedTnt {
     fn native_type(&self) -> Cow<'_, str> {
         "minecraft:tnt".into()
     }
-    stored_motion!();
+    stored_core_motion!();
     /// `EntityTypes.TNT`'s explicit `eyeHeight(0.15F)`. Nothing vanilla reads
     /// for TNT depends on it (only `isEyeInFluid` does), but it is the type's.
     fn fluid_eye_y(&self) -> f64 {
@@ -1334,7 +1334,7 @@ impl Entity for FallingBlock {
     fn native_type(&self) -> Cow<'_, str> {
         "minecraft:falling_block".into()
     }
-    stored_motion!();
+    stored_core_motion!();
     fn selector_target(&self) -> Option<Target> {
         Some(Target::Falling(self.id))
     }
@@ -1396,7 +1396,7 @@ impl Entity for Projectile {
     fn native_type(&self) -> Cow<'_, str> {
         self.entity_type().into()
     }
-    stored_motion!();
+    stored_core_motion!();
     fn selector_target(&self) -> Option<Target> {
         use sunrise_sim::projectiles::ProjectileKind as K;
         // The kinds /data can write (entity_nbt).
@@ -1488,7 +1488,7 @@ impl Entity for Rocket {
     fn native_type(&self) -> Cow<'_, str> {
         "minecraft:firework_rocket".into()
     }
-    stored_motion!();
+    stored_core_motion!();
     fn selector_target(&self) -> Option<Target> {
         Some(Target::Rocket(self.id))
     }

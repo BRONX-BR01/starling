@@ -798,21 +798,21 @@ impl ServerGame<'_> {
         self.forget_untied_knots();
         let next = &mut self.server.next_entity;
         use super::entity_residency::{assign_resident_core_ids, assign_resident_ids};
-        assign_resident_ids!(self.common.entities.tnts, t, next, None);
-        assign_resident_ids!(
+        assign_resident_core_ids!(self.common.entities.tnts, t, next, None);
+        assign_resident_core_ids!(
             self.common.entities.falling,
             f,
             next,
             Some(&f.attachment_lifetime)
         );
-        assign_resident_ids!(
+        assign_resident_core_ids!(
             self.common.entities.projectiles,
             p,
             next,
             Some(&p.attachment_lifetime)
         );
         assign_resident_core_ids!(self.common.entities.tridents, t, next, None);
-        assign_resident_ids!(self.common.entities.rockets, r, next, None);
+        assign_resident_core_ids!(self.common.entities.rockets, r, next, None);
         assign_resident_ids!(self.common.entities.crystals, c, next, None);
         assign_resident_ids!(
             self.common.entities.bolts,
@@ -1573,12 +1573,9 @@ mod tests {
                 size_answer: None,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0; 2],
-                join: Default::default(),
+                core: sunrise_sim::entity_core::EntityCore::new(0, Vec3::ZERO, Vec3::ZERO),
                 no_gravity: false,
-                id: 0,
-                position: Vec3::ZERO,
                 previous: Vec3::ZERO,
-                velocity: Vec3::ZERO,
                 fuse: 80,
                 ticks: 0,
                 ground: Default::default(),
@@ -1595,14 +1592,11 @@ mod tests {
                 size_answer: None,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0; 2],
-                join: Default::default(),
-                id: 0,
+                core: sunrise_sim::entity_core::EntityCore::new(0, Vec3::ZERO, Vec3::ZERO),
                 state: game.common.world.air,
                 blocks_building: false,
                 start_pos: Default::default(),
-                position: Vec3::ZERO,
                 previous: Vec3::ZERO,
-                velocity: Vec3::ZERO,
                 age: 0,
                 no_gravity: false,
                 portal: Default::default(),
