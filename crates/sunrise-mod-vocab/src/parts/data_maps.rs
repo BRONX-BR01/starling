@@ -40,6 +40,7 @@ impl dyn Registrar + '_ {
 /// advertised and synced over the network (`neoforge:villager_compostables` has no
 /// network codec in NeoForge).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BuiltinDataMapSpec {
     /// Target registry identifier (for example `"minecraft:block"`).
     pub registry: &'static str,
