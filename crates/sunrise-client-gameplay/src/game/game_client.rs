@@ -1544,7 +1544,7 @@ impl crate::game::ClientGame<'_> {
                     // keyboard's focus made up is not the mouse: it fires
                     // nothing.
                     let scroll = [scaled(raw_x), scaled(raw_y)];
-                    if !self.menu_focus_synthetic_pointer() {
+                    if !self.menu_focus_synthetic_pointer() && !self.client.synthetic_input.get() {
                         let modifiers = glfw_modifiers(self.client.modifiers);
                         if let Some(receiver) = self.observed_input_screen() {
                             let mut canceled = false;
@@ -1744,7 +1744,9 @@ impl crate::game::ClientGame<'_> {
                     if pressed {
                         self.mod_browser_other_press(button == MouseButton::Left);
                     }
-                    if let Some(receiver) = &receiver {
+                    if !self.client.synthetic_input.get()
+                        && let Some(receiver) = &receiver
+                    {
                         let mut canceled = false;
                         if pressed {
                             self.native_screen_mouse_button_pressed_pre(
@@ -2932,6 +2934,7 @@ impl crate::game::ClientGame<'_> {
     /// `true` when an early handler consumed the event.
     fn screen_mouse_moved(&mut self, delta: [f32; 2]) -> bool {
         if self.menu_focus_synthetic_pointer()
+            || self.client.synthetic_input.get()
             || delta == [0.0; 2]
             || self.client.screen_grab
             || !mod_api::__private::listened(mod_api::HookId::ScreenMouseMovedPre)

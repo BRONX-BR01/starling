@@ -201,6 +201,26 @@ impl MountedScreenWidgets {
         inner.entries.get(idx)?.as_ref().map(|entry| entry.id)
     }
 
+    /// Bounding rectangle `[x, y, width, height]` of the currently focused mounted widget, if any.
+    pub fn focused_rect(&self) -> Option<[f32; 4]> {
+        let inner = self.inner.borrow();
+        let idx = inner.focused?;
+        let entry = inner.entries.get(idx)?.as_ref()?;
+        if entry.disabled {
+            return None;
+        }
+        match &entry.kind {
+            MountedWidgetKind::Button { state, .. } => state.visible.then_some(state.rect),
+            MountedWidgetKind::TextField {
+                edit_box, visible, ..
+            } => visible.then_some([edit_box.x, edit_box.y, edit_box.width, edit_box.height]),
+            MountedWidgetKind::Custom(widget) => {
+                let rect = widget.bounds();
+                (widget.visible() && valid_widget_rect(rect)).then_some(rect)
+            }
+        }
+    }
+
     /// Bump the screen-widget generation, clear focus/drag/override state, and dispose all entries.
     pub fn clear(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));

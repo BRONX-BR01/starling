@@ -91,6 +91,9 @@ pub struct RecipeUi {
     pub(in crate::game) time: f32,
     pub(in crate::game) ghost: Vec<Ghost>,
     pub(in crate::game) overlay: Option<Overlay>,
+    /// Last-drawn hovered recipe entry (`(entry_index, craftable, alternatives)`),
+    /// recorded by `draw_book_panel` from `RecipeBookPage.extractRenderState`.
+    pub(in crate::game) drawn_hovered_entry: Option<(usize, bool, usize)>,
     /// A press landed in the search box, so a drag selects text in it.
     pub(in crate::game) search_drag: bool,
     pub(in crate::game) view: View,
@@ -1133,58 +1136,31 @@ impl crate::game::ClientGame<'_> {
         if !self.book_open(book_type) || self.common.spectator() {
             return Some(mod_api::RecipeBookView::new(false, None));
         }
-        let hovered =
-            self.hovered_recipe_entry()
-                .and_then(|(entry_index, craftable, alternatives)| {
-                    let entry = self
-                        .client
-                        .recipe_ui
-                        .0
-                        .book
-                        .as_ref()?
-                        .entries
-                        .get(entry_index)?;
-                    let results = entry
-                        .results()
-                        .iter()
-                        .filter_map(|stack| stack.try_into_api().ok())
-                        .collect();
-                    Some(mod_api::RecipeEntry::new(
-                        entry.id.clone(),
-                        entry.display_id,
-                        craftable,
-                        alternatives,
-                        results,
-                    ))
-                });
+        let hovered = self.client.recipe_ui.0.drawn_hovered_entry.and_then(
+            |(entry_index, craftable, alternatives)| {
+                let entry = self
+                    .client
+                    .recipe_ui
+                    .0
+                    .book
+                    .as_ref()?
+                    .entries
+                    .get(entry_index)?;
+                let results = entry
+                    .results()
+                    .iter()
+                    .filter_map(|stack| stack.try_into_api().ok())
+                    .collect();
+                Some(mod_api::RecipeEntry::new(
+                    entry.id.clone(),
+                    entry.display_id,
+                    craftable,
+                    alternatives,
+                    results,
+                ))
+            },
+        );
         Some(mod_api::RecipeBookView::new(true, hovered))
-    }
-    /// The hovered recipe button or overlay entry under the pointer: `(entry_index, craftable, alternatives)`.
-    fn hovered_recipe_entry(&self) -> Option<(usize, bool, usize)> {
-        let batch = self.batch_for_size()?;
-        let cursor = self.client.cursor;
-        if let Some(overlay) = &self.client.recipe_ui.0.overlay {
-            let maxrow = if overlay.entries.len() <= 16 { 4 } else { 5 };
-            return overlay
-                .entries
-                .iter()
-                .enumerate()
-                .find_map(|(n, &(idx, craftable))| {
-                    let x = overlay.x + 4.0 + 25.0 * (n % maxrow) as f32;
-                    let y = overlay.y + 5.0 + 25.0 * (n / maxrow) as f32;
-                    inside(cursor, x, y, 24.0, 24.0).then_some((idx, craftable, 1))
-                });
-        }
-        let (xo, yo) = self.book_origin(&batch);
-        let first = self.client.recipe_ui.0.page * 20;
-        (0..20).find_map(|n| {
-            let button = self.client.recipe_ui.0.view.buttons.get(first + n)?;
-            let (x, y) = Self::button_pos(xo, yo, n);
-            inside(cursor, x, y, 25.0, 25.0).then(|| {
-                let &(idx, craftable) = &button.entries[self.swap_index() % button.entries.len()];
-                (idx, craftable, button.entries.len())
-            })
-        })
     }
     /// The recipe book's buttons keyboard/controller focus can reach: the book button,
     /// recipes, page arrows, the craftable filter and the tabs (GUI pixels;
@@ -2148,6 +2124,25 @@ impl crate::game::ClientGame<'_> {
             text_width: &text_width,
         };
         let drawn = screen::draw_grouped(&layout);
+        // Record the last-drawn hovered recipe entry from `extractRenderState` (`draw_grouped`).
+        let swap = self.swap_index();
+        self.client.recipe_ui.0.drawn_hovered_entry = drawn.hovered_entry.and_then(|entry| {
+            let ui = &self.client.recipe_ui.0;
+            match entry {
+                screen::HoveredRecipeEntry::Overlay(idx) => ui
+                    .overlay
+                    .as_ref()?
+                    .entries
+                    .get(idx)
+                    .map(|&(entry_idx, craftable)| (entry_idx, craftable, 1)),
+                screen::HoveredRecipeEntry::Button(idx) => {
+                    let button = ui.view.buttons.get(first + idx)?;
+                    let &(entry_idx, craftable) =
+                        button.entries.get(swap % button.entries.len())?;
+                    Some((entry_idx, craftable, button.entries.len()))
+                }
+            }
+        });
         // The tabs as painted are the region `ScreenView::regions` reports (with a subscriber).
         if self.screen_view_listened() {
             self.client

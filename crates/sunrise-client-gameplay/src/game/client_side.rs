@@ -1335,6 +1335,9 @@ pub struct ClientState {
     pub(in crate::game::client_side) ime_allowed: bool,
     /// Whether a client mod asked to hide the operating-system cursor while ungrabbed.
     pub(in crate::game::client_side) os_cursor_hidden: bool,
+    /// True while a mod's synthetic input injection (`inject_key`, `inject_char`, `inject_scroll`)
+    /// is dispatching so device-input mod hooks do not mistake synthetic input for physical input.
+    pub(in crate::game) synthetic_input: std::cell::Cell<bool>,
     /// The character of the key held down, for the input method's echo of it.
     pub(in crate::game::client_side) held_key_text: ime::HeldKeyText,
     /// The candidate window's area last given to the window, in pixels.
@@ -2047,6 +2050,7 @@ impl ClientState {
             focus_after_run: None,
             ime_allowed: false,
             os_cursor_hidden: false,
+            synthetic_input: std::cell::Cell::new(false),
             held_key_text: Default::default(),
             ime_area: None,
             focus_lost: None,
