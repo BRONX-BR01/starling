@@ -460,6 +460,11 @@ fn save_time_attachment_codecs_encode_on_server_thread_with_registry_context_and
             );
             assert_eq!(*SYNC_EVENTS.lock().unwrap(), vec![(true, true, true, true)]);
 
+            // `attachment_snapshot` reads `entries` without draining `ordered`; discard the
+            // earlier `set(0)` incremental update so the next sub-case tests `sync_data` alone.
+            game.attachment_map_quiet(Holder::Level, AttachmentAccess::Existing)
+                .unwrap()
+                .discard_sync_changes();
             SYNC_EVENTS.lock().unwrap().clear();
             keys.optional.sync_data(game, Holder::Level).unwrap();
             let codec_ctx = game.side_attachment_codec_context();
