@@ -90,7 +90,7 @@ impl PartRegistrar {
                 if declared_by == Some(part.mod_id) {
                     if has_owner {
                         refusals.push(SingleRegistrantRefusal::Duplicate {
-                            hook,
+                            hook: name,
                             entity: id.to_string(),
                             attached_by: part.mod_id,
                         });
