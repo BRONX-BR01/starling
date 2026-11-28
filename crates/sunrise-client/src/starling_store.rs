@@ -184,9 +184,39 @@ pub struct Library {
     pub size: u64,
     /// What the library says it is (`sunrise_native_build`): "<build> <mod> <version> <rustc>".
     pub identity: String,
+    /// The mods the library holds when it is several built together (`id` [`MIXINS`]: the mods with
+    /// mixins a game has on, as Sunrise's desktop builds them); empty for a mod's own library.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mods: Vec<String>,
+}
+
+/// The id of the library of several mods with mixins built together (mod-builds' mod_lib.py
+/// `MIXINS`, the game's tools/android_native_sdk.py `stage_mixins`).
+pub const MIXINS: &str = "mixins";
+
+/// A set job's source: the SHA-256 of its packages' SHA-256s, sorted and joined by newlines, as
+/// mod-builds' mod_lib.py `set_source` and its Compile service (`modSetJobOf`) say it. Its job is
+/// [`job_of`] it, as a package's is.
+pub fn set_source(digests: &[String]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut sorted: Vec<&str> = digests.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    Sha256::digest(sorted.join("\n").as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 impl Library {
+    /// The mods this library plays: its own, or those it holds.
+    pub fn held(&self) -> Vec<&str> {
+        if self.mods.is_empty() {
+            vec![self.id.as_str()]
+        } else {
+            self.mods.iter().map(String::as_str).collect()
+        }
+    }
+
     /// Whether this row is one a phone may load for `build`: plain names, the job its source's,
     /// and an identity for that build.
     fn plain(&self, build: &str) -> bool {

@@ -787,58 +787,93 @@ fn compile_from_store(
         .into_iter()
         .filter(|b| b.build == own)
         .collect();
-    let mut list: Vec<store::Wanted> = wanted.iter().map(|(_, w)| w.clone()).collect();
+    // The mods with mixins (rows in `[native]`): two or more are built together, into one library,
+    // as Sunrise's desktop builds them. Built apart, each brought its own copy of a game function
+    // they both change, and the game refused the second and closed (Better Inventory, Supercam and
+    // Hookline, 2026-11-28). One goes the way of any mod.
+    let mixins: Vec<&(PathBuf, store::Wanted)> = wanted
+        .iter()
+        .filter(|(path, _)| has_mixin_rows(path))
+        .collect();
+    let together = mixins.len() >= 2;
+    let mut list: Vec<store::Wanted> = wanted
+        .iter()
+        .filter(|(_, w)| !together || mixins.iter().all(|(_, m)| m.id != w.id))
+        .map(|(_, w)| w.clone())
+        .collect();
     // A mod that doesn't compile is left out and the others play: one failure used to keep every
     // mod out of the game, the ones that compiled too (2026-11-28).
     let mut left_out: Vec<String> = Vec::new();
-    let (build, libraries) = loop {
-        let plan = store::plan(
-            &builds,
-            |b| {
-                let url = store::download(repo, &store::mods_tag(&b.build), store::INDEX);
-                let text = github_text(agent, &url).ok().flatten()?;
-                store::index(&text, &b.build).ok()
-            },
-            &list,
-            abi,
-            Some(own),
-        );
-        match plan {
-            store::Plan::Ready { build, libraries } => break (build, libraries),
-            store::Plan::Ask {
-                build,
-                mut have,
-                missing,
-            } => {
-                let (built, failed) =
-                    build_in_store(agent, server, &build, &missing, &wanted, shared, asked)?;
-                have.extend(built);
-                left_out.extend(failed);
-                break (build, have);
-            }
-            store::Plan::Fails { id, error } => {
-                let why = if error.contains(WHOLE_GAME) {
-                    log::warn!("Sunrise: {id} needs the whole-game Compile: {error}");
-                    "it can't be compiled on this Starling yet (it needs the whole-game Compile)"
-                        .to_owned()
-                } else {
-                    error
-                };
-                left_out.push(format!("{id}: {why}"));
-                list.retain(|w| w.id != id);
-                if list.is_empty() {
-                    return Err(left_out.join("\n"));
+    // This game's own build in the store, for the mods with mixins alone.
+    let own_row = builds.iter().find(|b| b.abis.contains_key(abi)).cloned();
+    let (build, mut libraries) = if list.is_empty() {
+        let Some(build) = own_row.clone() else {
+            return Ok(FromStore::NotHere(format!(
+                "The mod store has no libraries for this Starling ({}, {abi}) yet. Try again in \
+                 a while.",
+                &own[..own.len().min(10)]
+            )));
+        };
+        (build, Vec::new())
+    } else {
+        loop {
+            let plan = store::plan(
+                &builds,
+                |b| {
+                    let url = store::download(repo, &store::mods_tag(&b.build), store::INDEX);
+                    let text = github_text(agent, &url).ok().flatten()?;
+                    store::index(&text, &b.build).ok()
+                },
+                &list,
+                abi,
+                Some(own),
+            );
+            match plan {
+                store::Plan::Ready { build, libraries } => break (build, libraries),
+                store::Plan::Ask {
+                    build,
+                    mut have,
+                    missing,
+                } => {
+                    let (built, failed) =
+                        build_in_store(agent, server, &build, &missing, &wanted, shared, asked)?;
+                    have.extend(built);
+                    left_out.extend(failed);
+                    break (build, have);
                 }
-            }
-            store::Plan::NoBuild => {
-                return Ok(FromStore::NotHere(format!(
-                    "The mod store has no libraries for this Starling ({}, {abi}) yet. Try again \
+                store::Plan::Fails { id, error } => {
+                    let why = if error.contains(WHOLE_GAME) {
+                        log::warn!("Sunrise: {id} needs the whole-game Compile: {error}");
+                        "it can't be compiled on this Starling yet (it needs the whole-game Compile)"
+                        .to_owned()
+                    } else {
+                        error
+                    };
+                    left_out.push(format!("{id}: {why}"));
+                    list.retain(|w| w.id != id);
+                    if list.is_empty() {
+                        match (&own_row, together) {
+                            (Some(build), true) => break (build.clone(), Vec::new()),
+                            _ => return Err(left_out.join("\n")),
+                        }
+                    }
+                }
+                store::Plan::NoBuild => {
+                    return Ok(FromStore::NotHere(format!(
+                        "The mod store has no libraries for this Starling ({}, {abi}) yet. Try again \
                      in a while.",
-                    &own[..own.len().min(10)]
-                )));
+                        &own[..own.len().min(10)]
+                    )));
+                }
             }
         }
     };
+    if together {
+        match build_set_in_store(agent, server, &build, &mixins, shared, asked)? {
+            Ok(library) => libraries.push(library),
+            Err(why) => left_out.push(why),
+        }
+    }
     if libraries.is_empty() {
         return Err(left_out.join("\n"));
     }
@@ -896,44 +931,45 @@ fn put_native_libs(
     let _ = std::fs::remove_dir_all(&next);
     std::fs::create_dir_all(next.join(PACKAGES)).map_err(io(&next))?;
     let cache = dir().join(STORE_LIBS);
+    let mut mods: Vec<serde_json::Value> = Vec::new();
     for library in libraries {
         let to = next.join(&library.library);
         // A real file, never a link: the loader refuses links.
         if std::fs::hard_link(cache.join(&library.file), &to).is_err() {
             std::fs::copy(cache.join(&library.file), &to).map_err(io(&to))?;
         }
-        let Some((path, _)) = wanted.iter().find(|(_, w)| w.id == library.id) else {
-            return Err(format!("{} went from the folder.", library.id));
-        };
-        let Ok(bundle) = sunrise_mod_package::index::native::Bundle::read(path) else {
-            return Err(format!("{}: can't be read", path.display()));
-        };
-        // The whole package, its source too: the game refuses a `[native]` manifest without it
-        // ("inconsistent code declaration"). Only plain names inside the package's folder.
-        let package = next.join(PACKAGES).join(&library.id);
-        std::fs::create_dir_all(&package).map_err(io(&package))?;
-        for (name, bytes) in &bundle.files {
-            let inside = std::path::Path::new(name);
-            let plain = !name.contains('\\')
-                && inside.components().count() > 0
-                && inside
-                    .components()
-                    .all(|c| matches!(c, std::path::Component::Normal(_)));
-            if !plain {
-                return Err(format!("{}: {name} is outside the package", library.id));
+        // Its mod's package, or each of the mods it holds (the mods with mixins built together).
+        for id in library.held() {
+            let Some((path, _)) = wanted.iter().find(|(_, w)| w.id == id) else {
+                return Err(format!("{id} went from the folder."));
+            };
+            let Ok(bundle) = sunrise_mod_package::index::native::Bundle::read(path) else {
+                return Err(format!("{}: can't be read", path.display()));
+            };
+            mods.push(serde_json::json!({"id": id, "version": bundle.manifest.version.clone()}));
+            // The whole package, its source too: the game refuses a `[native]` manifest without it
+            // ("inconsistent code declaration"). Only plain names inside the package's folder.
+            let package = next.join(PACKAGES).join(id);
+            std::fs::create_dir_all(&package).map_err(io(&package))?;
+            for (name, bytes) in &bundle.files {
+                let inside = std::path::Path::new(name);
+                let plain = !name.contains('\\')
+                    && inside.components().count() > 0
+                    && inside
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)));
+                if !plain {
+                    return Err(format!("{id}: {name} is outside the package"));
+                }
+                let to = package.join(inside);
+                if let Some(parent) = to.parent() {
+                    std::fs::create_dir_all(parent).map_err(io(parent))?;
+                }
+                std::fs::write(&to, bytes).map_err(io(&to))?;
             }
-            let to = package.join(inside);
-            if let Some(parent) = to.parent() {
-                std::fs::create_dir_all(parent).map_err(io(parent))?;
-            }
-            std::fs::write(&to, bytes).map_err(io(&to))?;
         }
     }
     std::fs::write(next.join(store::RECORD), store::record(libraries)).map_err(io(&next))?;
-    let mods: Vec<serde_json::Value> = libraries
-        .iter()
-        .map(|l| serde_json::json!({"id": l.id, "version": l.version}))
-        .collect();
     let about = serde_json::json!({"mods": mods, "build": own_build()});
     std::fs::write(next.join("build.json"), about.to_string()).map_err(io(&next))?;
     // What it was made from, when it holds every mod on: a mod replaced under the same id makes
@@ -941,7 +977,7 @@ fn put_native_libs(
     // page still offers Compile: the record of the whole set hid it.
     let whole = wanted
         .iter()
-        .all(|(_, w)| libraries.iter().any(|l| l.id == w.id));
+        .all(|(_, w)| libraries.iter().any(|l| l.held().contains(&w.id.as_str())));
     if whole && let Some(sent) = request_digest() {
         std::fs::write(next.join(SENT), sent).map_err(io(&next))?;
     }
@@ -1109,10 +1145,7 @@ fn build_in_store(
     asked: &mut u32,
 ) -> Result<(Vec<store::Library>, Vec<String>), String> {
     let abi = releases::process_abi();
-    let repo = store::STORE_REPO;
-    let tag = store::mods_tag(&build.build);
     let mut pending = Vec::new();
-    let mut failed = Vec::new();
     for w in missing {
         let path = wanted
             .iter()
@@ -1142,8 +1175,103 @@ fn build_in_store(
         if answer["job"].as_str() != Some(job.as_str()) {
             return Err("The build server gave another job.".into());
         }
-        pending.push((w.clone(), job));
+        pending.push((w.id.clone(), job));
     }
+    wait_in_store(agent, server, build, pending, shared, asked)
+}
+
+/// The mods with mixins a game has on (`mixins`, two or more) built together for `build`, into one
+/// library, as Sunrise's desktop builds them: the store's library of this very set, else the
+/// service asked once (`POST /v2/mods`, each package after its length) and its answer waited for.
+/// Ok(Err) when the set doesn't compile (`<mods>: <why>`), which leaves them out and the others in.
+fn build_set_in_store(
+    agent: &ureq::Agent,
+    server: &str,
+    build: &store::Build,
+    mixins: &[&(PathBuf, store::Wanted)],
+    shared: &Mutex<Shared>,
+    asked: &mut u32,
+) -> Result<Result<store::Library, String>, String> {
+    let abi = releases::process_abi();
+    let tag = store::mods_tag(&build.build);
+    let mut ids: Vec<String> = mixins.iter().map(|(_, w)| w.id.clone()).collect();
+    ids.sort();
+    let label = ids.join(", ");
+    let mut packages = Vec::new();
+    let mut digests = Vec::new();
+    for (path, _) in mixins {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        digests
+            .push(file_sha256(path).ok_or_else(|| format!("{}: can't be read", path.display()))?);
+        packages.push(bytes);
+    }
+    let job = store::job_of(&store::set_source(&digests), abi);
+    let plays = |library: &store::Library| {
+        let mut held: Vec<&str> = library.held();
+        held.sort_unstable();
+        held == ids.iter().map(String::as_str).collect::<Vec<_>>()
+    };
+    // Built before for these very mods on this build: nothing to ask.
+    if let Ok(Some((store::Answer::Done { .. }, json))) =
+        answer_in(agent, store::STORE_REPO, &tag, &job)
+    {
+        return Ok(store::Library::from_answer(&json, &build.build)
+            .filter(|l| plays(l))
+            .ok_or_else(|| format!("{label}: the store's answer is not one to load.")));
+    }
+    let mut body = Vec::new();
+    for bytes in &packages {
+        body.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        body.extend_from_slice(bytes);
+    }
+    if body.len() > LARGEST_REQUEST {
+        return Ok(Err(format!("{label}: too big to compile together.")));
+    }
+    {
+        let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        s.status = format!("Sending {} to GitHub, together...", mods_label(&ids));
+        s.building_since = None;
+    }
+    *asked += 1;
+    let answer: serde_json::Value = agent
+        .post(&format!("{server}/v2/mods?build={}&abi={abi}", build.build))
+        .set("Content-Type", "application/octet-stream")
+        .send_bytes(&body)
+        .map_err(service_error)?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+    if answer["job"].as_str() != Some(job.as_str()) {
+        return Err("The build server gave another job.".into());
+    }
+    let (built, failed) = wait_in_store(
+        agent,
+        server,
+        build,
+        vec![(label.clone(), job)],
+        shared,
+        asked,
+    )?;
+    Ok(match built.into_iter().next() {
+        Some(library) if plays(&library) => Ok(library),
+        Some(_) => Err(format!("{label}: the store's library holds other mods.")),
+        None => Err(failed.join("\n")),
+    })
+}
+
+/// The answers of the jobs `pending` (each a label for the player, and its job) waited for in
+/// `build`'s store, as Compile's are (`wait_on_github`): those built, and those that failed
+/// (`<label>: <why>`). One that fails doesn't keep the others out.
+fn wait_in_store(
+    agent: &ureq::Agent,
+    server: &str,
+    build: &store::Build,
+    mut pending: Vec<(String, String)>,
+    shared: &Mutex<Shared>,
+    asked: &mut u32,
+) -> Result<(Vec<store::Library>, Vec<String>), String> {
+    let repo = store::STORE_REPO;
+    let tag = store::mods_tag(&build.build);
+    let mut failed = Vec::new();
     {
         let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
         s.status = "Compiling...".into();
@@ -1164,10 +1292,8 @@ fn build_in_store(
             match answer_in(agent, repo, &tag, &job) {
                 Ok(Some((store::Answer::Done { .. }, json))) => {
                     quiet = 0;
-                    let library =
-                        store::Library::from_answer(&json, &build.build).ok_or_else(|| {
-                            format!("{}: the store's answer is not one to load.", w.id)
-                        })?;
+                    let library = store::Library::from_answer(&json, &build.build)
+                        .ok_or_else(|| format!("{w}: the store's answer is not one to load."))?;
                     built.push(library);
                     continue;
                 }
@@ -1176,7 +1302,7 @@ fn build_in_store(
                     if looks == 0 && !settled {
                         stale.insert(job.clone(), at);
                     } else if settled || stale.get(&job) != Some(&at) {
-                        failed.push(format!("{}: {error}", mods_label(&[w.id.clone()])));
+                        failed.push(format!("{}: {error}", mods_label(&[w.clone()])));
                         continue;
                     }
                 }
@@ -1208,7 +1334,7 @@ fn build_in_store(
                             match told(status, true, shared) {
                                 Ok(Some(_)) => wait = Duration::ZERO,
                                 Ok(None) => {}
-                                Err(e) => gone.push((job.clone(), format!("{}: {e}", w.id))),
+                                Err(e) => gone.push((job.clone(), format!("{w}: {e}"))),
                             }
                         }
                     }
@@ -1230,6 +1356,20 @@ fn build_in_store(
         looks += 1;
     }
     Ok((built, failed))
+}
+
+/// Whether the native mod at `path` has rows in `[native]` (mixins, modules, bridges, loops): such
+/// mods are built together (tools/android_native_sdk.py `stage_mixins`).
+fn has_mixin_rows(path: &std::path::Path) -> bool {
+    sunrise_mod_package::index::native::Bundle::read(path)
+        .ok()
+        .and_then(|bundle| bundle.manifest.native)
+        .is_some_and(|n| {
+            !(n.mixin.is_empty()
+                && n.module.is_empty()
+                && n.bridge.is_empty()
+                && n.r#loop.is_empty())
+        })
 }
 
 /// What the service says of a job on its way, on the card: Ok(Some) once done, Ok(None) while it
