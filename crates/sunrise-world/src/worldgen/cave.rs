@@ -910,6 +910,26 @@ mod dungeon_spawner_data_tests {
                 ),
             ]));
         }
+        defaults.insert(
+            "minecraft:pale_moss_carpet".into(),
+            Tag::Int(states.len() as i32),
+        );
+        for bottom in ["true", "false"] {
+            for mut n in 0..81 {
+                let mut props = Compound::from([("bottom".into(), Tag::String(bottom.into()))]);
+                for side in ["north", "east", "south", "west"] {
+                    props.insert(
+                        side.into(),
+                        Tag::String(["none", "low", "tall"][n % 3].into()),
+                    );
+                    n /= 3;
+                }
+                states.push(Tag::compound([
+                    ("id", Tag::String("minecraft:pale_moss_carpet".into())),
+                    ("properties", Tag::Compound(props)),
+                ]));
+            }
+        }
         let registry = BlockRegistry::from_nbt(&Tag::compound([
             ("DataVersion", Tag::Int(crate::DATA_VERSION)),
             ("states", Tag::List(states.clone())),
@@ -940,6 +960,7 @@ mod dungeon_spawner_data_tests {
             blocks_prop.insert(name.into(), Tag::Byte(mask));
         }
         blocks_prop.insert("minecraft:chest".into(), Tag::Byte(0));
+        blocks_prop.insert("minecraft:pale_moss_carpet".into(), Tag::Byte(0));
         let properties = BlockPropertiesRegistry::from_nbt(
             &Tag::compound([
                 ("DataVersion", Tag::Int(crate::DATA_VERSION)),

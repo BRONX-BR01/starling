@@ -1418,7 +1418,10 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
                 )),
                 Err(DataMapError::InvalidKey),
             ];
-            assert_eq!(*prof_reads.lock().unwrap(), [expected_prof.clone()]);
+            assert_eq!(
+                prof_reads.lock().unwrap().as_slice(),
+                std::slice::from_ref(&expected_prof)
+            );
             assert!(game.run_command("reload"));
             assert_eq!(*seen.lock().unwrap(), both(14));
             assert_eq!(
