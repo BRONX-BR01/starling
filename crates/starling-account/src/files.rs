@@ -211,6 +211,15 @@ fn fetch_checked(url: &str, sha1: &str, name: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Whether the version file under `root` is one `pins` accept: files an earlier download left
+/// with another (Mojang re-issued 26.3.json on 25 Nov 2026 with other libraries) are fetched
+/// again, as the preparation refuses that file.
+pub fn version_file_pinned(pins: &Pins, root: &Path) -> bool {
+    let v = &pins.version;
+    std::fs::read(root.join("versions").join(v).join(format!("{v}.json")))
+        .is_ok_and(|data| pins.manifests.contains(&sha1_hex(&data)))
+}
+
 /// Write through a `.part` file, so a cut-off write never looks finished.
 fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {

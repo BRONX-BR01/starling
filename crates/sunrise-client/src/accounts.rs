@@ -198,7 +198,12 @@ pub fn files() -> Files {
     let mut s = shared();
     if !s.files_seen {
         s.files_seen = true;
-        if s.files == Files::Missing && files_root().join(FILES_DONE).exists() {
+        // Done with the version file this Starling pins: an earlier version's download (another
+        // 26.3.json) is fetched again, as the preparation refuses it.
+        if s.files == Files::Missing
+            && files_root().join(FILES_DONE).exists()
+            && starling_account::files::version_file_pinned(&Pins::starling(), &files_root())
+        {
             s.files = Files::Ready;
         }
     }
