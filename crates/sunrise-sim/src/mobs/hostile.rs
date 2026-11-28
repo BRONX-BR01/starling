@@ -433,7 +433,7 @@ pub fn creeper_tick(m: &mut Mob, events: &mut Vec<MobEvent>) {
                     .extra
                     .effects
                     .iter()
-                    .map(|effect| m.active_effect_instance(effect))
+                    .map(|effect| m.active_effect(effect))
                     .collect(),
             });
         }

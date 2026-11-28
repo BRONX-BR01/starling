@@ -207,7 +207,7 @@ pub fn write_mob(
         map.remove(&sunrise_core::nbt::JavaString::from("active_effects"));
     } else {
         let effects = m.extra.effects.iter().map(|effect| {
-            let mut instance = m.active_effect_instance(effect);
+            let mut instance = m.active_effect(effect);
             instance.hidden = m
                 .extra
                 .effect_chains
