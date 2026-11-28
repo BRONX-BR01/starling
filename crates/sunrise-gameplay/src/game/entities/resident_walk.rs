@@ -332,7 +332,7 @@ impl LevelProjection<'_, '_> {
                     .known_uuid
                     .or_else(|| persist.uuids.get(&id).copied());
             }
-            let provisional = self.provisional_admission(member, id);
+            let provisional = self.provisional_admission(member, id, availability);
             member.qualifiers.provisional_admission |= provisional;
         }
         member.state = member.state_at(availability);
@@ -466,7 +466,12 @@ impl LevelProjection<'_, '_> {
     }
 
     #[inline(always)]
-    fn provisional_admission(&self, member: MembershipRecord, id: u32) -> bool {
+    fn provisional_admission(
+        &self,
+        member: MembershipRecord,
+        id: u32,
+        availability: MembershipAvailability,
+    ) -> bool {
         if id == 0 {
             return false;
         }
@@ -479,7 +484,9 @@ impl LevelProjection<'_, '_> {
         }
         let persist = self.sources.persist;
         let join = member.location.join;
-        if !member.policy.join_hook
+        if (member.location.owner.kind == Kind::Other
+            && availability == MembershipAvailability::Taken)
+            || !member.policy.join_hook
             || !join.is_joined()
             || persist.live.binary_search_by_key(&id, |row| row.0).is_ok()
             || persist.admitted_joins.contains(&(join, id))

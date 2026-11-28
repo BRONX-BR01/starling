@@ -2000,6 +2000,86 @@ fn all_bound_families_and_actors_match_raw_storage_oracle() {
     });
 }
 
+#[inline(always)]
+fn legacy_kind(game: &ServerGame<'_>, handle: EntityHandle) -> (Kind, u32) {
+    match handle {
+        EntityHandle::Mob(i) => (Kind::Mob, game.common.entities.mobs[i].id),
+        EntityHandle::Item(i) => (Kind::Item, game.common.entities.dropped[i].id),
+        EntityHandle::Boat(i) => (Kind::Boat, game.common.entities.boats[i].id),
+        EntityHandle::Cart(i) => (Kind::Cart, game.common.entities.carts[i].id),
+        EntityHandle::ArmorStand(i) => (Kind::Stand, game.common.entities.armor_stands[i].id),
+        EntityHandle::Tnt(i) => (Kind::Tnt, game.common.entities.tnts[i].id),
+        EntityHandle::Falling(i) => (Kind::Falling, game.common.entities.falling[i].id),
+        EntityHandle::Orb(i) => (Kind::Orb, game.common.entities.orbs[i].id),
+        EntityHandle::Projectile(i) => (Kind::Projectile, game.common.entities.projectiles[i].id),
+        EntityHandle::Rocket(i) => (Kind::Rocket, game.common.entities.rockets[i].id),
+        EntityHandle::Trident(i) => (Kind::Trident, game.common.entities.tridents[i].id),
+        EntityHandle::General(i) => (Kind::General, game.common.entities.general.rows[i].id),
+    }
+}
+
+#[inline(always)]
+fn is_twelve(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Mob
+            | Kind::Item
+            | Kind::Boat
+            | Kind::Cart
+            | Kind::Stand
+            | Kind::Tnt
+            | Kind::Falling
+            | Kind::Orb
+            | Kind::Projectile
+            | Kind::Rocket
+            | Kind::Trident
+            | Kind::General
+    )
+}
+
+#[inline(always)]
+fn assert_recorded_legacy_order(game: &ServerGame<'_>, expected: &[ExpectedRow]) {
+    let mut legacy = Vec::new();
+    let status = entity_lists_of!(&game.common).walk_in_join_order(|handle, join| {
+        let (kind, id) = legacy_kind(game, handle);
+        let id = NonZeroU32::new(id);
+        if expected.iter().any(|row| {
+            row.ordered
+                && row.address.location.owner.kind == kind
+                && row.address.location.join == join
+                && row.address.id == id
+        }) {
+            legacy.push((kind, id, join));
+        }
+    });
+    let mut scratch = MembershipScratch::default();
+    let ordered: Vec<_> = walk_all(game, game.common.dim, &mut scratch)
+        .unwrap()
+        .iter()
+        .filter(|row| is_twelve(row.member.location.owner.kind))
+        .map(|row| {
+            (
+                row.member.location.owner.kind,
+                row.member.id,
+                row.member.location.join,
+            )
+        })
+        .collect();
+    match status {
+        Ok(()) => assert_eq!(legacy, ordered),
+        Err(JoinOrderError::OutOfOrder(_)) => {
+            let mut ordered = ordered.iter();
+            for prior in &legacy {
+                assert!(
+                    ordered.any(|current| current == prior),
+                    "legacy successful prefix diverged"
+                );
+            }
+        }
+        Err(error) => panic!("numbered tick fixture has invalid legacy rows: {error:?}"),
+    }
+}
+
 #[test]
 #[ignore = "daily"]
 #[inline(always)]
@@ -2063,46 +2143,6 @@ fn twelve_family_restriction_matches_legacy_join_order_walk_and_survives_spawns_
             .entities
             .crystals
             .push(Crystal::new(crystal_id, pos, false, 0));
-
-        let legacy_kind = |game: &ServerGame<'_>, handle: EntityHandle| -> (Kind, u32) {
-            match handle {
-                EntityHandle::Mob(i) => (Kind::Mob, game.common.entities.mobs[i].id),
-                EntityHandle::Item(i) => (Kind::Item, game.common.entities.dropped[i].id),
-                EntityHandle::Boat(i) => (Kind::Boat, game.common.entities.boats[i].id),
-                EntityHandle::Cart(i) => (Kind::Cart, game.common.entities.carts[i].id),
-                EntityHandle::ArmorStand(i) => {
-                    (Kind::Stand, game.common.entities.armor_stands[i].id)
-                }
-                EntityHandle::Tnt(i) => (Kind::Tnt, game.common.entities.tnts[i].id),
-                EntityHandle::Falling(i) => (Kind::Falling, game.common.entities.falling[i].id),
-                EntityHandle::Orb(i) => (Kind::Orb, game.common.entities.orbs[i].id),
-                EntityHandle::Projectile(i) => {
-                    (Kind::Projectile, game.common.entities.projectiles[i].id)
-                }
-                EntityHandle::Rocket(i) => (Kind::Rocket, game.common.entities.rockets[i].id),
-                EntityHandle::Trident(i) => (Kind::Trident, game.common.entities.tridents[i].id),
-                EntityHandle::General(i) => {
-                    (Kind::General, game.common.entities.general.rows[i].id)
-                }
-            }
-        };
-        let is_twelve = |kind: Kind| {
-            matches!(
-                kind,
-                Kind::Mob
-                    | Kind::Item
-                    | Kind::Boat
-                    | Kind::Cart
-                    | Kind::Stand
-                    | Kind::Tnt
-                    | Kind::Falling
-                    | Kind::Orb
-                    | Kind::Projectile
-                    | Kind::Rocket
-                    | Kind::Trident
-                    | Kind::General
-            )
-        };
 
         let mut legacy = Vec::new();
         entity_lists_of!(&game.common)
@@ -3408,6 +3448,7 @@ fn recorded_ticks_of_small_scene_match_oracle_every_tick() {
         );
         for tick in 0..5 {
             let before = raw_storage_census(game, Dim::Overworld, &[]);
+            assert_recorded_legacy_order(game, &before);
             assert_oracle_matches(
                 game,
                 Dim::Overworld,
@@ -3416,6 +3457,7 @@ fn recorded_ticks_of_small_scene_match_oracle_every_tick() {
             );
             game.tick_world(true).unwrap();
             let after = raw_storage_census(game, Dim::Overworld, &[]);
+            assert_recorded_legacy_order(game, &after);
             assert!(
                 after
                     .iter()
