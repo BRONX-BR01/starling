@@ -94,14 +94,7 @@ pub fn register_into(
     vanilla_root: &Path,
     slot: &OnceLock<HashMap<String, LayerDefinition>>,
 ) -> Result<(), RegistrationError> {
-    // Starling: vanilla's models are read only to check the mods' layers against them. With no
-    // layer they aren't, so a start before any game files are prepared (Android's setup runs in
-    // the game) doesn't crash on a missing entity-models.json.
-    let doc = if layers.is_empty() {
-        None
-    } else {
-        Some(super::EntityModelDocument::load(vanilla_root).map_err(RegistrationError::Load)?)
-    };
+    let doc = super::EntityModelDocument::load(vanilla_root).map_err(RegistrationError::Load)?;
     let mut order: Vec<&str> = Vec::new();
     let mut staged: HashMap<&str, &Answered<LayerDefinitionRegistration>> = HashMap::new();
     for entry in &layers {
@@ -112,7 +105,7 @@ pub fn register_into(
                 id: id.to_owned(),
             });
         }
-        if doc.as_ref().is_some_and(|doc| doc.model(id).is_some()) {
+        if doc.model(id).is_some() {
             return Err(RegistrationError::VanillaCollision {
                 owner: entry.mod_id,
                 id: id.to_owned(),

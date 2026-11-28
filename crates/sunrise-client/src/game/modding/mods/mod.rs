@@ -713,7 +713,12 @@ pub(super) fn register_layer_definitions(
     }
     let mut suppliers = Vec::new();
     Game::native_register_layer_definitions(&RegistrationContext::new(), &mut suppliers);
-    sunrise_client::mobs::model_layers::register(suppliers, vanilla_root)?;
+    // Starling: with no mod layer there is nothing to check against vanilla's models, so a start
+    // before any game files are prepared (Android's setup runs in the game) doesn't read
+    // entity-models.json, and doesn't crash on it.
+    if !suppliers.is_empty() {
+        sunrise_client::mobs::model_layers::register(suppliers, vanilla_root)?;
+    }
     let mut models = Vec::new();
     Game::native_create_skull_models(&RegistrationContext::new(), &mut models);
     sunrise_client::skull_models::register(models, vanilla_root);
