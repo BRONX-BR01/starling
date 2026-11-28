@@ -153,8 +153,7 @@ impl crate::game::ServerGame<'_> {
         })
     }
 
-    /// Whether a server player other than the one acting rides `vehicle`
-    /// (`Entity.canAddPassenger`: a boat or minecart seats one player here).
+    /// Whether a server player other than the one acting rides `vehicle`.
     pub(in crate::game) fn ridden_by_guest(&self, vehicle: u32) -> bool {
         self.server.lan.as_ref().is_some_and(|h| {
             h.hub
@@ -308,20 +307,18 @@ impl crate::game::ServerGame<'_> {
         if before == Some(vehicle) {
             return;
         }
-        // The host in the window rides it already.
-        if self.common.riding == Some(vehicle) {
-            {
-                let value = before;
-                host.hub.guests.update(gi, |guest| guest.vehicle = value);
-            }
-            return;
-        }
+        let rider = host.hub.guests[gi].entity_id as u32;
         let at = self
             .common
             .boats
             .iter()
             .position(|b| b.id == vehicle)
-            .map(|i| (self.common.boats[i].position, self.player_boat_seat(i)))
+            .map(|i| {
+                (
+                    self.common.boats[i].position,
+                    self.server_boat_seat_of(i, rider),
+                )
+            })
             .or_else(|| {
                 self.common
                     .carts
@@ -693,7 +690,12 @@ impl crate::game::ServerGame<'_> {
             self.common.boat_fall(&self.common.boats[i], resolved.y)
         };
         self.common.boats.update(i, |b| b.fall_distance = fall);
-        let seat = self.player_boat_seat(i);
+        let rider = self
+            .server
+            .lan
+            .as_ref()
+            .map_or(u32::MAX, |h| h.hub.guests[gi].entity_id as u32);
+        let seat = self.server_boat_seat_of(i, rider);
         let Some(host) = self.server.lan.as_mut() else {
             return;
         };
@@ -703,27 +705,26 @@ impl crate::game::ServerGame<'_> {
         });
     }
 
-    /// `Entity.getControllingPassenger` of a vehicle a server player rides: a
-    /// boat has two seats, and only its first player passenger drives it. The
-    /// window player sits first when it rides; of the server's players it is
-    /// the one that got in first.
+    /// `Entity.getControllingPassenger` of a vehicle a server player rides: its first
+    /// passenger, when that is a player (a boat has two seats, and only the front one drives).
+    /// Players sit in the order they got in, this window's player among them
+    /// (`seated_passengers`).
     pub(in crate::game::server_side) fn guest_controls_vehicle(
         &self,
         conn: u32,
         vehicle: u32,
     ) -> bool {
-        let Some(host) = self.server.lan.as_ref() else {
+        let Some(me) = self
+            .server
+            .lan
+            .as_ref()
+            .and_then(|h| h.hub.guests.iter().find(|g| g.conn == conn))
+            .map(|g| g.entity_id as u32)
+        else {
             return false;
         };
-        if self.common.riding == Some(vehicle) {
-            return false;
-        }
-        host.hub
-            .guests
-            .iter()
-            .filter(|g| g.vehicle == Some(vehicle))
-            .min_by_key(|g| g.vehicle_order)
-            .is_some_and(|g| g.conn == conn)
+        self.first_seated_passenger(vehicle)
+            .is_some_and(|(_, id, player)| player && id == me)
     }
 
     /// `handlePaddleBoat`: the paddles of the boat the player controls

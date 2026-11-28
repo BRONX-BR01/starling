@@ -49,7 +49,9 @@ pub(crate) mod controller_tests {
     /// (`getControllingPassenger`), whichever joined the server first. Its
     /// client hears it sits first, and only its moves count; the second
     /// seat's client, which still sends where it sees the boat, used to put
-    /// the boat back every tick (#11541).
+    /// the boat back every tick (#11541). This game's own player takes its
+    /// place in the same order: a guest gets in behind it, and drives when it
+    /// got in first.
     #[test]
     #[ignore = "daily"]
     fn the_first_rider_in_drives_the_boat() {
@@ -222,6 +224,53 @@ pub(crate) mod controller_tests {
         assert_eq!(
             game.boats[0].fall_distance, 0.0,
             "a cobweb resets the fall of a boat its guest drives"
+        );
+
+        // This game's own player sits in the same order. In first, it drives, and a guest
+        // getting in after it keeps its seat behind it.
+        let host = game.server.lan.as_mut().unwrap();
+        for g in 0..host.hub.guests.len() {
+            host.hub.guests.update(g, |g| g.vehicle = None);
+        }
+        game.player = Some(
+            sunrise_sim::motion::PlayerMotion::new(game.motion, game.boats[0].position).unwrap(),
+        );
+        game.start_riding(boat);
+        let host = game.server.lan.as_mut().unwrap();
+        let driver_at = host.hub.guests.iter().position(|g| g.conn == 3).unwrap();
+        host.hub.guests.update(driver_at, |g| {
+            (g.vehicle, g.vehicle_order) = (Some(boat), 1);
+        });
+        game.guest_boarded(3, None);
+        let guest_vehicle = |game: &sunrise_gameplay::game::ServerGame<'_>| {
+            game.server.lan.as_ref().unwrap().hub.guests[driver_at].vehicle
+        };
+        assert_eq!(
+            guest_vehicle(&game),
+            Some(boat),
+            "the guest gets in behind this game's player"
+        );
+        let at = game.boats[0].position;
+        game.guest_move_vehicle(3, &move_to(at.x + 0.3));
+        assert_eq!(
+            game.boats[0].position, at,
+            "behind this game's player, the guest moves nothing"
+        );
+
+        // In second, behind a guest that got in first, it doesn't drive: the guest does.
+        game.riding = None;
+        let host = game.server.lan.as_mut().unwrap();
+        host.hub.guests.update(driver_at, |g| g.vehicle_order = 0);
+        game.start_riding(boat);
+        // An accepted move puts the boat exactly where the packet says (`handleMoveVehicle`'s
+        // `absSnapTo`).
+        let request = move_to(at.x + 0.3);
+        game.guest_move_vehicle(3, &request);
+        let moved = game.boats[0].position;
+        assert_eq!(
+            [moved.x, moved.y, moved.z],
+            request.position,
+            "the guest in first drives with this game's player behind it"
         );
     }
 

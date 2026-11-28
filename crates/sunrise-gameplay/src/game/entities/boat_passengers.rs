@@ -216,14 +216,26 @@ impl crate::game::ServerGame<'_> {
         let b = &self.common.boats[i];
         self.seated_passenger_count(b.id) < b.max_passengers() && !b.under_water()
     }
-    /// Where the player in boat `i` sits: in the middle alone, in front of a
-    /// mob.
+    /// Where the player in place sits in boat `i` (`AbstractBoat.positionRider`).
     pub(in crate::game) fn server_player_boat_seat(&self, i: usize) -> Vec3 {
+        let rider = self.riding_player().map_or(u32::MAX, |(id, _)| id);
+        self.server_boat_seat_of(i, rider)
+    }
+    /// Where player `rider` sits in boat `i`: `getPassengerAttachmentPoint` at its own index in
+    /// `getPassengers` (the first passenger in front, the second behind), so two players never
+    /// share a seat. A rider not listed yet is placed as `Entity.addPassenger` will put it: ahead
+    /// of a first passenger that isn't a player, else last.
+    pub(in crate::game) fn server_boat_seat_of(&self, i: usize, rider: u32) -> Vec3 {
         let b = &self.common.boats[i];
-        let players = self.boat_players(b.id);
-        // The seated list, with the rider counted before its own link exists.
-        let count = self.passenger_order(b.id).len() + usize::from(players == 0);
-        b.seat(0, count, false, PLAYER_RIDING_OFFSET, false)
+        let seated = self.seated_passengers(b.id);
+        let (index, count) = match seated.iter().position(|&(_, id, _)| id == rider) {
+            Some(index) => (index, seated.len()),
+            None => match seated.first() {
+                Some(&(_, _, true)) => (seated.len(), seated.len() + 1),
+                _ => (0, seated.len() + 1),
+            },
+        };
+        b.seat(index, count, false, PLAYER_RIDING_OFFSET, false)
     }
     /// `getRootVehicle` of mob `j`: the mob or boat at the bottom of what it
     /// rides, None when it rides nothing.
@@ -685,6 +697,8 @@ use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCo
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt6 as _;
 
 use sunrise_gameplay_common::game::passengers_common::PassengersCommonGameExt1 as _;
+
+use sunrise_gameplay_common::game::passengers_common::PassengersCommonGameExt2 as _;
 
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
 
