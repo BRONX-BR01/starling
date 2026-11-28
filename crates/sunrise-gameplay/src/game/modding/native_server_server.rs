@@ -194,12 +194,13 @@ impl crate::game::ServerGame<'_> {
             ));
         }
         let id = self.server.next_entity.checked_add(1)?;
-        let entity_id = i32::try_from(id).ok()?;
+        // The guest record keeps the same 32 bits as its signed carrier, as `Hub::admit` does
+        // for a joining player: IDs from 0x8000_0000 on are as good as any (#6374).
+        let entity_id = id as i32;
         let motion = PlayerMotion::new(
             self.common.motion,
             sunrise_core::geometry::Vec3::new(0.0, 0.0, 0.0),
-        )
-        .ok()?;
+        );
         let host = self.server.lan.as_mut()?;
         let conn = host.hub.lan.shared.next_id()?;
         let mut guest = Guest::connectionless(conn, uuid, name.into(), entity_id, [0.0; 3], motion);
@@ -281,6 +282,18 @@ impl crate::game::ServerGame<'_> {
             .ok_or(PlayerDataRefusal::Stale)
     }
 
+    /// `native_resident_player_turn` for a living player only: a dead one is `Stale`.
+    pub(in crate::game) fn native_living_player_turn(
+        &self,
+        player: PlayerRef,
+    ) -> Result<PlayerTurn, PlayerDataRefusal> {
+        if !self.common.is_logical_server() {
+            return Err(PlayerDataRefusal::Client);
+        }
+        self.player_handle_turn(player, true)
+            .ok_or(PlayerDataRefusal::Stale)
+    }
+
     pub(in crate::game) fn native_as_resident_player(
         &mut self,
         player: PlayerRef,
@@ -321,35 +334,39 @@ impl crate::game::ServerGame<'_> {
             .command_source
             .clone()
             .unwrap_or_else(|| self.player_source());
-        let origin = if let Some(id) = self.server.exec.0.functions.last() {
-            CommandSource::Function {
+        use crate::game::state_seam::CommandOrigin;
+        let origin = match CommandOrigin::read(self, &source) {
+            CommandOrigin::Function(id) => CommandSource::Function {
                 id: mod_api::Identifier::parse(id).map_err(|_| err("command.failed", &[]))?,
                 permission,
-            }
-        } else if let Some((x, y, z)) = source.block {
-            CommandSource::CommandBlock {
+            },
+            CommandOrigin::Block((x, y, z), dimension) => CommandSource::CommandBlock {
                 position: [x, y, z],
-                level: source.origin_dimension.key(),
+                level: dimension.key(),
                 permission,
+            },
+            CommandOrigin::Cart(id) => {
+                let entity = self
+                    .with_source(
+                        super::commands::execute::Source {
+                            dimension: source.origin_dimension,
+                            ..source
+                        },
+                        |game| game.entity(id),
+                    )
+                    .ok_or_else(|| err("argument.entity.notfound.entity", &[]))?;
+                CommandSource::CommandBlockMinecart { entity, permission }
             }
-        } else if let Some(id) = source.cart {
-            let entity = self
-                .with_source(
-                    super::commands::execute::Source {
-                        dimension: source.origin_dimension,
-                        ..source
-                    },
-                    |game| game.entity(id),
-                )
-                .ok_or_else(|| err("argument.entity.notfound.entity", &[]))?;
-            CommandSource::CommandBlockMinecart { entity, permission }
-        } else if source.origin_player {
-            let player = self
-                .native_acting_player()
-                .ok_or_else(|| err("argument.entity.notfound.player", &[]))?;
-            CommandSource::Player { player, permission }
-        } else {
-            CommandSource::Console { permission }
+            CommandOrigin::Player(actor) => {
+                #[cfg(test)]
+                crate::game::state_seam::tests::record_command_actor(actor);
+                let _ = actor;
+                let player = self
+                    .native_acting_player()
+                    .ok_or_else(|| err("argument.entity.notfound.player", &[]))?;
+                CommandSource::Player { player, permission }
+            }
+            CommandOrigin::Console => CommandSource::Console { permission },
         };
         Ok(origin)
     }
@@ -515,7 +532,7 @@ impl crate::game::ServerGame<'_> {
     ) -> Result<ActionOutcome, ActionRefused> {
         let acting = Acting::start(&self.server.fake_action.0);
         let failed = std::mem::replace(&mut self.server.use_failed, false);
-        let consumed = (|| match action {
+        let consumed = match action {
             PlayerAction::UseOn { hand, pos, hit } => {
                 let hit = super::Hit {
                     pos,
@@ -531,15 +548,15 @@ impl crate::game::ServerGame<'_> {
                 target,
                 location,
             } => {
-                let id = i32::try_from(target.id()).map_err(|_| ActionRefused::InvalidTarget)?;
+                let id = sunrise_gameplay_common::game::entity_ids::wire_entity_id(target.id());
                 self.guest_interact(conn, gi, id, hand, location)
             }
             PlayerAction::Attack { target } => {
-                let id = i32::try_from(target.id()).map_err(|_| ActionRefused::InvalidTarget)?;
+                let id = sunrise_gameplay_common::game::entity_ids::wire_entity_id(target.id());
                 self.guest_attack(conn, gi, id)
             }
             PlayerAction::BreakBlock { pos } => self.guest_break_block(conn, gi, pos),
-        })();
+        };
         // FAIL ends the click, but is not a consuming InteractionResult.
         let consumed = consumed.map(|used| used && !self.server.use_failed);
         self.server.use_failed = failed;
@@ -966,7 +983,7 @@ impl crate::game::ServerGame<'_> {
     /// tickets keep them only while a mod listens (`update_chunk_tickets`).
     pub(in crate::game::server_side) fn run_chunk_ticket_level_updates(&mut self) {
         use sunrise_sim::ticket_levels::UNLOADED;
-        let changes = self.server.tickets.0.take_changes();
+        let changes = self.server.chunk_ticking.tickets.take_changes();
         if changes.is_empty() {
             return;
         }
@@ -1005,9 +1022,7 @@ impl crate::game::ServerGame<'_> {
                 continue;
             };
             for watch in run.watches {
-                let Ok(id) = u32::try_from(watch.entity_id) else {
-                    continue;
-                };
+                let id = sunrise_gameplay_common::game::entity_ids::entity_id_bits(watch.entity_id);
                 let player = mod_api::__private::game::player_ref(
                     mod_api::EntityRef::new(epoch, id),
                     watch.uuid,
@@ -1168,6 +1183,16 @@ impl crate::game::ServerGame<'_> {
             return Some(guest.sender.announced.list());
         }
         (self.native_acting_player() == Some(player)).then(|| Arc::clone(&EMPTY))
+    }
+
+    pub(in crate::game) fn player_connection_type(
+        &self,
+        player: PlayerRef,
+    ) -> Option<mod_api::ConnectionType> {
+        self.player_connection_record(player)?
+            .sender
+            .payload_transport()
+            .connection_type()
     }
 
     pub(in crate::game) fn message_player_uuid(&self, player: PlayerRef) -> Option<u128> {
@@ -1531,7 +1556,7 @@ impl crate::game::ServerGame<'_> {
     }
 
     /// Resolves `entity` to a mutable live experience orb in the active or any parked server level.
-    fn native_orb_mut(
+    pub(in crate::game) fn native_orb_mut(
         &mut self,
         entity: EntityRef,
     ) -> Result<&mut sunrise_sim::entities::ExperienceOrb, ExperienceOrbWriteError> {
@@ -1762,7 +1787,7 @@ impl crate::game::ServerGame<'_> {
                 let player = mod_api::__private::game::player_ref(
                     mod_api::EntityRef::new(
                         self.common.native_lifecycle.epoch()?,
-                        u32::try_from(guest.entity_id).ok()?,
+                        sunrise_gameplay_common::game::entity_ids::entity_id_bits(guest.entity_id),
                     ),
                     guest.uuid,
                 );

@@ -237,6 +237,17 @@ impl crate::game::ServerGame<'_> {
         };
         b.seat(index, count, false, PLAYER_RIDING_OFFSET, false)
     }
+    /// `AbstractBoat.positionRider` for the acting player in boat `i`, at the mount and every tick
+    /// after it: its seat, and `clampRotation` keeping its look within 105 degrees of the boat. A
+    /// server player is not authoritative there, so the boat's own turn is not added.
+    pub(in crate::game) fn position_boat_player(&mut self, i: usize) -> Vec3 {
+        self.common.yaw = sunrise_level::camera_math::clamp_boat_rotation(
+            self.common.yaw,
+            self.common.boats[i].yaw,
+        )
+        .0;
+        self.player_boat_seat(i)
+    }
     /// `getRootVehicle` of mob `j`: the mob or boat at the bottom of what it
     /// rides, None when it rides nothing.
     pub(in crate::game) fn mob_root_vehicle(&self, mut j: usize) -> Option<u32> {
@@ -524,18 +535,24 @@ impl crate::game::ServerGame<'_> {
     ) {
         use sunrise_gameplay_common::game::entity_memory::RemovedVehicle;
         let vehicle = match target {
-            Target::Boat(_) => self
-                .common
-                .boats
-                .iter()
-                .position(|b| b.id == id)
-                .map(|i| RemovedVehicle::Boat(self.common.boats.remove(i))),
-            Target::Cart(_) => self
-                .common
-                .carts
-                .iter()
-                .position(|c| c.id == id)
-                .map(|i| RemovedVehicle::Cart(self.common.carts.remove(i))),
+            Target::Boat(_) => self.common.boats.iter().position(|b| b.id == id).map(|i| {
+                crate::game::record_departure!(
+                    self.common.dim,
+                    id,
+                    self.common.boats[i].entity_type_name(),
+                    None
+                );
+                RemovedVehicle::Boat(self.common.boats.remove(i))
+            }),
+            Target::Cart(_) => self.common.carts.iter().position(|c| c.id == id).map(|i| {
+                crate::game::record_departure!(
+                    self.common.dim,
+                    id,
+                    self.common.carts[i].kind.id(),
+                    None
+                );
+                RemovedVehicle::Cart(self.common.carts.remove(i))
+            }),
             _ => unreachable!(),
         };
         if let Some(vehicle) = vehicle {
@@ -688,6 +705,7 @@ impl VehicleMobs {
     }
 }
 
+use sunrise_gameplay_common::game::boats_common::BoatsCommonGameExt1 as _;
 use sunrise_gameplay_common::game::tables::GameItems as _;
 
 #[cfg(test)]
@@ -697,7 +715,6 @@ use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCo
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt6 as _;
 
 use sunrise_gameplay_common::game::passengers_common::PassengersCommonGameExt1 as _;
-
 use sunrise_gameplay_common::game::passengers_common::PassengersCommonGameExt2 as _;
 
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;

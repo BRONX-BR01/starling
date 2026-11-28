@@ -611,6 +611,9 @@ pub struct Resources<'a> {
     pub mod_depth_targets: &'a [ModDepthTargetDecl],
     /// Mod-declared per-frame uniforms for uniform resolution and type validation.
     pub mod_uniforms: &'a [ModUniformDecl],
+    /// The pack is served Sunrise's HDR extension (`Post::hdr`): its programs read the display
+    /// uniforms (`pack_uniforms::DISPLAY`).
+    pub display_uniforms: bool,
     /// Deduplicates mod frame-uniform mismatch warnings by program and uniform name.
     pub mod_uniform_mismatches: &'a std::cell::RefCell<HashSet<(String, String)>>,
     /// Auxiliary depth target index written by the mod geometry pass currently being built, if any.
@@ -1205,11 +1208,13 @@ const POLYGON_OFFSET: wgpu::DepthBiasState = wgpu::DepthBiasState {
 struct ResolvedModUniforms<'a> {
     bound: Vec<(usize, bool, u32)>,
     handled: HashSet<&'a str>,
-    mismatched: HashSet<&'a str>,
 }
 
-/// Resolve mod frame uniforms before the ordinary pack uploads are assigned. A mismatch
-/// keeps its shader slot at zero without refusing the program.
+/// Resolve mod frame uniforms before the ordinary pack uploads are assigned. Both bound and
+/// type-mismatched mod uniforms are recorded in `handled` so they are excluded from
+/// `Pass::uniforms`; a mismatch keeps its shader slot at zero without refusing the program. In a
+/// pack served Sunrise's HDR extension the display uniforms (`pack_uniforms::DISPLAY`) are the
+/// display's, never a mod's: a mod uniform of such a name binds only where the pack isn't served.
 fn resolve_mod_uniforms<'a>(
     uniforms: &'a [sunrise_shaders::Uniform],
     initial_block: &mut [u8],
@@ -1219,8 +1224,8 @@ fn resolve_mod_uniforms<'a>(
 ) -> ResolvedModUniforms<'a> {
     let mut bound = Vec::new();
     let mut handled = HashSet::new();
-    let mut mismatched = HashSet::new();
-    for u in uniforms {
+    let display = |name: &str| pack.display_uniforms && pack_uniforms::DISPLAY.contains(&name);
+    for u in uniforms.iter().filter(|u| !display(&u.name)) {
         match match_mod_uniform(pack.mod_uniforms, &u.name, &u.ty) {
             ModUniformMatch::None => {}
             ModUniformMatch::Bound { index, previous } => {
@@ -1229,7 +1234,6 @@ fn resolve_mod_uniforms<'a>(
             }
             ModUniformMatch::TypeMismatch { expected } => {
                 handled.insert(u.name.as_str());
-                mismatched.insert(u.name.as_str());
                 // The member's range is guaranteed by `sunrise_shaders::Interface::uniforms`.
                 initial_block[u.offset as usize..(u.offset + u.size) as usize].fill(0);
                 let key = (pass_name.to_owned(), u.name.clone());
@@ -1245,11 +1249,7 @@ fn resolve_mod_uniforms<'a>(
             }
         }
     }
-    ResolvedModUniforms {
-        bound,
-        handled,
-        mismatched,
-    }
+    ResolvedModUniforms { bound, handled }
 }
 
 /// The pass of program `p`: a quad, or `geometry` drawn by the game. `None` (with a note) when
@@ -1274,7 +1274,8 @@ pub fn build_pass(
     let features = device.features();
     // The frame's uniforms, then the pack's custom ones.
     let index = |name: &str, ty: &str| {
-        pack_uniforms::index_in(name, geometry.is_some()).or_else(|| custom_index(custom, name, ty))
+        pack_uniforms::index_in(name, geometry.is_some(), pack.display_uniforms)
+            .or_else(|| custom_index(custom, name, ty))
     };
     let mask = |flips: &[(u32, bool)]| flips.iter().filter(|f| f.1).fold(0u16, |m, f| m | 1 << f.0);
     let mut p = p;
@@ -1597,7 +1598,6 @@ pub fn build_pass(
     let ResolvedModUniforms {
         bound: mod_uniforms,
         handled,
-        mismatched,
     } = resolve_mod_uniforms(
         &interface.uniforms,
         &mut interface.initial_values,
@@ -1636,7 +1636,7 @@ pub fn build_pass(
         uniforms: interface
             .uniforms
             .iter()
-            .filter(|u| !mismatched.contains(u.name.as_str()))
+            .filter(|u| !handled.contains(u.name.as_str()))
             .map(|u| (index(&u.name, &u.ty), u.ty.clone(), u.offset))
             .collect(),
         mod_uniforms,
@@ -1762,7 +1762,8 @@ pub fn build_compute(
     pack: &Resources<'_>,
 ) -> Option<Pass> {
     let index = |name: &str, ty: &str| {
-        pack_uniforms::index_in(name, false).or_else(|| custom_index(custom, name, ty))
+        pack_uniforms::index_in(name, false, pack.display_uniforms)
+            .or_else(|| custom_index(custom, name, ty))
     };
     let interface = &c.interface;
     let (entries, samplers, slots, reads, shadow_reads, images) = bindings(
@@ -1839,8 +1840,7 @@ pub fn build_compute(
     let interface = &mut c.interface;
     let ResolvedModUniforms {
         bound: mod_uniforms,
-        mismatched,
-        ..
+        handled,
     } = resolve_mod_uniforms(
         &interface.uniforms,
         &mut interface.initial_values,
@@ -1860,7 +1860,7 @@ pub fn build_compute(
         uniforms: interface
             .uniforms
             .iter()
-            .filter(|u| !mismatched.contains(u.name.as_str()))
+            .filter(|u| !handled.contains(u.name.as_str()))
             .map(|u| (index(&u.name, &u.ty), u.ty.clone(), u.offset))
             .collect(),
         mod_uniforms,
@@ -2006,7 +2006,8 @@ pub struct PackPost {
     pub down: HashMap<wgpu::TextureFormat, (wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
     /// The per-draw uniforms of gbuffers programs.
     pub draws: DrawUniforms,
-    /// Set 3 of flat terrain: an unknown-source fallback and immutable state/sprite tables.
+    /// Set 3 of flat terrain: an unknown-source fallback and the state/sprite tables
+    /// (`PackPost::write_block_ids` rewrites the states' ids).
     /// Each page's bind group tracks both its vertex buffer and optional source sidecar.
     pub block_ids: Option<(wgpu::BindGroupLayout, wgpu::Buffer, wgpu::Buffer)>,
     pub page_groups: HashMap<u32, (wgpu::Buffer, Option<wgpu::Buffer>, wgpu::BindGroup)>,
@@ -2101,10 +2102,19 @@ pub struct PackPost {
     pub other_clears: Vec<usize>,
     /// Source views identify the world target, including replacements at the same size.
     pub blit_group: Option<([wgpu::TextureView; 2], wgpu::BindGroup)>,
-    /// Shows colortex0 when the pack has no `final` (OQ-5).
+    /// Shows colortex0 when the pack has no `final` (OQ-5); served Sunrise's HDR (`hdr`), it
+    /// encodes the linear light colortex0 holds as a served `final` does (`fs_copy_linear`),
+    /// loading texels only: its layout has no sampler and takes an unfilterable colortex0.
     pub copy: (wgpu::RenderPipeline, wgpu::BindGroupLayout),
+    /// Served Sunrise's HDR (`hdr`), the copy of colortex0 when it is the window's size: each
+    /// pixel its own texel (`fs_copy_linear_texel`), filtered by nothing.
+    pub copy_texel: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
+    /// Sunrise's HDR extension as the pack was served it (`Post::hdr`): what its picture on
+    /// the frame was encoded from, and who owns the tone curve.
+    pub hdr: Option<sunrise_shaders::Tonemap>,
     /// Copies the picture `final` drew at the world's size onto the window: no flip, it is
-    /// already in the screen's rows.
+    /// already in the screen's rows. Served Sunrise's HDR, alpha isn't filtered
+    /// (`fs_upscale_linear`).
     pub upscale: (wgpu::RenderPipeline, wgpu::BindGroupLayout),
     /// Copies the pack's GL-rows, GL-depth `targets.depth` back into Sunrise's screen-rows,
     /// reversed-Z `world_depth` so post-pack stages (`AfterLevel`, `world_drawn`) see valid
@@ -2249,6 +2259,7 @@ impl PackPost {
                 packed[i].map_or(c, |bits| packed::quantise(c, bits))
             })
         });
+        let hdr = post.hdr;
         let mut notes = post.notes;
         notes.extend(post.config.notes);
         let mut sizes = post.sizes;
@@ -2390,6 +2401,7 @@ impl PackPost {
             jobs: defer.then(Default::default),
             mod_depth_targets: mods.depth_targets,
             mod_uniforms: mods.uniforms,
+            display_uniforms: hdr.is_some(),
             mod_uniform_mismatches: &mod_uniform_mismatches,
             mod_depth_target: std::cell::Cell::new(None),
             depth_compare: std::cell::Cell::new(wgpu::CompareFunction::LessEqual),
@@ -3307,24 +3319,59 @@ impl PackPost {
                 }),
             )
         });
-        let copy = helper(
-            device,
-            "vs_uv",
-            "fs_copy",
-            &[
-                texture_entry(0, float),
-                entry(
-                    2,
-                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                ),
-            ],
-            &[target(screen)],
-            None,
-        );
+        // The colortex0 copy's bindings: served Sunrise's HDR it only loads texels, so colortex0
+        // needs no filtering (an `RGBA32F` one isn't filterable without `FLOAT32_FILTERABLE`);
+        // otherwise `fs_copy` samples it.
+        let unfiltered = [texture_entry(
+            0,
+            wgpu::TextureSampleType::Float { filterable: false },
+        )];
+        let sampled = [
+            texture_entry(0, float),
+            entry(
+                2,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+        ];
+        let copy = match hdr {
+            // Served Sunrise's HDR, colortex0 holds the linear light `final` would write.
+            Some(_) => helper(
+                device,
+                "vs_uv",
+                "fs_copy_linear",
+                &unfiltered,
+                &[target(screen)],
+                None,
+            ),
+            None => helper(
+                device,
+                "vs_uv",
+                "fs_copy",
+                &sampled,
+                &[target(screen)],
+                None,
+            ),
+        };
+        // Served, a colortex0 copy without a render scale reads each pixel's own texel.
+        let copy_texel = hdr.is_some().then(|| {
+            helper(
+                device,
+                "vs_uv",
+                "fs_copy_linear_texel",
+                &unfiltered,
+                &[target(screen)],
+                None,
+            )
+        });
         let upscale = helper(
             device,
             "vs_screen",
-            "fs_copy",
+            // Served, the picture's alpha is the centre texel's, as for the copy.
+            if hdr.is_some() {
+                "fs_upscale_linear"
+            } else {
+                "fs_copy"
+            },
             &[
                 texture_entry(0, float),
                 entry(
@@ -3567,6 +3614,8 @@ impl PackPost {
             }),
             blit,
             copy,
+            copy_texel,
+            hdr,
             upscale,
             export_depth,
             export_depth_group: None,
@@ -3602,5 +3651,23 @@ impl PackPost {
     /// bind groups are kept once made). A missing one reads as the dummy (flat, no specular).
     pub fn set_paged_maps(&mut self, maps: [Option<wgpu::TextureView>; 2]) {
         self.paged_maps = maps;
+    }
+
+    /// Rewrites flat terrain's state table (set 3, [`block_ids`]) with `table`, the states' ids
+    /// as `World::block_ids` gives them, beside the sprite `rects`: the draws from the next
+    /// submission on read them. `false`, with the table left as it was, when the two make a
+    /// table of another size than the one built (another registry or atlas). Nothing to do for
+    /// a pack whose terrain reads no table.
+    pub fn write_block_ids(&self, queue: &wgpu::Queue, table: &[i32], rects: &[u32]) -> bool {
+        let Some((_, _, buffer)) = &self.block_ids else {
+            return true;
+        };
+        let contents = terrain_tables(table, rects);
+        let bytes: &[u8] = bytemuck::cast_slice(&contents);
+        if bytes.len() as u64 != buffer.size() {
+            return false;
+        }
+        queue.write_buffer(buffer, 0, bytes);
+        true
     }
 }

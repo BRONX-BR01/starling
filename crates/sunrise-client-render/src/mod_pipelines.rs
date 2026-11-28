@@ -280,7 +280,10 @@ fn reserved_pack_identifier(name: &str) -> Option<&'static str> {
     {
         return Some("built-in shader-pack sampler or image");
     }
-    if sunrise_render_shaderpack::pack_uniforms::NAMES.contains(&name) {
+    // The display uniforms bind only in a pack served Sunrise's HDR extension, after a mod's
+    // registration: a mod keeps the names it could use before them.
+    use sunrise_render_shaderpack::pack_uniforms::{DISPLAY, NAMES};
+    if NAMES.contains(&name) && !DISPLAY.contains(&name) {
         return Some("built-in shader-pack uniform");
     }
     None
@@ -1991,6 +1994,37 @@ mod tests {
     use super::*;
     use mod_api::__private::game::RegistrationContextNew;
     use mod_api::WorldDepth;
+
+    /// Every macro the game defines when it serves Sunrise's HDR to a pack is refused as a
+    /// mod's pack define, so only the serving decision sets it.
+    #[test]
+    fn a_mod_pack_define_cant_set_sunrise_hdrs_macros() {
+        let plain = sunrise_shaders::Macros::standard();
+        let mut served = plain.clone();
+        served.define_sunrise_hdr(sunrise_shaders::Tonemap::Pack);
+        let names: Vec<&str> = served
+            .names()
+            .filter(|name| !plain.is_defined(name))
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        for name in names {
+            let binding = mod_api::PackBinding::new().define(name);
+            assert!(binding.validate_syntax().is_err(), "{name}");
+        }
+    }
+
+    /// The display uniforms of Sunrise's HDR extension stay names a mod may give its own pack
+    /// uniforms or samplers, as before them; every other built-in stays reserved.
+    #[test]
+    fn a_mod_keeps_the_display_uniforms_names() {
+        use sunrise_render_shaderpack::pack_uniforms::{DISPLAY, NAMES};
+        for name in DISPLAY {
+            assert_eq!(reserved_pack_identifier(name), None, "{name}");
+        }
+        for name in NAMES.iter().filter(|n| !DISPLAY.contains(n)) {
+            assert!(reserved_pack_identifier(name).is_some(), "{name}");
+        }
+    }
 
     const VSH: &str = "\
 #version 330

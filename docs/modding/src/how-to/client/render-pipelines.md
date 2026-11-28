@@ -141,11 +141,12 @@ shader program under `assets/<namespace>/shaders/core/` with the same `sunrise-m
 layer the game uses, including SPIR-V (Vulkan), Metal (MSL), and DirectX 12 (HLSL) backend
 translation checks.
 
-When `SUNRISE_RESOURCES` points to your prepared 26.3 resources, `minecraft:` includes and
-vertex shaders are read directly from them. When prepared resources are absent (such as in CI or
-registry checks), the tool falls back to Sunrise-written interface-only stubs for `minecraft:*`
-includes and standard vertex shaders so every interface error is still caught offline; the game's
-resource load remains the authority. Because the tool does not execute your Rust registration
+When `SUNRISE_RESOURCES` is set, it must point to a prepared 26.3 resources directory (an invalid
+or missing path is refused rather than falling back to stubs); `minecraft:` includes and vertex
+shaders are read directly from it without stub fallback. When no prepared resources directory is
+selected, the tool uses Sunrise-written interface-only stubs for `minecraft:*` includes and
+standard vertex shaders so every interface error is still caught offline; the game's resource load
+remains the authority. Because the tool does not execute your Rust registration
 code, a `.fsh` with no `.vsh` beside it is checked against `minecraft:core/position_tex_color`,
 and a program referencing `sampleSprite`, `pipeline_sprite.glsl`, `SpriteRect`, or `Sampler0` is
 checked as textured.
@@ -379,7 +380,9 @@ and `Particles` resolves `gbuffers_particles -> gbuffers_textured_lit -> gbuffer
 Pipelines that need pack-defined programs, preprocessor defines, an auxiliary depth target, or
 per-frame pack uniforms attach an optional `.pack_binding(PackBinding::new()...)`. Startup refuses
 invalid GLSL identifiers, reserved Iris/OptiFine sampler/image/uniform names, and cross-mod or
-namespace collisions across samplers, uniforms, defines, and depth-target IDs.
+namespace collisions across samplers, uniforms, defines, and depth-target IDs. A pack binding also
+cannot declare `SUNRISE_HDR` or `SUNRISE_HDR_TONEMAP_PACK`, which the engine defines itself, even
+when HDR is not served.
 
 During a world draw hook, feed declared per-frame pack uniforms with
 `ctx.set_pack_uniform(name, PackUniformValue::...)` (returns `false` without panicking when `name`

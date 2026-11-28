@@ -49,6 +49,10 @@ pub struct Renderer {
     /// Set by the device's lost callback. wgpu reports nothing else when an
     /// operation fails on a lost device (no error scope sees it).
     pub(crate) device_lost: Arc<std::sync::atomic::AtomicBool>,
+    /// Which opened device this renderer draws on ([`Self::device_id`]): a renderer made on the
+    /// previous one's device (`RendererDevice::Reuse`) keeps its number, one on a newly opened
+    /// device takes the next.
+    pub(crate) device_id: u64,
     pub config: wgpu::SurfaceConfiguration,
     pub(crate) solid: SolidPipeline,
     /// `solid` split in two passes for the world pass (terrain.wgsl's `opaque_quad`).
@@ -192,6 +196,14 @@ pub struct Renderer {
     /// Custom sky layers (`crate::custom_sky`), and the frame's from the game.
     pub(crate) custom_sky: custom_sky::CustomSky,
     pub(crate) custom_sky_draws: Vec<crate::custom_sky::Draw>,
+    /// The pack's custom lightmaps (`crate::custom_lightmap::load`), and the world and weather
+    /// the next frame's light texture is for.
+    /// None when the pack has none.
+    pub(crate) custom_lightmap: Option<std::sync::Arc<dyn crate::custom_lightmap::Lightmaps>>,
+    /// Set by the game for one frame, taken by the frame's `update_lightmap`.
+    pub(crate) lightmap_weather: Option<crate::custom_lightmap::Weather>,
+    /// What drew the last frame's light texture, for F3's chart while a custom lightmap may.
+    pub(crate) lightmap_drawn: core_lightmap::Drawn,
     /// The glowing entities' outline (`LevelRenderer.entityOutlineTarget`).
     pub(crate) entity_outline: entity_outline::EntityOutline,
     pub(crate) panorama: panorama::Panorama,
@@ -414,6 +426,8 @@ pub struct Renderer {
     pub(crate) pack_post: Option<(i32, Option<pack_post::PackPost>)>,
     /// A `shaders/` pack whose pipelines build on a thread of their own (`load_shader_pack`).
     pub(crate) pack_loading: Option<PackLoading>,
+    /// Pack builds dropped before they ended, joined before the renderer goes.
+    pub(crate) retired_pack_builds: super::RetiredPackBuilds,
     /// Counts shader packs loaded, switched or turned off (`ShaderPackState::generation`).
     pub(crate) pack_generation: u32,
     /// Time the shader pack's passes on the GPU (F3, or a capture made with `--gpu`).
@@ -426,6 +440,9 @@ pub struct Renderer {
     pub(crate) keep_timed_frames: bool,
     /// Times Sunrise's own passes on the GPU, as `pass_timing` does (`own_pass_times`).
     pub(crate) own_timing: Option<pack_timing::PassTiming>,
+    /// What tests read from and set on this renderer (`test_hooks`).
+    #[cfg(feature = "test-support")]
+    pub test_hooks: super::test_hooks::TestHooks,
     /// The entity vertices Sunrise draws itself while a shader pack draws the others.
     pub(crate) pack_entity_rest: Vec<Vertex>,
     /// Set 1 of the cloud pipeline, for a shader pack's `gbuffers_clouds`.
@@ -520,6 +537,11 @@ pub struct Renderer {
     /// The shader pack's `sunrise.hdr` request this renderer's frame was made for (the game's
     /// pick, before any program was read): a later read of the pack is checked against it.
     pub pack_hdr: Option<sunrise_shaders::Tonemap>,
+    /// The pick (`picked_pack`) `pack_hdr` was made for: the loader serves it to that pick only.
+    pub pack_hdr_pick: String,
+    /// Sunrise's HDR as the shader pack set (`pack_post`) was served it (`Post::hdr`): a pack
+    /// built for another answer is loaded again (`shader_pack_loaded_for`).
+    pub(crate) pack_served: Option<sunrise_shaders::Tonemap>,
     pub(crate) screenshot_readbacks: screenshot_readback::Readbacks,
     /// Screenshot Quality (Sunrise setting): a `scaled` screenshot's frame is this many
     /// times the game's resolution (1, 2, 4 or 8).
@@ -549,7 +571,16 @@ impl Drop for Renderer {
     /// Once the device is lost, the window's surfaces are left alive: wgpu refuses to present
     /// or discard a frame on a lost device and keeps that frame acquired, and destroying the
     /// swapchain under an acquired frame panics (while a panic unwinds, an abort).
+    ///
+    /// A shader pack still building (the one loading, cancelled here, and any cancelled before)
+    /// is waited for first: its thread holds the device and may be inside the driver's compiler,
+    /// which must not still run once the device goes or the process exits (#6721). The wait is for
+    /// the programs being compiled then (`RetiredPackBuilds`). Builds on a lost device are not
+    /// waited for: dropping a lost renderer, as graphics device recovery does, never waits on its
+    /// driver.
     fn drop(&mut self) {
+        self.pack_loading = None;
+        self.retired_pack_builds.join_all();
         if !self.device_lost() {
             return;
         }

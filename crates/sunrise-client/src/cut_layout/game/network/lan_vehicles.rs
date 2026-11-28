@@ -233,7 +233,7 @@ pub(crate) mod controller_tests {
             host.hub.guests.update(g, |g| g.vehicle = None);
         }
         game.player = Some(
-            sunrise_sim::motion::PlayerMotion::new(game.motion, game.boats[0].position).unwrap(),
+            sunrise_sim::motion::PlayerMotion::new(game.motion, game.boats[0].position),
         );
         game.start_riding(boat);
         let host = game.server.lan.as_mut().unwrap();

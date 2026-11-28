@@ -163,6 +163,7 @@ impl Renderer {
         // A renderer on the same device takes the previous one's shader
         // modules, layouts and pipelines where they come out the same.
         let reuse = previous.map_or_else(Default::default, |r| r.reuse.clone());
+        let device_id = previous.map_or_else(next_device_id, |r| r.device_id);
         let generation = reuse.begin();
         let kept = reuse.on(&device);
         let pipelines_step = crate::spans::startup::step("renderer.pipelines_textures");
@@ -2320,6 +2321,7 @@ impl Renderer {
             queue: submit::Queue::new(queue, submit::wanted()),
             deferred: None,
             device_lost,
+            device_id,
             config,
             solid,
             solid_opaque,
@@ -2413,6 +2415,9 @@ impl Renderer {
             stars,
             custom_sky,
             custom_sky_draws: Vec::new(),
+            custom_lightmap: None,
+            lightmap_weather: None,
+            lightmap_drawn: core_lightmap::Drawn::Native,
             entity_outline,
             panorama,
             border_pipeline,
@@ -2544,12 +2549,15 @@ impl Renderer {
             hdr_driver,
             pack_post: None,
             pack_loading: None,
+            retired_pack_builds: Default::default(),
             pack_generation: 0,
             pass_timing: false,
             pass_detail: false,
             pass_timing_gap: std::time::Duration::ZERO,
             keep_timed_frames: false,
             own_timing: None,
+            #[cfg(feature = "test-support")]
+            test_hooks: Default::default(),
             pack_entity_rest: Vec::new(),
             cloud_bindings,
             pack_weather: None,
@@ -2592,6 +2600,8 @@ impl Renderer {
             screenshot: None,
             screenshot_result: None,
             pack_hdr: None,
+            pack_hdr_pick: String::new(),
+            pack_served: None,
             screenshot_readbacks: screenshot_readback::Readbacks::default(),
             screenshot_quality: 1,
             screenshot_halvings: 0,
@@ -2607,4 +2617,11 @@ impl Renderer {
             capture_result: None,
         })
     }
+}
+
+/// The number of a newly opened device: each `RendererDevice::New` or `Opened` (the start, a
+/// device recovery) takes one, never given twice in the process.
+fn next_device_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
