@@ -348,6 +348,264 @@ impl std::hash::Hash for StackData {
     }
 }
 
+/// Custom component types registered with `ComponentType::per_stack_instance_identity`.
+///
+/// Installed once at startup by `register_components`; unit tests use
+/// [`with_instance_identity_components_for_tests`] instead of mutating process-global state.
+static INSTANCE_IDENTITY_COMPONENTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+static HAS_INSTANCE_IDENTITY_COMPONENTS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! {
+    static TEST_INSTANCE_IDENTITY: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Freeze the sorted list of custom component IDs carrying per-stack instance identity semantics.
+pub fn install_instance_identity_components(mut ids: Vec<String>) {
+    if ids.is_empty() {
+        return;
+    }
+    ids.sort();
+    ids.dedup();
+    if INSTANCE_IDENTITY_COMPONENTS.set(ids).is_ok() {
+        HAS_INSTANCE_IDENTITY_COMPONENTS.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Scope a temporary set of per-stack instance identity component IDs to the current test thread.
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_instance_identity_components_for_tests<R>(
+    ids: &[&str],
+    f: impl FnOnce() -> R,
+) -> R {
+    let mut sorted: Vec<String> = ids.iter().map(|s| (*s).to_owned()).collect();
+    sorted.sort();
+    sorted.dedup();
+    let previous = TEST_INSTANCE_IDENTITY.with(|slot| slot.borrow_mut().replace(sorted));
+    struct Restore(Option<Vec<String>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_INSTANCE_IDENTITY.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore = Restore(previous);
+    f()
+}
+
+fn has_instance_identity_components() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    if TEST_INSTANCE_IDENTITY.with(|slot| slot.borrow().as_ref().is_some_and(|v| !v.is_empty())) {
+        return true;
+    }
+    HAS_INSTANCE_IDENTITY_COMPONENTS.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Whether `id` (or a `!id` removal entry) is registered with per-stack instance identity.
+pub fn is_instance_identity_component(id: &str) -> bool {
+    let key = id.strip_prefix('!').unwrap_or(id);
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(found) = TEST_INSTANCE_IDENTITY.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|ids| ids.binary_search_by(|s| s.as_str().cmp(key)).is_ok())
+    }) {
+        return found;
+    }
+    INSTANCE_IDENTITY_COMPONENTS
+        .get()
+        .is_some_and(|ids| ids.binary_search_by(|s| s.as_str().cmp(key)).is_ok())
+}
+
+fn preserved_eq_ignoring_instance_identity(a: &[(String, Tag)], b: &[(String, Tag)]) -> bool {
+    let mut ai = a
+        .iter()
+        .filter(|(k, _)| !is_instance_identity_component(k));
+    let mut bi = b
+        .iter()
+        .filter(|(k, _)| !is_instance_identity_component(k));
+    loop {
+        match (ai.next(), bi.next()) {
+            (Some(x), Some(y)) if x == y => continue,
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+impl StackData {
+    fn eq_ignoring_instance_identity(&self, other: &Self) -> bool {
+        let Self {
+            damage_set,
+            banner_patterns_set,
+            enchantments,
+            stored_enchantments,
+            repair_cost,
+            explicit_zero_damage,
+            custom_name,
+            kinetic_weapon,
+            consumable,
+            death_protection,
+            death_protection_refused: _,
+            use_remainder_effects: _,
+            sulfur_cube_effects: _,
+            villager_food,
+            cooking_fuel: _,
+            potion,
+            potion_extra,
+            trim,
+            container,
+            charged,
+            fireworks,
+            map_id,
+            writable_pages,
+            writable_filtered,
+            written,
+            banner_patterns,
+            base_color,
+            ominous_banner,
+            ominous_amplifier,
+            dyed_color,
+            firework_explosion,
+            pot_decorations,
+            bundle_contents,
+            bundle_selected,
+            bundle_weight: _,
+            stew_effects,
+            map_post_processing,
+            other: preserved,
+            wire: _,
+        } = self;
+        damage_set == &other.damage_set
+            && banner_patterns_set == &other.banner_patterns_set
+            && enchantments_equal(enchantments, &other.enchantments)
+            && enchantments_equal(stored_enchantments, &other.stored_enchantments)
+            && repair_cost == &other.repair_cost
+            && explicit_zero_damage == &other.explicit_zero_damage
+            && custom_name == &other.custom_name
+            && kinetic_weapon == &other.kinetic_weapon
+            && consumable == &other.consumable
+            && death_protection == &other.death_protection
+            && villager_food == &other.villager_food
+            && potion == &other.potion
+            && potion_extra == &other.potion_extra
+            && trim == &other.trim
+            && container == &other.container
+            && charged == &other.charged
+            && fireworks == &other.fireworks
+            && map_id == &other.map_id
+            && writable_pages == &other.writable_pages
+            && writable_filtered == &other.writable_filtered
+            && written == &other.written
+            && banner_patterns == &other.banner_patterns
+            && base_color == &other.base_color
+            && ominous_banner == &other.ominous_banner
+            && ominous_amplifier == &other.ominous_amplifier
+            && dyed_color == &other.dyed_color
+            && firework_explosion == &other.firework_explosion
+            && pot_decorations == &other.pot_decorations
+            && bundle_contents == &other.bundle_contents
+            && bundle_selected == &other.bundle_selected
+            && stew_effects == &other.stew_effects
+            && map_post_processing == &other.map_post_processing
+            && preserved_eq_ignoring_instance_identity(preserved, &other.other)
+    }
+
+    fn hash_ignoring_instance_identity<H: std::hash::Hasher>(&self, state: &mut H) {
+        use std::hash::Hash;
+        let Self {
+            damage_set,
+            banner_patterns_set,
+            enchantments,
+            stored_enchantments,
+            repair_cost,
+            explicit_zero_damage,
+            custom_name,
+            kinetic_weapon,
+            consumable,
+            death_protection,
+            death_protection_refused: _,
+            use_remainder_effects: _,
+            sulfur_cube_effects: _,
+            villager_food,
+            cooking_fuel: _,
+            potion,
+            potion_extra,
+            trim,
+            container,
+            charged,
+            fireworks,
+            map_id,
+            writable_pages,
+            writable_filtered,
+            written,
+            banner_patterns,
+            base_color,
+            ominous_banner,
+            ominous_amplifier,
+            dyed_color,
+            firework_explosion,
+            pot_decorations,
+            bundle_contents,
+            bundle_selected: _,
+            bundle_weight: _,
+            stew_effects,
+            map_post_processing,
+            other: preserved,
+            wire: _,
+        } = self;
+        damage_set.hash(state);
+        banner_patterns_set.hash(state);
+        hash_enchantments(enchantments, state);
+        hash_enchantments(stored_enchantments, state);
+        repair_cost.hash(state);
+        explicit_zero_damage.hash(state);
+        custom_name.hash(state);
+        kinetic_weapon.as_ref().map(|k| k.raw()).hash(state);
+        consumable.as_ref().map(|c| &c.raw).hash(state);
+        death_protection
+            .as_ref()
+            .map(|effects| effects.len())
+            .hash(state);
+        for effect in death_protection.iter().flat_map(|effects| effects.iter()) {
+            std::mem::discriminant(effect).hash(state);
+        }
+        villager_food.hash(state);
+        potion.hash(state);
+        potion_extra.hash(state);
+        trim.hash(state);
+        container.hash(state);
+        charged.hash(state);
+        fireworks.hash(state);
+        map_id.hash(state);
+        writable_pages.hash(state);
+        writable_filtered.hash(state);
+        written.hash(state);
+        banner_patterns.hash(state);
+        base_color.hash(state);
+        ominous_banner.hash(state);
+        ominous_amplifier.hash(state);
+        dyed_color.hash(state);
+        firework_explosion.hash(state);
+        pot_decorations.hash(state);
+        bundle_contents.hash(state);
+        stew_effects.hash(state);
+        map_post_processing.hash(state);
+        let count = preserved
+            .iter()
+            .filter(|(k, _)| !is_instance_identity_component(k))
+            .count();
+        count.hash(state);
+        for entry in preserved
+            .iter()
+            .filter(|(k, _)| !is_instance_identity_component(k))
+        {
+            entry.hash(state);
+        }
+    }
+}
+
 /// Hashes enchantments as `enchantments_equal` compares them: as a multiset.
 fn hash_enchantments<H: std::hash::Hasher>(levels: &Levels, state: &mut H) {
     use std::hash::Hash;
@@ -1577,16 +1835,78 @@ impl ItemStack {
         self.data_mut().potion = Some(Arc::from(potion));
         self
     }
-    /// `ItemStack.isSameItemSameComponents`.
+    /// `ItemStack.isSameItemSameComponents`. Ignores components registered with
+    /// `ComponentType::per_stack_instance_identity`.
     pub fn same_item_same_components(&self, other: &Self) -> bool {
-        self.item == other.item && self.damage == other.damage && self.data() == other.data()
+        if self.item != other.item || self.damage != other.damage {
+            return false;
+        }
+        if !has_instance_identity_components() {
+            return self.data() == other.data();
+        }
+        match (self.data(), other.data()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.eq_ignoring_instance_identity(b),
+            (Some(d), None) | (None, Some(d)) => {
+                d.eq_ignoring_instance_identity(&StackData::default())
+            }
+        }
     }
     /// A hash equal for stacks that are [`Self::same_item_same_components`], whatever their counts.
     pub fn merge_kind(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (&*self.item, self.damage, self.data()).hash(&mut hasher);
+        (&*self.item, self.damage).hash(&mut hasher);
+        if !has_instance_identity_components() {
+            self.data().hash(&mut hasher);
+        } else {
+            let default = StackData::default();
+            let effective = self
+                .data()
+                .filter(|d| !d.eq_ignoring_instance_identity(&default));
+            effective.is_some().hash(&mut hasher);
+            if let Some(d) = effective {
+                d.hash_ignoring_instance_identity(&mut hasher);
+            }
+        }
         hasher.finish()
+    }
+    /// Exact component-and-count equality including per-stack instance identity components,
+    /// used where menu slot listeners (`AbstractContainerMenu.triggerSlotListeners`), remote
+    /// slots (`RemoteSlot.Synchronized.matches`), and equipment sync
+    /// (`LivingEntity.equipmentHasChanged`) decide whether to send an update.
+    pub fn sync_matches(&self, other: &Self) -> bool {
+        self.count == other.count
+            && self.item == other.item
+            && self.damage == other.damage
+            && self.data() == other.data()
+    }
+    /// Exact sync equality for optional stack slots (`None == None`, else [`Self::sync_matches`]).
+    pub fn option_sync_matches(a: Option<&Self>, b: Option<&Self>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.sync_matches(b),
+            _ => false,
+        }
+    }
+    /// Strip any `per_stack_instance_identity` components from this stack (used on the newly
+    /// created stack during partial `ItemStack.split` and `Slot.safeClone`).
+    pub fn strip_instance_identity(&mut self) {
+        if !has_instance_identity_components() {
+            return;
+        }
+        let Some(data) = self.extra.as_deref_mut() else {
+            return;
+        };
+        let before = data.other.len();
+        data.other
+            .retain(|(k, _)| !is_instance_identity_component(k));
+        if data.other.len() != before {
+            data.wire = Wire::default();
+            if *data == StackData::default() {
+                self.extra = None;
+            }
+        }
     }
     /// Compare live component identity as `PatchedDataComponentMap.fromPatch` does:
     /// ignore sets equal to the prototype and removals of absent defaults. This
@@ -5149,5 +5469,53 @@ mod custom_data_boundary_tests {
         let mut different_damage = projected.clone();
         different_damage.damage = 5;
         assert!(!base.matches_with_overlay(&different_damage, &enchants, Some(&trim)));
+    }
+
+    #[test]
+    fn per_stack_instance_identity_stacking_stripping_and_sync_rules() {
+        const ID: &str = "example:instance_id";
+        const OTHER: &str = "example:charge";
+        with_instance_identity_components_for_tests(&[ID], || {
+            let bare = ItemStack::new("minecraft:stick", 1);
+            let mut with_id_1 = bare.clone();
+            with_id_1.data_mut().set_other(ID, Some(Tag::Long(101)));
+            let mut with_id_2 = bare.clone();
+            with_id_2.data_mut().set_other(ID, Some(Tag::Long(202)));
+
+            // Rule 1: stack with an ID merges with an otherwise identical stack with or without one.
+            assert!(with_id_1.same_item_same_components(&bare));
+            assert!(bare.same_item_same_components(&with_id_1));
+            assert!(with_id_1.same_item_same_components(&with_id_2));
+            assert_eq!(with_id_1.merge_kind(), bare.merge_kind());
+            assert_eq!(with_id_1.merge_kind(), with_id_2.merge_kind());
+            // `matches` stays count + same_item_same_components.
+            assert!(with_id_1.matches(&bare));
+            assert!(with_id_1.matches(&with_id_2));
+
+            // Damage or an ordinary component difference still prevents merging.
+            let mut damaged = with_id_1.clone();
+            damaged.damage = 3;
+            assert!(!with_id_1.same_item_same_components(&damaged));
+
+            let mut charged = with_id_1.clone();
+            charged.data_mut().set_other(OTHER, Some(Tag::Int(5)));
+            assert!(!with_id_1.same_item_same_components(&charged));
+            assert!(!bare.same_item_same_components(&charged));
+
+            // Rule 2: ordinary copy keeps the ID; strip_instance_identity strips only the marked one.
+            let whole_copy = charged.clone();
+            assert_eq!(whole_copy.data().and_then(|d| d.other(ID)), Some(&Tag::Long(101)));
+            let mut stripped = charged.clone();
+            stripped.strip_instance_identity();
+            assert_eq!(stripped.data().and_then(|d| d.other(ID)), None);
+            assert_eq!(stripped.data().and_then(|d| d.other(OTHER)), Some(&Tag::Int(5)));
+            // Original still keeps its ID.
+            assert_eq!(charged.data().and_then(|d| d.other(ID)), Some(&Tag::Long(101)));
+
+            // Rule 3: sync_matches detects an ID assigned or changed without a count change.
+            assert!(!with_id_1.sync_matches(&bare));
+            assert!(!with_id_1.sync_matches(&with_id_2));
+            assert!(with_id_1.sync_matches(&with_id_1.clone()));
+        });
     }
 }

@@ -8,16 +8,13 @@ use sunrise_items::equipment::{BODY, Equipment, SADDLE};
 use sunrise_items::items::ItemStack;
 use sunrise_sim::lan::guest::Guest;
 
-/// `LivingEntity.equipmentHasChanged` negated (`ItemStack.matches`).
+/// `LivingEntity.equipmentHasChanged` negated (`ItemStack::sync_matches`: exact comparison
+/// including per-stack instance identity components).
 pub(in crate::game) fn equipment_stack_matches(
     now: Option<&ItemStack>,
     prev: Option<&ItemStack>,
 ) -> bool {
-    match (now, prev) {
-        (None, None) => true,
-        (Some(now), Some(prev)) => now.matches(prev),
-        _ => false,
-    }
+    ItemStack::option_sync_matches(now, prev)
 }
 
 pub(in crate::game) fn guest_equipment_slot(g: &Guest, slot: EquipmentSlot) -> Option<&ItemStack> {

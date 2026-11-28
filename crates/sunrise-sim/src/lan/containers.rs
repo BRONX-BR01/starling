@@ -891,7 +891,8 @@ impl Hub {
         match prediction {
             // SetCursorItem has no container id: it always updates the active menu.
             Some(p) if p.container != window => return,
-            None if guest.carried == *sent => return,
+            // Vanilla `RemoteSlot.Synchronized.matches`: exact component comparison including instance identity.
+            None if ItemStack::option_sync_matches(guest.carried.as_ref(), sent.as_ref()) => return,
             _ => {}
         }
         let carried = guest.carried.clone();
@@ -1497,7 +1498,12 @@ impl Hub {
                     .menu
                     .as_ref()
                     .and_then(|m| m.sent.get(slot).cloned());
-                if sent.as_ref() == Some(&now) {
+                // Vanilla `AbstractContainerMenu.triggerSlotListeners` / `RemoteSlot.Synchronized.matches`:
+                // exact component comparison including per-stack instance identity.
+                if sent
+                    .as_ref()
+                    .is_some_and(|s| ItemStack::option_sync_matches(s.as_ref(), now.as_ref()))
+                {
                     continue;
                 }
                 let net = self.stack(&now);
@@ -1656,5 +1662,39 @@ mod tests {
         assert!(!within_range(at, at_radius, 16.0));
         assert!(within_range(at, [at[0] + 15.99, at[1], at[2]], 16.0));
         assert!(within_range(at, at, 16.0));
+    }
+
+    #[test]
+    fn per_stack_instance_identity_syncs_to_client_without_count_change() {
+        const ID_KEY: &str = "example:stack_id";
+        sunrise_items::item_data::with_instance_identity_components_for_tests(&[ID_KEY], || {
+            let mut sync = SyncData::empty();
+            sync.builtin.registries.insert(
+                "minecraft:item".into(),
+                Ids::from_names(vec!["minecraft:air".into(), "minecraft:stone".into()]),
+            );
+            let (mut hub, packets) = hub_with_sync(sync);
+            let stack = sunrise_items::items::ItemStack::new("minecraft:stone", 1);
+            hub.guests.update(0, |g| {
+                g.carried = Some(stack.clone());
+                g.inventory_carried_sent = Some(stack.clone());
+            });
+            // No change yet: sync_carried sends nothing.
+            hub.sync_carried(0, None);
+            assert!(
+                packets.try_recv().is_err(),
+                "identical carried stack should not send a packet"
+            );
+
+            // Assign a per-stack instance identity without changing item count.
+            let mut with_id = stack;
+            with_id.data_mut().set_other(ID_KEY, Some(Tag::Long(42)));
+            hub.guests.update(0, |g| g.carried = Some(with_id));
+            hub.sync_carried(0, None);
+            assert!(
+                packets.try_recv().is_ok(),
+                "assigning an instance identity component without a count change must sync to client"
+            );
+        });
     }
 }

@@ -651,6 +651,8 @@ impl Menu {
             if let Some(stack) = self.slot(slot_index as usize) {
                 let mut copy = stack.clone();
                 copy.count = Self::max_stack(env, stack);
+                // Vanilla `Slot.safeClone`: strip per-stack instance identity from the cloned stack.
+                copy.strip_instance_identity();
                 // The cartography result's safeClone runs onCraftedBy.
                 if self.state.slots[slot_index as usize].role == Role::CartoResult {
                     Self::map_crafted(env.maps, &mut copy);

@@ -3033,11 +3033,12 @@ impl Hub {
                 g.sent_xp = Some(xp);
             });
         }
-        // AbstractContainerMenu.broadcastChanges for the inventory menu.
+        // AbstractContainerMenu.broadcastChanges / triggerSlotListeners for the inventory menu:
+        // exact comparison including per-stack instance identity.
         let mut changes = Vec::new();
         for slot in 0..46 {
             let now = self.guests[i].menu_slot(slot);
-            if now != self.guests[i].menu_sent[slot] {
+            if !ItemStack::option_sync_matches(now.as_ref(), self.guests[i].menu_sent[slot].as_ref()) {
                 changes.push((slot, now));
             }
         }
