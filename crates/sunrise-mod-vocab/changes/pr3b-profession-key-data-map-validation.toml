@@ -1,0 +1,18 @@
+ids = [
+    "handle:ProfessionKey::data",
+    "method:ReloadContext::profession_key_id",
+]
+why = """
+Validate ProfessionKey against the active villager profession registry during data-map reads
+instead of formatting the key's identifier unchecked. Matches NeoForge's BaseMappedRegistry.getData
+and the BiomeKey::data / ReloadContext::biome_key_id contract: reading a data map for an unknown
+profession returns DataMapError::InvalidKey, and reading when the host has no profession table
+returns DataMapError::Unavailable.
+"""
+migrate = """
+- `ProfessionKey::data(host, &map)` now returns `Err(DataMapError::InvalidKey)` when the profession
+  identifier is not registered in the active villager profession registry, and
+  `Err(DataMapError::Unavailable)` when no profession table is installed.
+- Custom `ReloadContext` test doubles that serve villager-profession data maps should implement
+  `ReloadContext::profession_key_id(&self, key: &ProfessionKey) -> Option<&str>`.
+"""
