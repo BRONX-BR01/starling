@@ -141,13 +141,19 @@ require `0..=i32::MAX` (`ExtraCodecs.NON_NEGATIVE_INT`), and frequencies require
 (`4294967297` becomes 1, `4294967311` becomes 15, and `15.999999999999999999999` becomes 15).
 When the merged `neoforge:monster_room_mobs` map equals vanilla's starting entries (`skeleton`
 100, `spider` 100, `zombie` 200), dungeon generation keeps vanilla's exact `Util.getRandom(MOBS)`
-draw for worldgen RNG parity; any other merged table draws from the weighted list.
+draw for worldgen RNG parity. Any other merged table must have a positive total weight within
+`i32::MAX` (`WeightedRandom.getTotalWeight`): empty, all-zero, or overflowing tables are refused
+at load (keeping the previous valid generation on reload). Non-vanilla overrides draw from the
+weighted list in entity registry ID order (Sunrise does not claim bit-exact mob choices against
+NeoForge's iteration order for overridden tables).
 Sound and villager-type values must name registered sounds and supported villager types;
 loot tables are resource identifiers. Compostability is boolean.
 
 Builtin reads return canonical NBT compounds with the field above, rather than the
-input's shorthand: distances are `Float`, weights and frequencies `Int`, compostability `Byte`,
-and identifiers `String`. Infinity remains an NBT Float, never JSON null. Use `BiomeKey`
+input's shorthand: distances are `Float`, frequencies `Int`, compostability `Byte`,
+and identifiers `String`. `neoforge:monster_room_mobs` follows NeoForge's `MonsterRoomMob`
+scalar `WEIGHT_CODEC` (`Int`) for both stored and network forms. Infinity remains an NBT Float,
+never JSON null. Use `BiomeKey`
 to query biome values, `ProfessionKey` to query villager professions (unregistered professions
 return `DataMapError::InvalidKey`), and `GameEventKey` to query game-event values. The built-in
 NeoForge maps listed in these two sections are optional synced maps (`DataMapSync::Optional`)

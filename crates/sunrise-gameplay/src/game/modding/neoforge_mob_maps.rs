@@ -45,7 +45,16 @@ impl Loader<'_, '_> {
         let field = self.definition.kind.field();
         let encoded = values
             .iter()
-            .map(|(id, value)| (id.clone(), Tag::compound([(field, encode(value))])))
+            .map(|(id, value)| {
+                let tag = if matches!(self.definition.kind, Kind::MonsterRoomMobs) {
+                    // NeoForge `MonsterRoomMob.WEIGHT_CODEC` encodes the scalar int weight
+                    // directly for both stored and synced representations.
+                    encode(value)
+                } else {
+                    Tag::compound([(field, encode(value))])
+                };
+                (id.clone(), tag)
+            })
             .collect();
         if applied {
             install(self.snapshot, values);
@@ -118,7 +127,16 @@ impl Loader<'_, '_> {
         };
         let encoded = values
             .iter()
-            .map(|(id, value)| (id.clone(), Tag::compound([(field, encode(value))])))
+            .map(|(id, value)| {
+                let tag = if matches!(self.definition.kind, Kind::MonsterRoomMobs) {
+                    // NeoForge `MonsterRoomMob.WEIGHT_CODEC` encodes the scalar int weight
+                    // directly for both stored and synced representations.
+                    encode(value)
+                } else {
+                    Tag::compound([(field, encode(value))])
+                };
+                (id.clone(), tag)
+            })
             .collect();
         if should_install {
             install(self.snapshot, values)?;
@@ -408,18 +426,9 @@ mod tests {
             .find(|(definition, _)| definition.id == "neoforge:monster_room_mobs")
             .unwrap()
             .1;
-        assert_eq!(
-            values.get("minecraft:zombie"),
-            Some(&Tag::compound([("weight", Tag::Int(200))]))
-        );
-        assert_eq!(
-            values.get("minecraft:skeleton"),
-            Some(&Tag::compound([("weight", Tag::Int(100))]))
-        );
-        assert_eq!(
-            values.get("minecraft:spider"),
-            Some(&Tag::compound([("weight", Tag::Int(100))]))
-        );
+        assert_eq!(values.get("minecraft:zombie"), Some(&Tag::Int(200)));
+        assert_eq!(values.get("minecraft:skeleton"), Some(&Tag::Int(100)));
+        assert_eq!(values.get("minecraft:spider"), Some(&Tag::Int(100)));
 
         // Overriding with a valid layer (both bare int and {"weight": N}) installs the
         // weighted table; a negative weight in a later layer refuses that layer atomically.

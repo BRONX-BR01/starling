@@ -1230,7 +1230,7 @@ mod tests {
                         "neoforge:monster_room_mobs",
                         "minecraft:zombie",
                     ),
-                    Tag::compound([("weight", Tag::Int(200))]),
+                    Tag::Int(200),
                 );
                 entries.insert(
                     (
@@ -1367,8 +1367,8 @@ mod tests {
             EntityTypeKey,
             "neoforge:monster_room_mobs",
             i32,
-            |v: &Tag| match v.get("weight") {
-                Some(Tag::Int(w)) => Some(*w),
+            |v: &Tag| match v {
+                Tag::Int(w) => Some(*w),
                 _ => None,
             }
         );
