@@ -211,7 +211,7 @@ fn connection_type_tracks_negotiation_resets_on_reconfiguration_and_survives_clo
         .register(
             RegistrationPhase::Play,
             "test:raw",
-            Flow::ToServer,
+            Flow::ToClient,
             "1",
             true,
         )

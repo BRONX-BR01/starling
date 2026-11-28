@@ -2,7 +2,6 @@ ids = [
     "type:ConnectionType",
     "handle:PlayerRef::connection_type",
     "method:prelude::PayloadsClientHost::server_connection_type",
-    "trait:IPayloadContext",
     "method:IPayloadContext::connection_type",
     "type:PayloadBundle",
     "handle:PayloadBundle::new",
