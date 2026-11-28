@@ -411,7 +411,7 @@ fn package_server(engine: &Path, out: &Path, game: bool) -> Result<(), String> {
     copy_runtime("package-server", engine, out)
 }
 
-const BUILTIN_MODS_SRC: &str = "builtin";
+const BUILTIN_MODS_SRC: &str = "extras";
 
 fn stage_builtins(side: &str, out: &Path, source: Option<&Path>) -> Result<(), String> {
     use sunrise_mod_package::manifest::Side;
@@ -471,10 +471,11 @@ fn collect_relative_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Res
     Ok(())
 }
 
-/// Package entries copied from `builtin/<name>/` into `sunrise-native-mods/<id>/`, leaving the
-/// Rust crate sources (`Cargo.toml`, `src/`, `tests/`, `target/`) behind.
+/// Package entries copied from `extras/{mods,libraries}/<name>/` into `sunrise-native-mods/<id>/`,
+/// leaving the Rust crate sources (`Cargo.toml`, `src/`, `tests/`, `target/`) behind.
 const BUILTIN_PACKAGE_FILES: [&str; 2] = ["sunrise-mod.toml", "pack.png"];
 const BUILTIN_PACKAGE_DIRS: [&str; 2] = ["assets", "data"];
+const EXTRAS_SUBDIRS: [(&str, bool); 2] = [("mods", false), ("libraries", true)];
 
 fn copy_builtins_from(
     source_root: &Path,
@@ -487,18 +488,28 @@ fn copy_builtins_from(
     if !source_root.is_dir() {
         return Ok(Vec::new());
     }
-    let mut dirs: Vec<PathBuf> = fs::read_dir(source_root)
-        .map_err(|e| format!("{}: {e}", source_root.display()))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("{}: {e}", source_root.display()))?
-        .into_iter()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir() && path.join("sunrise-mod.toml").is_file())
-        .collect();
-    dirs.sort();
+    let mut dirs: Vec<(PathBuf, bool)> = Vec::new();
+    for (subdir, require_library) in EXTRAS_SUBDIRS {
+        let group = source_root.join(subdir);
+        if !group.is_dir() {
+            continue;
+        }
+        let mut entries: Vec<PathBuf> = fs::read_dir(&group)
+            .map_err(|e| format!("{}: {e}", group.display()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("{}: {e}", group.display()))?
+            .into_iter()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir() && path.join("sunrise-mod.toml").is_file())
+            .collect();
+        entries.sort();
+        for path in entries {
+            dirs.push((path, require_library));
+        }
+    }
     let mut seen_ids = HashSet::new();
     let mut copied = Vec::new();
-    for dir in dirs {
+    for (dir, require_library) in dirs {
         let manifest_path = dir.join("sunrise-mod.toml");
         let manifest_text = fs::read_to_string(&manifest_path)
             .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
@@ -507,6 +518,12 @@ fn copy_builtins_from(
         if !manifest.builtin {
             return Err(format!(
                 "{}: expected builtin = true in sunrise-mod.toml",
+                dir.display()
+            ));
+        }
+        if require_library && !manifest.library {
+            return Err(format!(
+                "{}: crate in extras/libraries/ must declare library = true in sunrise-mod.toml",
                 dir.display()
             ));
         }
@@ -899,10 +916,10 @@ mod tests {
         use sunrise_mod_package::manifest::Side;
         let scratch = std::env::temp_dir().join(format!("xtask-builtins-{}", std::process::id()));
         let _ = fs::remove_dir_all(&scratch);
-        let src = scratch.join("builtin");
+        let src = scratch.join("extras");
         // Missing `side` uses Rust's Side::default() (Client). Folder name can differ from manifest id,
         // and Rust crate files beside `sunrise-mod.toml` are not staged into the package.
-        let probe = src.join("probe");
+        let probe = src.join("mods/probe");
         fs::create_dir_all(probe.join("assets/sunrise_probe/lang")).unwrap();
         fs::create_dir_all(probe.join("src")).unwrap();
         fs::write(probe.join("Cargo.toml"), "[package]\nname = 'probe'\n").unwrap();
@@ -914,13 +931,13 @@ mod tests {
         .unwrap();
         fs::write(probe.join("assets/sunrise_probe/lang/en_us.json"), "{}").unwrap();
         // A directory without `sunrise-mod.toml` is ignored.
-        fs::create_dir_all(src.join("notes")).unwrap();
-        // A `side = "both"` built-in stages on both client and server.
-        let shared = src.join("shared");
+        fs::create_dir_all(src.join("mods/notes")).unwrap();
+        // A `side = "both"` library in `extras/libraries/` stages on both client and server.
+        let shared = src.join("libraries/shared");
         fs::create_dir_all(&shared).unwrap();
         fs::write(
             shared.join("sunrise-mod.toml"),
-            "id='sunrise_shared'\nname='Shared'\nversion='0.1.0'\nside='both'\nbuiltin=true\n",
+            "id='sunrise_shared'\nname='Shared'\nversion='0.1.0'\nside='both'\nbuiltin=true\nlibrary=true\n",
         )
         .unwrap();
 
@@ -945,6 +962,17 @@ mod tests {
                 .join("sunrise-native-mods/sunrise_probe")
                 .exists()
         );
+        // A crate in `extras/libraries/` without `library = true` is refused.
+        let bad_lib = src.join("libraries/bad_lib");
+        fs::create_dir_all(&bad_lib).unwrap();
+        fs::write(
+            bad_lib.join("sunrise-mod.toml"),
+            "id='bad_lib'\nname='Bad'\nversion='0.1.0'\nbuiltin=true\n",
+        )
+        .unwrap();
+        let lib_err = copy_builtins_from(&src, &client_out, Side::Client).unwrap_err();
+        assert!(lib_err.contains("library = true"), "{lib_err}");
+        fs::remove_dir_all(&bad_lib).unwrap();
         // Adding registry content under data/<id>/sunrise/ to a client built-in fails packaging.
         fs::create_dir_all(probe.join("data/sunrise_probe/sunrise/block")).unwrap();
         fs::write(

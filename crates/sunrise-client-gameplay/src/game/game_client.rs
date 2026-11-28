@@ -2322,7 +2322,7 @@ impl crate::game::ClientGame<'_> {
             let drawn = self.draw_title_screen_with_pre_hook(&mut batch);
             if drawn && let Some(title) = &self.client.title.0 {
                 let tooltip_focus = sunrise_client::title::TooltipFocus {
-                    nav: self.key_focus_rect().and_then(|r| {
+                    nav: self.screen_focus_rect().and_then(|r| {
                         title.nav_focus_at(
                             batch.width.ceil(),
                             batch.height.ceil(),

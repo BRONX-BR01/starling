@@ -180,6 +180,9 @@ pub struct Manifest {
     /// Whether this mod starts enabled when `sunrise-mods.txt` has no `mod.<id>` line (default `true`).
     #[serde(default = "default_enabled_true")]
     pub default_enabled: bool,
+    /// Whether this built-in exports a Rust API to other mods (required for crates in `extras/libraries/`).
+    #[serde(default)]
+    pub library: bool,
     /// The data files of the package's `runtime/` folder, each with its SHA-512. Not pack data.
     #[serde(default)]
     pub runtime: Option<RuntimeTable>,
