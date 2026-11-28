@@ -1,11 +1,14 @@
 //! One storage-family dispatch for the server's residency journal.
 use super::commands::Target;
+use super::resident_walk::{MembershipBody, MembershipSources, WalkError};
 use mod_api::DimensionKey;
+use std::num::NonZeroU32;
+use sunrise_gameplay_common::game::dragon_common::dragon_part_id;
 use sunrise_sim::join_seq::{
-    Joined,
+    JoinSeq, Joined,
     residency::{
-        Journal, Kind, Owner,
-        table::{Location, SourceEntity},
+        Journal, Kind, Owner, Source,
+        table::{Location, MembershipAddress, MembershipStorage, SourceEntity},
     },
 };
 
@@ -192,4 +195,116 @@ pub(crate) use define_resident_access;
 
 impl crate::game::ServerGame<'_> {
     resident_owners!(define_resident_access, self, server.others.0);
+}
+
+pub(in crate::game) struct LevelBody<'a> {
+    pub(in crate::game) address: MembershipAddress,
+    pub(in crate::game) body: MembershipBody<'a>,
+}
+
+impl<'a> LevelBody<'a> {
+    #[inline(always)]
+    fn new(owner: Owner, join: JoinSeq, id: u32, body: MembershipBody<'a>) -> Self {
+        Self {
+            address: MembershipAddress {
+                location: Location {
+                    owner,
+                    join,
+                    source: Source::Ordinary,
+                },
+                id: NonZeroU32::new(id),
+                storage: MembershipStorage::Bound,
+            },
+            body,
+        }
+    }
+}
+
+macro_rules! define_level_sources {
+    (($sources:ident) $($kind:ident => $target:ident: $($field:tt).+,)*) => {
+        #[inline(always)]
+        pub(in crate::game) fn locate_level_body<'a>(
+            $sources: &MembershipSources<'a>,
+            at: Location,
+        ) -> Option<LevelBody<'a>> {
+            let body = match at.owner.kind {
+                $(Kind::$kind => {
+                    let index = $sources$(.$field)+.locate(at.join)?;
+                    let row = &$sources$(.$field)+[index];
+                    LevelBody::new(at.owner, row.join_seq(), row.id, MembershipBody::$kind(row))
+                })*
+                Kind::Dragon => {
+                    let dragon = &$sources.entities.dragon;
+                    dragon.locate(at.join)?;
+                    let row = dragon.as_ref()?;
+                    LevelBody::new(at.owner, row.join_seq(), row.id, MembershipBody::Dragon(row))
+                }
+                Kind::DragonPart | Kind::Player | Kind::Hook => return None,
+            };
+            Some(body)
+        }
+
+        #[inline(always)]
+        pub(in crate::game) fn visit_level_bodies<'a>(
+            $sources: &MembershipSources<'a>,
+            dimension: DimensionKey,
+            mut visit: impl FnMut(LevelBody<'a>) -> Result<(), WalkError>,
+        ) -> Result<(), WalkError> {
+            $(for row in $sources$(.$field)+.iter() {
+                let owner = Owner { dimension, kind: Kind::$kind };
+                visit(LevelBody::new(owner, row.join_seq(), row.id, MembershipBody::$kind(row)))?;
+            })*
+            if let Some(row) = $sources.entities.dragon.as_ref() {
+                let owner = Owner { dimension, kind: Kind::Dragon };
+                visit(LevelBody::new(owner, row.join_seq(), row.id, MembershipBody::Dragon(row)))?;
+            }
+            Ok(())
+        }
+
+        #[inline(always)]
+        pub(in crate::game) fn level_target(kind: Kind, id: u32) -> Target {
+            match kind {
+                $(Kind::$kind => Target::$target(id),)*
+                Kind::Dragon => Target::Dragon(id),
+                Kind::DragonPart => Target::DragonPart(id),
+                Kind::Player | Kind::Hook => unreachable!(),
+            }
+        }
+    };
+}
+
+macro_rules! with_projectile_source {
+    (($sources:ident) $($owners:tt)*) => {
+        define_level_sources! {
+            ($sources)
+            $($owners)*
+            Projectile => Projectile: entities.projectiles,
+        }
+    };
+}
+
+resident_owners!(with_projectile_source, sources, others);
+
+#[inline(always)]
+pub(in crate::game) fn locate_dragon_part(
+    sources: &MembershipSources<'_>,
+    at: Location,
+) -> Option<MembershipAddress> {
+    let Source::DragonPart(offset) = at.source else {
+        return None;
+    };
+    let dragon = &sources.entities.dragon;
+    dragon.locate(at.join)?;
+    let root = dragon.as_ref()?;
+    root.parts.get(usize::from(offset))?;
+    Some(MembershipAddress {
+        location: Location {
+            owner: at.owner,
+            join: root.join_seq(),
+            source: Source::DragonPart(offset),
+        },
+        id: NonZeroU32::new(root.id)
+            .and_then(|id| NonZeroU32::new(dragon_part_id(id.get(), usize::from(offset)))),
+        storage: MembershipStorage::Bound,
+    })
 }
