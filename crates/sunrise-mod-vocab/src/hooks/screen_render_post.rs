@@ -27,6 +27,7 @@ pub trait Hooks {
         side = "client",
         contract = "listen",
         neoforge = "ScreenEvent.Render.Post",
+        version = 2,
         cancellable = false
     )]
     fn screen_render_post(draw: &mut dyn DrawContext, screen: &ScreenView<'_>);

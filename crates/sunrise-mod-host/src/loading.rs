@@ -33,12 +33,14 @@ fn runs_on_side(declared: Side, installation: Side) -> bool {
 }
 
 /// Filter statically linked built-ins before `Runtime::load`: any built-in switched off in
-/// `sunrise-mods.txt` (`mod.<id>:false`) or targeting the other side is omitted without calling
-/// its hook factory, so it allocates nothing and never enters `native.built()`, the join list,
-/// `code_ids`, or `level_mods`. Duplicate built-in ids are refused unconditionally.
+/// `sunrise-mods.txt` (`mod.<id>:false`) and not required by any enabled mod, or targeting the
+/// other side, is omitted without calling its hook factory, so it allocates nothing and never
+/// enters `native.built()`, the join list, `code_ids`, or `level_mods`. Duplicate built-in ids are
+/// refused unconditionally.
 fn select_active_builtins(
     builtins: &[BuiltInMod],
     disabled: &BTreeSet<String>,
+    required_enabled: &BTreeSet<String>,
     installation: Side,
 ) -> Result<(Vec<mod_api::ModEntry>, Vec<BuiltMod>), String> {
     let mut seen = HashSet::with_capacity(builtins.len());
@@ -50,7 +52,9 @@ fn select_active_builtins(
     let mut entries = Vec::new();
     let mut metas = Vec::new();
     for builtin in builtins {
-        if disabled.contains(builtin.id) || !runs_on_side(builtin.side, installation) {
+        if (disabled.contains(builtin.id) && !required_enabled.contains(builtin.id))
+            || !runs_on_side(builtin.side, installation)
+        {
             continue;
         }
         metas.push(builtin.built_mod());
@@ -59,17 +63,59 @@ fn select_active_builtins(
     Ok((entries, metas))
 }
 
+/// Resolve which built-in mods are turned on by required dependencies of enabled mods using the
+/// shared `sunrise_mod_package::dependencies::resolve_effective_mods` resolver.
+fn resolve_required_builtins(
+    exe: Option<&Path>,
+    built: &[BuiltMod],
+    builtins: &[BuiltInMod],
+    game_dir: &Path,
+    dev_mods: &[std::path::PathBuf],
+    settings: &mod_list::ModList,
+    installation: Side,
+) -> Result<BTreeSet<String>, String> {
+    let mut manifests = Vec::new();
+    if let Some(dir) = exe.and_then(Path::parent) {
+        let native_dir = dir.join(mod_list::NATIVE_DIR);
+        for id in built
+            .iter()
+            .map(|b| b.id)
+            .chain(builtins.iter().map(|b| b.id))
+        {
+            let path = native_dir.join(id).join("sunrise-mod.toml");
+            if let Ok(text) = std::fs::read_to_string(&path)
+                && let Ok(manifest) = Manifest::parse(&text)
+            {
+                manifests.push(manifest);
+            }
+        }
+    }
+    for content in
+        sunrise_mod_package::selection::content_packages(game_dir, &settings.enabled, dev_mods)
+    {
+        manifests.push(content.package.manifest);
+    }
+    if manifests.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let refs: Vec<&Manifest> = manifests.iter().collect();
+    let effective = sunrise_mod_package::dependencies::resolve_effective_mods(
+        &refs,
+        &settings.disabled,
+        installation,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(effective.enabled)
+}
+
 /// Whether `manifest` enters `level_mods::set_loaded` (`fml.LoadingModList`).
 ///
-/// NeoForge 26.3 (`CommonHooks.writeAdditionalLevelSaveData`) writes every loaded mod into
-/// `fml.LoadingModList` because FML has no manifest-level client-only side, and its reader only
-/// posts `ModMismatchEvent`. Sunrise also uses `fml.LoadingModList` to drive the Missing Mods
-/// confirmation screen, and `Side::Client` is an explicit local-only manifest contract that puts
-/// nothing into a saved world; omitting every `Side::Client` mod (third-party or built-in) keeps
-/// vanilla worlds without an `fml` tag and avoids false Missing Mods prompts when one is toggled
-/// off.
+/// Built-in client-only mods (such as `sunrise_controllers`) are part of the shipped game build
+/// and put nothing into a saved world; omitting them keeps vanilla saves free of an `fml` tag and
+/// avoids false Missing Mods prompts when a built-in client mod is toggled off. Third-party mods
+/// (including third-party client mods) retain the existing `mod_mismatch` saved-inventory contract.
 fn record_in_level_mods(manifest: &Manifest) -> bool {
-    manifest.side != Side::Client
+    !(manifest.builtin && manifest.side == Side::Client)
 }
 
 /// Load installed native code, register its dependency-ordered entries,
@@ -110,10 +156,27 @@ pub fn main_with(
         eprintln!("Sunrise: {error}");
         std::process::exit(1);
     }
+    let exe = std::env::current_exe();
     let startup_settings = mod_list::ModList::load(&startup.launch().context.game_dir);
+    let required_enabled = match resolve_required_builtins(
+        exe.as_deref().ok(),
+        built,
+        builtins,
+        &startup.launch().context.game_dir,
+        &startup.launch().context.dev_mods,
+        &startup_settings,
+        startup.launch().installation_side(),
+    ) {
+        Ok(enabled) => enabled,
+        Err(error) => {
+            eprintln!("Sunrise: mod load refused: {error}");
+            std::process::exit(1);
+        }
+    };
     let (builtin_entries, builtin_built) = match select_active_builtins(
         builtins,
         &startup_settings.disabled,
+        &required_enabled,
         startup.launch().installation_side(),
     ) {
         Ok(selected) => selected,
@@ -126,7 +189,6 @@ pub fn main_with(
     all_built.extend_from_slice(built);
     all_built.extend(builtin_built);
     mods.extend(builtin_entries);
-    let exe = std::env::current_exe();
     let native: Result<_, Box<dyn std::error::Error + Send + Sync>> = exe
         .as_ref()
         .map_err(|e| e.to_string().into())
@@ -319,23 +381,38 @@ mod tests {
             },
         ];
         let disabled = BTreeSet::from(["sunrise_off".to_owned()]);
-        let (entries, metas) = select_active_builtins(&builtins, &disabled, Side::Client).unwrap();
+        let empty = BTreeSet::new();
+        let (entries, metas) =
+            select_active_builtins(&builtins, &disabled, &empty, Side::Client).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].fields().id, "sunrise_on");
         assert_eq!(metas.len(), 1);
         assert_eq!(metas[0].id, "sunrise_on");
         assert!(metas[0].builtin);
 
+        // When a disabled built-in is required by an enabled dependent, it loads anyway.
+        let required_builtin = [BuiltInMod {
+            id: "sunrise_off",
+            version: "0.1.0",
+            side: Side::Client,
+            hooks: active_hooks,
+        }];
+        let required = BTreeSet::from(["sunrise_off".to_owned()]);
+        let (req_entries, req_metas) =
+            select_active_builtins(&required_builtin, &disabled, &required, Side::Client).unwrap();
+        assert_eq!(req_entries.len(), 1);
+        assert_eq!(req_metas[0].id, "sunrise_off");
+
         // Duplicate built-in ids are refused even if one would be filtered out.
         let dup = [builtins[0], builtins[0]];
         assert!(
-            select_active_builtins(&dup, &disabled, Side::Client)
+            select_active_builtins(&dup, &disabled, &empty, Side::Client)
                 .is_err_and(|err| err.contains("duplicate built-in"))
         );
     }
 
     #[test]
-    fn record_in_level_mods_omits_all_client_only_mods() {
+    fn record_in_level_mods_omits_client_only_builtins() {
         let client_builtin = Manifest::parse(
             "id='sunrise_probe'\nname='Probe'\nversion='0.1.0'\nside='client'\nbuiltin=true\n",
         )
@@ -360,7 +437,7 @@ mod tests {
         ))
         .unwrap();
         assert!(!record_in_level_mods(&client_builtin));
-        assert!(!record_in_level_mods(&third_party_client));
+        assert!(record_in_level_mods(&third_party_client));
         assert!(record_in_level_mods(&both_builtin));
         assert!(record_in_level_mods(&third_party_both));
         assert!(record_in_level_mods(&third_party_server));

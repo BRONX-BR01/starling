@@ -3800,3 +3800,49 @@ impl ScreenWidgets for crate::game::ClientGame<'_> {
         }
     }
 }
+
+impl crate::game::ClientGame<'_> {
+    /// Activate a focused menu target by widget identity (`ScreenWidgets::press`), covering
+    /// both mounted mod widgets and discovered engine widgets without synthesizing a cursor click.
+    pub(in crate::game) fn press_focused_target(&mut self, target: widgets::Target) -> bool {
+        if let widgets::Kind::Mounted { id, .. } = target.kind {
+            return mod_api::ScreenWidgets::press(self, mod_api::ScreenWidgetId::from_raw(id));
+        }
+        let discovered = self.client.screen_state.0.widgets.inner.borrow().discovered;
+        if !discovered && !widgets::in_override_pass() {
+            let collected = self.discover_screen_widgets();
+            self.reconcile_engine_children(collected);
+            let mut inner = self.client.screen_state.0.widgets.inner.borrow_mut();
+            inner.engine_hits = build_engine_hits(&inner.engine_children, &inner.engine_overrides);
+            inner.discovered = true;
+        }
+        let widget_id = {
+            let inner = self.client.screen_state.0.widgets.inner.borrow();
+            let same = |a: [f32; 4], b: [f32; 4]| {
+                (a[0] - b[0]).abs() < 0.5
+                    && (a[1] - b[1]).abs() < 0.5
+                    && (a[2] - b[2]).abs() < 0.5
+                    && (a[3] - b[3]).abs() < 0.5
+            };
+            inner
+                .engine_children
+                .iter()
+                .find(|slot| {
+                    let ov_rect = inner
+                        .engine_overrides
+                        .overrides
+                        .get(&slot.key)
+                        .and_then(|o| o.rect);
+                    let hit_rect = inner
+                        .engine_hits
+                        .iter()
+                        .find(|h| h.key == slot.key)
+                        .map(|h| h.original_rect);
+                    same(ov_rect.unwrap_or(slot.default_rect), target.rect)
+                        || hit_rect.is_some_and(|r| same(r, target.rect))
+                })
+                .map(|slot| slot.id)
+        };
+        widget_id.is_some_and(|id| mod_api::ScreenWidgets::press(self, id))
+    }
+}

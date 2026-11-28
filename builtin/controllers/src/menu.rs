@@ -812,33 +812,18 @@ impl MenuState {
                 self.focus_rect_by_tab(host, declared.rect);
                 let cur = host.cursor();
                 self.pos = Some((cur[0], cur[1]));
-            } else if focus_mode {
+            } else if let Some(id) = declared.id {
                 let screen_before = host.observed_screen_id();
-                let prev_focus = (declared.action == ScreenAction::Apply)
+                let prev_focus = (focus_mode && declared.action == ScreenAction::Apply)
                     .then(|| host.screen_focus().map(|f| f.rect))
                     .flatten();
-                let targets = Self::visible_targets(host);
-                if targets.iter().any(|t| same_rect(t.rect, declared.rect)) {
-                    // Activate via focus + Enter so engine `MenuFocus` stays active
-                    // across screen transitions (a mouse click yields focus to mouse).
-                    self.focus_rect_by_tab(host, declared.rect);
+                // Press the resolved widget directly by identity (`ScreenWidgets::press`);
+                // never fall back to clicking rectangle coordinates.
+                if self.with_injecting(|_| host.screen_widgets().is_some_and(|w| w.press(id)))
+                    && focus_mode
+                {
                     let cur = host.cursor();
                     self.pos = Some((cur[0], cur[1]));
-                    self.inject_key_tap(host, "key.keyboard.enter", ClientModifiers::default());
-                } else if let Some(id) = declared.id {
-                    // Press the resolved widget directly; never fall through to raw coordinates
-                    // when `press(id)` declines.
-                    if self.with_injecting(|_| host.screen_widgets().is_some_and(|w| w.press(id))) {
-                        let cur = host.cursor();
-                        self.pos = Some((cur[0], cur[1]));
-                    }
-                } else {
-                    self.inject_click(
-                        host,
-                        target_center(declared.rect),
-                        false,
-                        ClientModifiers::default(),
-                    );
                 }
                 if let Some(prev) = prev_focus
                     && host.observed_screen_id() == screen_before
@@ -850,15 +835,6 @@ impl MenuState {
                     let cur = host.cursor();
                     self.pos = Some((cur[0], cur[1]));
                 }
-            } else if let Some(id) = declared.id {
-                let _ = self.with_injecting(|_| host.screen_widgets().is_some_and(|w| w.press(id)));
-            } else {
-                self.inject_click(
-                    host,
-                    target_center(declared.rect),
-                    false,
-                    ClientModifiers::default(),
-                );
             }
             return;
         }
@@ -927,7 +903,7 @@ impl MenuState {
                     self.armed = Some(focus.rect);
                 }
             }
-            Button::South | Button::West => {
+            Button::South | Button::West if is_pointer_screen(host) => {
                 self.take_pointer(host);
                 let cur = host.cursor();
                 let over_field = button == Button::South
