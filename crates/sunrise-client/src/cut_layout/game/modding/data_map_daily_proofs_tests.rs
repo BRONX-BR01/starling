@@ -26,6 +26,7 @@ use sunrise_gameplay::game::{
         lan::Owner,
     },
 };
+use sunrise_gameplay_common::game::tables::GameItems as _;
 use sunrise_gameplay_common::game::test_fixtures::fixture_resident_column;
 use sunrise_protocol::crypto::offline_uuid;
 use sunrise_sim::ticket_levels::{PLAYER_SPAWN_RADIUS, SpawnTicketKind};
