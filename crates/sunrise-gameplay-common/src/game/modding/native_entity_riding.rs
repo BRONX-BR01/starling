@@ -547,7 +547,12 @@ pub mod tests {
                 Some(first)
             );
             game.mob_object_mut(81).unwrap().health = 1.0;
-            let index = game.entities.mobs.iter().position(|m| m.core.id == 81).unwrap();
+            let index = game
+                .entities
+                .mobs
+                .iter()
+                .position(|m| m.core.id == 81)
+                .unwrap();
             let ghost = game.entities.mobs.remove(index);
             game.persist
                 .off_level
@@ -587,7 +592,12 @@ pub mod tests {
                 None,
                 "retained objects cannot revive stale handles"
             );
-            let index = game.entities.mobs.iter().position(|m| m.core.id == 82).unwrap();
+            let index = game
+                .entities
+                .mobs
+                .iter()
+                .position(|m| m.core.id == 82)
+                .unwrap();
             let ghost = game.entities.mobs.remove(index);
             game.persist
                 .off_level
@@ -605,7 +615,12 @@ pub mod tests {
                 collect_entity_visit(|visit| camel.visit_indirect_passengers(game, visit)),
                 Ok(vec![top])
             );
-            let index = game.entities.mobs.iter().position(|m| m.core.id == 80).unwrap();
+            let index = game
+                .entities
+                .mobs
+                .iter()
+                .position(|m| m.core.id == 80)
+                .unwrap();
             let ghost = game.entities.mobs.remove(index);
             game.persist
                 .off_level
@@ -698,7 +713,12 @@ pub mod tests {
                 Ok(vec![last, next, driver])
             );
             // `Entity.saveWithoutId` writes `getPassengers`, so a reload keeps the order.
-            let index = game.entities.mobs.iter().position(|m| m.core.id == 86).unwrap();
+            let index = game
+                .entities
+                .mobs
+                .iter()
+                .position(|m| m.core.id == 86)
+                .unwrap();
             let saved = game.mob_tree_nbt(index);
             let Some(Tag::List(riders)) = saved.get("Passengers") else {
                 panic!("no Passengers in {saved:?}");
@@ -854,7 +874,12 @@ pub mod tests {
                 Ok(vec![player])
             );
             assert_eq!(pig.controlling_passenger(game), None);
-            let index = game.entities.mobs.iter().position(|m| m.core.id == 96).unwrap();
+            let index = game
+                .entities
+                .mobs
+                .iter()
+                .position(|m| m.core.id == 96)
+                .unwrap();
             game.entities.mobs[index].extra.set_saddled(true);
             assert_eq!(pig.controlling_passenger(game), None);
             game.side
@@ -877,7 +902,11 @@ pub mod tests {
                 assert_eq!(entity.controlling_passenger(game), None, "{name}");
                 (
                     entity,
-                    game.entities.mobs.iter().position(|m| m.core.id == id).unwrap(),
+                    game.entities
+                        .mobs
+                        .iter()
+                        .position(|m| m.core.id == id)
+                        .unwrap(),
                 )
             };
             for (id, name) in [(97, "minecraft:horse"), (98, "minecraft:nautilus")] {

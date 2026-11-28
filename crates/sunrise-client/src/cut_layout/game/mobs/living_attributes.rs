@@ -304,7 +304,12 @@ pub(crate) mod tests {
                 no_push,
                 None
             );
-            let m = game.entities.mobs.iter_mut().find(|m| m.core.id == 12).unwrap();
+            let m = game
+                .entities
+                .mobs
+                .iter_mut()
+                .find(|m| m.core.id == 12)
+                .unwrap();
             m.health = 20.0;
             assert!(m.damage(level, 4.0, Damage::of(DamageKind::Cactus)));
             // CombatRules.getDamageAfterAbsorb: (8 - 4/2) of 25 absorbs.
@@ -332,7 +337,8 @@ pub(crate) mod tests {
                 EquipmentSlot::Body,
                 stack("minecraft:diamond_horse_armor")
             ));
-            let armored = armor::values(game.entities.mobs.iter().find(|m| m.core.id == 40).unwrap());
+            let armored =
+                armor::values(game.entities.mobs.iter().find(|m| m.core.id == 40).unwrap());
             assert!(
                 armored.0 >= 1.0,
                 "the body piece armors the horse: {armored:?}"
