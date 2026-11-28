@@ -4618,7 +4618,6 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             sunrise_client::widgets::end_frame(52_016);
             game.common.inventory[1] = None;
             game.common.carried = Some(ItemStack::new("minecraft:diamond", 4));
-            game.client.inv_clicks = Default::default();
             move_mouse(
                 game,
                 win_id,
