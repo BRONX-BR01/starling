@@ -404,7 +404,7 @@ impl ItemEntity {
         blocks: Option<&BoundMovementProperties>,
     ) -> bool {
         let context = crate::test_resources::server_loop_context();
-        let before = self.velocity;
+        let before = self.core.velocity;
         let (water, lava) = self.update_fluids(world, fluids, context);
         self.water_entry(water > 0.0, self.ticks == 0, before, &mut |_| {});
         self.lava_fall(lava > 0.0);
@@ -425,7 +425,7 @@ impl ItemEntity {
             facts,
             collision,
             self.bounds(),
-            &mut self.velocity,
+            &mut self.core.velocity,
         );
         let alive = self.tick_settle(
             world,
@@ -435,7 +435,7 @@ impl ItemEntity {
             context,
             crate::motion::dry_side(),
         );
-        let before = self.velocity;
+        let before = self.core.velocity;
         let (water, _) = self.update_fluids(world, fluids, context);
         self.water_entry(water > 0.0, false, before, &mut |_| {});
         alive
@@ -462,9 +462,9 @@ impl ItemEntity {
     /// (`getPosition(partialTick)`), not this tick's own.
     pub fn light_probe(&self, partial: f64) -> [f64; 3] {
         [
-            self.previous.x + (self.position.x - self.previous.x) * partial,
-            self.previous.y + (self.position.y - self.previous.y) * partial + Self::EYE_HEIGHT,
-            self.previous.z + (self.position.z - self.previous.z) * partial,
+            self.previous.x + (self.core.position.x - self.previous.x) * partial,
+            self.previous.y + (self.core.position.y - self.previous.y) * partial + Self::EYE_HEIGHT,
+            self.previous.z + (self.core.position.z - self.previous.z) * partial,
         ]
     }
     /// `EntityRenderer.getPackedLightCoords` for a dropped item: the level's
@@ -480,17 +480,21 @@ impl ItemEntity {
     pub fn bounds(&self) -> Aabb {
         let h = Self::WIDTH / 2.0;
         let vanilla = Aabb::new(
-            Vec3::new(self.position.x - h, self.position.y, self.position.z - h),
             Vec3::new(
-                self.position.x + h,
-                self.position.y + Self::WIDTH,
-                self.position.z + h,
+                self.core.position.x - h,
+                self.core.position.y,
+                self.core.position.z - h,
+            ),
+            Vec3::new(
+                self.core.position.x + h,
+                self.core.position.y + Self::WIDTH,
+                self.core.position.z + h,
             ),
         );
         crate::pose::SizeAnswer::sized_box(
             self.size_answer,
             Self::DIMENSIONS,
-            self.position,
+            self.core.position,
             vanilla,
         )
     }
@@ -539,9 +543,11 @@ impl ItemEntity {
         };
         CollisionContext::for_entity(
             CollisionEntity {
-                identity: sunrise_world::entity_obstruction::EntityIdentity(u64::from(self.id)),
+                identity: sunrise_world::entity_obstruction::EntityIdentity(u64::from(
+                    self.core.id,
+                )),
                 kind: EntityContextKind::Item,
-                y: self.position.y,
+                y: self.core.position.y,
                 descending: false,
                 main_hand: None,
             },
@@ -563,12 +569,12 @@ impl ItemEntity {
         }
         if in_water && !self.was_touching_water && !first_tick {
             let mut random = sunrise_core::random::LegacyRandom::new(
-                (self.id as i64)
+                (self.core.id as i64)
                     .wrapping_mul(0x5DEECE66D)
                     .wrapping_add(self.ticks as i64),
             );
             let width = Self::WIDTH as f32;
-            water_splash_effect(self.position, velocity, width, &mut random, splash);
+            water_splash_effect(self.core.position, velocity, width, &mut random, splash);
         }
         self.was_touching_water = in_water;
     }
@@ -577,10 +583,10 @@ impl ItemEntity {
     /// up) without a full collision cube, at `speed` (`nextFloat() * 0.2 +
     /// 0.1`).
     pub fn move_towards_closest_space(&mut self, world: &World, facts: &BlockFacts, speed: f32) {
-        self.velocity = towards_closest_space(
-            self.position,
+        self.core.velocity = towards_closest_space(
+            self.core.position,
             self.bounds(),
-            self.velocity,
+            self.core.velocity,
             world,
             facts,
             speed,
@@ -591,15 +597,15 @@ impl ItemEntity {
     /// `5.0E-4F` while slower than `0.06F`.
     fn set_fluid_movement(&mut self, drag: f32) {
         let drag = f64::from(drag);
-        let lift = if self.velocity.y < f64::from(0.06_f32) {
+        let lift = if self.core.velocity.y < f64::from(0.06_f32) {
             f64::from(5.0e-4_f32)
         } else {
             0.0
         };
-        self.velocity = Vec3::new(
-            self.velocity.x * drag,
-            self.velocity.y + lift,
-            self.velocity.z * drag,
+        self.core.velocity = Vec3::new(
+            self.core.velocity.x * drag,
+            self.core.velocity.y + lift,
+            self.core.velocity.z * drag,
         );
     }
     /// The rest of `ItemEntity.tick`, after block effects: movement drag, sync and age. Returns false when the item should be
@@ -619,12 +625,13 @@ impl ItemEntity {
             // the block's friction as a float, then widened for the scale.
             let mut friction = 0.98_f32;
             if self.ground.on_ground {
-                let below =
-                    BlockPos::containing(self.position.subtract(Vec3::new(0.0, 0.999_999, 0.0)));
+                let below = BlockPos::containing(
+                    self.core.position.subtract(Vec3::new(0.0, 0.999_999, 0.0)),
+                );
                 friction *= block_friction(
                     context,
                     side,
-                    (self.id, "minecraft:item"),
+                    (self.core.id, "minecraft:item"),
                     world,
                     registry,
                     facts,
@@ -633,22 +640,28 @@ impl ItemEntity {
             }
             let friction = f64::from(friction);
             let air = f64::from(0.98_f32);
-            self.velocity = Vec3::new(
-                self.velocity.x * friction,
-                self.velocity.y * air,
-                self.velocity.z * friction,
+            self.core.velocity = Vec3::new(
+                self.core.velocity.x * friction,
+                self.core.velocity.y * air,
+                self.core.velocity.z * friction,
             );
-            if self.ground.on_ground && self.velocity.y < 0.0 {
-                self.velocity.y *= -0.5;
+            if self.ground.on_ground && self.core.velocity.y < 0.0 {
+                self.core.velocity.y *= -0.5;
             }
         }
-        if self.velocity.subtract(step.old_velocity).length_squared() > 0.01 {
+        if self
+            .core
+            .velocity
+            .subtract(step.old_velocity)
+            .length_squared()
+            > 0.01
+        {
             self.needs_sync = true;
         }
         if self.age != i16::MIN as i32 {
             self.age = self.age.wrapping_add(1);
         }
-        self.age < self.lifespan && self.position.y >= f64::from(world.shape.min_y - 64)
+        self.age < self.lifespan && self.core.position.y >= f64::from(world.shape.min_y - 64)
     }
     /// `Entity.makeStuckInBlock` as `WebBlock.entityInside` and
     /// `PowderSnowBlock.entityInside` call it for an item (which, unlike a
@@ -677,7 +690,8 @@ impl ItemEntity {
     /// upward push; without that, `ItemEntity.tick` skips movement 3 of 4 ticks
     /// while `onGround` with no horizontal speed and gravity eats the bounce.
     pub fn piston_slime_bounce(&mut self, movement: Direction) {
-        self.velocity = sunrise_world::piston_push::bounce_velocity(movement, self.velocity);
+        self.core.velocity =
+            sunrise_world::piston_push::bounce_velocity(movement, self.core.velocity);
         self.ground.on_ground = false;
         self.ground.clear_support();
         self.needs_sync = true;
@@ -703,20 +717,20 @@ impl ItemEntity {
         let new_delta_y = |dy: f64| (dy - 0.08) * f64::from(0.98_f32);
         let [x, y, z] = pos.map(f64::from);
         if self.ground.on_ground
-            || self.position.y > y + 0.9375 - 1.0e-7
-            || old_delta_y(self.velocity.y) >= -0.08
+            || self.core.position.y > y + 0.9375 - 1.0e-7
+            || old_delta_y(self.core.velocity.y) >= -0.08
         {
             return;
         }
-        let dx = (x + 0.5 - self.position.x).abs();
-        let dz = (z + 0.5 - self.position.z).abs();
+        let dx = (x + 0.5 - self.core.position.x).abs();
+        let dz = (z + 0.5 - self.core.position.z).abs();
         let overlap = 0.4375 + Self::WIDTH / 2.0;
         if dx + 1.0e-7 <= overlap && dz + 1.0e-7 <= overlap {
             return;
         }
-        let v = self.velocity;
+        let v = self.core.velocity;
         let old = old_delta_y(v.y);
-        self.velocity = if old < -0.13 {
+        self.core.velocity = if old < -0.13 {
             let factor = -0.05 / old;
             Vec3::new(v.x * factor, new_delta_y(-0.05), v.z * factor)
         } else {
@@ -881,8 +895,8 @@ impl ExperienceOrb {
         crate::pose::SizeAnswer::sized_box(
             self.size_answer,
             Self::DIMENSIONS,
-            self.position,
-            Self::box_at(self.position),
+            self.core.position,
+            Self::box_at(self.core.position),
         )
     }
     /// `Entity.unstuckIfPossible`, which `ExperienceOrb`'s constructor runs as
@@ -926,7 +940,7 @@ impl ExperienceOrb {
     /// `ExperienceOrb.canMerge(orb, id, value)` for an orb that is not removed:
     /// the same value and ids a multiple of 40 apart.
     pub fn can_merge(&self, id: u32, value: i32) -> bool {
-        self.value == value && (self.id as i32).wrapping_sub(id as i32) % 40 == 0
+        self.value == value && (self.core.id as i32).wrapping_sub(id as i32) % 40 == 0
     }
     /// The experience one pickup gives: `playerTouch` gives only a positive
     /// remainder, so an orb of value 0 or below gives none. Mods see this too.
@@ -960,7 +974,7 @@ impl ExperienceOrb {
     /// one its eye is in. An orb's box is half a block, so its eye is
     /// `0.5 * 0.85` above its feet (`EntityDimensions.defaultEyeHeight`).
     pub fn light_probe_y(&self) -> f64 {
-        self.position.y + 0.5 * 0.85
+        self.core.position.y + 0.5 * 0.85
     }
     /// `ExperienceOrbRenderer.getBlockLightLevel` over `EntityRenderer`'s
     /// packing: the level's block light raised by 7 and clamped, the sky
@@ -973,10 +987,10 @@ impl ExperienceOrb {
     /// `ExperienceOrb.setUnderwaterMovement`: buoyancy and drag before moving.
     fn set_underwater_movement(&mut self) {
         // Vanilla widens float constants before applying double arithmetic.
-        self.velocity = Vec3::new(
-            self.velocity.x * f64::from(0.99_f32),
-            (self.velocity.y + f64::from(5.0e-4_f32)).min(f64::from(0.06_f32)),
-            self.velocity.z * f64::from(0.99_f32),
+        self.core.velocity = Vec3::new(
+            self.core.velocity.x * f64::from(0.99_f32),
+            (self.core.velocity.y + f64::from(5.0e-4_f32)).min(f64::from(0.06_f32)),
+            self.core.velocity.z * f64::from(0.99_f32),
         );
     }
     pub fn tick(
@@ -1041,14 +1055,14 @@ impl ExperienceOrb {
         };
         let tick =
             self.move_before_fall(motion, player, server, next_float, border, fluids, entities);
-        self.velocity = self.move_restitution(motion, tick).velocity;
-        motion.apply_block_speed(self.position, &mut self.velocity);
+        self.core.velocity = self.move_restitution(motion, tick).velocity;
+        motion.apply_block_speed(self.core.position, &mut self.core.velocity);
         if !tick.burnt_out {
             motion.step_on(
-                (self.id, "minecraft:experience_orb"),
-                (self.position, self.bounds()),
+                (self.core.id, "minecraft:experience_orb"),
+                (self.core.position, self.bounds()),
                 &self.ground,
-                &mut self.velocity,
+                &mut self.core.velocity,
             );
         }
         let stays = self.finish_tick(
@@ -1085,7 +1099,7 @@ impl ExperienceOrb {
             ..
         } = motion;
         self.ticks += 1;
-        self.previous = self.position;
+        self.previous = self.core.position;
         // `Entity.baseTick`'s fluid step, whose `updateFluidOnEyes` answer the
         // water branch below reads: the orb's eye, not its feet, decides.
         let (eye_in_water, in_water, in_lava) = self.update_fluids(world, fluids, context);
@@ -1108,9 +1122,9 @@ impl ExperienceOrb {
             self.fire_ticks = self.fire_ticks.max(0);
         }
         let block = world.block(
-            self.position.x.floor() as i32,
-            self.position.y.floor() as i32,
-            self.position.z.floor() as i32,
+            self.core.position.x.floor() as i32,
+            self.core.position.y.floor() as i32,
+            self.core.position.z.floor() as i32,
         );
         let bounds = self.bounds();
         let mut scene = SceneCollisions {
@@ -1127,11 +1141,11 @@ impl ExperienceOrb {
         if eye_in_water {
             self.set_underwater_movement();
         } else if !colliding {
-            self.velocity.y -= self.get_gravity();
+            self.core.velocity.y -= self.get_gravity();
         }
         if facts.get(block).fluid == Fluid::Lava {
             // ExperienceOrb.tick: lava throws the orb back out.
-            self.velocity = Vec3::new(
+            self.core.velocity = Vec3::new(
                 f64::from((next_float() - next_float()) * 0.2),
                 f64::from(0.2f32),
                 f64::from((next_float() - next_float()) * 0.2),
@@ -1139,18 +1153,18 @@ impl ExperienceOrb {
         }
         if let Some(p) = player {
             let d = [
-                (p[0] - self.position.x) / 8.0,
-                (p[1] - self.position.y) / 8.0,
-                (p[2] - self.position.z) / 8.0,
+                (p[0] - self.core.position.x) / 8.0,
+                (p[1] - self.core.position.y) / 8.0,
+                (p[2] - self.core.position.z) / 8.0,
             ];
             let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
             let power = 1.0 - length;
             if power > 0.0 && length > 1e-6 {
                 let power = power * power;
-                self.velocity = Vec3::new(
-                    self.velocity.x + d[0] / length * power * 0.1,
-                    self.velocity.y + d[1] / length * power * 0.1,
-                    self.velocity.z + d[2] / length * power * 0.1,
+                self.core.velocity = Vec3::new(
+                    self.core.velocity.x + d[0] / length * power * 0.1,
+                    self.core.velocity.y + d[1] / length * power * 0.1,
+                    self.core.velocity.z + d[2] / length * power * 0.1,
                 );
             }
         }
@@ -1159,19 +1173,22 @@ impl ExperienceOrb {
             // be stuck at its next position gets
             // `Entity.moveTowardsClosestSpace`, a nudge towards the nearest
             // free side of its block.
-            if !crate::collisions::no_collision_empty(&mut scene, bounds.move_by(self.velocity)) {
+            if !crate::collisions::no_collision_empty(
+                &mut scene,
+                bounds.move_by(self.core.velocity),
+            ) {
                 let speed = next_float() * 0.2 + 0.1;
                 self.move_towards_closest_space(world, facts, speed);
             }
         }
         // `double fallSpeed = getDeltaMovement().y`, taken after the stuck
         // push and before the move.
-        let wanted = self.velocity;
+        let wanted = self.core.velocity;
         // The orb's Entity.move goes through the move gate (#2414); PR 1a
         // records the movement unchanged.
         let mut gate = crate::move_gate::armed(
             context,
-            self.id,
+            self.core.id,
             "minecraft:experience_orb",
             sunrise_world::entity_move::MoverType::SelfMovement,
             wanted,
@@ -1179,7 +1196,7 @@ impl ExperienceOrb {
         let wanted = gate.delta();
         // Entity.collide: the world border's walls and the entities that
         // `canBeCollidedWith` it (a boat, a shulker) stop the orb too.
-        let border = border.map(|b| (b, [self.position.x, self.position.z]));
+        let border = border.map(|b| (b, [self.core.position.x, self.core.position.z]));
         let moved = crate::move_gate::scene_resolve_in_border_with(
             &mut gate,
             scene,
@@ -1191,25 +1208,28 @@ impl ExperienceOrb {
             entities,
         )
         .unwrap_or(Vec3::ZERO);
-        let from = self.position;
-        self.position = Vec3::new(
-            self.position.x + moved.x,
-            self.position.y + moved.y,
-            self.position.z + moved.z,
+        let from = self.core.position;
+        self.core.position = Vec3::new(
+            self.core.position.x + moved.x,
+            self.core.position.y + moved.y,
+            self.core.position.z + moved.z,
         );
         if !gate.skipped() {
             motion.record_move(
                 crate::motion::BodyCollision {
-                    footprint: (self.position, self.bounds()),
+                    footprint: (self.core.position, self.bounds()),
                     movement: (wanted, moved),
                     authoritative: server,
-                    context: crate::motion::BodyMotion::entity_context(self.id, self.position),
+                    context: crate::motion::BodyMotion::entity_context(
+                        self.core.id,
+                        self.core.position,
+                    ),
                     subject: None,
                 },
                 &mut self.ground,
             );
         }
-        let effect = motion.legacy_contact(self.position, &self.ground);
+        let effect = motion.legacy_contact(self.core.position, &self.ground);
         OrbTickMove {
             step: OrbMove {
                 from,
@@ -1231,11 +1251,11 @@ impl ExperienceOrb {
         tick: OrbTickMove,
     ) -> crate::motion::BodyRestitution {
         motion.restitute(
-            (self.id, "minecraft:experience_orb"),
+            (self.core.id, "minecraft:experience_orb"),
             tick.movement,
             self.get_gravity(),
             0.98_f32,
-            self.velocity,
+            self.core.velocity,
             self.fall_distance,
         )
     }
@@ -1275,12 +1295,12 @@ impl ExperienceOrb {
         let mut friction = 0.98_f32;
         if self.ground.on_ground {
             let below =
-                BlockPos::containing(self.position.subtract(Vec3::new(0.0, 0.999_999, 0.0)));
+                BlockPos::containing(self.core.position.subtract(Vec3::new(0.0, 0.999_999, 0.0)));
             let kind = "minecraft:experience_orb";
             friction *= block_friction(
                 context,
                 side,
-                (self.id, kind),
+                (self.core.id, kind),
                 world,
                 collision.registry(),
                 facts,
@@ -1290,16 +1310,16 @@ impl ExperienceOrb {
         let friction = f64::from(friction);
         // The drag scales every axis by the same friction, the ground's
         // block friction included.
-        self.velocity = Vec3::new(
-            self.velocity.x * friction,
-            self.velocity.y * friction,
-            self.velocity.z * friction,
+        self.core.velocity = Vec3::new(
+            self.core.velocity.x * friction,
+            self.core.velocity.y * friction,
+            self.core.velocity.z * friction,
         );
         // `if (verticalCollisionBelow && fallSpeed < -getGravity())`: the
         // landing bounce is 0.4 of the pre-move speed, not a fixed
         // restitution.
         if self.ground.on_ground && wanted.y < -0.03 {
-            self.velocity.y = -wanted.y * 0.4;
+            self.core.velocity.y = -wanted.y * 0.4;
         }
         // `++age` on a Java int.
         self.age = self.age.wrapping_add(1);
@@ -1340,7 +1360,7 @@ impl ExperienceOrb {
     ) -> bool {
         let contacts = fluid_contacts(
             self.previous,
-            self.position,
+            self.core.position,
             Some(wanted),
             ExperienceOrb::box_at,
             |p| fluid_height(world, fluids, p, sunrise_world::fluid::FluidKind::Lava),
@@ -1354,7 +1374,14 @@ impl ExperienceOrb {
         for _ in 0..contacts {
             let dead = !invulnerable(world) && self.hurt(4.0);
             let pitch = 2.0 + next_float() * 0.4;
-            on_sound([self.position.x, self.position.y, self.position.z], pitch);
+            on_sound(
+                [
+                    self.core.position.x,
+                    self.core.position.y,
+                    self.core.position.z,
+                ],
+                pitch,
+            );
             if dead {
                 return true;
             }
@@ -1366,10 +1393,10 @@ impl ExperienceOrb {
     /// up) without a full collision cube, at `speed` (the orb's own
     /// random, `nextFloat() * 0.2 + 0.1`).
     fn move_towards_closest_space(&mut self, world: &World, facts: &BlockFacts, speed: f32) {
-        self.velocity = towards_closest_space(
-            self.position,
+        self.core.velocity = towards_closest_space(
+            self.core.position,
             self.bounds(),
-            self.velocity,
+            self.core.velocity,
             world,
             facts,
             speed,
@@ -1999,7 +2026,7 @@ impl ArmorStand {
     /// Where the renderer draws the stand `alpha` of the way through the tick
     /// (`EntityRenderer`'s `Mth.lerp(partialTick, xo, x)` and so on).
     pub fn render_position(&self, alpha: f64) -> Vec3 {
-        self.previous.lerp(self.position, alpha)
+        self.previous.lerp(self.core.position, alpha)
     }
     /// `ArmorStand.getDimensionsMarker(false)`: the width, height and eye
     /// height of the box a stand has without the marker flag, which is the box
@@ -2036,23 +2063,23 @@ impl ArmorStand {
         }
         let half = width / 2.0;
         let (lo_x, hi_x) = (
-            (self.position.x - half).floor() as i32,
-            (self.position.x + half).floor() as i32,
+            (self.core.position.x - half).floor() as i32,
+            (self.core.position.x + half).floor() as i32,
         );
         let (lo_z, hi_z) = (
-            (self.position.z - half).floor() as i32,
-            (self.position.z + half).floor() as i32,
+            (self.core.position.z - half).floor() as i32,
+            (self.core.position.z + half).floor() as i32,
         );
         let (lo_y, hi_y) = (
-            self.position.y.floor() as i32,
-            (self.position.y + height).floor() as i32,
+            self.core.position.y.floor() as i32,
+            (self.core.position.y + height).floor() as i32,
         );
         // `BlockPos.betweenClosed` walks x fastest, then y, then z; the stand's
         // own cell is what it falls back to when the box is empty.
         let mut best = [
-            self.position.x.floor() as i32,
-            self.position.y.floor() as i32,
-            self.position.z.floor() as i32,
+            self.core.position.x.floor() as i32,
+            self.core.position.y.floor() as i32,
+            self.core.position.z.floor() as i32,
         ];
         let mut brightest = i32::MIN;
         for cell_z in lo_z..=hi_z {
@@ -2098,11 +2125,11 @@ impl ArmorStand {
     /// turns the short way and stays continuous, so a frame between ticks
     /// never spins it.
     pub fn interpolate(&mut self, step: Option<(Vec3, f32, f32)>) {
-        self.previous = self.position;
+        self.previous = self.core.position;
         self.previous_yaw = self.yaw;
         self.previous_pitch = self.pitch;
         if let Some((at, yaw, pitch)) = step {
-            self.position = at;
+            self.core.position = at;
             self.yaw += sunrise_level::camera_math::wrap_degrees(yaw - self.yaw);
             self.pitch = (pitch % 360.0).clamp(-90.0, 90.0);
         }
@@ -2112,7 +2139,7 @@ impl ArmorStand {
     /// Snap position and view rotation without changing the body's or head's
     /// yaw samples (`Entity.snapTo`).
     pub fn snap(&mut self, at: Vec3, yaw: f32, pitch: f32) {
-        self.position = at;
+        self.core.position = at;
         self.previous = at;
         self.yaw = yaw;
         self.previous_yaw = yaw;
@@ -2185,14 +2212,14 @@ impl ArmorStand {
     /// column 0.2 below the feet, the supporting block itself when `tall`
     /// says it is a fence, wall or fence gate, else the cell 0.2 below.
     pub fn on_pos_legacy(&self, tall: impl Fn(BlockPos) -> bool) -> BlockPos {
-        let y = (self.position.y - f64::from(0.2_f32)).floor() as i32;
+        let y = (self.core.position.y - f64::from(0.2_f32)).floor() as i32;
         match self.ground.supporting_block {
             Some(p) if tall(p) => p,
             Some(p) => BlockPos::new(p.x, y, p.z),
             None => BlockPos::new(
-                self.position.x.floor() as i32,
+                self.core.position.x.floor() as i32,
                 y,
-                self.position.z.floor() as i32,
+                self.core.position.z.floor() as i32,
             ),
         }
     }
@@ -2321,7 +2348,7 @@ impl ArmorStand {
         // EntityDimensions.makeBoundingBox adds the float height, widened
         // (halving it for the small stand is exact).
         let (w, h) = (0.25 * s, f64::from(1.975_f32) * s);
-        let p = self.position;
+        let p = self.core.position;
         let vanilla = Aabb::new(
             Vec3::new(p.x - w, p.y, p.z - w),
             Vec3::new(p.x + w, p.y + h, p.z + w),
@@ -2362,9 +2389,9 @@ impl ArmorStand {
         };
         let context = CollisionContext::for_entity(
             CollisionEntity {
-                identity: EntityIdentity(u64::from(self.id)),
+                identity: EntityIdentity(u64::from(self.core.id)),
                 kind: EntityContextKind::Living,
-                y: self.position.y,
+                y: self.core.position.y,
                 descending: false,
                 main_hand: subject.main_hand,
             },
@@ -2388,7 +2415,7 @@ impl ArmorStand {
                 subject: Some(subject),
             },
             entities,
-            border: border.map(|b| (b, [self.position.x, self.position.z])),
+            border: border.map(|b| (b, [self.core.position.x, self.core.position.z])),
         };
         crate::move_gate::entities_resolve_with_context(
             gate,
@@ -2429,17 +2456,17 @@ impl ArmorStand {
         side: &dyn crate::motion::SideLevel,
     ) -> Option<StandStep> {
         use crate::entity_rules::EntityRules;
-        self.previous = self.position;
+        self.previous = self.core.position;
         if self.marker {
             return None;
         }
-        let v = self.velocity;
+        let v = self.core.velocity;
         let mut wanted = Vec3::new(
             if v.x.abs() < 0.003 { 0.0 } else { v.x },
             if v.y.abs() < 0.003 { 0.0 } else { v.y },
             if v.z.abs() < 0.003 { 0.0 } else { v.z },
         );
-        self.velocity = wanted;
+        self.core.velocity = wanted;
         // ArmorStand.travel: no physics with NoGravity, the velocity stays.
         if self.is_no_gravity() {
             return None;
@@ -2451,7 +2478,7 @@ impl ArmorStand {
             let below = crate::motion::block_support_at(
                 scene.world,
                 movement,
-                self.position,
+                self.core.position,
                 self.ground.supporting_block,
                 sunrise_world::movement_support::MOVEMENT_SUPPORT_OFFSET,
             );
@@ -2459,7 +2486,7 @@ impl ArmorStand {
             block_friction(
                 context,
                 side,
-                (self.id, kind),
+                (self.core.id, kind),
                 scene.world,
                 scene.binding.registry(),
                 facts,
@@ -2478,7 +2505,7 @@ impl ArmorStand {
             )
             .unwrap_or(false)
         };
-        if !in_water && on_climbable(self.position) {
+        if !in_water && on_climbable(self.core.position) {
             self.enchantment_fall_distance = 0.0;
             // LivingEntity.handleOnClimbable; suppressing slide is Player-only.
             let limit = f64::from(0.15f32);
@@ -2494,7 +2521,7 @@ impl ArmorStand {
         // records the movement unchanged.
         let mut gate = crate::move_gate::armed(
             context,
-            self.id,
+            self.core.id,
             "minecraft:armor_stand",
             sunrise_world::entity_move::MoverType::SelfMovement,
             wanted,
@@ -2503,10 +2530,10 @@ impl ArmorStand {
         // Entity.collide: the world border's walls and the entities that
         // `canBeCollidedWith` the stand stop it too.
         if let Ok(moved) = self.collide(&mut gate, scene, wanted, border, entities) {
-            self.position = Vec3::new(
-                self.position.x + moved.x,
-                self.position.y + moved.y,
-                self.position.z + moved.z,
+            self.core.position = Vec3::new(
+                self.core.position.x + moved.x,
+                self.core.position.y + moved.y,
+                self.core.position.z + moved.z,
             );
             self.ground.on_ground = wanted.y < 0.0 && moved.y != wanted.y;
             if (wanted.x - moved.x).abs() >= f64::from(1.0e-5_f32) {
@@ -2524,10 +2551,10 @@ impl ArmorStand {
             // Entity.setOnGroundWithMovement uses the resolved move on a support miss.
             self.ground_support(scene, moved);
         }
-        if !in_water && horizontal_collision && on_climbable(self.position) {
+        if !in_water && horizontal_collision && on_climbable(self.core.position) {
             velocity.y = 0.2;
         }
-        self.velocity = velocity;
+        self.core.velocity = velocity;
         Some(StandStep { falling, friction })
     }
     /// `Entity.move(MoverType.SHULKER, delta)`: an opening shulker lid
@@ -2550,28 +2577,28 @@ impl ArmorStand {
         // The lid's `Entity.move(mover, delta)` goes through the
         // move gate (#2414); PR 1a records the movement unchanged.
         let mut gate =
-            crate::move_gate::armed(context, self.id, "minecraft:armor_stand", mover, delta);
+            crate::move_gate::armed(context, self.core.id, "minecraft:armor_stand", mover, delta);
         let delta = gate.delta();
         let Ok(moved) = self.collide(&mut gate, &scene, delta, border, entities) else {
             return;
         };
         let length = moved.length_squared();
         if length > 1.0e-7 || delta.length_squared() - length < 1.0e-7 {
-            self.position = self.position.add_vector(moved);
+            self.core.position = self.core.position.add_vector(moved);
         }
         // Mth.equal on x and z; y only when the push had a vertical part.
         let x_hit = sunrise_world::entity_move::different(delta.x, moved.x);
         let z_hit = sunrise_world::entity_move::different(delta.z, moved.z);
         self.ground.horizontal_collision = x_hit || z_hit;
         if x_hit {
-            self.velocity.x = -self.velocity.x * 0.0;
+            self.core.velocity.x = -self.core.velocity.x * 0.0;
         }
         if z_hit {
-            self.velocity.z = -self.velocity.z * 0.0;
+            self.core.velocity.z = -self.core.velocity.z * 0.0;
         }
         let vertical = moved.y != delta.y;
         if vertical && delta.y != 0.0 {
-            self.velocity.y = -self.velocity.y * 0.0;
+            self.core.velocity.y = -self.core.velocity.y * 0.0;
         }
         if authoritative || delta.y.abs() > 0.0 {
             self.ground.on_ground = vertical && delta.y < 0.0;
@@ -2590,7 +2617,7 @@ impl ArmorStand {
         };
         let _ = scene.update_ground_support(
             &mut ground,
-            self.position,
+            self.core.position,
             self.bounds(),
             Some(movement),
             context,
@@ -2605,7 +2632,7 @@ impl ArmorStand {
         if self.marker
             || self.no_gravity
             || self.ground.on_ground
-            || old_delta_y(self.velocity.y) >= -0.08
+            || old_delta_y(self.core.velocity.y) >= -0.08
         {
             return;
         }
@@ -2616,24 +2643,24 @@ impl ArmorStand {
         crate::block_contact::box_cells(bounds, |p| {
             let (x, y, z) = (p.x, p.y, p.z);
             if &*facts.get(world.block(x, y, z)).name != "minecraft:honey_block"
-                || self.position.y > f64::from(y) + 0.9375 - 1.0e-7
+                || self.core.position.y > f64::from(y) + 0.9375 - 1.0e-7
             {
                 return true;
             }
-            let dx = (f64::from(x) + 0.5 - self.position.x).abs();
-            let dz = (f64::from(z) + 0.5 - self.position.z).abs();
+            let dx = (f64::from(x) + 0.5 - self.core.position.x).abs();
+            let dz = (f64::from(z) + 0.5 - self.core.position.z).abs();
             if dx + 1.0e-7 <= overlap && dz + 1.0e-7 <= overlap {
                 return true;
             }
             // HoneyBlock.doSlideMovement, including its float-widened
             // getOldDeltaY/getNewDeltaY conversion around air travel.
-            let old = old_delta_y(self.velocity.y);
+            let old = old_delta_y(self.core.velocity.y);
             if old < -0.13 {
                 let factor = -0.05 / old;
-                self.velocity.x *= factor;
-                self.velocity.z *= factor;
+                self.core.velocity.x *= factor;
+                self.core.velocity.z *= factor;
             }
-            self.velocity.y = (-0.05 - 0.08) * f64::from(0.98_f32);
+            self.core.velocity.y = (-0.05 - 0.08) * f64::from(0.98_f32);
             self.enchantment_fall_distance = 0.0;
             // The new oldDeltaY is -0.05, so another honey cell cannot slide again.
             false
@@ -2646,9 +2673,9 @@ impl ArmorStand {
     pub fn tick_settle(&mut self, medium: StandMedium, step: StandStep) {
         use crate::entity_rules::EntityRules;
         let StandStep { falling, friction } = step;
-        let velocity = self.velocity;
+        let velocity = self.core.velocity;
         let gravity = self.get_gravity();
-        self.velocity = if let StandMedium::Lava { shallow } = medium {
+        self.core.velocity = if let StandMedium::Lava { shallow } = medium {
             // travelInLava: halve it (a shallow lava also slows the fall by
             // 0.8 with `getFluidFallingAdjustedMovement`), then sink by
             // gravity / 4.
@@ -3148,8 +3175,8 @@ mod armor_stand_render_tests {
     fn a_falling_stand_is_drawn_between_its_ticks() {
         let mut stand = ArmorStand::new(1, Vec3::new(0.5, 70.0, 0.5), 0.0);
         // A new stand has no move behind it.
-        assert_eq!(stand.render_position(0.5), stand.position);
-        let fall = |s: &ArmorStand| Some((Vec3::new(0.5, s.position.y - 1.0, 0.5), 0.0, 0.0));
+        assert_eq!(stand.render_position(0.5), stand.core.position);
+        let fall = |s: &ArmorStand| Some((Vec3::new(0.5, s.core.position.y - 1.0, 0.5), 0.0, 0.0));
         stand.interpolate(fall(&stand));
         assert_eq!(stand.render_position(0.0).y, 70.0);
         assert_eq!(stand.render_position(0.25).y, 69.75);
@@ -3229,7 +3256,7 @@ mod armor_stand_light_tests {
         assert_eq!(falling.light_probe(0.0, dark), [0, 71, 0]);
         assert_eq!(falling.light_probe(0.5, dark), [0, 71, 0]);
         assert_eq!(falling.light_probe(1.0, dark), [0, 70, 0]);
-        assert_eq!(falling.position.y.floor() as i32, 69);
+        assert_eq!(falling.core.position.y.floor() as i32, 69);
     }
 
     /// A marker walks `BlockPos.betweenClosed` of its own box - the size it has
@@ -3360,7 +3387,7 @@ mod merge_tests {
         ]
         .into_iter()
         .collect();
-        let joins: Vec<_> = items.iter().map(|item| item.join).collect();
+        let joins: Vec<_> = items.iter().map(|item| item.core.join).collect();
         let mut removed = [false; 3];
         let mut cells = ItemCells::new(&items);
         merge_with_neighbours(&mut items, &mut removed, &mut cells, 0, true, &max_stack);
@@ -3371,7 +3398,7 @@ mod merge_tests {
         assert_eq!(&*items[1].stack.item, "minecraft:gravel");
         assert_eq!(items[1].stack.count, 1);
         assert_eq!(
-            items.iter().map(|item| item.join).collect::<Vec<_>>(),
+            items.iter().map(|item| item.core.join).collect::<Vec<_>>(),
             joins[1..]
         );
     }
@@ -3440,7 +3467,7 @@ mod merge_tests {
             item("minecraft:sand", 1, 0.5, 1),
             item("minecraft:sand", 1, 0.5, 1),
         ];
-        items[1].position.y += 0.3;
+        items[1].core.position.y += 0.3;
         assert_eq!(
             merge(&mut items, 0),
             [Some(1), Some(1)],
@@ -3533,9 +3560,9 @@ mod merge_tests {
         ];
         let mut removed = [false; 2];
         let mut cells = ItemCells::new(&items);
-        let from = items[1].position;
-        items[1].position.x = 0.9;
-        cells.moved(1, from, items[1].position);
+        let from = items[1].core.position;
+        items[1].core.position.x = 0.9;
+        cells.moved(1, from, items[1].core.position);
         merge_with_neighbours(&mut items, &mut removed, &mut cells, 0, true, &max_stack);
         assert_eq!(removed, [true, false]);
         assert_eq!(items[1].stack.count, 2);
@@ -3585,7 +3612,7 @@ mod world_border_tests {
                 None,
                 Some(&motion.blocks),
             );
-            after.push(item.velocity.x);
+            after.push(item.core.velocity.x);
         }
         let (stone, soul, honey) = (after[0], after[1], after[2]);
         assert!(stone > 0.0);
@@ -3708,7 +3735,7 @@ mod honey_slide_tests {
         item.ground.on_ground = true;
         item.age = 0;
         item.ticks = 0;
-        item.id = 0;
+        item.core.id = 0;
         let mut ys = Vec::new();
         for _ in 0..8 {
             item.tick(
@@ -3722,12 +3749,12 @@ mod honey_slide_tests {
                 None,
                 None,
             );
-            ys.push(item.velocity.y);
+            ys.push(item.core.velocity.y);
         }
         // Idle ticks keep gravity; the 4th tick's move hits the floor and
         // clears Y (vanilla's sequence for a resting item).
         assert_eq!(ys, vec![-0.04, -0.08, -0.12, 0.0, -0.04, -0.08, -0.12, 0.0]);
-        assert_eq!(item.position.y, at.y);
+        assert_eq!(item.core.position.y, at.y);
     }
 
     /// #4558: idle ticks still run `BubbleColumnBlock.entityInside`, so lift
@@ -3770,8 +3797,8 @@ mod honey_slide_tests {
         let mut item = falling_item(at.x, at.y, at.z, 0.0, 0.0, 0.0);
         item.ground.on_ground = true;
         item.age = 0;
-        item.id = 1;
-        let before = item.position.y;
+        item.core.id = 1;
+        let before = item.core.position.y;
         for _ in 0..16 {
             item.tick(
                 &world,
@@ -3786,9 +3813,9 @@ mod honey_slide_tests {
             );
         }
         assert!(
-            item.position.y > before + 0.5,
+            item.core.position.y > before + 0.5,
             "expected rise from soul-sand column, y={} (was {})",
-            item.position.y,
+            item.core.position.y,
             before
         );
     }
@@ -3886,9 +3913,9 @@ mod honey_slide_tests {
         assert!(old_delta_y(-0.20) < -0.08);
         assert!(old_delta_y(-0.20) >= -0.13);
         item.honey_block_inside([0, 10, 0]);
-        assert_eq!(item.velocity.x, 0.12);
-        assert_eq!(item.velocity.z, 0.04);
-        assert_eq!(item.velocity.y, new_delta_y(-0.05));
+        assert_eq!(item.core.velocity.x, 0.12);
+        assert_eq!(item.core.velocity.z, 0.04);
+        assert_eq!(item.core.velocity.y, new_delta_y(-0.05));
     }
 
     #[test]
@@ -3898,9 +3925,9 @@ mod honey_slide_tests {
         assert!(old < -0.13);
         item.honey_block_inside([0, 10, 0]);
         let factor = -0.05 / old;
-        assert_eq!(item.velocity.x, 0.2 * factor);
-        assert_eq!(item.velocity.z, -0.1 * factor);
-        assert_eq!(item.velocity.y, new_delta_y(-0.05));
+        assert_eq!(item.core.velocity.x, 0.2 * factor);
+        assert_eq!(item.core.velocity.z, -0.1 * factor);
+        assert_eq!(item.core.velocity.y, new_delta_y(-0.05));
     }
 
     #[test]
@@ -3908,23 +3935,23 @@ mod honey_slide_tests {
         let mut grounded = falling_item(-0.0625, 10.4, 0.5, 0.0, -0.20, 0.0);
         grounded.ground.on_ground = true;
         grounded.honey_block_inside([0, 10, 0]);
-        assert_eq!(grounded.velocity.y, -0.20);
+        assert_eq!(grounded.core.velocity.y, -0.20);
 
         let mut on_top = falling_item(0.5, 10.9375, 0.5, 0.0, -0.20, 0.0);
         on_top.honey_block_inside([0, 10, 0]);
-        assert_eq!(on_top.velocity.y, -0.20, "standing on the honey");
+        assert_eq!(on_top.core.velocity.y, -0.20, "standing on the honey");
     }
 
     #[test]
     fn a_centred_or_slow_item_does_not_slide() {
         let mut centred = falling_item(0.5, 10.4, 0.5, 0.0, -0.20, 0.0);
         centred.honey_block_inside([0, 10, 0]);
-        assert_eq!(centred.velocity.y, -0.20, "inside, not on a side");
+        assert_eq!(centred.core.velocity.y, -0.20, "inside, not on a side");
 
         let mut slow = falling_item(-0.0625, 10.4, 0.5, 0.0, -0.04, 0.0);
         assert!(old_delta_y(-0.04) >= -0.08);
         slow.honey_block_inside([0, 10, 0]);
-        assert_eq!(slow.velocity.y, -0.04);
+        assert_eq!(slow.core.velocity.y, -0.04);
     }
 }
 
@@ -3978,12 +4005,12 @@ mod slime_bounce_tests {
     fn a_piston_slime_bounce_launches_the_item_off_the_ground() {
         let mut item = grounded_item();
         item.piston_slime_bounce(Direction::Up);
-        assert_eq!(item.velocity, Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(item.core.velocity, Vec3::new(0.0, 1.0, 0.0));
         assert!(!item.ground.on_ground);
         assert!(item.needs_sync);
         item.needs_sync = false;
         item.piston_slime_bounce(Direction::East);
-        assert_eq!(item.velocity, Vec3::new(1.0, 1.0, 0.0));
+        assert_eq!(item.core.velocity, Vec3::new(1.0, 1.0, 0.0));
         assert!(!item.ground.on_ground);
         assert!(item.needs_sync);
     }
@@ -4004,10 +4031,10 @@ mod slime_bounce_tests {
             crate::test_fixtures::air_registry(),
             &facts,
             ItemStep {
-                old_velocity: item.velocity,
+                old_velocity: item.core.velocity,
                 restitution: None,
                 vertical_contact: None,
-                movement: Some(item.velocity),
+                movement: Some(item.core.velocity),
                 landed: None,
                 prior_fall: item.fall_distance,
                 fall_move: None,
@@ -4015,9 +4042,9 @@ mod slime_bounce_tests {
             crate::test_resources::server_loop_context(),
             crate::motion::dry_side(),
         );
-        assert_eq!(item.velocity.x.to_bits(), 0x3fb9_1687_3333_3334);
-        assert_eq!(item.velocity.y.to_bits(), 0x3fc9_1687_3333_3334);
-        assert_eq!(item.velocity.z.to_bits(), 0xbfb9_1687_3333_3334);
+        assert_eq!(item.core.velocity.x.to_bits(), 0x3fb9_1687_3333_3334);
+        assert_eq!(item.core.velocity.y.to_bits(), 0x3fc9_1687_3333_3334);
+        assert_eq!(item.core.velocity.z.to_bits(), 0xbfb9_1687_3333_3334);
     }
 
     #[test]
@@ -4025,14 +4052,14 @@ mod slime_bounce_tests {
         // setUnderwaterMovement 0.99F / 5.0E-4F; setUnderLavaMovement 0.95F.
         let mut water = super::honey_slide_tests::falling_item(0.5, 64.0, 0.5, 0.1, 0.01, -0.2);
         water.set_fluid_movement(0.99_f32);
-        assert_eq!(water.velocity.x.to_bits(), 0x3fb9_5810_6666_6667);
-        assert_eq!(water.velocity.y.to_bits(), 0x3f85_8106_25ae_147b);
-        assert_eq!(water.velocity.z.to_bits(), 0xbfc9_5810_6666_6667);
+        assert_eq!(water.core.velocity.x.to_bits(), 0x3fb9_5810_6666_6667);
+        assert_eq!(water.core.velocity.y.to_bits(), 0x3f85_8106_25ae_147b);
+        assert_eq!(water.core.velocity.z.to_bits(), 0xbfc9_5810_6666_6667);
         let mut lava = super::honey_slide_tests::falling_item(0.5, 64.0, 0.5, 0.1, 0.01, -0.2);
         lava.set_fluid_movement(0.95_f32);
-        assert_eq!(lava.velocity.x.to_bits(), 0x3fb8_51eb_8000_0000);
-        assert_eq!(lava.velocity.y.to_bits(), 0x3f85_8106_25ae_147b);
-        assert_eq!(lava.velocity.z.to_bits(), 0xbfc8_51eb_8000_0000);
+        assert_eq!(lava.core.velocity.x.to_bits(), 0x3fb8_51eb_8000_0000);
+        assert_eq!(lava.core.velocity.y.to_bits(), 0x3f85_8106_25ae_147b);
+        assert_eq!(lava.core.velocity.z.to_bits(), 0xbfc8_51eb_8000_0000);
     }
 
     #[test]
@@ -4057,12 +4084,12 @@ mod slime_bounce_tests {
         }
         // ItemEntity.tick sets needsSync when getDeltaMovement().subtract(oldMovement).lengthSqr() > 0.01.
         let mut falling = grounded_item();
-        falling.position = Vec3::new(20.5, 4.2, 20.5);
-        falling.previous = falling.position;
-        falling.velocity = Vec3::new(0.0, -0.5, 0.0);
+        falling.core.position = Vec3::new(20.5, 4.2, 20.5);
+        falling.previous = falling.core.position;
+        falling.core.velocity = Vec3::new(0.0, -0.5, 0.0);
         falling.ground.on_ground = false;
         falling.age = 0;
-        falling.id = 1;
+        falling.core.id = 1;
         falling.tick(
             &world,
             assets.registry,
@@ -4074,14 +4101,14 @@ mod slime_bounce_tests {
             None,
             Some(&motion.blocks),
         );
-        assert_eq!(falling.position.y, 4.0);
-        assert!(falling.velocity.y > 0.0);
+        assert_eq!(falling.core.position.y, 4.0);
+        assert!(falling.core.velocity.y > 0.0);
         assert!(falling.ground.on_ground);
         assert!(falling.needs_sync);
 
         // An idle tick where velocity only steps by -0.04 (0.04^2 = 0.0016 <= 0.01)
         // does not set needs_sync.
-        falling.velocity = Vec3::ZERO;
+        falling.core.velocity = Vec3::ZERO;
         falling.needs_sync = false;
         falling.tick(
             &world,
@@ -4171,7 +4198,7 @@ mod entity_collision_tests {
         world.set(20, 3, 20, stone).unwrap();
         let rest = |boxes: &[Aabb]| {
             let mut item = falling_item(20.5, 12.0, 20.5, 0.0, 0.0, 0.0);
-            item.id = 1;
+            item.core.id = 1;
             for _ in 0..80 {
                 item.tick(
                     &world,
@@ -4185,7 +4212,7 @@ mod entity_collision_tests {
                     None,
                 );
             }
-            item.position.y
+            item.core.position.y
         };
         // The stone's top is at 4.0; a box from 5.0 to 9.0 is in the way.
         let platform = Aabb::new(Vec3::new(19.0, 5.0, 19.0), Vec3::new(22.0, 9.0, 22.0));
@@ -4217,7 +4244,7 @@ mod entity_collision_tests {
                 .set(21, 4, 20, state(block.unwrap_or("minecraft:air")))
                 .unwrap();
             let mut item = falling_item(20.5, 4.0, 20.5, 0.4, 0.0, 0.0);
-            item.id = 1;
+            item.core.id = 1;
             for _ in 0..12 {
                 item.tick(
                     &world,
@@ -4231,7 +4258,7 @@ mod entity_collision_tests {
                     None,
                 );
             }
-            item.position.x
+            item.core.position.x
         };
         let free = slide(None);
         let web = slide(Some("minecraft:cobweb"));
@@ -4395,11 +4422,11 @@ mod armor_stand_motion_tests {
                 stand.tick(&mut scene, facts, &motion.climbing, false, None);
             }
             assert_eq!(
-                stand.position,
+                stand.core.position,
                 Vec3::new(5.78, y, z),
                 "NoGravity={no_gravity}, Marker={marker}"
             );
-            assert_eq!(stand.velocity, Vec3::new(0.0, vy, 0.0));
+            assert_eq!(stand.core.velocity, Vec3::new(0.0, vy, 0.0));
             assert_eq!(stand.ground.on_ground, grounded);
         }
     }
@@ -4433,7 +4460,7 @@ mod armor_stand_motion_tests {
         let at = Vec3::new(1.0, 2.0, 3.0);
         let stand = ArmorStand::new(1, at, 90.0);
         assert_eq!(stand.previous, at);
-        assert_eq!(stand.position, at);
+        assert_eq!(stand.core.position, at);
     }
 
     fn tick_stand(
@@ -4512,7 +4539,7 @@ mod armor_stand_motion_tests {
                     .unwrap();
             }
             let mut stand = ArmorStand::new(1, Vec3::new(20.5, 10.0, 20.5), 0.0);
-            stand.velocity.y = -0.5;
+            stand.core.velocity.y = -0.5;
             let mut scene = SceneCollisions {
                 world: &world,
                 binding: collision,
@@ -4521,7 +4548,7 @@ mod armor_stand_motion_tests {
             stand.tick(&mut scene, facts, &motion.climbing, false, None);
             let fall = if climbable { f64::from(0.15f32) } else { 0.5 };
             assert!(
-                (stand.position.y - (10.0 - fall)).abs() < 1e-9,
+                (stand.core.position.y - (10.0 - fall)).abs() < 1e-9,
                 "{name} {properties:?}"
             );
         }
@@ -4534,14 +4561,14 @@ mod armor_stand_motion_tests {
             world.set(21, y, 20, state("minecraft:stone", &[])).unwrap();
         }
         let mut stand = ArmorStand::new(1, Vec3::new(20.74, 10.0, 20.5), 0.0);
-        stand.velocity = Vec3::new(1.0, 0.0, 0.0);
+        stand.core.velocity = Vec3::new(1.0, 0.0, 0.0);
         let mut scene = SceneCollisions {
             world: &world,
             binding: collision,
             subject: None,
         };
         stand.tick(&mut scene, facts, &motion.climbing, false, None);
-        assert!((stand.velocity.y - (0.2 - 0.08) * f64::from(0.98f32)).abs() < 1e-9);
+        assert!((stand.core.velocity.y - (0.2 - 0.08) * f64::from(0.98f32)).abs() < 1e-9);
     }
 
     /// `Entity.collectColliders` (#7080): the world border's wall stops an
@@ -4561,7 +4588,7 @@ mod armor_stand_motion_tests {
         for bordered in [false, true] {
             let mut stand = ArmorStand::new(1, Vec3::new(24.0, 4.0, 20.5), 0.0);
             stand.ground.on_ground = true;
-            stand.velocity = Vec3::new(1.5, 0.0, 0.0);
+            stand.core.velocity = Vec3::new(1.5, 0.0, 0.0);
             let mut scene = SceneCollisions {
                 world: &world,
                 binding: collision,
@@ -4644,19 +4671,19 @@ mod armor_stand_motion_tests {
         for (boxes, floor) in [(&[shulker][..], 5.0), (&[][..], 4.0)] {
             let mut stand = ArmorStand::new(1, Vec3::new(20.5, 8.0, 20.5), 0.0);
             run(&mut stand, boxes, 20);
-            let y = stand.position.y;
+            let y = stand.core.position.y;
             assert!((y - floor).abs() < 1.0e-9, "rests at {floor}, got {y}");
             assert!(stand.ground.on_ground, "on the ground at {floor}");
         }
         for (boxes, blocked) in [(&[shulker][..], true), (&[][..], false)] {
             let mut stand = ArmorStand::new(1, Vec3::new(18.0, 4.0, 20.5), 0.0);
             stand.ground.on_ground = true;
-            stand.velocity = Vec3::new(2.0, 0.0, 0.0);
+            stand.core.velocity = Vec3::new(2.0, 0.0, 0.0);
             run(&mut stand, boxes, 1);
             let east = stand.bounds().max_position().x;
             if blocked {
                 assert!((east - 20.0).abs() < 1.0e-7, "stops at the box, got {east}");
-                assert_eq!(stand.velocity.x, 0.0, "the wall takes its speed");
+                assert_eq!(stand.core.velocity.x, 0.0, "the wall takes its speed");
             } else {
                 assert!((east - 20.25).abs() < 1.0e-7, "goes on, got {east}");
             }
@@ -4675,22 +4702,22 @@ mod armor_stand_motion_tests {
         let mut seen = Vec::new();
         for _ in 0..3 {
             stand.tick_settle(StandMedium::Lava { shallow: false }, step);
-            seen.push(stand.velocity.y);
+            seen.push(stand.core.velocity.y);
         }
         for (got, want) in seen.iter().zip([-0.02, -0.03, -0.035]) {
             assert!((got - want).abs() < 1e-12, "got {got}, want {want}");
         }
         // Shallow lava also applies the 0.8 and the gravity / 16 sink.
         let mut shallow = ArmorStand::new(1, Vec3::new(0.5, 100.0, 0.5), 0.0);
-        shallow.velocity = Vec3::new(0.2, -0.1, 0.0);
+        shallow.core.velocity = Vec3::new(0.2, -0.1, 0.0);
         shallow.tick_settle(StandMedium::Lava { shallow: true }, step);
-        assert!((shallow.velocity.x - 0.1).abs() < 1e-12);
+        assert!((shallow.core.velocity.x - 0.1).abs() < 1e-12);
         let want = -0.1 * f64::from(0.8f32) - 0.08 / 16.0 - 0.08 / 4.0;
-        assert!((shallow.velocity.y - want).abs() < 1e-12);
+        assert!((shallow.core.velocity.y - want).abs() < 1e-12);
         // Air is unchanged: gravity, then the 0.98 drag.
         let mut air = ArmorStand::new(1, Vec3::new(0.5, 100.0, 0.5), 0.0);
         air.tick_settle(StandMedium::Air, step);
-        assert!((air.velocity.y + 0.0784).abs() < 1e-6);
+        assert!((air.core.velocity.y + 0.0784).abs() < 1e-6);
     }
 
     #[test]
@@ -4722,18 +4749,18 @@ mod armor_stand_motion_tests {
         // (vanilla moves by the velocity, then applies gravity), so it falls
         // from the second tick on (measured on the real server: drop 0, 0, 0.0784 blocks).
         tick_stand(&mut stand, &world, facts, collision);
-        assert_eq!(stand.position, start);
-        assert!((stand.velocity.y + 0.0784).abs() < 1e-6);
+        assert_eq!(stand.core.position, start);
+        assert!((stand.core.velocity.y + 0.0784).abs() < 1e-6);
         tick_stand(&mut stand, &world, facts, collision);
         assert_eq!(stand.previous, start);
         assert!(
-            stand.position.y < start.y,
+            stand.core.position.y < start.y,
             "an airborne stand must fall, y={}",
-            stand.position.y
+            stand.core.position.y
         );
-        let mid = stand.previous.y + (stand.position.y - stand.previous.y) * 0.5;
+        let mid = stand.previous.y + (stand.core.position.y - stand.previous.y) * 0.5;
         assert!(
-            mid < start.y && mid > stand.position.y,
+            mid < start.y && mid > stand.core.position.y,
             "alpha 0.5 must sit between previous and current"
         );
     }
@@ -4754,13 +4781,16 @@ mod armor_stand_motion_tests {
         // server, Pos and Motion stay exactly as summoned for every tick.
         for _ in 0..5 {
             tick_stand(&mut stand, &world, facts, collision);
-            assert_eq!(stand.position, start);
-            assert_eq!(stand.velocity, Vec3::ZERO);
+            assert_eq!(stand.core.position, start);
+            assert_eq!(stand.core.velocity, Vec3::ZERO);
         }
         stand.no_gravity = false;
         tick_stand(&mut stand, &world, facts, collision);
         tick_stand(&mut stand, &world, facts, collision);
-        assert!(stand.position.y < start.y, "gravity again once cleared");
+        assert!(
+            stand.core.position.y < start.y,
+            "gravity again once cleared"
+        );
     }
 
     #[test]
@@ -4787,9 +4817,9 @@ mod armor_stand_motion_tests {
             tick_stand(&mut bare, &world, facts, collision);
         }
         assert!(
-            bare.position.y < start.y - 0.2,
+            bare.core.position.y < start.y - 0.2,
             "bare feet must sink into powder snow, y={}",
-            bare.position.y
+            bare.core.position.y
         );
 
         let mut booted = ArmorStand::new(2, start, 0.0);
@@ -4799,9 +4829,9 @@ mod armor_stand_motion_tests {
             tick_stand(&mut booted, &world, facts, collision);
         }
         assert!(
-            (booted.position.y - start.y).abs() < 1.0e-6,
+            (booted.core.position.y - start.y).abs() < 1.0e-6,
             "leather boots must walk on powder snow, y={}",
-            booted.position.y
+            booted.core.position.y
         );
         assert_eq!(
             booted.ground.supporting_block,
@@ -4829,10 +4859,10 @@ mod armor_stand_motion_tests {
                     crate::test_resources::server_loop_context(),
                 );
             } else {
-                falling.velocity = delta;
+                falling.core.velocity = delta;
                 tick_stand(&mut falling, &world, facts, collision);
             }
-            assert_eq!(falling.position.y, 10.0 + f64::from(0.9_f32));
+            assert_eq!(falling.core.position.y, 10.0 + f64::from(0.9_f32));
             assert!(falling.ground.on_ground);
             assert_eq!(
                 falling.ground.supporting_block,
@@ -5033,9 +5063,9 @@ mod orb_underwater_tests {
                 };
                 orb.set_underwater_movement();
                 [
-                    orb.velocity.x.to_bits(),
-                    orb.velocity.y.to_bits(),
-                    orb.velocity.z.to_bits(),
+                    orb.core.velocity.x.to_bits(),
+                    orb.core.velocity.y.to_bits(),
+                    orb.core.velocity.z.to_bits(),
                 ]
             })
             .collect();
@@ -5100,7 +5130,7 @@ mod render_light_tests {
     #[test]
     fn an_orb_is_lit_from_the_block_its_eye_is_in() {
         assert_eq!(orb(64.6).light_probe_y().floor(), 65.0);
-        assert_eq!(orb(64.6).position.y.floor(), 64.0);
+        assert_eq!(orb(64.6).core.position.y.floor(), 64.0);
         assert!((orb(64.0).light_probe_y() - 64.425).abs() < 1e-9);
     }
 
@@ -5424,7 +5454,7 @@ mod orb_lava_tests {
                 side: Some(side),
             };
             let tick = orb.move_before_fall(motion, None, true, &mut || 0.0, None, fluids, &[]);
-            orb.velocity = orb.move_restitution(motion, tick).velocity;
+            orb.core.velocity = orb.move_restitution(motion, tick).velocity;
             assert!(orb.finish_tick(
                 &mut &mut *world,
                 (collision, facts, context, side),
@@ -5653,7 +5683,11 @@ mod orb_lava_tests {
             assert!((sounds[0].1 - expected_pitch).abs() < 1e-6);
             assert_eq!(
                 sounds[0].0,
-                [orb.position.x, orb.position.y, orb.position.z]
+                [
+                    orb.core.position.x,
+                    orb.core.position.y,
+                    orb.core.position.z
+                ]
             );
         });
     }

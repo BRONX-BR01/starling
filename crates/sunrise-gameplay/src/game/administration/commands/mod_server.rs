@@ -935,7 +935,7 @@ impl crate::game::ServerGame<'_> {
                         let empty = sunrise_core::nbt::Tag::Compound(Default::default());
                         cart.spawner = Some(Box::new(Spawner::load(&empty)));
                     }
-                    let id = cart.id;
+                    let id = cart.core.id;
                     let uuid = sunrise_sim::save::insecure_uuid(
                         &mut sunrise_level::random_source::entity(),
                     );
@@ -1377,7 +1377,7 @@ impl crate::game::ServerGame<'_> {
                 .entities
                 .dropped
                 .iter()
-                .find(|i| i.id == id)
+                .find(|i| i.core.id == id)
                 .is_some_and(|i| {
                     self.common
                         .res
@@ -1461,12 +1461,18 @@ impl crate::game::ServerGame<'_> {
                 }
             }
             Target::Item(id) => {
-                if let Some(i) = self.common.entities.dropped.iter().position(|i| i.id == id) {
+                if let Some(i) = self
+                    .common
+                    .entities
+                    .dropped
+                    .iter()
+                    .position(|i| i.core.id == id)
+                {
                     self.remove_dropped(i);
                 }
             }
             // Entity.kill removes the orb.
-            Target::Orb(id) => self.common.entities.orbs.retain(|o| o.id != id),
+            Target::Orb(id) => self.common.entities.orbs.retain(|o| o.core.id != id),
             Target::Projectile(id) => self.remove_projectile(id),
             Target::Stand(id) => {
                 if !self.remove_armor_stand_after(id, |_| {}) {
@@ -1517,8 +1523,8 @@ impl crate::game::ServerGame<'_> {
                     return false;
                 }
             }
-            Target::Falling(id) => self.common.entities.falling.retain(|f| f.id != id),
-            Target::Rocket(id) => self.common.entities.rockets.retain(|r| r.id != id),
+            Target::Falling(id) => self.common.entities.falling.retain(|f| f.core.id != id),
+            Target::Rocket(id) => self.common.entities.rockets.retain(|r| r.core.id != id),
             Target::Trident(id) => self.common.entities.tridents.retain(|t| t.core.id != id),
             Target::Spawner(id) => self.remove_ominous_spawner(id),
             Target::Cloud(id) => self.remove_breath_cloud(id),
@@ -1884,7 +1890,7 @@ impl crate::game::ServerGame<'_> {
         let tracks = self.in_origin_level(|g| match origin {
             Ok(pos) => g.command_block(pos).is_some_and(|c| c.track_output),
             Err(id) => g.entities.carts.iter().any(|c| {
-                c.id == id
+                c.core.id == id
                     && c.kind == super::minecarts::CartKind::CommandBlock
                     && c.command.track_output
             }),

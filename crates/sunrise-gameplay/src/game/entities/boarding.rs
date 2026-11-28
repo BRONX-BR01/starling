@@ -178,7 +178,7 @@ fn visit_game_passenger_seats(
             general_passengers: || {
                 game.common
                     .general_passengers(vehicle)
-                    .map(|row| (row.vehicle_order, row.id))
+                    .map(|row| (row.vehicle_order, row.core.id))
             },
             bolts: || {
                 game.common

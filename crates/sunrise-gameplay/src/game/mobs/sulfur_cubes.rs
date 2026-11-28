@@ -259,10 +259,10 @@ impl ServerGame<'_> {
                 .enumerate()
                 .filter(|(_, e)| {
                     e.pickup_delay == 0
-                        && reach.contains(e.position)
+                        && reach.contains(e.core.position)
                         && sulfur_cube::swallowable(m, &e.stack.item)
                 })
-                .map(|(j, e)| (j, e.position.distance_squared(pos)))
+                .map(|(j, e)| (j, e.core.position.distance_squared(pos)))
                 .min_by(|a, b| a.1.total_cmp(&b.1));
             let Some((j, _)) = best else {
                 self.common.entities.mobs[i].extra.point = None;
@@ -273,9 +273,9 @@ impl ServerGame<'_> {
                 .bounds()
                 .inflate(sunrise_core::geometry::Vec3::new(1.0, 0.0, 1.0));
             let e = &self.common.entities.dropped[j];
-            let close = touch.contains(e.position);
+            let close = touch.contains(e.core.position);
             self.common.entities.mobs[i].extra.point =
-                Some([e.position.x, e.position.y, e.position.z]);
+                Some([e.core.position.x, e.core.position.y, e.core.position.z]);
             if !griefing || !close {
                 continue;
             }

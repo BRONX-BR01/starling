@@ -22,9 +22,9 @@ impl Taken {
     /// The render state's position: the entity's at partial tick 1.
     fn position(&self) -> [f64; 3] {
         let p = match self {
-            Taken::Item(i) => i.position,
-            Taken::Orb(o) => o.position,
-            Taken::Arrow(a) => a.position,
+            Taken::Item(i) => i.core.position,
+            Taken::Orb(o) => o.core.position,
+            Taken::Arrow(a) => a.core.position,
             Taken::Trident(t) => t.core.position,
         };
         [p.x, p.y, p.z]

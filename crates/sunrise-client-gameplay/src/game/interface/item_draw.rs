@@ -982,9 +982,9 @@ impl crate::game::ClientGame<'_> {
     ) {
         let live = self.common.entities.dropped[run]
             .iter()
-            .filter(|item| !self.hides_as_camera(item.id))
+            .filter(|item| !self.hides_as_camera(item.core.id))
             .map(|item| {
-                let (p, q) = (item.previous, item.position);
+                let (p, q) = (item.previous, item.core.position);
                 let at = [
                     p.x + (q.x - p.x) * alpha,
                     p.y + (q.y - p.y) * alpha,
@@ -1046,8 +1046,8 @@ impl crate::game::ClientGame<'_> {
         } in items
         {
             let entity_start = out.len();
-            self.mark_motion(entity_start, (2 << 32) | u64::from(item.id));
-            let q = item.position;
+            self.mark_motion(entity_start, (2 << 32) | u64::from(item.core.id));
+            let q = item.core.position;
             let pos = glam::DVec3::from_array(at) - camera;
             let far = if entity {
                 (glam::DVec3::new(q.x, q.y, q.z) - camera).length_squared() >= range * range
@@ -1071,7 +1071,7 @@ impl crate::game::ClientGame<'_> {
                 &item.stack,
                 DisplayContext::Ground,
                 Some(&owner),
-                item.id as i32,
+                item.core.id as i32,
             );
             if state.is_empty() {
                 continue;
@@ -1150,7 +1150,7 @@ impl crate::game::ClientGame<'_> {
             if culling.is_some_and(|decision| decision.hides_entity()) {
                 continue;
             }
-            let outline = self.thing_outline(item.id, "minecraft:item");
+            let outline = self.thing_outline(item.core.id, "minecraft:item");
             // Posed on the GPU when every layer can be, its silhouette too when it glows.
             let skinned = skinning
                 .then(|| self.submit_item_skinned(&state, &copies, packed, lights))

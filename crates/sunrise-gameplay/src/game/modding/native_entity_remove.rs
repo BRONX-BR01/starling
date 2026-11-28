@@ -184,7 +184,7 @@ impl crate::game::ServerGame<'_> {
             .dropped
             .iter()
             .rev()
-            .any(|d| d.id == id)
+            .any(|d| d.core.id == id)
             .then(|| EntityRef::new(entity.epoch(), id))
     }
     /// A mob leaves the level: its effects act first when it was killed.
@@ -282,7 +282,7 @@ impl crate::game::ServerGame<'_> {
             let Target::Item(id) = *target else {
                 return true;
             };
-            if let Some(i) = dropped.iter().position(|item| item.id == id) {
+            if let Some(i) = dropped.iter().position(|item| item.core.id == id) {
                 retired(&dropped.remove(i));
             }
             false
@@ -365,7 +365,7 @@ impl crate::game::ServerGame<'_> {
                 // leave. Retire its owning slot so tracking drops the row too.
                 Target::General(id) => {
                     let rows = &mut self.common.entities.general.rows;
-                    if let Some(index) = rows.iter().position(|row| row.id == id) {
+                    if let Some(index) = rows.iter().position(|row| row.core.id == id) {
                         rows.remove(index);
                         self.forget_entity(id);
                     }
@@ -413,7 +413,7 @@ mod tests {
                 [0.0; 3],
                 0,
             );
-            let id = game.common.entities.dropped[0].id;
+            let id = game.common.entities.dropped[0].core.id;
             let journal = game
                 .common
                 .resident_entities
@@ -428,9 +428,9 @@ mod tests {
                 journal.drain_into(&mut events);
                 assert!(events.iter().any(|event| matches!(
                     event.change,
-                    Change::Remove(identity) if identity.id.get() == item.id
+                    Change::Remove(identity) if identity.id.get() == item.core.id
                 )));
-                retired.push(item.id);
+                retired.push(item.core.id);
             });
             assert_eq!(retired, [id]);
             assert!(game.common.entities.dropped.is_empty());
@@ -575,7 +575,7 @@ mod tests {
                 *observer.rider.lock().unwrap() = Some(mob);
                 assert!(boat.discard(game));
                 // Told, and off the vehicle, with the boat still in its list.
-                assert!(game.entities.boats.iter().any(|b| b.id == boat_id));
+                assert!(game.entities.boats.iter().any(|b| b.core.id == boat_id));
                 assert_eq!(
                     *observer.notices.lock().unwrap(),
                     vec![(boat_id, true, true)]
@@ -590,7 +590,7 @@ mod tests {
                 );
 
                 game.native_leaves_flush();
-                assert!(!game.entities.boats.iter().any(|b| b.id == boat_id));
+                assert!(!game.entities.boats.iter().any(|b| b.core.id == boat_id));
                 assert_eq!(
                     *observer.notices.lock().unwrap(),
                     vec![(boat_id, true, true)]
@@ -720,11 +720,11 @@ mod tests {
                 .entities
                 .dropped
                 .iter()
-                .find(|d| d.id == item.id())
+                .find(|d| d.core.id == item.id())
                 .unwrap();
             assert_eq!(&*dropped.stack.item, "minecraft:carrot");
             assert_eq!(dropped.stack.count, 2);
-            assert_eq!(dropped.position, Vec3::new(3.5, 70.5, -2.5));
+            assert_eq!(dropped.core.position, Vec3::new(3.5, 70.5, -2.5));
             assert_eq!(dropped.pickup_delay, 10);
             // Invalid engine values are refused before an API value can exist.
             let before = game.entities.dropped.len();
@@ -809,9 +809,9 @@ mod tests {
                     .entities
                     .dropped
                     .iter()
-                    .find(|d| d.id == item.id())
+                    .find(|d| d.core.id == item.id())
                     .unwrap();
-                assert_eq!(dropped.position, expected);
+                assert_eq!(dropped.core.position, expected);
                 assert_eq!(dropped.stack.count, 2);
                 assert_eq!(dropped.pickup_delay, 10);
             }
@@ -893,7 +893,7 @@ mod tests {
             ));
             let orb = game.entity(orb_id).unwrap();
             assert_eq!(orb.kill(game), Ok(true));
-            assert!(game.entities.orbs.iter().all(|o| o.id != orb_id));
+            assert!(game.entities.orbs.iter().all(|o| o.core.id != orb_id));
             assert_eq!(orb.kill(game), Err(LevelWriteError::Stale));
 
             // Stale handle from another epoch is refused with Stale.
@@ -1015,7 +1015,7 @@ mod departure_order_tests {
                             .push(Boat::new(id, "oak".into(), at, 0.0));
                     }
                     let mut shot = Projectile::new(ProjectileKind::Snowball, at, None);
-                    shot.id = projectile;
+                    shot.core.id = projectile;
                     game.common.entities.projectiles.push(shot);
                     game.native_joins_flush(false, 0);
                     assert!(game.entity(second).is_some());

@@ -224,7 +224,7 @@ fn a_canceled_merge_keeps_both_orbs_as_they_were() {
                 .entities
                 .orbs
                 .iter()
-                .map(|o| (o.id, o.value, o.count, o.age))
+                .map(|o| (o.core.id, o.value, o.count, o.age))
                 .collect();
             assert_eq!(left, [(1, 3, 2, 0), (41, 5, 1, 0)]);
         });

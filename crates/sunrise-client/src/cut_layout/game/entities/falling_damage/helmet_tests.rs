@@ -76,7 +76,7 @@ pub(crate) fn run_falling_impacts_wear_the_helmet_before_normal_armor_and_reduct
         damage: Default::default(),
         saved: None,
     });
-    let entity = game.entities.falling[0].id;
+    let entity = game.entities.falling[0].core.id;
     let cases: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/fixtures/helmet_damage.json"

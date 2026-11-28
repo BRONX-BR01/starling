@@ -59,7 +59,7 @@ pub fn tick_foxes(level: &mut impl MobLevel) {
             p.dropped
                 .iter()
                 .find(|e| e.pickup_delay == 0 && e.health > 0 && area.intersects(e.bounds()))
-                .map(|e| [e.position.x, e.position.y, e.position.z])
+                .map(|e| [e.core.position.x, e.core.position.y, e.core.position.z])
         } else {
             None
         };
@@ -128,14 +128,14 @@ pub fn tick_dolphins(level: &mut impl MobLevel) {
                         && area.intersects(e.bounds())
                         && p.facts
                             .get(p.world.block(
-                                e.position.x.floor() as i32,
-                                e.position.y.floor() as i32,
-                                e.position.z.floor() as i32,
+                                e.core.position.x.floor() as i32,
+                                e.core.position.y.floor() as i32,
+                                e.core.position.z.floor() as i32,
                             ))
                             .fluid
                             == sunrise_items::blocks::Fluid::Water
                 })
-                .map(|e| [e.position.x, e.position.y, e.position.z])
+                .map(|e| [e.core.position.x, e.core.position.y, e.core.position.z])
         } else {
             None
         };

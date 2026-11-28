@@ -77,7 +77,7 @@ impl crate::game::ClientGame<'_> {
                 .carts
                 .iter()
                 .map(|c| {
-                    let p = c.position;
+                    let p = c.core.position;
                     (
                         [p.x - 0.49, p.y, p.z - 0.49],
                         [p.x + 0.49, p.y + 0.7, p.z + 0.49],
@@ -90,7 +90,7 @@ impl crate::game::ClientGame<'_> {
                 .projectiles
                 .iter()
                 .filter(|p| p.arrow.is_some())
-                .map(|p| p.position)
+                .map(|p| p.core.position)
                 .chain(
                     self.common
                         .entities
@@ -712,7 +712,7 @@ impl crate::game::ClientGame<'_> {
                     .unwrap_or(sunrise_sim::entities::ExperienceOrb::DIMENSIONS);
                 let entity: mod_api::EntityRenderState =
                     mod_api::__private::built::EntityRenderState {
-                        id: o.id,
+                        id: o.core.id,
                         partial,
                         age: o.age as f32 + partial,
                         yaw: o.rotation[0],
@@ -731,15 +731,15 @@ impl crate::game::ClientGame<'_> {
                     }
                     .into();
                 let light = self.common.world.light(
-                    o.position.x.floor() as i32,
+                    o.core.position.x.floor() as i32,
                     o.light_probe_y().floor() as i32,
-                    o.position.z.floor() as i32,
+                    o.core.position.z.floor() as i32,
                 );
                 let packed = o.render_light(i32::from(light));
                 let block = [
-                    o.position.x.floor() as i32,
+                    o.core.position.x.floor() as i32,
                     o.light_probe_y().floor() as i32,
-                    o.position.z.floor() as i32,
+                    o.core.position.z.floor() as i32,
                 ];
                 if self.mod_entity_renderer_geometry(
                     &resolved,
@@ -765,9 +765,9 @@ impl crate::game::ClientGame<'_> {
             let blue = (((t + 4.188_79).sin() + 1.0) * 0.1 * 255.0) as u32;
             let color = 0x8000_0000 | blue << 16 | 255 << 8 | red;
             let light = self.common.world.light(
-                o.position.x.floor() as i32,
+                o.core.position.x.floor() as i32,
                 o.light_probe_y().floor() as i32,
-                o.position.z.floor() as i32,
+                o.core.position.z.floor() as i32,
             );
             let packed = o.render_light(i32::from(light));
             let s = sunrise_sim::entities::ORB_QUAD_SCALE;

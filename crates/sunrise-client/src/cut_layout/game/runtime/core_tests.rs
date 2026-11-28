@@ -1100,7 +1100,7 @@ pub(crate) mod wind_charge_burst_tests {
                 Some(Who::Player),
             ));
             game.server.ticked_entities_through = game.server.next_entity;
-            let id = game.entities.projectiles.last().unwrap().id;
+            let id = game.entities.projectiles.last().unwrap().core.id;
             game.tick_projectiles().unwrap();
             let bursts: Vec<_> = std::mem::take(&mut game.server.pending_sounds)
                 .into_iter()
@@ -1109,7 +1109,7 @@ pub(crate) mod wind_charge_burst_tests {
             assert_eq!(bursts.len(), 1, "the charge bursts once");
             assert_eq!(bursts[0].position, [at.x, at.y, at.z]);
             assert!(
-                !game.entities.projectiles.iter().any(|p| p.id == id),
+                !game.entities.projectiles.iter().any(|p| p.core.id == id),
                 "the charge is spent"
             );
         });

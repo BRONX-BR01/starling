@@ -80,12 +80,12 @@ pub struct Rocket {
 impl Rocket {
     /// Position and motion (the dispenser parity fixture).
     pub fn motion(&self) -> (Vec3, Vec3) {
-        (self.position, self.velocity)
+        (self.core.position, self.core.velocity)
     }
     /// `Projectile.updateRotation`: a fifth of the way from the old rotation (yaw,
     /// pitch) toward its motion's direction, the short way round.
     pub fn update_rotation(&mut self) {
-        let v = self.velocity;
+        let v = self.core.velocity;
         let horizontal = (v.x * v.x + v.z * v.z).sqrt();
         let atan2 = sunrise_core::geometry::trig::atan2_degrees;
         let old = self.previous_rotation;
@@ -146,8 +146,8 @@ impl Rocket {
         sunrise_sim::entity_nbt::firework_rocket_to_nbt(
             &sunrise_sim::entity_nbt::RocketSave {
                 rotation: self.rotation,
-                position: self.position,
-                motion: self.velocity,
+                position: self.core.position,
+                motion: self.core.velocity,
                 life: self.life,
                 lifetime: self.lifetime,
                 item: &self.item,
@@ -211,9 +211,9 @@ impl Rocket {
         self.previous_rotation = loaded.rotation;
         self.has_been_shot = loaded.has_been_shot;
         self.silent = loaded.silent;
-        self.position = loaded.position;
-        self.previous = loaded.position;
-        self.velocity = loaded.velocity;
+        self.core.position = loaded.core.position;
+        self.previous = loaded.core.position;
+        self.core.velocity = loaded.core.velocity;
         self.life = loaded.life;
         self.lifetime = loaded.lifetime;
         self.explosions = loaded.explosions;
@@ -227,7 +227,7 @@ impl Rocket {
     /// the server's updates (a rocket that follows an entity is placed by the
     /// caller).
     pub fn remote_step(&mut self, motion: sunrise_sim::motion::BodyMotion<'_>) {
-        self.previous = self.position;
+        self.previous = self.core.position;
         self.previous_rotation = self.rotation;
         if self.attached_to.is_none() {
             let mut scene = SceneCollisions {
@@ -238,24 +238,24 @@ impl Rocket {
             if let Some((_, wanted, moved, restored)) = self.free_flight(&mut scene, motion.context)
             {
                 let movement = self.flight_contact(motion, wanted, moved);
-                self.velocity = motion
+                self.core.velocity = motion
                     .restitute(
-                        (self.id, "minecraft:firework_rocket"),
+                        (self.core.id, "minecraft:firework_rocket"),
                         movement,
                         0.0,
                         0.98_f32,
-                        self.velocity,
+                        self.core.velocity,
                         self.fall_distance,
                     )
                     .velocity;
-                motion.apply_block_speed(self.position, &mut self.velocity);
+                motion.apply_block_speed(self.core.position, &mut self.core.velocity);
                 motion.step_on(
-                    (self.id, "minecraft:firework_rocket"),
-                    (self.position, self.bounds()),
+                    (self.core.id, "minecraft:firework_rocket"),
+                    (self.core.position, self.bounds()),
                     &self.ground,
-                    &mut self.velocity,
+                    &mut self.core.velocity,
                 );
-                self.velocity = restored;
+                self.core.velocity = restored;
             }
         }
         self.life += 1;
@@ -263,7 +263,7 @@ impl Rocket {
     /// The end of `Projectile.shoot`: yaw and pitch are set straight from the
     /// shot's motion, and the old rotation (`yRotO`, `xRotO`) to them.
     pub fn turn_to_shot(&mut self) {
-        let v = self.velocity;
+        let v = self.core.velocity;
         let horizontal = (v.x * v.x + v.z * v.z).sqrt();
         let atan2 = sunrise_core::geometry::trig::atan2_degrees;
         self.rotation = [atan2(v.x, v.z), atan2(v.y, horizontal)];
@@ -273,7 +273,7 @@ impl Rocket {
     /// angled one's own motion.
     pub fn next_motion(&self) -> Vec3 {
         if self.angled {
-            self.velocity
+            self.core.velocity
         } else {
             let acceleration = if self.ground.horizontal_collision {
                 1.0
@@ -281,9 +281,9 @@ impl Rocket {
                 1.15
             };
             Vec3::new(
-                self.velocity.x * acceleration,
-                self.velocity.y + 0.04,
-                self.velocity.z * acceleration,
+                self.core.velocity.x * acceleration,
+                self.core.velocity.y + 0.04,
+                self.core.velocity.z * acceleration,
             )
         }
     }
@@ -291,11 +291,11 @@ impl Rocket {
     pub(in crate::game) const DIMENSIONS: [f32; 3] = [0.25, 0.25, 0.2125];
     /// `EntityType.FIREWORK_ROCKET`: 0.25 x 0.25.
     pub fn bounds(&self) -> Aabb {
-        let vanilla = Self::bounds_at(self.position);
+        let vanilla = Self::bounds_at(self.core.position);
         sunrise_sim::pose::SizeAnswer::sized_box(
             self.size_answer,
             Self::DIMENSIONS,
-            self.position,
+            self.core.position,
             vanilla,
         )
     }
@@ -319,7 +319,7 @@ impl Rocket {
         let bounds = self.bounds();
         let motion = self.next_motion();
         let mut wanted = motion;
-        self.velocity = motion;
+        self.core.velocity = motion;
         if self.stuck.length_squared() > 1.0e-7 {
             wanted = Vec3::new(
                 wanted.x * self.stuck.x,
@@ -327,12 +327,12 @@ impl Rocket {
                 wanted.z * self.stuck.z,
             );
             self.stuck = Vec3::ZERO;
-            self.velocity = Vec3::ZERO;
+            self.core.velocity = Vec3::ZERO;
         }
-        let from = self.position;
+        let from = self.core.position;
         let mut gate = sunrise_sim::move_gate::armed(
             context,
-            self.id,
+            self.core.id,
             "minecraft:firework_rocket",
             sunrise_world::entity_move::MoverType::SelfMovement,
             wanted,
@@ -343,10 +343,10 @@ impl Rocket {
         else {
             return None;
         };
-        self.position = Vec3::new(
-            self.position.x + moved.x,
-            self.position.y + moved.y,
-            self.position.z + moved.z,
+        self.core.position = Vec3::new(
+            self.core.position.x + moved.x,
+            self.core.position.y + moved.y,
+            self.core.position.z + moved.z,
         );
         Some((from, wanted, moved, motion))
     }
@@ -361,15 +361,18 @@ impl Rocket {
             motion.context.side() == sunrise_world::native_load_context::LoopSide::Server;
         motion.record_move(
             sunrise_sim::motion::BodyCollision {
-                footprint: (self.position, self.bounds()),
+                footprint: (self.core.position, self.bounds()),
                 movement: (wanted, moved),
                 authoritative,
-                context: sunrise_sim::motion::BodyMotion::entity_context(self.id, self.position),
+                context: sunrise_sim::motion::BodyMotion::entity_context(
+                    self.core.id,
+                    self.core.position,
+                ),
                 subject: None,
             },
             &mut self.ground,
         );
-        let effect = motion.legacy_contact(self.position, &self.ground);
+        let effect = motion.legacy_contact(self.core.position, &self.ground);
         sunrise_sim::motion::BodyMove {
             wanted,
             moved,
@@ -447,8 +450,8 @@ pub trait FireworksGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 m.z + look.z * 0.1 + (look.z * 1.5 - m.z) * 0.5,
             );
         }
-        r.position = p.position.add_vector(Vec3::new(hand[0], hand[1], hand[2]));
-        r.velocity = p.velocity;
+        r.core.position = p.position.add_vector(Vec3::new(hand[0], hand[1], hand[2]));
+        r.core.velocity = p.velocity;
     }
 }
 impl<'__sg, G: crate::game::SideGame<'__sg>> FireworksGameExt1<'__sg> for G {}

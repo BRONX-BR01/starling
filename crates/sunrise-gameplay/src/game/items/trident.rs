@@ -223,7 +223,7 @@ impl crate::game::ServerGame<'_> {
             on_ground,
         );
         trident.random = projectile.random.0;
-        trident.core.velocity = projectile.velocity;
+        trident.core.velocity = projectile.core.velocity;
         trident.yaw = projectile.yaw;
         trident.pitch = projectile.pitch;
         // Projectile.shoot ends with yRotO = getYRot(), xRotO = getXRot().
@@ -900,8 +900,8 @@ impl crate::game::ServerGame<'_> {
                                             .entities
                                             .armor_stands
                                             .iter()
-                                            .find(|a| a.id == id)
-                                            .map(|a| a.position.components());
+                                            .find(|a| a.core.id == id)
+                                            .map(|a| a.core.position.components());
                                         let info = sunrise_gameplay_common::game::creatures::projectile_targets::ProjectileHitInfo {
                                             direct_id: t.core.id,
                                             owner: owner_who,

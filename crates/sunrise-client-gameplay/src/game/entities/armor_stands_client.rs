@@ -312,7 +312,7 @@ impl ClientGame<'_> {
         let skinning = self.skinning();
         for a in self.common.entities.armor_stands[run]
             .iter()
-            .filter(|a| !self.hides_as_camera(a.id))
+            .filter(|a| !self.hides_as_camera(a.core.id))
         {
             // ArmorStand.shouldRenderAtSqrDistance: 256 times the box's mean
             // edge (4 for a marker's empty box), whatever the entity distance.
@@ -334,7 +334,7 @@ impl ClientGame<'_> {
             if !self.standing_entity_in_view(
                 camera,
                 super::entity_culling::at(a.previous),
-                super::entity_culling::at(a.position),
+                super::entity_culling::at(a.core.position),
                 alpha,
                 width,
                 height,
@@ -350,7 +350,7 @@ impl ClientGame<'_> {
             let entity_start = out.len();
             self.mark_motion(
                 entity_start,
-                sunrise_gameplay_common::game::MOTION_OBJECT | u64::from(a.id),
+                sunrise_gameplay_common::game::MOTION_OBJECT | u64::from(a.core.id),
             );
             // EntityRenderer: drawn between last tick's position and this one's.
             let at = a.render_position(alpha);
@@ -393,7 +393,7 @@ impl ClientGame<'_> {
                 self.armor_stand_vertices(a, Some(alpha as f32), base, packed, None, out);
                 None
             };
-            if !self.tracked_entity_glowing(a.id) {
+            if !self.tracked_entity_glowing(a.core.id) {
                 self.cull_skinned(out, entity_start, skinned);
             }
         }
@@ -428,7 +428,7 @@ impl ClientGame<'_> {
         use sunrise_assets::item_model::DisplayContext;
         use sunrise_client::mobs::render::part_matrix;
         let owner = super::item_draw::owner_at(
-            [a.position.x, a.position.y, a.position.z],
+            [a.core.position.x, a.core.position.y, a.core.position.z],
             a.yaw,
             "minecraft:armor_stand",
         );
@@ -457,7 +457,7 @@ impl ClientGame<'_> {
                     oy / 16.0,
                     oz / 16.0,
                 ));
-            let seed = a.id as i32 + if left { 1 } else { 2 };
+            let seed = a.core.id as i32 + if left { 1 } else { 2 };
             // OptiFine CIT `hand=off` rules: slot 1 is the off hand.
             let mut state = if left {
                 self.resolve_item_in_hand(stack, context, Some(&owner), seed, Hand::Off)
@@ -470,7 +470,7 @@ impl ClientGame<'_> {
                 } else {
                     mod_api::Hand::Main
                 };
-                self.tint_held_item(&mut state, stack, a.id, hand, partial_tick);
+                self.tint_held_item(&mut state, stack, a.core.id, hand, partial_tick);
             }
             submit(&state, pose, out);
         }
@@ -533,8 +533,12 @@ impl ClientGame<'_> {
                 * glam::Mat4::from_rotation_y(std::f32::consts::PI)
                 * glam::Mat4::from_scale(glam::Vec3::new(0.625, -0.625, -0.625));
             // `updateForLiving`: seeded by the entity id plus HEAD's ordinal.
-            let state =
-                self.resolve_item(stack, DisplayContext::Head, Some(&owner), a.id as i32 + 5);
+            let state = self.resolve_item(
+                stack,
+                DisplayContext::Head,
+                Some(&owner),
+                a.core.id as i32 + 5,
+            );
             submit(&state, pose, out);
         }
     }
@@ -741,7 +745,7 @@ impl ClientGame<'_> {
                 main_arm_pose: mod_api::ArmPose::Empty,
                 off_arm_pose: mod_api::ArmPose::Empty,
             };
-            self.setup_humanoid_parts(a.id, TYPE_ID, &view, partial, poses);
+            self.setup_humanoid_parts(a.core.id, TYPE_ID, &view, partial, poses);
         });
         apply_pose(poses, &a.pose);
     }

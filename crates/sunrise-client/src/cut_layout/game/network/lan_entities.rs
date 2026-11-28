@@ -73,11 +73,11 @@ pub(crate) mod tests {
             for _ in 0..2 {
                 game.lan_assign_ids();
                 let ids = [
-                    game.entities.tnts[0].id,
-                    game.entities.falling[0].id,
-                    game.entities.projectiles[0].id,
+                    game.entities.tnts[0].core.id,
+                    game.entities.falling[0].core.id,
+                    game.entities.projectiles[0].core.id,
                     game.entities.tridents[0].core.id,
-                    game.entities.rockets[0].id,
+                    game.entities.rockets[0].core.id,
                     game.entities.crystals[0].id,
                     game.entities.bolts[0].id,
                     game.entities.ominous_spawners[0].id,
@@ -97,9 +97,9 @@ pub(crate) mod tests {
                 assert_eq!(game.persist.joined_seq, joined);
                 assert_eq!(game.persist.live, announced);
                 let epoch = game.native_lifecycle.epoch().unwrap();
-                slots.observe(&mut game.entities.falling, epoch, |f| f.id);
+                slots.observe(&mut game.entities.falling, epoch, |f| f.core.id);
                 game.entities.projectiles.for_each_mut(|p| {
-                    let id = p.id;
+                    let id = p.core.id;
                     slots.observe_one(p, epoch, id);
                 });
             }
@@ -126,7 +126,7 @@ pub(crate) mod tests {
                         .for_each_mut(|p| slots.observe_one(p, epoch, 0));
                 } else {
                     pending_core!(game.entities.falling);
-                    slots.observe(&mut game.entities.falling, epoch, |f| f.id);
+                    slots.observe(&mut game.entities.falling, epoch, |f| f.core.id);
                 }
                 let before = game.server.next_entity;
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -176,15 +176,15 @@ pub(crate) mod tests {
             pending_core!(game.entities.projectiles);
             let base = game.server.next_entity;
             game.lan_assign_ids();
-            assert_eq!(game.entities.projectiles[0].id, base + 1);
+            assert_eq!(game.entities.projectiles[0].core.id, base + 1);
             game.restore_entities(taken);
-            assert_eq!(game.entities.projectiles[0].id, 0);
+            assert_eq!(game.entities.projectiles[0].core.id, 0);
             game.lan_assign_ids();
             assert_eq!(
                 game.entities
                     .projectiles
                     .iter()
-                    .map(|p| p.id)
+                    .map(|p| p.core.id)
                     .collect::<Vec<_>>(),
                 [base + 2, base + 1]
             );

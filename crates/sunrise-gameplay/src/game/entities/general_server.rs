@@ -27,7 +27,7 @@ impl crate::game::ServerGame<'_> {
             return false;
         }
         let store = &mut self.common.entities.general;
-        let Some(row) = store.rows.iter_mut().find(|row| row.id == id) else {
+        let Some(row) = store.rows.iter_mut().find(|row| row.core.id == id) else {
             return false;
         };
         let (vehicle, order) = mount.map_or((None, 0), |(v, place)| (Some(v), place));
@@ -50,8 +50,16 @@ impl crate::game::ServerGame<'_> {
             return None;
         }
         Some(GeneralEntityRecord {
-            position: [row.position.x, row.position.y, row.position.z],
-            velocity: [row.velocity.x, row.velocity.y, row.velocity.z],
+            position: [
+                row.core.position.x,
+                row.core.position.y,
+                row.core.position.z,
+            ],
+            velocity: [
+                row.core.velocity.x,
+                row.core.velocity.y,
+                row.core.velocity.z,
+            ],
             rotation: row.rotation,
             uuid: row.uuid,
             owner: row.owner,
@@ -208,14 +216,14 @@ impl crate::game::ServerGame<'_> {
         let rows = &self.common.entities.general.rows;
         let Some(root) = rows
             .iter()
-            .position(|row| row.id == root_id && row.mount.is_none())
+            .position(|row| row.core.id == root_id && row.mount.is_none())
         else {
             return Ok(false);
         };
         let mut tree = vec![root];
         let mut cursor = 0;
         while cursor < tree.len() {
-            let vehicle = rows[tree[cursor]].id;
+            let vehicle = rows[tree[cursor]].core.id;
             for (index, row) in rows.iter().enumerate() {
                 if row.mount == Some(vehicle) && !tree.contains(&index) {
                     tree.push(index);
@@ -265,7 +273,7 @@ impl crate::game::ServerGame<'_> {
         );
         for (row, transient) in arrivals.into_iter().zip(transients) {
             if transient {
-                self.common.persist.transient.insert(row.id);
+                self.common.persist.transient.insert(row.core.id);
             }
             self.join_general_row_in_destination(row);
         }
@@ -281,7 +289,7 @@ impl crate::game::ServerGame<'_> {
         let mut extracted = Vec::new();
         for &index in tree.iter().rev() {
             let row = self.common.entities.general.rows.remove(index);
-            let transient = self.common.persist.transient.remove(&row.id);
+            let transient = self.common.persist.transient.remove(&row.core.id);
             extracted.push((index, row, transient));
         }
         extracted.reverse();
@@ -292,7 +300,7 @@ impl crate::game::ServerGame<'_> {
     fn restore_general_tree_after_failed_transfer(&mut self, extracted: ExtractedGeneralTree) {
         for (index, row, transient) in extracted {
             if transient {
-                self.common.persist.transient.insert(row.id);
+                self.common.persist.transient.insert(row.core.id);
             }
             self.common.entities.general.rows.insert(index, row);
         }
@@ -489,7 +497,7 @@ impl crate::game::ServerGame<'_> {
 
     #[inline(always)]
     fn join_general_row_in_destination(&mut self, mut row: GeneralRow) {
-        row.join = JoinSeq::UNJOINED;
+        row.core.join = JoinSeq::UNJOINED;
         self.common.entities.general.rows.push(row);
     }
 
@@ -586,11 +594,11 @@ impl ServerEntity for GeneralRow {
         if row.mount.is_some() {
             return None;
         }
-        let key = chunk_of(row.position);
+        let key = chunk_of(row.core.position);
         if !keys.contains(&key) {
             return None;
         }
-        Some((key, game.general_tree_nbt(row.id, false)?))
+        Some((key, game.general_tree_nbt(row.core.id, false)?))
     }
     fn load_nbt(
         game: &mut crate::game::ServerGame<'_>,
@@ -668,7 +676,7 @@ mod tests {
                     .general
                     .rows
                     .iter()
-                    .map(|row| (row.id, row.join, row.uuid, row.mount))
+                    .map(|row| (row.core.id, row.core.join, row.uuid, row.mount))
                     .collect::<Vec<_>>()
             };
             let before = rows(game);

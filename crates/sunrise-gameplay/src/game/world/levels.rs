@@ -1396,8 +1396,8 @@ impl crate::game::ServerGame<'_> {
                 continue;
             }
             let present = mob.is_some()
-                || p.entities.boats.iter().any(|b| b.id == id)
-                || p.entities.carts.iter().any(|c| c.id == id);
+                || p.entities.boats.iter().any(|b| b.core.id == id)
+                || p.entities.carts.iter().any(|c| c.core.id == id);
             let removed = p
                 .persist
                 .removals
@@ -1479,12 +1479,12 @@ impl crate::game::ServerGame<'_> {
                 mob.id
             }
             OffLevel::Boat(boat) => {
-                self.rebind_transferred_entity(boat.id, boat);
-                boat.id
+                self.rebind_transferred_entity(boat.core.id, boat);
+                boat.core.id
             }
             OffLevel::Cart(cart) => {
-                self.rebind_transferred_entity(cart.id, cart);
-                cart.id
+                self.rebind_transferred_entity(cart.core.id, cart);
+                cart.core.id
             }
         };
         self.common.journal_arrival(id);
@@ -2786,7 +2786,7 @@ mod tests {
                 [0.0; 3],
                 0,
             );
-            let id = game.common.entities.dropped[0].id;
+            let id = game.common.entities.dropped[0].core.id;
             let uuid = game.uuid_for(id);
             let sections = game.entity_chunks(&HashSet::from([(0, 0)]), true);
             assert_eq!(sections.len(), 1);
@@ -3864,9 +3864,9 @@ mod departure_order_tests {
             );
             let boat = &game.common.entities.boats[0];
             let rider = &game.common.entities.mobs[0];
-            assert_eq!(rider.extra.mount, Some(boat.id));
-            assert!(rider.join < boat.join);
-            assert!(rider.id < boat.id);
+            assert_eq!(rider.extra.mount, Some(boat.core.id));
+            assert!(rider.join < boat.core.join);
+            assert!(rider.id < boat.core.id);
         });
     }
 }

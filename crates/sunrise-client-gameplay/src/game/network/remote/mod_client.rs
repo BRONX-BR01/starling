@@ -1075,7 +1075,7 @@ impl crate::game::ClientGame<'_> {
             .entities
             .dropped
             .iter_mut()
-            .find(|d| d.id == id as u32)
+            .find(|d| d.core.id == id as u32)
         {
             item.stack = stack;
             return;
@@ -1103,7 +1103,7 @@ impl crate::game::ClientGame<'_> {
             .common
             .entities
             .dropped
-            .partition_point(|item| item.join < join);
+            .partition_point(|item| item.core.join < join);
         let mut item = ItemEntity::new(id as u32, stack, at, velocity, bob);
         item.core.join = join;
         item.random = random;

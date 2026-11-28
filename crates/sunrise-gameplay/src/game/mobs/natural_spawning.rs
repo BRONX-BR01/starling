@@ -3200,7 +3200,7 @@ mod tests {
             });
             game.world.random.set_seed(7);
             let (_, heard) = with_checks(Some(SpawnCheck::Default), Vec::new, || game.tick_carts());
-            let position = game.entities.carts[0].position.components();
+            let position = game.entities.carts[0].core.position.components();
             assert_ne!(position, start, "the cart moved before its spawner ticked");
             for hook in ["position", "finalize"] {
                 let event = heard.iter().find(|h| h.hook == hook).unwrap();

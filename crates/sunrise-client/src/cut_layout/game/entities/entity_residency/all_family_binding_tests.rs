@@ -75,7 +75,7 @@ fn every_ordinary_resident_family_binds_its_actual_owned_slot() {
         )
         .unwrap();
         game.lan_assign_ids();
-        let id = game.entities.dropped[0].id;
+        let id = game.entities.dropped[0].core.id;
         bind(game, id, Kind::Item);
         summon!("experience_orb", Orb, entities.orbs; core);
         summon!("snowball", Projectile, entities.projectiles; core);

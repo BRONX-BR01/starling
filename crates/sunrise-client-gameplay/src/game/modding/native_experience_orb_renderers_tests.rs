@@ -125,9 +125,9 @@ fn orb_frame_from(game: &mut crate::game::ClientGame<'_>, id: u32, previous: Vec
     game.common.entities.orbs.push(hanging(id, previous));
     let live = game.common.entities.orbs.iter().map(|o| {
         let at = [
-            o.previous.x + (o.position.x - o.previous.x) * f64::from(ALPHA),
-            o.previous.y + (o.position.y - o.previous.y) * f64::from(ALPHA),
-            o.previous.z + (o.position.z - o.previous.z) * f64::from(ALPHA),
+            o.previous.x + (o.core.position.x - o.previous.x) * f64::from(ALPHA),
+            o.previous.y + (o.core.position.y - o.previous.y) * f64::from(ALPHA),
+            o.previous.z + (o.core.position.z - o.previous.z) * f64::from(ALPHA),
         ];
         (o, at, ALPHA)
     });

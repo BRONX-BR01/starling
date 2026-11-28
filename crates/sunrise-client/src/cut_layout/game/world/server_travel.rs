@@ -471,8 +471,8 @@ pub(crate) mod tests {
                 assert!(game.entity(pig).is_some());
                 assert!(game.entity(chicken).is_some());
                 assert!(game.entity(root).is_none());
-                assert!(game.entities.boats.iter().all(|b| b.id != root));
-                assert!(game.entities.carts.iter().all(|c| c.id != root));
+                assert!(game.entities.boats.iter().all(|b| b.core.id != root));
+                assert!(game.entities.carts.iter().all(|c| c.core.id != root));
                 assert!(game.boat_object(root).is_some() || game.cart_object(root).is_some());
                 assert_eq!(game.mob_object(pig).unwrap().extra.mount, Some(root));
                 assert_eq!(game.mob_object(chicken).unwrap().extra.mount, Some(pig));
@@ -483,8 +483,8 @@ pub(crate) mod tests {
                     assert!(!game.persist.off_level.contains_key(&id));
                     assert!(game.mob_object(id).is_none());
                 }
-                assert!(game.entities.boats.iter().all(|b| b.id != root));
-                assert!(game.entities.carts.iter().all(|c| c.id != root));
+                assert!(game.entities.boats.iter().all(|b| b.core.id != root));
+                assert!(game.entities.carts.iter().all(|c| c.core.id != root));
             });
         }
     }

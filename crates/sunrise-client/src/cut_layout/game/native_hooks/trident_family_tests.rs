@@ -129,10 +129,10 @@ pub(crate) fn throw_mob(game: &mut sunrise_gameplay::game::ServerGame<'_>) -> (u
         Vec3::new(4.5, 80.5, 4.5),
         Some(Who::Mob(42)),
     );
-    shot.id = game.take_entity_id();
-    shot.velocity = Vec3::new(4.0, 0.0, 0.0);
+    shot.core.id = game.take_entity_id();
+    shot.core.velocity = Vec3::new(4.0, 0.0, 0.0);
     shot.arrow.as_mut().unwrap().pickup_item = stack.clone();
-    let id = shot.id;
+    let id = shot.core.id;
     game.entities.projectiles.push(shot);
     (id, stack)
 }
@@ -203,7 +203,7 @@ fn mob_thrown_trident_is_refused_by_powered_wither_and_closed_shulker() {
                         "{kind}"
                     );
                     assert!(
-                        game.entities.projectiles[0].velocity.x < 0.0,
+                        game.entities.projectiles[0].core.velocity.x < 0.0,
                         "a real collision bounced the trident"
                     );
                     let seen = seen.lock().unwrap();
@@ -307,14 +307,14 @@ fn actual_arrows_still_bounce_off_powered_wither_and_closed_shulker() {
                     game.inventory[9] = Some(ItemStack::new("minecraft:arrow", 8));
                     game.release_bow(&bow, 20);
                     game.entities.projectiles.update(0, |shot| {
-                        shot.position = Vec3::new(4.5, 80.5, 4.5);
-                        shot.previous = shot.position;
-                        shot.velocity = Vec3::new(4.0, 0.0, 0.0);
+                        shot.core.position = Vec3::new(4.5, 80.5, 4.5);
+                        shot.previous = shot.core.position;
+                        shot.core.velocity = Vec3::new(4.0, 0.0, 0.0);
                     });
                     game.tick_projectiles().unwrap();
                     assert_eq!(game.entities.mobs[0].health, health, "{kind}");
                     assert!(
-                        game.entities.projectiles[0].velocity.x < 0.0,
+                        game.entities.projectiles[0].core.velocity.x < 0.0,
                         "the actual arrow bounced"
                     );
                     assert!(seen.lock().unwrap().incoming.is_empty());
@@ -345,7 +345,7 @@ fn unlistened_projectile_factory_keeps_family_without_copying_weapon() {
                         let is_arrow =
                             matches!(kind, ProjectileKind::Arrow { .. } | ProjectileKind::Trident);
                         let mut shot = Projectile::new(kind, Vec3::ZERO, None);
-                        shot.id = 71;
+                        shot.core.id = 71;
                         if let Some(arrow) = shot.arrow.as_mut() {
                             arrow.pickup_item = weapon();
                             arrow.fired_from_weapon = Some(ItemStack::new("minecraft:bow", 1));

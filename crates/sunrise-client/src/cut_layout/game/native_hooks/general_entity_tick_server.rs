@@ -31,7 +31,7 @@ pub(crate) mod tests {
                     );
                     game.spawn_item(ItemStack::new("minecraft:stick", 1), [0.0; 3], [0.0; 3], 0);
                     let peer = game
-                        .item_entity(game.entity(game.entities.dropped[0].id).unwrap())
+                        .item_entity(game.entity(game.entities.dropped[0].core.id).unwrap())
                         .unwrap();
                     game.server.next_entity += 1;
                     let id = game.server.next_entity;
@@ -107,7 +107,7 @@ pub(crate) mod tests {
                         let row = game.entities.general.row(id).unwrap();
                         assert_eq!(
                             (
-                                row.velocity.components(),
+                                row.core.velocity.components(),
                                 row.rotation,
                                 row.fall_distance,
                                 game.entities.dropped[0].stack.count

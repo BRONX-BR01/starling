@@ -2364,7 +2364,7 @@ impl crate::game::ServerGame<'_> {
                 .carts
                 .iter()
                 .map(|c| {
-                    let p = c.position;
+                    let p = c.core.position;
                     (
                         [p.x - 0.49, p.y, p.z - 0.49],
                         [p.x + 0.49, p.y + 0.7, p.z + 0.49],
@@ -2377,7 +2377,7 @@ impl crate::game::ServerGame<'_> {
                 .projectiles
                 .iter()
                 .filter(|p| p.arrow.is_some())
-                .map(|p| p.position)
+                .map(|p| p.core.position)
                 .chain(
                     self.common
                         .entities

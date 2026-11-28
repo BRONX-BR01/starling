@@ -105,8 +105,8 @@ pub(crate) mod controller_tests {
             .unwrap();
         assert!(game.run_command("forceload add 0 0"));
         assert!(game.run_command("summon minecraft:oak_boat 4.5 200 4.5"));
-        let boat = game.entities.boats[0].id;
-        let start = game.entities.boats[0].position;
+        let boat = game.entities.boats[0].core.id;
+        let start = game.entities.boats[0].core.position;
         game.lan_host(
             sunrise_gameplay::game::server_side::lan::LanSettings {
                 port: 0,
@@ -171,14 +171,14 @@ pub(crate) mod controller_tests {
         game.server.lan = Some(host);
         game.guest_move_vehicle(2, &move_to(start.x + 0.3));
         assert_eq!(
-            game.entities.boats[0].position, start,
+            game.entities.boats[0].core.position, start,
             "the second seat moves nothing"
         );
         game.guest_move_vehicle(3, &move_to(start.x + 0.3));
         assert!(
-            (game.entities.boats[0].position.x - (start.x + 0.3)).abs() < 1.0e-9,
+            (game.entities.boats[0].core.position.x - (start.x + 0.3)).abs() < 1.0e-9,
             "the driver moves the boat: {:?}",
-            game.entities.boats[0].position
+            game.entities.boats[0].core.position
         );
         // handleMoveVehicle's `vehicle.move` runs AbstractBoat.checkFallDamage:
         // a boat that lands on the ground (a fall loaded from its save, here)
@@ -198,7 +198,7 @@ pub(crate) mod controller_tests {
             .registry
             .default_state("minecraft:cobweb")
             .unwrap();
-        let p = game.entities.boats[0].position;
+        let p = game.entities.boats[0].core.position;
         game.world
             .set(
                 p.x.floor() as i32,

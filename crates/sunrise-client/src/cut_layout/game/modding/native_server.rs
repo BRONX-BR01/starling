@@ -704,13 +704,13 @@ pub(crate) mod fake_action_tests {
                         .entities
                         .carts
                         .iter()
-                        .find(|c| c.id == id)
+                        .find(|c| c.core.id == id)
                         .map(|c| &c.items)
                         .or_else(|| {
                             game.entities
                                 .boats
                                 .iter()
-                                .find(|b| b.id == id)
+                                .find(|b| b.core.id == id)
                                 .map(|b| &b.items)
                         })
                         .unwrap();
@@ -811,7 +811,7 @@ pub(crate) mod fake_action_tests {
                 .entities
                 .carts
                 .iter()
-                .find(|c| c.id == 6110)
+                .find(|c| c.core.id == 6110)
                 .unwrap()
                 .items;
             assert_eq!(
@@ -966,7 +966,7 @@ pub(crate) mod fake_action_tests {
             let item = game.entities.dropped.last().unwrap();
             assert_eq!(item.stack, ItemStack::new("test:missing", 1));
             assert_eq!(item.pickup_delay, 10);
-            assert_eq!((item.position.x, item.position.z), (0.5, 0.5));
+            assert_eq!((item.core.position.x, item.core.position.z), (0.5, 0.5));
         });
     }
     /// A join listener that keeps item entities out discards the returned stack as it would any

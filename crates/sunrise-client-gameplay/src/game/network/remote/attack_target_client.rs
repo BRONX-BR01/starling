@@ -55,7 +55,7 @@ impl crate::game::ClientGame<'_> {
             .entities
             .projectiles
             .iter()
-            .find(|p| p.id as i32 == id)
+            .find(|p| p.core.id as i32 == id)
         {
             if !sunrise_gameplay_common::game::deflect_common::redirectable(projectile) {
                 let bullet = matches!(

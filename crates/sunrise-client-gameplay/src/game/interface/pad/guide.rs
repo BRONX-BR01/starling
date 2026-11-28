@@ -506,16 +506,16 @@ impl crate::game::ClientGame<'_> {
             .entities
             .carts
             .iter()
-            .find(|c| c.id as i32 == id)
+            .find(|c| c.core.id as i32 == id)
         {
             use super::super::minecarts::CartKind;
-            let ridden = self.common.riding == Some(cart.id)
+            let ridden = self.common.riding == Some(cart.core.id)
                 || self
                     .common
                     .entities
                     .mobs
                     .iter()
-                    .any(|m| m.extra.mount == Some(cart.id));
+                    .any(|m| m.extra.mount == Some(cart.core.id));
             let game_master = self.common.can_use_game_master_blocks();
             return match cart.kind {
                 _ if cart.kind.interact_passes(sneaking, ridden, game_master) => None,
@@ -529,7 +529,7 @@ impl crate::game::ClientGame<'_> {
             .entities
             .boats
             .iter()
-            .position(|b| b.id as i32 == id)
+            .position(|b| b.core.id as i32 == id)
         {
             // ChestBoat.interact, then AbstractBoat.interact.
             let boat = &self.common.entities.boats[i];

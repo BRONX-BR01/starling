@@ -562,8 +562,8 @@ impl crate::game::ClientGame<'_> {
                 self.mark_outline(&out[start..], rgb);
             }
             self.mark_entity(out.len(), a.entity_type());
-            if a.id != 0
-                && let Some(rgb) = self.thing_outline(a.id, a.kind.id())
+            if a.core.id != 0
+                && let Some(rgb) = self.thing_outline(a.core.id, a.kind.id())
             {
                 glowing = Some((out.len(), rgb));
             }
@@ -832,12 +832,12 @@ impl crate::game::ClientGame<'_> {
             .entities
             .projectiles
             .iter()
-            .filter(|a| !self.hides_as_camera(a.id))
+            .filter(|a| !self.hides_as_camera(a.core.id))
             .map(|a| {
                 let at = [
-                    a.previous.x + (a.position.x - a.previous.x) * alpha,
-                    a.previous.y + (a.position.y - a.previous.y) * alpha,
-                    a.previous.z + (a.position.z - a.previous.z) * alpha,
+                    a.previous.x + (a.core.position.x - a.previous.x) * alpha,
+                    a.previous.y + (a.core.position.y - a.previous.y) * alpha,
+                    a.previous.z + (a.core.position.z - a.previous.z) * alpha,
                 ];
                 (a, at)
             });

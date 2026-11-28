@@ -311,13 +311,17 @@ impl ServerGame<'_> {
                 .dropped
                 .iter()
                 .enumerate()
-                .map(|(j, e)| (j, e.position.distance_squared(pos)))
+                .map(|(j, e)| (j, e.core.position.distance_squared(pos)))
                 .filter(|(_, d)| *d < 32.0 * 32.0)
                 .filter(|&(j, _)| self.piglin_wants(m, &self.common.entities.dropped[j].stack))
                 .filter(|&(j, _)| {
                     // ItemEntity's eye height is 0.2125.
                     let e = &self.common.entities.dropped[j];
-                    let at = Vec3::new(e.position.x, e.position.y + 0.2125, e.position.z);
+                    let at = Vec3::new(
+                        e.core.position.x,
+                        e.core.position.y + 0.2125,
+                        e.core.position.z,
+                    );
                     w.line_of_sight(eye, at)
                 })
                 .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -331,12 +335,12 @@ impl ServerGame<'_> {
                 continue;
             };
             let e = &self.common.entities.dropped[j];
-            let close = (e.position.x - pos.x).abs() <= 1.3
-                && (e.position.z - pos.z).abs() <= 1.3
-                && (e.position.y - pos.y).abs() <= 1.0;
+            let close = (e.core.position.x - pos.x).abs() <= 1.3
+                && (e.core.position.z - pos.z).abs() <= 1.3
+                && (e.core.position.y - pos.y).abs() <= 1.0;
             if !close || e.pickup_delay > 0 {
                 self.common.entities.mobs[i].extra.point =
-                    Some([e.position.x, e.position.y, e.position.z]);
+                    Some([e.core.position.x, e.core.position.y, e.core.position.z]);
                 continue;
             }
             // Nuggets come whole, anything else one at a time.

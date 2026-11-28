@@ -46,14 +46,14 @@ impl crate::game::ServerGame<'_> {
                     .general
                     .rows
                     .iter()
-                    .filter(|r| leaves(r.id, r.position, r.mount))
-                    .map(|r| r.id),
+                    .filter(|r| leaves(r.core.id, r.core.position, r.mount))
+                    .map(|r| r.core.id),
             )
             .collect();
         self.common.entities.boats.retain(|b| {
-            let keep = !gone(b.position) || ridden_roots.contains(&b.id);
+            let keep = !gone(b.core.position) || ridden_roots.contains(&b.core.id);
             if !keep {
-                removed.push(b.id);
+                removed.push(b.core.id);
             }
             keep
         });
@@ -78,9 +78,9 @@ impl crate::game::ServerGame<'_> {
             self.discard_resident_dragon();
         }
         self.common.entities.carts.retain(|c| {
-            let keep = !gone(c.position) || ridden_roots.contains(&c.id);
+            let keep = !gone(c.core.position) || ridden_roots.contains(&c.core.id);
             if !keep {
-                removed.push(c.id);
+                removed.push(c.core.id);
             }
             keep
         });
@@ -99,9 +99,9 @@ impl crate::game::ServerGame<'_> {
             keep
         });
         self.common.entities.armor_stands.retain(|a| {
-            let keep = !gone(a.position) || ridden_roots.contains(&a.id);
+            let keep = !gone(a.core.position) || ridden_roots.contains(&a.core.id);
             if !keep {
-                removed.push(a.id);
+                removed.push(a.core.id);
             }
             keep
         });
@@ -157,35 +157,44 @@ impl crate::game::ServerGame<'_> {
         });
         self.evict_refused_admission_objects(&leaving, &ridden_roots, &mut removed);
         self.common.entities.dropped.retain(|e| {
-            let keep = !gone(e.position);
+            let keep = !gone(e.core.position);
             if !keep {
-                removed.push(e.id);
+                removed.push(e.core.id);
             }
             keep
         });
-        self.common
-            .entities
-            .orbs
-            .retain(|o| keep_row(o.id, o.position, &mut self.common.persist.transient));
+        self.common.entities.orbs.retain(|o| {
+            keep_row(
+                o.core.id,
+                o.core.position,
+                &mut self.common.persist.transient,
+            )
+        });
         // Unloaded with their chunk: PersistentEntitySectionManager.stopTracking.
         self.native_leaves_flush();
         // the ones saved with the chunk go with it (a trident too, unsaved).
         self.common.entities.projectiles.retain(|p| {
             let leaves = entity_nbt::saved_with_chunk(p) || p.arrow.is_some();
-            let keep = !leaves || !gone(p.position);
+            let keep = !leaves || !gone(p.core.position);
             if !keep {
-                removed.push(p.id);
+                removed.push(p.core.id);
             }
             keep
         });
-        self.common
-            .entities
-            .falling
-            .retain(|f| keep_row(f.id, f.position, &mut self.common.persist.transient));
-        self.common
-            .entities
-            .rockets
-            .retain(|r| keep_row(r.id, r.position, &mut self.common.persist.transient));
+        self.common.entities.falling.retain(|f| {
+            keep_row(
+                f.core.id,
+                f.core.position,
+                &mut self.common.persist.transient,
+            )
+        });
+        self.common.entities.rockets.retain(|r| {
+            keep_row(
+                r.core.id,
+                r.core.position,
+                &mut self.common.persist.transient,
+            )
+        });
         self.common.entities.tridents.retain(|t| {
             keep_row(
                 t.core.id,
@@ -193,14 +202,17 @@ impl crate::game::ServerGame<'_> {
                 &mut self.common.persist.transient,
             )
         });
-        self.common
-            .entities
-            .tnts
-            .retain(|t| keep_row(t.id, t.position, &mut self.common.persist.transient));
+        self.common.entities.tnts.retain(|t| {
+            keep_row(
+                t.core.id,
+                t.core.position,
+                &mut self.common.persist.transient,
+            )
+        });
         self.common.entities.general.rows.retain(|row| {
-            let keep = !leaving.contains(&row.id);
+            let keep = !leaving.contains(&row.core.id);
             if !keep {
-                removed.push(row.id);
+                removed.push(row.core.id);
             }
             keep
         });
@@ -238,7 +250,7 @@ impl crate::game::ServerGame<'_> {
                         .general
                         .rows
                         .iter()
-                        .filter(|row| !leaving.contains(&row.id))
+                        .filter(|row| !leaving.contains(&row.core.id))
                         .filter_map(|row| row.mount),
                 )
                 .chain(ridden_roots.iter().copied())
