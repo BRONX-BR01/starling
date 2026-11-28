@@ -215,7 +215,7 @@ fn blast(
 /// A projectile of `kind` owned by `owner`, at the origin.
 fn shot(kind: ProjectileKind, owner: Who) -> Projectile {
     let mut p = Projectile::new(kind, Vec3::new(0.5, 70.0, 0.5), Some(owner));
-    p.id = 912;
+    p.core.id = 912;
     p
 }
 

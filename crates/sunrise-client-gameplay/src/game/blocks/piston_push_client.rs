@@ -118,14 +118,14 @@ impl crate::game::ClientGame<'_> {
             });
         }
         for (i, boat) in self.common.entities.boats.iter().enumerate() {
-            if self.controls_boat(boat.id)
+            if self.controls_boat(boat.core.id)
                 && boat.is_alive()
                 && boat.get_piston_push_reaction() != PushReaction::IgnoreEntity
                 && boat.bounds().intersects(reach)
             {
                 targets.push(PushTarget {
                     hint: MoveWho::Entity(EntityHandle::Boat(i)),
-                    id: boat.id,
+                    id: boat.core.id,
                     join: Some(boat.join_seq()),
                 });
             }
@@ -299,7 +299,7 @@ impl crate::game::ClientGame<'_> {
 
     fn client_resolve_boat(&self, selected: PushTarget) -> Option<usize> {
         let matches = |b: &sunrise_gameplay_common::game::boats_common::Boat| {
-            !b.is_removed() && b.id == selected.id && Some(b.join_seq()) == selected.join
+            !b.is_removed() && b.core.id == selected.id && Some(b.join_seq()) == selected.join
         };
         if let MoveWho::Entity(EntityHandle::Boat(i)) = selected.hint
             && self.common.entities.boats.get(i).is_some_and(matches)
@@ -350,7 +350,7 @@ impl crate::game::ClientGame<'_> {
             }
             MoveWho::Entity(EntityHandle::Boat(i)) => {
                 self.common.entities.boats.update(i, |b| {
-                    b.velocity = piston_push::bounce_velocity(movement, b.velocity);
+                    b.core.velocity = piston_push::bounce_velocity(movement, b.core.velocity);
                 });
             }
             _ => {}
@@ -381,7 +381,7 @@ impl crate::game::ClientGame<'_> {
         }
         let movement = gate.delta();
         let key = (
-            self.common.entities.boats[i].id,
+            self.common.entities.boats[i].core.id,
             self.common.entities.boats[i].join_seq(),
         );
         let time = self.common.world.game_time;
@@ -435,7 +435,7 @@ impl crate::game::ClientGame<'_> {
         wanted: Vec3,
         moved: Vec3,
     ) {
-        let authoritative = self.controls_boat(self.common.entities.boats[i].id);
+        let authoritative = self.controls_boat(self.common.entities.boats[i].core.id);
         let motion = BodyMotion {
             world: &self.common.world,
             collision: self.common.collision,
@@ -445,7 +445,7 @@ impl crate::game::ClientGame<'_> {
             side: None,
         };
         self.common.entities.boats.update(i, |boat| {
-            let (at, bounds, id) = (boat.position, boat.bounds(), boat.id);
+            let (at, bounds, id) = (boat.core.position, boat.bounds(), boat.core.id);
             let context = BodyMotion::entity_context(id, at);
             motion.record_move(
                 BodyCollision {
@@ -466,7 +466,7 @@ impl crate::game::ClientGame<'_> {
         }
         let side_server = self.game_side_client();
         let boat = &self.common.entities.boats[i];
-        let (id, feet, kind) = (boat.id, boat.position, boat.shared_type_name());
+        let (id, feet, kind) = (boat.core.id, boat.core.position, boat.shared_type_name());
         let effect = self
             .common
             .body_motion(&client_game_side!(self, side_server))
@@ -483,7 +483,7 @@ impl crate::game::ClientGame<'_> {
                 },
                 boat.get_gravity(),
                 1.0_f32,
-                boat.velocity,
+                boat.core.velocity,
                 boat.fall_distance,
             );
         let velocity = self.client_finish_body_restitution((id, &kind), feet, response);
@@ -491,7 +491,7 @@ impl crate::game::ClientGame<'_> {
             self.common
                 .entities
                 .boats
-                .update(i, |b| b.velocity = velocity);
+                .update(i, |b| b.core.velocity = velocity);
         }
     }
 
@@ -539,7 +539,7 @@ impl crate::game::ClientGame<'_> {
         match target {
             MoveWho::Player => self.common.riding.map(|v| self.client_vehicle_root(v)),
             MoveWho::Entity(EntityHandle::Boat(i)) => {
-                Some(self.client_vehicle_root(self.common.entities.boats[i].id))
+                Some(self.client_vehicle_root(self.common.entities.boats[i].core.id))
             }
             _ => None,
         }
@@ -559,7 +559,7 @@ impl crate::game::ClientGame<'_> {
             .filter(|(_, boat)| !boat.is_removed() && boat.bounds().intersects(area))
             .map(|(i, boat)| PushTarget {
                 hint: MoveWho::Entity(EntityHandle::Boat(i)),
-                id: boat.id,
+                id: boat.core.id,
                 join: Some(boat.join_seq()),
             })
             .collect();
@@ -630,7 +630,7 @@ impl crate::game::ClientGame<'_> {
             Vec3::new(COLLISION_EPSILON, COLLISION_EPSILON, COLLISION_EPSILON),
         );
         let entities = self.entity_collisions(Mover::Boat {
-            id: self.common.entities.boats[i].id,
+            id: self.common.entities.boats[i].core.id,
             area,
         });
         let Ok(moved) = pushed_movement(
@@ -675,7 +675,7 @@ impl crate::game::ClientGame<'_> {
             self.record_boat_lid_movement(i, moved);
         }
         // Record ground first so `boat_fall` sees the landed `on_ground` flag before restitution.
-        let authoritative = self.controls_boat(self.common.entities.boats[i].id);
+        let authoritative = self.controls_boat(self.common.entities.boats[i].core.id);
         let motion = BodyMotion {
             world: &self.common.world,
             collision: self.common.collision,
@@ -685,7 +685,7 @@ impl crate::game::ClientGame<'_> {
             side: None,
         };
         self.common.entities.boats.update(i, |boat| {
-            let (at, bounds, id) = (boat.position, boat.bounds(), boat.id);
+            let (at, bounds, id) = (boat.core.position, boat.bounds(), boat.core.id);
             let context = BodyMotion::entity_context(id, at);
             motion.record_move(
                 BodyCollision {
@@ -704,7 +704,7 @@ impl crate::game::ClientGame<'_> {
                 .client
                 .remote
                 .as_ref()
-                .is_none_or(|r| r.passenger_vehicle(boat.id).is_none())
+                .is_none_or(|r| r.passenger_vehicle(boat.core.id).is_none())
         {
             let fall = self.common.boat_fall(boat, moved.y);
             self.common
@@ -720,7 +720,7 @@ impl crate::game::ClientGame<'_> {
         {
             let side_server = self.game_side_client();
             let boat = &self.common.entities.boats[i];
-            let (id, feet, kind) = (boat.id, boat.position, boat.shared_type_name());
+            let (id, feet, kind) = (boat.core.id, boat.core.position, boat.shared_type_name());
             let effect = self
                 .common
                 .body_motion(&client_game_side!(self, side_server))
@@ -737,7 +737,7 @@ impl crate::game::ClientGame<'_> {
                     },
                     boat.get_gravity(),
                     1.0_f32,
-                    boat.velocity,
+                    boat.core.velocity,
                     boat.fall_distance,
                 );
             let velocity = self.client_finish_body_restitution((id, &kind), feet, response);
@@ -745,7 +745,7 @@ impl crate::game::ClientGame<'_> {
                 self.common
                     .entities
                     .boats
-                    .update(i, |b| b.velocity = velocity);
+                    .update(i, |b| b.core.velocity = velocity);
             }
         }
     }

@@ -145,7 +145,10 @@ fn a_falling_listener_reads_its_block_and_its_velocity_write_lands() {
         };
         assert_eq!((*id, *x, *z), (71, 0.5, 0.5));
         assert!(*y < 70.0, "the sand has fallen: {y}");
-        assert_eq!(game.entities.falling[0].velocity, Vec3::new(0.0, 0.5, 0.0));
+        assert_eq!(
+            game.entities.falling[0].core.velocity,
+            Vec3::new(0.0, 0.5, 0.0)
+        );
     });
 }
 
@@ -156,7 +159,7 @@ fn a_falling_block_gone_before_delivery_is_skipped() {
     with_recorder(|game, heard| {
         sand_at(game, 71);
         game.tick_one_falling(0, &[]).unwrap();
-        game.entities.falling.retain(|block| block.id != 71);
+        game.entities.falling.retain(|block| block.core.id != 71);
         game.deliver_falling_ticks();
         assert!(heard.lock().unwrap().is_empty());
         game.deliver_falling_ticks();

@@ -138,12 +138,12 @@ impl Rideable for Mob {
 
 impl Rideable for sunrise_gameplay_common::game::boats_common::Boat {
     fn id(&self) -> u32 {
-        self.id
+        self.core.id
     }
     fn arrive(&mut self, at: Vec3, yaw: f32, _motion: Vec3) {
-        self.position = at;
+        self.core.position = at;
         self.previous = at;
-        self.velocity = Vec3::ZERO;
+        self.core.velocity = Vec3::ZERO;
         self.yaw = yaw;
         self.previous_yaw = yaw;
         self.delta_rotation = 0.0;
@@ -152,15 +152,15 @@ impl Rideable for sunrise_gameplay_common::game::boats_common::Boat {
 
 impl Rideable for minecarts::Minecart {
     fn id(&self) -> u32 {
-        self.id
+        self.core.id
     }
     fn arrive(&mut self, at: Vec3, yaw: f32, motion: Vec3) {
-        self.position = at;
+        self.core.position = at;
         self.previous = at;
         // `PositionMoveRotation.of(this)` takes the cart's `getKnownMovement`
         // (`OldMinecartBehavior` clamps it to 0.4 either way along x and z):
         // it rolls on at that speed instead of arriving at rest.
-        self.velocity = Vec3::new(
+        self.core.velocity = Vec3::new(
             motion.x.clamp(-0.4, 0.4),
             motion.y,
             motion.z.clamp(-0.4, 0.4),
@@ -967,8 +967,8 @@ impl crate::game::ServerGame<'_> {
         let direct_vehicle = g.vehicle;
         let vehicle = direct_vehicle.filter(|id| {
             self.common.mob_object(*id).is_some_and(|mob| !mob.removed)
-                || self.common.entities.boats.iter().any(|b| b.id == *id)
-                || self.common.entities.carts.iter().any(|c| c.id == *id)
+                || self.common.entities.boats.iter().any(|b| b.core.id == *id)
+                || self.common.entities.carts.iter().any(|c| c.core.id == *id)
         });
         let player =
             (target == Dim::End && plan.is_none() && g.spectator()).then(|| PlayerId::guest(g));
@@ -1553,15 +1553,15 @@ impl crate::game::ServerGame<'_> {
             .entities
             .boats
             .iter()
-            .find(|body| body.id == id)
-            .map(|body| (body.position, [body.yaw, 0.0]))
+            .find(|body| body.core.id == id)
+            .map(|body| (body.core.position, [body.yaw, 0.0]))
             .or_else(|| {
                 parked
                     .entities
                     .carts
                     .iter()
-                    .find(|body| body.id == id)
-                    .map(|body| (body.position, [body.yaw, 0.0]))
+                    .find(|body| body.core.id == id)
+                    .map(|body| (body.core.position, [body.yaw, 0.0]))
             })
             .or_else(|| {
                 parked
@@ -1897,8 +1897,8 @@ mod tests {
         let cart =
             extract_vehicle_root_for_transfer(&mut carts, 3, at, 0.0, Vec3::new(1.6, -0.1, -0.7))
                 .expect("the cart travels");
-        assert_eq!(cart.position, at);
-        assert_eq!(cart.velocity, Vec3::new(0.4, -0.1, -0.4));
+        assert_eq!(cart.core.position, at);
+        assert_eq!(cart.core.velocity, Vec3::new(0.4, -0.1, -0.4));
     }
 
     /// The vehicle a player rides travels with it through a portal: it
@@ -1926,10 +1926,10 @@ mod tests {
             boats.is_empty(),
             "the vehicle left the level the player came from"
         );
-        assert_eq!(boat.id, 7, "the vehicle keeps its entity id");
-        assert_eq!(boat.position, at, "it stands where its rider arrives");
+        assert_eq!(boat.core.id, 7, "the vehicle keeps its entity id");
+        assert_eq!(boat.core.position, at, "it stands where its rider arrives");
         assert_eq!(boat.yaw, 90.0, "it looks where its rider looks");
-        assert_eq!(boat.velocity, Vec3::ZERO, "it comes with no motion");
+        assert_eq!(boat.core.velocity, Vec3::ZERO, "it comes with no motion");
         // A vehicle that is not in the level does not travel.
         assert!(extract_vehicle_root_for_transfer(&mut carts, 9, at, 0.0, Vec3::ZERO).is_none());
         assert!(carts.is_empty());

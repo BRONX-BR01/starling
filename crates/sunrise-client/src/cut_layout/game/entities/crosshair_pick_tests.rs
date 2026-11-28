@@ -214,19 +214,20 @@ fn pin_entity_pose(
         }
     });
     game.entities.armor_stands.for_each_mut(|a| {
-        if a.id == uid {
-            (a.position, a.previous) = (pos, pos);
+        if a.core.id == uid {
+            (a.core.position, a.previous) = (pos, pos);
             (a.yaw, a.previous_yaw, a.pitch) = (yaw, yaw, pitch);
         }
     });
     game.entities.boats.for_each_mut(|b| {
-        if b.id == uid {
-            (b.position, b.previous, b.yaw, b.previous_yaw, b.pitch) = (pos, pos, yaw, yaw, pitch);
+        if b.core.id == uid {
+            (b.core.position, b.previous, b.yaw, b.previous_yaw, b.pitch) =
+                (pos, pos, yaw, yaw, pitch);
         }
     });
     game.entities.carts.for_each_mut(|c| {
-        if c.id == uid {
-            (c.position, c.previous) = (pos, pos);
+        if c.core.id == uid {
+            (c.core.position, c.previous) = (pos, pos);
             (c.yaw, c.previous_yaw, c.pitch, c.previous_pitch) = (yaw, yaw, pitch, pitch);
         }
     });
@@ -240,18 +241,18 @@ fn pin_entity_pose(
         ) = (yaw, yaw, pitch, pitch);
     }
     game.entities.tnts.for_each_mut(|t| {
-        if t.id == uid {
-            (t.position, t.previous, t.rotation) = (pos, pos, [yaw, pitch]);
+        if t.core.id == uid {
+            (t.core.position, t.previous, t.rotation) = (pos, pos, [yaw, pitch]);
         }
     });
     game.entities.falling.for_each_mut(|f| {
-        if f.id == uid {
-            (f.position, f.previous, f.rotation) = (pos, pos, [yaw, pitch]);
+        if f.core.id == uid {
+            (f.core.position, f.previous, f.rotation) = (pos, pos, [yaw, pitch]);
         }
     });
     game.entities.projectiles.for_each_mut(|p| {
-        if p.id == uid {
-            (p.position, p.previous, p.yaw, p.pitch) = (pos, pos, yaw, pitch);
+        if p.core.id == uid {
+            (p.core.position, p.previous, p.yaw, p.pitch) = (pos, pos, yaw, pitch);
         }
     });
     if let Some(d) = game.entities.dragon.as_mut()

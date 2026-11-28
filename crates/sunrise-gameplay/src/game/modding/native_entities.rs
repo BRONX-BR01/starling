@@ -110,7 +110,7 @@ impl crate::game::ServerGame<'_> {
                 // there.
                 let id = root.or_else(|| {
                     root_id(target, first, |id| {
-                        game.common.entities.orbs.iter().any(|o| o.id == id)
+                        game.common.entities.orbs.iter().any(|o| o.core.id == id)
                             || game.common.entities.crystals.iter().any(|c| c.id == id)
                             || game.common.entities.cushions.iter().any(|c| c.id == id)
                     })

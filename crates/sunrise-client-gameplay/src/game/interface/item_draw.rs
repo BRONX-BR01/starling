@@ -1099,9 +1099,9 @@ impl crate::game::ClientGame<'_> {
     ) {
         let live = self.common.entities.dropped[run]
             .iter()
-            .filter(|item| !self.hides_as_camera(item.id))
+            .filter(|item| !self.hides_as_camera(item.core.id))
             .map(|item| {
-                let (p, q) = (item.previous, item.position);
+                let (p, q) = (item.previous, item.core.position);
                 let at = [
                     p.x + (q.x - p.x) * alpha,
                     p.y + (q.y - p.y) * alpha,
@@ -1163,8 +1163,8 @@ impl crate::game::ClientGame<'_> {
         {
             let entity = pickup.is_none();
             let entity_start = out.len();
-            self.mark_motion(entity_start, (2 << 32) | u64::from(item.id));
-            let q = item.position;
+            self.mark_motion(entity_start, (2 << 32) | u64::from(item.core.id));
+            let q = item.core.position;
             let pos = glam::DVec3::from_array(at) - camera;
             if let Some((range_sq, now)) = live_visibility
                 && !self.dropped_item_visible(item, at, camera, range_sq, now)
@@ -1177,7 +1177,7 @@ impl crate::game::ClientGame<'_> {
                 &item.stack,
                 DisplayContext::Ground,
                 Some(&owner),
-                item.id as i32,
+                item.core.id as i32,
             );
             if !state.is_empty() {
                 let age = item.age as f32 + partial;

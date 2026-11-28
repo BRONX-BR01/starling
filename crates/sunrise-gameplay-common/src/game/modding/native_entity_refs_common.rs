@@ -581,7 +581,7 @@ pub trait NativeEntityRefsCommonGameExt4<'__sg>: crate::game::SideGame<'__sg> {
                 .entities
                 .projectiles
                 .iter()
-                .find(|p| p.id == id)?
+                .find(|p| p.core.id == id)?
                 .entity_type(),
             Target::Stand(_) => super::native_living_body::ARMOR_STAND,
             Target::General(id) => self.general_kind(id)?,
@@ -602,13 +602,13 @@ pub trait NativeEntityRefsCommonGameExt4<'__sg>: crate::game::SideGame<'__sg> {
                 .entities
                 .boats
                 .iter()
-                .find(|b| b.id == id)?
+                .find(|b| b.core.id == id)?
                 .entity_type_name(),
             Target::Cart(id) => self
                 .entities
                 .carts
                 .iter()
-                .find(|cart| cart.id == id)?
+                .find(|cart| cart.core.id == id)?
                 .kind
                 .id(),
             Target::Other(id) => crate::game::side_ops::player::SideOps::side_other_entity_kind(
@@ -997,7 +997,7 @@ pub trait NativeEntityRefsCommonGameExt7<'__sg>: crate::game::SideGame<'__sg> {
                     .entities
                     .armor_stands
                     .iter()
-                    .find(|a| a.id == id)
+                    .find(|a| a.core.id == id)
                     .and_then(|a| a.custom_name.as_ref())
             {
                 return Some(name.plain());
@@ -1028,7 +1028,7 @@ pub trait NativeEntityRefsCommonGameExt7<'__sg>: crate::game::SideGame<'__sg> {
                 .entities
                 .armor_stands
                 .iter()
-                .find(|a| a.id == id)?
+                .find(|a| a.core.id == id)?
                 .custom_name
                 .clone(),
             Target::Frame(id) => decode(
@@ -1059,7 +1059,7 @@ pub trait NativeEntityRefsCommonGameExt7<'__sg>: crate::game::SideGame<'__sg> {
                 .entities
                 .falling
                 .iter()
-                .find(|f| f.id == id)
+                .find(|f| f.core.id == id)
                 .and_then(|f| f.saved.as_ref())
                 .and_then(|saved| saved.1.get("CustomName"))
                 .or_else(|| self.persist_raw(id)?.get("CustomName"))

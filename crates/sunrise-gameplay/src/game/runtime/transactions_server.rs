@@ -1330,7 +1330,11 @@ impl crate::game::ServerGame<'_> {
                     }
                 }
                 KeptEquipment::Stand(slots) => {
-                    if let Some(stand) = game.entities.armor_stands.iter_mut().find(|a| a.id == id)
+                    if let Some(stand) = game
+                        .entities
+                        .armor_stands
+                        .iter_mut()
+                        .find(|a| a.core.id == id)
                     {
                         stand.equipment = *slots;
                     }
@@ -1560,7 +1564,7 @@ impl crate::game::ServerGame<'_> {
             if let Some(index) = general.locate(join) {
                 let row = &mut general[index];
                 if let Some(velocity) = kept.velocity {
-                    row.velocity = velocity;
+                    row.core.velocity = velocity;
                 }
                 if let Some(rotation) = kept.rotation {
                     row.rotation = rotation;
@@ -2101,7 +2105,7 @@ impl crate::game::ServerGame<'_> {
                     .entities
                     .dropped
                     .iter()
-                    .position(|e| e.id == id && e.stack.count == 0);
+                    .position(|e| e.core.id == id && e.stack.count == 0);
                 if let Some(i) = emptied {
                     self.remove_dropped(i);
                 }

@@ -46,7 +46,7 @@ impl crate::game::ServerGame<'_> {
             .entities
             .armor_stands
             .iter()
-            .find(|a| a.id == id)
+            .find(|a| a.core.id == id)
         {
             // ArmorStand: sized(0.5F, 1.975F), half that when small, nothing as a
             // marker; the passenger point is the float height widened to double.
@@ -58,7 +58,7 @@ impl crate::game::ServerGame<'_> {
                 (f64::from(1.975_f32), 0.5)
             };
             return Some(Seat {
-                position: a.position,
+                position: a.core.position,
                 height,
                 width,
                 attachment: [0.0, height, 0.0],
@@ -81,7 +81,11 @@ impl crate::game::ServerGame<'_> {
 
     pub(in crate::game) fn general_seat(&self, id: u32, _previous: bool) -> Option<Seat> {
         let row = self.common.general_row(id)?;
-        Some(Seat::general(row.type_slot, row.position, row.rotation[0]))
+        Some(Seat::general(
+            row.type_slot,
+            row.core.position,
+            row.rotation[0],
+        ))
     }
 
     /// Seats the player in place on such a vehicle; `start_riding` tells its client

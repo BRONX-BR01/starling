@@ -66,7 +66,7 @@ fn reload_preserves_runtime_identity(kind: &str) {
                 game.entities
                     .dropped
                     .iter_mut()
-                    .find(|item| item.id == id)
+                    .find(|item| item.core.id == id)
                     .unwrap()
                     .bob_offset = 2.25
             }
@@ -110,7 +110,7 @@ fn reload_preserves_runtime_identity(kind: &str) {
                 game.entities
                     .dropped
                     .iter()
-                    .find(|item| item.id == id)
+                    .find(|item| item.core.id == id)
                     .unwrap()
                     .bob_offset,
                 2.25

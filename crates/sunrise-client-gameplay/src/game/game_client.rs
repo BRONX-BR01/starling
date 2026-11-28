@@ -258,7 +258,7 @@ impl crate::game::ClientGame<'_> {
         } = *setup;
         let tables = &self.client.client_pack.context.mesh.tables;
         for f in &self.common.entities.falling[run] {
-            if self.hides_as_camera(f.id) {
+            if self.hides_as_camera(f.core.id) {
                 continue;
             }
             let p = f.model_origin(alpha, |state, x, z| tables.offset(state, x, z)) - camera;
@@ -289,9 +289,9 @@ impl crate::game::ClientGame<'_> {
             }
             // `FallingBlockEntity.blockPosition()`: the cell its feet are in.
             let (x, y, z) = (
-                f.position.x.floor() as i32,
-                f.position.y.floor() as i32,
-                f.position.z.floor() as i32,
+                f.core.position.x.floor() as i32,
+                f.core.position.y.floor() as i32,
+                f.core.position.z.floor() as i32,
             );
             if !sunrise_gameplay_common::game::falling_block_visible(
                 f.state,
@@ -307,7 +307,7 @@ impl crate::game::ClientGame<'_> {
             let start = out.len();
             self.mark_motion(
                 start,
-                sunrise_gameplay_common::game::MOTION_OBJECT | u64::from(f.id),
+                sunrise_gameplay_common::game::MOTION_OBJECT | u64::from(f.core.id),
             );
             self.falling_model_vertices(f.state, f.start_pos, o, packed, out);
             let tint = sunrise_client::mobs::render::abgr(tint);
@@ -626,7 +626,7 @@ impl crate::game::ClientGame<'_> {
         let item_now = std::time::Instant::now();
         let item_range_sq = self.dropped_item_range_sq();
         for item in &self.common.entities.dropped {
-            if self.hides_as_camera(item.id) {
+            if self.hides_as_camera(item.core.id) {
                 continue;
             }
             if self.dropped_item_is_on_fire(item) {
@@ -655,7 +655,7 @@ impl crate::game::ClientGame<'_> {
         }
         laps.lap("eg_fire_items");
         for stand in &self.common.entities.armor_stands {
-            if self.hides_as_camera(stand.id) {
+            if self.hides_as_camera(stand.core.id) {
                 continue;
             }
             if stand.is_on_fire() && !stand.marker {
@@ -738,12 +738,12 @@ impl crate::game::ClientGame<'_> {
                     self.mark_entity(out.len(), "minecraft:experience_orb");
                     let live = self.common.entities.orbs[range]
                         .iter()
-                        .filter(|o| !self.hides_as_camera(o.id))
+                        .filter(|o| !self.hides_as_camera(o.core.id))
                         .map(|o| {
                             let at = [
-                                o.previous.x + (o.position.x - o.previous.x) * alpha,
-                                o.previous.y + (o.position.y - o.previous.y) * alpha,
-                                o.previous.z + (o.position.z - o.previous.z) * alpha,
+                                o.previous.x + (o.core.position.x - o.previous.x) * alpha,
+                                o.previous.y + (o.core.position.y - o.previous.y) * alpha,
+                                o.previous.z + (o.core.position.z - o.previous.z) * alpha,
                             ];
                             (o, at, alpha as f32)
                         });
@@ -922,9 +922,9 @@ impl crate::game::ClientGame<'_> {
                     .entities
                     .dropped
                     .iter()
-                    .filter(|i| !self.hides_as_camera(i.id))
+                    .filter(|i| !self.hides_as_camera(i.core.id))
                     .map(|i| {
-                        let p = lerp(i.previous, i.position);
+                        let p = lerp(i.previous, i.core.position);
                         (p, p, item.0, item.1)
                     }),
             );
@@ -934,9 +934,9 @@ impl crate::game::ClientGame<'_> {
                     .entities
                     .orbs
                     .iter()
-                    .filter(|o| !self.hides_as_camera(o.id))
+                    .filter(|o| !self.hides_as_camera(o.core.id))
                     .map(|o| {
-                        let p = lerp(o.previous, o.position);
+                        let p = lerp(o.previous, o.core.position);
                         (p, p, orb.0, orb.1)
                     }),
             );
@@ -3655,7 +3655,7 @@ impl crate::game::ClientGame<'_> {
                 self.common
                     .entities
                     .dropped
-                    .update(i, |item| item.position.y += dy);
+                    .update(i, |item| item.core.position.y += dy);
             }
         }
         for i in 0..self.common.entities.boats.len() {
@@ -3665,7 +3665,7 @@ impl crate::game::ClientGame<'_> {
                 self.common
                     .entities
                     .boats
-                    .update(i, |boat| boat.position.y += dy);
+                    .update(i, |boat| boat.core.position.y += dy);
             }
         }
         for i in 0..self.common.entities.carts.len() {
@@ -3675,7 +3675,7 @@ impl crate::game::ClientGame<'_> {
                 self.common
                     .entities
                     .carts
-                    .update(i, |cart| cart.position.y += dy);
+                    .update(i, |cart| cart.core.position.y += dy);
             }
         }
         for i in 0..self.common.entities.armor_stands.len() {
@@ -3685,7 +3685,7 @@ impl crate::game::ClientGame<'_> {
                 self.common
                     .entities
                     .armor_stands
-                    .update(i, |stand| stand.position.y += dy);
+                    .update(i, |stand| stand.core.position.y += dy);
             }
         }
     }

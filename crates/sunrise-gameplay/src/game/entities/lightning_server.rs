@@ -294,11 +294,31 @@ impl crate::game::ServerGame<'_> {
             let y = mob.position.y + f64::from(mob.height());
             return Some([mob.position.x, y, mob.position.z]);
         }
-        if let Some(boat) = self.common.entities.boats.iter().find(|b| b.id == vehicle) {
-            return Some([boat.position.x, boat.position.y + 0.35, boat.position.z]);
+        if let Some(boat) = self
+            .common
+            .entities
+            .boats
+            .iter()
+            .find(|b| b.core.id == vehicle)
+        {
+            return Some([
+                boat.core.position.x,
+                boat.core.position.y + 0.35,
+                boat.core.position.z,
+            ]);
         }
-        if let Some(cart) = self.common.entities.carts.iter().find(|c| c.id == vehicle) {
-            return Some([cart.position.x, cart.position.y, cart.position.z]);
+        if let Some(cart) = self
+            .common
+            .entities
+            .carts
+            .iter()
+            .find(|c| c.core.id == vehicle)
+        {
+            return Some([
+                cart.core.position.x,
+                cart.core.position.y,
+                cart.core.position.z,
+            ]);
         }
         self.vehicle_position_by_id(vehicle)
     }
@@ -593,8 +613,13 @@ impl crate::game::ServerGame<'_> {
                 .entities
                 .dropped
                 .iter()
-                .filter(|e| !hit_items.contains(&e.id))
-                .filter(|e| in_viewer_box(at, [e.position.x, e.position.y, e.position.z]))
+                .filter(|e| !hit_items.contains(&e.core.id))
+                .filter(|e| {
+                    in_viewer_box(
+                        at,
+                        [e.core.position.x, e.core.position.y, e.core.position.z],
+                    )
+                })
                 .map(|e| self.item_entity_view(e)),
         );
         // The players are entities in that box too, unless the bolt struck
@@ -867,9 +892,11 @@ impl crate::game::ServerGame<'_> {
             {
                 let before = self.common.entities.dropped.len();
                 self.break_cushion(i, false);
-                state
-                    .spared
-                    .extend(self.common.entities.dropped[before..].iter().map(|e| e.id));
+                state.spared.extend(
+                    self.common.entities.dropped[before..]
+                        .iter()
+                        .map(|e| e.core.id),
+                );
             }
         }
         // Vehicles, then orbs: `VehicleEntity.hurtServer` for 5 damage (x 10
@@ -893,7 +920,7 @@ impl crate::game::ServerGame<'_> {
             }
             match h {
                 EntityHandle::Boat(i) => {
-                    let id = self.common.entities.boats[i].id;
+                    let id = self.common.entities.boats[i].core.id;
                     let kind = self.common.entities.boats[i].entity_type();
                     let source = sunrise_sim::health::HurtSource {
                         damage_type: "minecraft:lightning_bolt",
@@ -909,7 +936,7 @@ impl crate::game::ServerGame<'_> {
                 }
                 EntityHandle::Cart(i) => {
                     let (id, kind) = (
-                        self.common.entities.carts[i].id,
+                        self.common.entities.carts[i].core.id,
                         self.common.entities.carts[i].kind.id(),
                     );
                     let source = sunrise_sim::health::HurtSource {
@@ -925,7 +952,7 @@ impl crate::game::ServerGame<'_> {
                     }
                 }
                 EntityHandle::Orb(i) => {
-                    let id = self.common.entities.orbs[i].id;
+                    let id = self.common.entities.orbs[i].core.id;
                     let source = sunrise_sim::health::HurtSource {
                         damage_type: "minecraft:lightning_bolt",
                         causing: bolt as i32,
@@ -987,8 +1014,8 @@ impl crate::game::ServerGame<'_> {
             }
             left -= 1;
             let e = &self.common.entities.dropped[i];
-            state.hit_items.push(e.id);
-            if !self.lightning_may_strike(e.id, bolt) {
+            state.hit_items.push(e.core.id);
+            if !self.lightning_may_strike(e.core.id, bolt) {
                 continue;
             }
             let e = &mut self.common.entities.dropped[i];
@@ -997,10 +1024,10 @@ impl crate::game::ServerGame<'_> {
                 e.fire_ticks = 160;
             }
             // Cushion spare stands in for vanilla's invulnerableTime window.
-            if e.age < 20 && state.spared.contains(&e.id) {
+            if e.age < 20 && state.spared.contains(&e.core.id) {
                 continue;
             }
-            let id = e.id;
+            let id = e.core.id;
             self.hurt_item_entity(
                 id,
                 5.0,

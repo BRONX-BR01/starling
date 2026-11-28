@@ -72,7 +72,7 @@ impl VehicleWinds {
         ) {
             return None;
         }
-        let i = self.before.iter().position(|w| w.id == id)?;
+        let i = self.before.iter().position(|w| w.core.id == id)?;
         Some(self.before.swap_remove(i))
     }
 }
@@ -332,11 +332,11 @@ impl ServerGame<'_> {
             None => None,
         };
         let cause = BurstCause {
-            source: Some(p.id),
+            source: Some(p.core.id),
             owner,
         };
         self.server.wind_source = Some(p.join_seq());
-        let silent = self.entity_silent(p.id);
+        let silent = self.entity_silent(p.core.id);
         let burst = self.wind_burst(
             center,
             radius,
@@ -350,10 +350,10 @@ impl ServerGame<'_> {
         // Projectile.onHit posts PROJECTILE_LAND after onHitEntity/onHitBlock (not above top).
         match hit {
             Hit::Entity { at, .. } => {
-                self.projectile_landed_event(p.id, p.owner, [at.x, at.y, at.z]);
+                self.projectile_landed_event(p.core.id, p.owner, [at.x, at.y, at.z]);
             }
             Hit::Block { pos, face, .. } if face != [0; 3] => {
-                self.projectile_block_landed_event(p.id, p.owner, pos);
+                self.projectile_block_landed_event(p.core.id, p.owner, pos);
             }
             _ => {}
         }
@@ -362,8 +362,8 @@ impl ServerGame<'_> {
     /// The boats and minecarts of this tick's projectile pass.
     pub(in crate::game::server_side) fn vehicle_winds(&self) -> VehicleWinds {
         VehicleWinds {
-            vehicles: (self.common.entities.boats.iter().map(|b| b.id))
-                .chain(self.common.entities.carts.iter().map(|c| c.id))
+            vehicles: (self.common.entities.boats.iter().map(|b| b.core.id))
+                .chain(self.common.entities.carts.iter().map(|c| c.core.id))
                 .collect(),
             before: Vec::new(),
         }
@@ -372,14 +372,14 @@ impl ServerGame<'_> {
     /// discard, which leaves the vehicle row in place until commit.
     pub(in crate::game) fn wind_vehicle_broken(&self, hit: Hit) -> bool {
         matches!(hit, Hit::Entity { who: Who::Mob(id), .. }
-            if !self.entities.boats.iter().any(|b| b.id == id) && !self.entities.carts.iter().any(|c| c.id == id))
+            if !self.entities.boats.iter().any(|b| b.core.id == id) && !self.entities.carts.iter().any(|c| c.core.id == id))
     }
 
     /// AbstractWindCharge bursts above the world's top without hitting anything.
     pub(in crate::game) fn wind_ceiling_contact(&self, p: &Projectile) -> Option<Hit> {
-        above_the_top(self.common.world.shape, p.position.y).then_some(Hit::Block {
+        above_the_top(self.common.world.shape, p.core.position.y).then_some(Hit::Block {
             pos: [0; 3],
-            at: p.position,
+            at: p.core.position,
             face: [0; 3],
         })
     }
@@ -437,7 +437,7 @@ impl ServerGame<'_> {
                         );
                     };
                     if mod_api::__private::enabled_listened(mod_api::HookId::LivingDeath)
-                        && self.server.combat.0.attack().projectile != Some(p.id as i32)
+                        && self.server.combat.0.attack().projectile != Some(p.core.id as i32)
                     {
                         let attack = self.projectile_attack(p);
                         self.with_attack(attack, hit);
@@ -993,7 +993,7 @@ impl ServerGame<'_> {
                 .entities
                 .projectiles
                 .iter()
-                .any(|p| p.id == id && p.kind == ProjectileKind::BreezeWindCharge)
+                .any(|p| p.core.id == id && p.kind == ProjectileKind::BreezeWindCharge)
         });
         if breeze
             && !self
@@ -1160,9 +1160,9 @@ pub(in crate::game) mod tests {
     #[test]
     fn a_deflected_projectile_turns_around_at_half_speed() {
         let mut p = Projectile::new(ProjectileKind::Snowball, Vec3::ZERO, None);
-        p.velocity = Vec3::new(2.0, -1.0, 0.0);
+        p.core.velocity = Vec3::new(2.0, -1.0, 0.0);
         reverse(&mut p);
-        assert!((p.velocity.x + 1.0).abs() < 1e-9 && (p.velocity.y - 0.5).abs() < 1e-9);
+        assert!((p.core.velocity.x + 1.0).abs() < 1e-9 && (p.core.velocity.y - 0.5).abs() < 1e-9);
         assert!((170.0..190.0).contains(&p.yaw));
     }
 }

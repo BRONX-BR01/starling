@@ -356,7 +356,7 @@ fn saved_binding_family_first_stores_publish_to_queries() {
             game.summon_with_nbt("minecraft:tnt", [0.5, 70.0, 0.5], "{}")
                 .unwrap();
             game.lan_assign_ids();
-            let id = game.entities.tnts[0].id;
+            let id = game.entities.tnts[0].core.id;
             value_key.set(game, Holder::Entity(id), 9).unwrap();
             assert!(
                 game.query(value_key)

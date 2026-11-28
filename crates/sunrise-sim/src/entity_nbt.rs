@@ -826,8 +826,8 @@ pub fn item_entity_to_nbt(
     let base = Base {
         id: "minecraft:item",
         uuid,
-        position: e.position,
-        motion: e.velocity,
+        position: e.core.position,
+        motion: e.core.velocity,
         rotation: e.rotation,
         on_ground: e.ground.on_ground,
         fall_distance: e.fall_distance,
@@ -1087,8 +1087,8 @@ pub fn orb_to_nbt(o: &ExperienceOrb, uuid: [i32; 4]) -> Tag {
     let base = Base {
         id: "minecraft:experience_orb",
         uuid,
-        position: o.position,
-        motion: o.velocity,
+        position: o.core.position,
+        motion: o.core.velocity,
         rotation: o.rotation,
         on_ground: o.ground.on_ground,
         fall_distance: o.fall_distance,
@@ -1364,8 +1364,8 @@ pub fn armor_stand_tag(
     let base = Base {
         id: "minecraft:armor_stand",
         uuid,
-        position: a.position,
-        motion: a.velocity,
+        position: a.core.position,
+        motion: a.core.velocity,
         rotation: [a.yaw, a.pitch],
         on_ground: a.ground.on_ground,
         fall_distance: a.enchantment_fall_distance,
@@ -1488,7 +1488,7 @@ pub fn armor_stand_from_nbt(tag: &Tag, id: u32) -> Option<ArmorStand> {
     // AttributeMap.load makes an instance for each saved attribute.
     a.speed_instance = matches!(tag.get("attributes"), Some(Tag::List(list))
         if list.iter().any(|attr| text(attr.get("id")).as_deref() == Some(SPEED_ATTRIBUTE)));
-    a.velocity = loaded_motion(tag);
+    a.core.velocity = loaded_motion(tag);
     a.health = float(tag.get("Health")).unwrap_or(20.0) as f32;
     a.death_time = number(tag.get("DeathTime")).unwrap_or(0) as i16;
     a.fire_ticks = i32::from(number(tag.get("Fire")).unwrap_or(0) as i16);
@@ -2972,14 +2972,18 @@ mod tests {
             ("Motion", doubles([1.0e10, -0.5, -10.5])),
         ]);
         let a = armor_stand_from_nbt(&tag, 7).unwrap();
-        assert_eq!(a.velocity, Vec3::new(0.0, -0.5, 0.0));
+        assert_eq!(a.core.velocity, Vec3::new(0.0, -0.5, 0.0));
         let tag = Tag::compound([
             ("id", string("minecraft:armor_stand")),
             ("Pos", doubles([0.0, 64.0, 0.0])),
             ("Motion", doubles([10.0, 0.0, -10.0])),
         ]);
         let a = armor_stand_from_nbt(&tag, 7).unwrap();
-        assert_eq!(a.velocity, Vec3::new(10.0, 0.0, -10.0), "10 itself stays");
+        assert_eq!(
+            a.core.velocity,
+            Vec3::new(10.0, 0.0, -10.0),
+            "10 itself stays"
+        );
     }
 
     fn falling_decode_registry() -> BlockRegistry {
@@ -3442,7 +3446,7 @@ mod tests {
             (back.age, back.pickup_delay, back.ground.on_ground),
             (120, 10, true)
         );
-        assert_eq!(back.position.x, 100.5);
+        assert_eq!(back.core.position.x, 100.5);
         assert_eq!(back.fall_distance, 2.5);
         assert_eq!(back.thrower, e.thrower);
         let mut cleared = back;

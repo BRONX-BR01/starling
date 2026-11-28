@@ -64,7 +64,7 @@ fn restoring_keeps_both_owners_bound_and_old_batches_immutable() {
         let mut values = Attachments::default();
         game.summon_with_nbt("minecraft:oak_boat", [0.5, 70.0, 0.5], "{}")
             .unwrap();
-        let original = game.entities.boats[0].id;
+        let original = game.entities.boats[0].core.id;
         let holder = game.entity(original).unwrap();
         VALUE
             .set(&mut values, Holder::Entity(original), 10)
@@ -78,7 +78,7 @@ fn restoring_keeps_both_owners_bound_and_old_batches_immutable() {
         assert_eq!(index.lock().unwrap().snapshot(&key).len(), 1);
         game.summon_with_nbt("minecraft:oak_boat", [4.5, 70.0, 0.5], "{}")
             .unwrap();
-        let spawned = game.entities.boats[0].id;
+        let spawned = game.entities.boats[0].core.id;
         let holder = game.entity(spawned).unwrap();
         let mut spawned_values = Attachments::default();
         VALUE
@@ -91,7 +91,11 @@ fn restoring_keeps_both_owners_bound_and_old_batches_immutable() {
         });
         game.restore_entities(taken);
         assert_eq!(
-            game.entities.boats.iter().map(|b| b.id).collect::<Vec<_>>(),
+            game.entities
+                .boats
+                .iter()
+                .map(|b| b.core.id)
+                .collect::<Vec<_>>(),
             [original, spawned]
         );
         assert_eq!(index.lock().unwrap().snapshot(&key).len(), 2);

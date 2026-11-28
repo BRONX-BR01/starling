@@ -207,7 +207,7 @@ fn visit_game_passenger_seats(
             general_passengers: || {
                 game.common
                     .general_passengers(vehicle)
-                    .map(|row| (row.vehicle_order, row.id))
+                    .map(|row| (row.vehicle_order, row.core.id))
             },
             bolts: || {
                 game.common
@@ -407,14 +407,20 @@ impl ServerGame<'_> {
             .entities
             .boats
             .iter()
-            .position(|b| b.id == vehicle)
+            .position(|b| b.core.id == vehicle)
         {
             let seat = self.position_boat_player(i);
             if let Some(p) = self.common.player.as_mut() {
                 p.position = seat;
             }
-        } else if let Some(c) = self.common.entities.carts.iter().find(|c| c.id == vehicle) {
-            let seat = sunrise_gameplay_common::game::minecarts::player_cart_seat(c.position);
+        } else if let Some(c) = self
+            .common
+            .entities
+            .carts
+            .iter()
+            .find(|c| c.core.id == vehicle)
+        {
+            let seat = sunrise_gameplay_common::game::minecarts::player_cart_seat(c.core.position);
             if let Some(p) = self.common.player.as_mut() {
                 p.position = seat;
             }

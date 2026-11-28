@@ -893,7 +893,7 @@ impl Entity for ItemEntity {
     }
     stored_core_motion!();
     fn selector_target(&self) -> Option<Target> {
-        Some(Target::Item(self.id))
+        Some(Target::Item(self.core.id))
     }
     fn thunder_hit(&self) -> ThunderHit {
         ThunderHit::Item
@@ -946,7 +946,7 @@ impl Entity for ExperienceOrb {
     }
     stored_core_motion!();
     fn selector_target(&self) -> Option<Target> {
-        Some(Target::Orb(self.id))
+        Some(Target::Orb(self.core.id))
     }
     fn thunder_hit(&self) -> ThunderHit {
         ThunderHit::Orb
@@ -958,7 +958,7 @@ impl Entity for ExperienceOrb {
         ExperienceOrb::bounds(self)
     }
     fn piston_slime_bounce(&mut self, movement: Direction) {
-        self.velocity = piston_push::bounce_velocity(movement, self.velocity);
+        self.core.velocity = piston_push::bounce_velocity(movement, self.core.velocity);
         self.ground.on_ground = false;
         self.ground.clear_support();
     }
@@ -1001,10 +1001,10 @@ impl Entity for Boat {
     }
     /// `Boat.getEyeY`: the top of the 0.5625 box.
     fn fluid_eye_y(&self) -> f64 {
-        self.position.y + super::boats_common::HEIGHT
+        self.core.position.y + super::boats_common::HEIGHT
     }
     fn selector_target(&self) -> Option<Target> {
-        Some(Target::Boat(self.id))
+        Some(Target::Boat(self.core.id))
     }
     fn thunder_hit(&self) -> ThunderHit {
         ThunderHit::Vehicle
@@ -1064,7 +1064,7 @@ impl Entity for Minecart {
         true
     }
     fn selector_target(&self) -> Option<Target> {
-        Some(Target::Cart(self.id))
+        Some(Target::Cart(self.core.id))
     }
     fn thunder_hit(&self) -> ThunderHit {
         ThunderHit::Vehicle
@@ -1150,7 +1150,7 @@ impl Entity for ArmorStand {
     }
     stored_core_motion!();
     fn selector_target(&self) -> Option<Target> {
-        Some(Target::Stand(self.id))
+        Some(Target::Stand(self.core.id))
     }
     /// `ArmorStand.ignoreExplosion`: a visible stand feels only a burst that
     /// affects block-like entities (`items_ignore` is that flag, negated).
@@ -1161,7 +1161,7 @@ impl Entity for ArmorStand {
     fn explosion_box(&self) -> Aabb {
         let (w, h) = armor_stand_size(self);
         let half = w / 2.0;
-        let p = self.position;
+        let p = self.core.position;
         Aabb::new(
             Vec3::new(p.x - half, p.y, p.z - half),
             Vec3::new(p.x + half, p.y + h, p.z + half),
@@ -1260,10 +1260,10 @@ impl Entity for PrimedTnt {
     /// `EntityTypes.TNT`'s explicit `eyeHeight(0.15F)`. Nothing vanilla reads
     /// for TNT depends on it (only `isEyeInFluid` does), but it is the type's.
     fn fluid_eye_y(&self) -> f64 {
-        self.position.y + f64::from(0.15_f32)
+        self.core.position.y + f64::from(0.15_f32)
     }
     fn selector_target(&self) -> Option<Target> {
-        Some(Target::Tnt(self.id))
+        Some(Target::Tnt(self.core.id))
     }
     /// Pushed from its position, not its eyes.
     fn explosion_eye_height(&self) -> f64 {
@@ -1276,7 +1276,7 @@ impl Entity for PrimedTnt {
         true
     }
     fn piston_slime_bounce(&mut self, movement: Direction) {
-        self.velocity = piston_push::bounce_velocity(movement, self.velocity);
+        self.core.velocity = piston_push::bounce_velocity(movement, self.core.velocity);
         // Leave the ground so the next tick does not apply the on-ground
         // Y * -0.5 friction that cancels the launch.
         self.ground.on_ground = false;
@@ -1295,7 +1295,7 @@ impl Entity for FallingBlock {
         _tags: &sunrise_items::items::EntityTypeTags,
     ) -> (CollisionContext<'_>, Option<PowderSnowSubject<'_>>) {
         (
-            sunrise_sim::motion::BodyMotion::entity_context(self.id, self.position),
+            sunrise_sim::motion::BodyMotion::entity_context(self.core.id, self.core.position),
             Some(PowderSnowSubject {
                 fall_distance: self.fall_distance,
                 falling_block: true,
@@ -1336,7 +1336,7 @@ impl Entity for FallingBlock {
     }
     stored_core_motion!();
     fn selector_target(&self) -> Option<Target> {
-        Some(Target::Falling(self.id))
+        Some(Target::Falling(self.core.id))
     }
     fn bounds(&self) -> Aabb {
         FallingBlock::bounds(self)
@@ -1359,7 +1359,7 @@ impl Entity for Projectile {
         _tags: &sunrise_items::items::EntityTypeTags,
     ) -> (CollisionContext<'_>, Option<PowderSnowSubject<'_>>) {
         (
-            sunrise_sim::motion::BodyMotion::entity_context(self.id, self.position),
+            sunrise_sim::motion::BodyMotion::entity_context(self.core.id, self.core.position),
             Some(PowderSnowSubject {
                 fall_distance: self.fall_distance(),
                 ..Default::default()
@@ -1410,7 +1410,7 @@ impl Entity for Projectile {
                     | K::WindCharge
                     | K::BreezeWindCharge
             );
-        selectable.then_some(Target::Projectile(self.id))
+        selectable.then_some(Target::Projectile(self.core.id))
     }
     /// `AbstractArrow.push` does nothing in the ground; a wind charge's motion
     /// stays 0.
@@ -1421,10 +1421,10 @@ impl Entity for Projectile {
         self.kind.eye_height()
     }
     fn push_from_explosion(&mut self, push: Vec3) {
-        self.velocity = Vec3::new(
-            self.velocity.x + push.x,
-            self.velocity.y + push.y,
-            self.velocity.z + push.z,
+        self.core.velocity = Vec3::new(
+            self.core.velocity.x + push.x,
+            self.core.velocity.y + push.y,
+            self.core.velocity.z + push.z,
         );
         self.needs_sync = true;
     }
@@ -1490,7 +1490,7 @@ impl Entity for Rocket {
     }
     stored_core_motion!();
     fn selector_target(&self) -> Option<Target> {
-        Some(Target::Rocket(self.id))
+        Some(Target::Rocket(self.core.id))
     }
     /// 0.25 wide, so 0.2125 to the eyes.
     fn explosion_eye_height(&self) -> f64 {

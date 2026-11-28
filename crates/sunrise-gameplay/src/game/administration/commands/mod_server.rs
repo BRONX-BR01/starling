@@ -935,7 +935,7 @@ impl crate::game::ServerGame<'_> {
                         let empty = sunrise_core::nbt::Tag::Compound(Default::default());
                         cart.spawner = Some(Box::new(Spawner::load(&empty)));
                     }
-                    let id = cart.id;
+                    let id = cart.core.id;
                     let uuid = sunrise_sim::save::insecure_uuid(
                         &mut sunrise_level::random_source::entity(),
                     );
@@ -1377,7 +1377,7 @@ impl crate::game::ServerGame<'_> {
                 .entities
                 .dropped
                 .iter()
-                .find(|i| i.id == id)
+                .find(|i| i.core.id == id)
                 .is_some_and(|i| {
                     self.common
                         .res
@@ -1992,7 +1992,7 @@ impl crate::game::ServerGame<'_> {
         let tracks = self.in_origin_level(|g| match origin {
             Ok(pos) => g.command_block(pos).is_some_and(|c| c.track_output),
             Err(id) => g.entities.carts.iter().any(|c| {
-                c.id == id
+                c.core.id == id
                     && c.kind == super::minecarts::CartKind::CommandBlock
                     && c.command.track_output
             }),

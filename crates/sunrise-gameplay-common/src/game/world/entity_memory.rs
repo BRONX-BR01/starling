@@ -24,8 +24,8 @@ impl RemovedVehicle {
     pub fn position(&self) -> Vec3 {
         match self {
             Self::Mob { position, .. } => *position,
-            Self::Boat(boat) => boat.position,
-            Self::Cart(cart) => cart.position,
+            Self::Boat(boat) => boat.core.position,
+            Self::Cart(cart) => cart.core.position,
         }
     }
 

@@ -900,14 +900,14 @@ pub(in crate::game) mod tests {
                 [0.0; 3],
                 0,
             );
-            let item = game.entities.dropped.last().unwrap().id;
+            let item = game.entities.dropped.last().unwrap().core.id;
             let stand_at = Vec3::new(2.5, 70.0, 6.5);
             game.entities
                 .armor_stands
                 .push(ArmorStand::new(9004, stand_at, 0.0));
             let shot_at = Vec3::new(2.5, 70.0, 2.5);
             let mut shot = Projectile::new(ProjectileKind::Snowball, shot_at, None);
-            shot.id = 9003;
+            shot.core.id = 9003;
             game.entities.projectiles.push(shot);
             for (id, kind) in [
                 (9005, "minecraft:leash_knot"),
@@ -954,7 +954,7 @@ pub(in crate::game) mod tests {
             );
             let cart_box = made_box(cart_at, doubled(cart));
             assert_eq!(corners(game.entities.carts[0].bounds()), cart_box);
-            let item_at = game.entities.dropped.last().unwrap().position;
+            let item_at = game.entities.dropped.last().unwrap().core.position;
             assert_eq!(
                 corners(game.entities.dropped.last().unwrap().bounds()),
                 made_box(item_at, doubled(item_size))

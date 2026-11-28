@@ -71,7 +71,7 @@ pub(crate) mod general_handle_tests {
             assert!(game.native_entity_target(handle).is_some());
 
             // The row leaves; the handle refuses.
-            game.entities.general.rows.retain(|row| row.id != 42);
+            game.entities.general.rows.retain(|row| row.core.id != 42);
             assert!(game.entity(42).is_none());
             assert!(game.native_entity_target(handle).is_none());
 
@@ -93,7 +93,7 @@ pub(crate) mod general_handle_tests {
                 .general
                 .rows
                 .iter()
-                .find(|row| row.id == 43)
+                .find(|row| row.core.id == 43)
                 .expect("the next row is in its list");
             assert_eq!(next.fall_distance, 7.0);
         });

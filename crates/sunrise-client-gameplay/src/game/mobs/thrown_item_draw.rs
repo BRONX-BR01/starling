@@ -31,7 +31,7 @@ impl ClientGame<'_> {
                 .unwrap_or_else(|| a.kind.dimensions());
             let pos = glam::DVec3::from_array(at);
             let entity: mod_api::EntityRenderState = mod_api::__private::built::EntityRenderState {
-                id: a.id,
+                id: a.core.id,
                 partial,
                 age: a.age as f32 + partial,
                 yaw: a.previous_yaw + partial * (a.yaw - a.previous_yaw),
