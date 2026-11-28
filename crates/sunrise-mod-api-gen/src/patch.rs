@@ -1908,10 +1908,7 @@ fn mirror(
             {
                 // The prebuilt crate's own binding, once, under the conditions of any provider.
                 let cfg = cfg_predicates(&item.attrs);
-                match names
-                    .iter_mut()
-                    .find(|(name, _)| *name == leaf.name)
-                {
+                match names.iter_mut().find(|(name, _)| *name == leaf.name) {
                     Some((_, cfgs)) => cfgs.push(cfg),
                     None => names.push((format_ident!("{}", leaf.name), vec![cfg])),
                 }
