@@ -82,7 +82,7 @@ impl Loader<'_, '_> {
     fn merge_number<T: Clone + PartialEq>(
         &mut self,
         codec: impl Fn(&serde_json::value::RawValue) -> Result<T, String>,
-        install: impl FnOnce(&mut NeoForgeMobMaps, BTreeMap<String, T>),
+        install: impl FnOnce(&mut NeoForgeMobMaps, BTreeMap<String, T>) -> Result<(), String>,
         encode: impl Fn(&T) -> Tag,
         install_only_if_changed: bool,
     ) -> Result<BTreeMap<String, Tag>, String> {
@@ -116,7 +116,14 @@ impl Loader<'_, '_> {
         } else {
             applied
         };
-        Ok(self.install_and_encode(values, should_install, install, encode))
+        let encoded = values
+            .iter()
+            .map(|(id, value)| (id.clone(), Tag::compound([(field, encode(value))])))
+            .collect();
+        if should_install {
+            install(self.snapshot, values)?;
+        }
+        Ok(encoded)
     }
 }
 pub(in crate::game::server_side) fn load<'a>(
@@ -139,7 +146,10 @@ pub(in crate::game::server_side) fn load<'a>(
         let encoded = match definition.kind {
             Kind::VillagerDistances => loader.merge_number(
                 builtin::decode_distance,
-                NeoForgeMobMaps::set_distances,
+                |s, v| {
+                    s.set_distances(v);
+                    Ok(())
+                },
                 |value| Tag::Float(value.to_bits()),
                 false,
             ),
@@ -180,7 +190,10 @@ pub(in crate::game::server_side) fn load<'a>(
             }
             Kind::VibrationFrequencies => loader.merge_number(
                 builtin::decode_frequency,
-                NeoForgeMobMaps::set_frequencies,
+                |s, v| {
+                    s.set_frequencies(v);
+                    Ok(())
+                },
                 |value| Tag::Int(*value),
                 false,
             ),
@@ -447,6 +460,65 @@ mod tests {
                 ("minecraft:blaze".to_owned(), 25),
                 ("minecraft:creeper".to_owned(), 75),
             ]
+        );
+    }
+
+    #[test]
+    fn monster_room_mobs_refuses_overflow_empty_or_all_zero_and_allows_over_8192_entries() {
+        let run = |layers: &[serde_json::Value]| {
+            let files = vec![(
+                "data_maps/neoforge:entity_type/monster_room_mobs".to_owned(),
+                layers
+                    .iter()
+                    .map(|v| serde_json::to_vec(v).unwrap())
+                    .collect(),
+            )];
+            load(
+                &sunrise_world::loot::PackOverlay {
+                    files: &files,
+                    ..sunrise_world::loot::PackOverlay::default()
+                },
+                |_| None,
+                |_, _| true,
+            )
+        };
+
+        // 1. Overflow across layers (sum > i32::MAX) is refused before publishing.
+        let overflow_err = run(&[
+            json!({"replace": true, "values": {"minecraft:zombie": i32::MAX - 10}}),
+            json!({"values": {"minecraft:skeleton": 100}}),
+        ])
+        .unwrap_err();
+        assert!(
+            overflow_err.contains("neoforge:monster_room_mobs")
+                && overflow_err.contains("2147483647"),
+            "expected overflow refusal, got: {overflow_err}"
+        );
+
+        // 2. Empty table is refused at load.
+        let empty_err = run(&[json!({"replace": true, "values": {}})]).unwrap_err();
+        assert!(
+            empty_err.contains("neoforge:monster_room_mobs") && empty_err.contains("empty"),
+            "expected empty refusal, got: {empty_err}"
+        );
+
+        // 3. All-zero table is refused at load.
+        let zero_err =
+            run(&[json!({"replace": true, "values": {"minecraft:zombie": 0}})]).unwrap_err();
+        assert!(
+            zero_err.contains("neoforge:monster_room_mobs") && zero_err.contains("empty"),
+            "expected all-zero refusal, got: {zero_err}"
+        );
+
+        // 4. More than 8192 entries are accepted (no artificial 8192 cap).
+        let mut many = serde_json::Map::new();
+        for i in 0..8200 {
+            many.insert(format!("mod:mob_{i:05}"), json!(1));
+        }
+        let large = run(&[json!({"replace": true, "values": Value::Object(many)})]).unwrap();
+        assert_eq!(
+            large.snapshot.monster_room_mobs().unwrap().entries().len(),
+            8200
         );
     }
 }

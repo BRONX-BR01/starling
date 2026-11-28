@@ -360,20 +360,15 @@ impl NeoForgeMobMaps {
         self.villager_distances = Some(keyed(values));
     }
     /// Install a non-vanilla `neoforge:monster_room_mobs` weighted table.
-    /// Invalid totals (overflowing `i32::MAX` or exceeding vanilla's 8192-entry cap)
-    /// log an error and keep the vanilla draw instead of panicking.
-    pub fn set_monster_room_mobs(&mut self, values: BTreeMap<String, i32>) {
-        match sunrise_world::worldgen::weighted::OptionalWeightedList::new(
+    /// Rejects empty/all-zero tables and totals overflowing `i32::MAX` (`WeightedRandom.getTotalWeight`)
+    /// so the caller refuses the invalid candidate and keeps the previous valid generation.
+    pub fn set_monster_room_mobs(&mut self, values: BTreeMap<String, i32>) -> Result<(), String> {
+        let list = sunrise_world::worldgen::weighted::OptionalWeightedList::new_positive_unbounded(
             values.into_iter().collect(),
-        ) {
-            Ok(list) => self.monster_room_mobs = Some(Arc::new(list)),
-            Err(error) => {
-                log::error!(
-                    "Sunrise: neoforge:monster_room_mobs weighted list invalid: {error}; keeping vanilla monster room mobs"
-                );
-                self.monster_room_mobs = None;
-            }
-        }
+        )
+        .map_err(|error| format!("neoforge:monster_room_mobs weighted list invalid: {error}"))?;
+        self.monster_room_mobs = Some(Arc::new(list));
+        Ok(())
     }
     /// `None` when the merged map equals vanilla's starting entries, preserving
     /// vanilla's `Util.getRandom(MOBS)` draw in `MonsterRoomFeature`.
