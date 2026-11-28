@@ -859,13 +859,13 @@ mod item_sprites_tests {
                 stone_sprites
             );
             // #7160: read and decode the resolved sprite's PNG via read_resource_image.
-            let apple_png = game
-                .read_resource_image(
-                    mod_api::PackType::ClientResources,
-                    &Identifier::parse("minecraft:textures/item/apple.png").unwrap(),
-                )
-                .unwrap()
-                .expect("apple.png exists in client resources");
+            let apple_png = mod_api::prelude::ResourcesHost::read_resource_image(
+                &*game,
+                mod_api::PackType::ClientResources,
+                &Identifier::parse("minecraft:textures/item/apple.png").unwrap(),
+            )
+            .unwrap()
+            .expect("apple.png exists in client resources");
             assert_eq!((apple_png.width, apple_png.height), (16, 16));
             assert_eq!(apple_png.rgba.len(), 16 * 16 * 4);
         });

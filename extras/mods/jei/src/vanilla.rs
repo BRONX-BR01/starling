@@ -166,7 +166,7 @@ fn dominant_color_names(
 
 fn average_opaque_rgb(rgba: &[u8]) -> Option<[u8; 3]> {
     let (mut sr, mut sg, mut sb, mut count) = (0u64, 0u64, 0u64, 0u64);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         if px[3] >= 128 {
             sr += u64::from(px[0]);
             sg += u64::from(px[1]);

@@ -2459,6 +2459,11 @@ borrow = "shared"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_resources::NativeResourceReads<'_>"
 
+[host.client."ResourcesHost::read_resource_image"]
+borrow = "shared"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::native_resources::NativeResourceReads<'_>"
+
 [host.client."ResourcesHost::resource_stack"]
 borrow = "shared"
 kind = "shared_trait"
@@ -2480,6 +2485,11 @@ kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_registry_entries::NativeRegistryReads<'_>"
 
 [host.server."ResourcesHost::list_resources"]
+borrow = "shared"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::native_resources::NativeResourceReads<'_>"
+
+[host.server."ResourcesHost::read_resource_image"]
 borrow = "shared"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::native_resources::NativeResourceReads<'_>"

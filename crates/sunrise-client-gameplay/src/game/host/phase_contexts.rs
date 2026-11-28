@@ -9,19 +9,6 @@ use mod_api::{
 impl_shared_phase_contexts!(ClientGame<'_>);
 
 #[cfg(feature = "client")]
-impl ClientGame<'_> {
-    pub(in crate::game) fn read_resource_image(
-        &self,
-        pack_type: PackType,
-        identifier: &Identifier,
-    ) -> Result<Option<ResourceImage>, ResourceImageError> {
-        sunrise_gameplay_common::game::native_resources::NativeResourceReads::read_resource_image(
-            self, pack_type, identifier,
-        )
-    }
-}
-
-#[cfg(feature = "client")]
 impl ClientReloadHost for ClientGame<'_> {
     fn render_assets(&self) -> &dyn RenderAssets {
         <Self as prelude::ServicesClientHost>::render_assets(self)
