@@ -672,19 +672,13 @@ top cell still applies, so night, `darkness` and coloured lights still tint it. 
 keeps its glint. It lasts until `unlit(false)` or the end of the draw; `terrain_model` keeps its
 own shading option.
 
-To fade or tint an item, as a casting table shows its result cooling, call
+To fade or tint an item, such as a result fading in as it cools, call
 `BlockEntityDrawContext::item_tinted` with `item`'s arguments and a `0xAARRGGBB` multiplier. Every
-vertex the item draws is multiplied, tinted layers included, and below an alpha of 255 its solid
-and cut-out quads draw in the translucent item sheet, blended and sorted. The glint keeps its own
-strength. `0xFFFFFFFF` draws what `item` draws; a zero alpha draws nothing and returns false.
-
-```rust,ignore
-// Tinkers' casting: orange while hot, the result's own colours once cool.
-let alpha: u32 = timer * 255 / total_time; // 0 just cast, 255 cooled
-let t = 255 - alpha; // the molten fluid's opacity
-let rgb = (255 - t * 79 / 255) << 16 | (255 - t * 159 / 255) << 8 | (255 - t * 223 / 255);
-draw.item_tinted(&stack, ItemDisplayContext::Fixed, None, 0, alpha << 24 | rgb);
-```
+vertex the item draws is multiplied, tinted layers included. Below an alpha of 255 the item blends
+as `entityTranslucent` does, with depth writes, in submission order (not sorted), before banner
+patterns and the glint overlay, with improved transparency on or off. An enchanted item's glint
+draws after it at its own strength and does not raise the faded alpha. `0xFFFFFFFF` draws what
+`item` draws; a zero alpha draws nothing and returns false.
 
 To draw a texture of your own (a dynamic texture a mod made), get a render type from
 `RenderAssets::entity_solid`, `entity_cutout` or `entity_translucent` with the texture's id and call

@@ -2702,11 +2702,12 @@ impl crate::game::ClientGame<'_> {
     }
 
     /// [`Self::native_draw_item`] with every vertex it draws multiplied by the straight-alpha
-    /// `0xAARRGGBB` `argb` (`item_tinted`), as a mod's `MultiBufferSource` wraps each
-    /// `VertexConsumer` to multiply its colour (Mantle's `TintedVertexBuilder`): below an alpha
-    /// of 255 its solid and cut-out quads move to the translucent item material, as Tinkers'
-    /// `CastingItemRenderTypeBuffer` moves them to a translucent entity render type. A zero
-    /// alpha draws nothing and returns false.
+    /// `0xAARRGGBB` `argb` (`item_tinted`). Below an alpha of 255 the item's own quads draw in
+    /// the blended, depth-writing entity pass, before banner patterns and the glint overlay, so a
+    /// patterned item keeps its layer order. A foil quad's glint is drawn again as a glint-only
+    /// copy at the same depth, as vanilla draws the glint render type after the item's: the
+    /// faded quad's coverage is `argb`'s alpha, not raised by the glint. A zero alpha draws
+    /// nothing and returns false.
     #[inline(always)]
     pub(in crate::game) fn native_draw_item_tinted(
         &self,
@@ -2724,8 +2725,18 @@ impl crate::game::ClientGame<'_> {
         if !self.native_draw_item(draw, stack, display, owner_yaw, seed) {
             return false;
         }
-        if argb != u32::MAX {
-            tint_item_vertices(&mut draw.vertices[start..], argb);
+        if argb == u32::MAX {
+            return true;
+        }
+        let mut glints = Vec::new();
+        for quad in draw.vertices[start..].as_chunks_mut::<4>().0 {
+            glints.extend(tint_item_quad(quad, argb));
+        }
+        let mut scope = draw.quad_scope();
+        for glint in glints {
+            if !scope.submit_quad(glint) {
+                break;
+            }
         }
         true
     }
@@ -2762,33 +2773,46 @@ impl crate::game::ClientGame<'_> {
     }
 }
 
-/// `TintedVertexBuilder.setColor` on the `vertices` an item drew: each colour (ABGR, as vertices
-/// hold it) times the `0xAARRGGBB` `argb`. Below an alpha of 255, the item sheet's plain (0) and
-/// foil (7) quads move to the translucent item sheet's overlays, untagged for improved
-/// transparency as `WorldSink` leaves that sheet, the way `CastingItemRenderTypeBuffer.getBuffer`
-/// swaps the item's opaque render types for a translucent one. Glint-only quads keep their colour:
-/// the glint render types ignore it.
-fn tint_item_vertices(vertices: &mut [Vertex], argb: u32) {
+/// One quad an item drew, multiplied by the `0xAARRGGBB` `argb` (each vertex colour is ABGR):
+/// what a vertex consumer that multiplies every colour it is given draws. Glint-only quads keep
+/// their colour, which the glint render types ignore. Below an alpha of 255, the item sheet's
+/// quads (plain 0, foil 7, translucent 32 and 33) move to the plain entity overlay without the
+/// improved-transparency tag: blended with depth writes in submission order, in the pass before
+/// banner patterns and glint-only quads, in classic and improved transparency alike. In-shader
+/// glint raises a fragment's alpha to the glint strength, so a foil quad's glint is returned as a
+/// glint-only copy instead (the overlay a patterned shield's separate glint pass uses): additive
+/// colour at the same depth, leaving the faded alpha as it is.
+fn tint_item_quad(quad: &mut [Vertex; 4], argb: u32) -> Option<[Vertex; 4]> {
     use sunrise_client::gfx::{
         GLINT_ONLY_OVERLAY, OIT_ENTITY, TRANSLUCENT_GLINT_ITEM_OVERLAY, TRANSLUCENT_ITEM_OVERLAY,
     };
-    let faded = argb >> 24 != 0xFF;
-    for vertex in vertices {
-        let overlay = vertex.layer & 0xFFFF;
-        if overlay == GLINT_ONLY_OVERLAY {
-            continue;
-        }
-        vertex.color = sunrise_client::terrain_model::multiply_draw_color(vertex.color, argb);
-        if !faded {
-            continue;
-        }
-        let translucent = match overlay {
-            0 => TRANSLUCENT_ITEM_OVERLAY,
-            7 => TRANSLUCENT_GLINT_ITEM_OVERLAY,
-            _ => continue,
-        };
-        vertex.layer = (vertex.layer & !(0xFFFF | OIT_ENTITY)) | translucent;
+    let overlay = quad[0].layer & 0xFFFF;
+    if overlay == GLINT_ONLY_OVERLAY {
+        return None;
     }
+    for vertex in quad.iter_mut() {
+        vertex.color = sunrise_client::terrain_model::multiply_draw_color(vertex.color, argb);
+    }
+    if argb >> 24 == 0xFF {
+        return None;
+    }
+    let foil = match overlay {
+        0 | TRANSLUCENT_ITEM_OVERLAY => false,
+        7 | TRANSLUCENT_GLINT_ITEM_OVERLAY => true,
+        _ => return None,
+    };
+    let glint = foil.then(|| {
+        quad.map(|vertex| Vertex {
+            layer: (vertex.layer & 0x00FF_0000) | GLINT_ONLY_OVERLAY,
+            color: u32::MAX,
+            normal: [0; 4],
+            ..vertex
+        })
+    });
+    for vertex in quad.iter_mut() {
+        vertex.layer &= !(0xFFFF | OIT_ENTITY);
+    }
+    glint
 }
 
 /// `ModelPart.render`: `part`'s faces under its own pose
@@ -4851,97 +4875,176 @@ pub mod tests {
         assert!(in_frustum(None::<&Blind>, origin, DEFAULT_BOUNDS));
     }
 
-    #[cfg(test)]
-    /// `item_tinted` (#5175): a faded unlit stick draws every vertex white times the tint in the
-    /// translucent item sheet; opaque white draws exactly what `item` draws, and a zero alpha
-    /// draws nothing.
+    #[cfg(all(test, feature = "client"))]
+    /// `item_tinted` (#5175) through the mod API, unlit so the colours are plain white times the
+    /// tint. An enchanted stick fades in the entity pass with exactly the asked alpha, its glint
+    /// drawn after it as glint-only copies; a patterned enchanted shield keeps its base, pattern
+    /// and glint-only quads in the opaque shield's order, the base and patterns faded. Opaque
+    /// white draws what `item` draws, and a zero alpha draws nothing.
     #[test]
     #[ignore = "daily"]
-    fn a_tinted_item_multiplies_its_colours_and_fades_in_the_translucent_item_sheet() {
-        super::super::native_entity_refs::tests::with_client_game(|game| {
-            game.client
-                .gui
-                .atlas
-                .sprites
-                .insert("misc/missingno".into(), sprite());
-            let stack = ItemStack::new("minecraft:stick", 1);
-            let item = |game: &crate::game::ClientGame<'_>, argb: Option<u32>| {
-                let mut d = draw();
-                d.unlit(true);
-                let drawn = match argb {
-                    Some(argb) => game.native_draw_item_tinted(
-                        &mut d,
-                        &stack,
-                        DisplayContext::Fixed,
-                        None,
-                        0,
-                        argb,
-                    ),
-                    None => game.native_draw_item(&mut d, &stack, DisplayContext::Fixed, None, 0),
-                };
-                let vertices = d
-                    .vertices
-                    .iter()
-                    .map(|v| (v.color, v.layer))
-                    .collect::<Vec<_>>();
-                (drawn, vertices)
-            };
-            let (drawn, plain) = item(game, None);
-            assert!(drawn && !plain.is_empty());
-            assert_eq!(item(game, Some(u32::MAX)), (true, plain.clone()));
-            let (drawn, faded) = item(game, Some(0x80_FF_80_40));
-            assert!(drawn);
-            assert_eq!(faded.len(), plain.len());
-            // ABGR in the vertex: alpha 0x80, blue 0x40, green 0x80, red 0xFF.
-            assert!(
-                faded.iter().all(|&(color, layer)| color == 0x80_40_80_FF
-                    && layer & 0xFFFF == sunrise_client::gfx::TRANSLUCENT_ITEM_OVERLAY),
-                "{faded:?}"
-            );
-            assert_eq!(item(game, Some(0x00_FF_FF_FF)), (false, Vec::new()));
-        });
+    fn a_tinted_item_fades_in_the_entity_pass_with_its_glint_drawn_after_it() {
+        sunrise_gameplay_common::game::in_own_process(
+            "game::client_side::native_block_entity_draw::tests::a_tinted_item_fades_in_the_entity_pass_with_its_glint_drawn_after_it",
+            || {
+                super::super::native_entity_refs::tests::with_client_game(|game| {
+                    use crate::game::host::draw::GameBlockEntityDrawContext;
+                    use mod_api::{BlockEntityDrawContext as _, ItemDisplayContext};
+                    use sunrise_client::gfx::{BANNER_PATTERN_OVERLAY, GLINT_ONLY_OVERLAY};
+                    use sunrise_gameplay_common::game::api_values::{ApiStack, JavaString, Tag};
+                    game.client
+                        .gui
+                        .atlas
+                        .sprites
+                        .insert("misc/missingno".into(), sprite());
+                    // The glint options a frame captures (full strength), as a frame drawing
+                    // items has.
+                    game.client.glint_frame = sunrise_client::item_render::GlintFrame {
+                        millis: 0,
+                        speed: 1.0,
+                        alpha: 1.0,
+                        sprite: game
+                            .client
+                            .gui
+                            .atlas
+                            .sprites
+                            .contains_key("misc/enchanted_glint_item"),
+                    };
+                    assert!(
+                        game.client.glint_frame.sprite,
+                        "the glint's sprite is in the atlas"
+                    );
+                    let stack = |item: &str, base_color: Option<&str>| {
+                        let mut stack = ApiStack::of(mod_api::__private::item_key(item).unwrap());
+                        let glint = JavaString::from("minecraft:enchantment_glint_override");
+                        let mut patch = vec![(glint, Tag::Byte(1))];
+                        if let Some(colour) = base_color {
+                            let key = JavaString::from("minecraft:base_color");
+                            patch.push((key, Tag::String(JavaString::from(colour))));
+                        }
+                        stack.set_components(patch.into_iter().collect()).unwrap();
+                        stack
+                    };
+                    let item = |game: &crate::game::ClientGame<'_>,
+                                stack: &ApiStack,
+                                argb: Option<u32>| {
+                        let mut world = draw();
+                        let drawn = {
+                            let mut context = GameBlockEntityDrawContext::new(game, &mut world);
+                            context.unlit(true);
+                            let display = ItemDisplayContext::Fixed;
+                            match argb {
+                                Some(argb) => context.item_tinted(stack, display, None, 0, argb),
+                                None => context.item(stack, display, None, 0),
+                            }
+                        };
+                        let vertices = world
+                            .into_vertices()
+                            .iter()
+                            .map(|v| (v.color, v.layer & 0xFFFF))
+                            .collect::<Vec<_>>();
+                        (drawn, vertices)
+                    };
+                    let faded = 0x80_FF_80_40;
+                    // ABGR in the vertex: alpha 0x80, blue 0x40, green 0x80, red 0xFF.
+                    let faded_white = 0x80_40_80_FF;
+
+                    let stick = stack("minecraft:stick", None);
+                    let (drawn, plain) = item(game, &stick, None);
+                    assert!(drawn && !plain.is_empty());
+                    assert!(plain.iter().all(|&(_, overlay)| overlay == 7), "{plain:?}");
+                    assert_eq!(item(game, &stick, Some(u32::MAX)), (true, plain.clone()));
+                    let (drawn, tinted) = item(game, &stick, Some(faded));
+                    assert!(drawn);
+                    let (base, glint) = tinted.split_at(plain.len());
+                    assert!(base.iter().all(|&v| v == (faded_white, 0)), "{base:?}");
+                    assert_eq!(glint.len(), plain.len(), "one glint copy per foil quad");
+                    assert!(
+                        glint.iter().all(|&v| v == (u32::MAX, GLINT_ONLY_OVERLAY)),
+                        "{glint:?}"
+                    );
+                    assert_eq!(item(game, &stick, Some(0x00_FF_FF_FF)), (false, Vec::new()));
+
+                    let shield = stack("minecraft:shield", Some("red"));
+                    let (drawn, plain) = item(game, &shield, None);
+                    assert!(drawn);
+                    for overlay in [0, BANNER_PATTERN_OVERLAY, GLINT_ONLY_OVERLAY] {
+                        assert!(plain.iter().any(|&(_, o)| o == overlay), "{plain:?}");
+                    }
+                    let (_, tinted) = item(game, &shield, Some(faded));
+                    let overlays = |v: &[(u32, u32)]| v.iter().map(|&(_, o)| o).collect::<Vec<_>>();
+                    assert_eq!(overlays(&tinted), overlays(&plain));
+                    for (&(colour, overlay), &(before, _)) in tinted.iter().zip(&plain) {
+                        if overlay == GLINT_ONLY_OVERLAY {
+                            assert_eq!(colour, before);
+                        } else {
+                            assert_eq!(colour >> 24, (before >> 24) * 0x80 / 255);
+                        }
+                    }
+                });
+            },
+        );
     }
 
     #[cfg(test)]
-    /// A faded item's plain and foil quads move to the translucent item sheet, untagged for
-    /// improved transparency and keeping their HDR tier, with each colour multiplied; glint-only
-    /// quads keep theirs, and an opaque tint keeps every quad's overlay.
+    /// A faded item's quads leave the item sheets for the plain entity overlay, untagged for
+    /// improved transparency and keeping their HDR tier, with each colour multiplied; a foil
+    /// quad's glint comes back as a glint-only copy, glint-only quads keep their colour, and an
+    /// opaque tint keeps every overlay with no copy.
     #[test]
-    fn a_faded_item_moves_to_the_translucent_item_sheet_with_its_colours_multiplied() {
+    fn a_faded_item_leaves_the_item_sheets_and_draws_its_glint_as_a_copy() {
         use sunrise_client::gfx::{
-            GLINT_ONLY_OVERLAY, OIT_ENTITY, TRANSLUCENT_GLINT_ITEM_OVERLAY,
+            BANNER_PATTERN_OVERLAY, GLINT_ONLY_OVERLAY, OIT_ENTITY, TRANSLUCENT_GLINT_ITEM_OVERLAY,
             TRANSLUCENT_ITEM_OVERLAY,
         };
-        let vertex = |layer: u32| Vertex {
-            layer,
-            color: u32::MAX,
-            ..marker(0.0)
+        let quad = |layer: u32| {
+            [Vertex {
+                layer,
+                color: u32::MAX,
+                normal: [0, 0, 0, 1],
+                glint_uv: [0.25, 0.5],
+                ..marker(0.0)
+            }; 4]
         };
         let tier = 2 << 16;
         let drawn = [
             tier | OIT_ENTITY,
-            7,
+            tier | 7,
             TRANSLUCENT_ITEM_OVERLAY,
+            TRANSLUCENT_GLINT_ITEM_OVERLAY,
+            BANNER_PATTERN_OVERLAY,
             GLINT_ONLY_OVERLAY,
         ];
-        let mut faded = drawn.map(vertex);
-        tint_item_vertices(&mut faded, 0x80_FF_80_40);
+        let mut faded = drawn.map(quad);
+        let glints = faded
+            .iter_mut()
+            .map(|q| tint_item_quad(q, 0x80_FF_80_40))
+            .collect::<Vec<_>>();
         assert_eq!(
-            faded.map(|v| v.layer),
-            [
-                TRANSLUCENT_ITEM_OVERLAY | tier,
-                TRANSLUCENT_GLINT_ITEM_OVERLAY,
-                TRANSLUCENT_ITEM_OVERLAY,
-                GLINT_ONLY_OVERLAY,
-            ]
+            faded.map(|q| q[0].layer),
+            [tier, tier, 0, 0, BANNER_PATTERN_OVERLAY, GLINT_ONLY_OVERLAY]
         );
         // ABGR in the vertex: alpha 0x80, blue 0x40, green 0x80, red 0xFF.
-        assert!(faded[..3].iter().all(|v| v.color == 0x80_40_80_FF));
-        assert_eq!(faded[3].color, u32::MAX);
-        let mut tinted = drawn.map(vertex);
-        tint_item_vertices(&mut tinted, 0xFF_FF_80_40);
-        assert_eq!(tinted.map(|v| v.layer), drawn);
-        assert_eq!(tinted[0].color, 0xFF_40_80_FF);
+        assert!(
+            faded[..5]
+                .iter()
+                .flatten()
+                .all(|v| v.color == 0x80_40_80_FF)
+        );
+        assert!(faded[5].iter().all(|v| v.color == u32::MAX));
+        let copies = glints.iter().map(Option::is_some).collect::<Vec<_>>();
+        assert_eq!(copies, [false, true, false, true, false, false]);
+        let glint = glints[1].unwrap();
+        assert!(glint.iter().all(|v| v.layer == tier | GLINT_ONLY_OVERLAY
+            && v.color == u32::MAX
+            && v.normal == [0; 4]
+            && v.glint_uv == [0.25, 0.5]));
+        let mut tinted = drawn.map(quad);
+        for q in &mut tinted {
+            assert!(tint_item_quad(q, 0xFF_FF_80_40).is_none());
+        }
+        assert_eq!(tinted.map(|q| q[0].layer), drawn);
+        assert_eq!(tinted[0][0].color, 0xFF_40_80_FF);
     }
 
     #[cfg(test)]

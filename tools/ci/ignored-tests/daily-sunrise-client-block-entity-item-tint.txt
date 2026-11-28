@@ -1,2 +1,0 @@
-# A tinted block entity item (#5175): item_tinted multiplies the vertices item draws and fades them in the translucent item sheet; needs prepared resources.
-sunrise-client-gameplay game::client_side::native_block_entity_draw::tests::a_tinted_item_multiplies_its_colours_and_fades_in_the_translucent_item_sheet lib daily resources
