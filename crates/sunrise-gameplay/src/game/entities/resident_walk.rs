@@ -1,7 +1,7 @@
 use super::entity_residency::{
-    LevelBody, level_target, locate_dragon_part, locate_level_body, visit_level_bodies,
+    level_target, locate_dragon_part, locate_level_body, visit_level_bodies,
 };
-use super::lan_actions_server::DisplacedPlayer;
+use super::lan_actions_server::turn_state::DisplacedPlayer;
 use super::player_membership::project_actor_membership;
 use crate::game::ServerGame;
 use mod_api::{__private::GeneralEntityTypeDeclaration, GeneralSavePolicy};
@@ -36,7 +36,7 @@ use sunrise_sim::{
     entities::{ArmorStand, Cushion, ExperienceOrb, ItemEntity, ItemFrame, Painting},
     entity_nbt::saved_with_chunk,
     join_seq::{
-        JoinSeq, ResidentList,
+        ResidentList,
         residency::{
             EntitySubtype, Kind, Source,
             table::{
@@ -54,26 +54,26 @@ use sunrise_sim::{
 };
 
 /// Shared level sources and game-wide transaction/admission records for one projection.
-pub(in crate::game) struct MembershipSources<'game> {
-    pub(in crate::game) entities: &'game EntityStore,
-    pub(in crate::game) others: &'game ResidentList<OtherEntity>,
-    pub(in crate::game) persist: &'game EntityMemory,
-    pub(in crate::game) world: &'game World,
-    pub(in crate::game) tickets: &'game ChunkTickets,
-    pub(in crate::game) transactions: &'game OpenTransactions,
-    pub(in crate::game) native_lifecycle: &'game NativeLifecycle,
+pub struct MembershipSources<'game> {
+    pub entities: &'game EntityStore,
+    pub others: &'game ResidentList<OtherEntity>,
+    pub persist: &'game EntityMemory,
+    pub world: &'game World,
+    pub tickets: &'game ChunkTickets,
+    pub transactions: &'game OpenTransactions,
+    pub native_lifecycle: &'game NativeLifecycle,
 }
 
 /// A value descriptor with source-derived qualifiers, effective routes and physical availability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::game) struct WalkEntry {
-    pub(in crate::game) member: MembershipRecord,
-    pub(in crate::game) availability: MembershipAvailability,
+pub struct WalkEntry {
+    pub member: MembershipRecord,
+    pub availability: MembershipAvailability,
 }
 
 /// The ordered walk requires a loaded level, a shared table borrow and valid numbered sources.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::game) enum WalkError {
+pub enum WalkError {
     TableBusy,
     AbsentDimension(Dim),
     Unjoined(MembershipAddress),
@@ -85,13 +85,13 @@ pub(in crate::game) enum WalkError {
 
 /// Whether to project current membership or use the recorder's historical source and visibility predicates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::game) enum ProjectionMode {
+pub enum ProjectionMode {
     Walk,
     Recorder,
 }
 
 /// Body references passed only to a projection visitor, including the actor frame that owns a player.
-pub(in crate::game) enum MembershipBody<'body> {
+pub enum MembershipBody<'body> {
     Mob(&'body Mob),
     Item(&'body ItemEntity),
     Orb(&'body ExperienceOrb),
@@ -122,12 +122,12 @@ pub(in crate::game) enum MembershipBody<'body> {
 }
 
 /// A passive visit to a validated present body whose borrow ends with that call.
-pub(in crate::game) type MembershipVisitor<'visit> =
+pub type MembershipVisitor<'visit> =
     dyn for<'body> FnMut(WalkEntry, MembershipBody<'body>) + 'visit;
 
 /// Owns the prepared point view and source/ordered descriptors for one read phase.
 #[derive(Default)]
-pub(in crate::game) struct MembershipScratch {
+pub struct MembershipScratch {
     snapshot: MembershipSnapshot,
     projected: Vec<WalkEntry>,
     ordered: Vec<WalkEntry>,
@@ -136,19 +136,19 @@ pub(in crate::game) struct MembershipScratch {
 impl MembershipScratch {
     /// Borrow the last prepared point view from scratch until refresh, independently of the game's borrows.
     #[inline(always)]
-    pub(in crate::game) fn view(&self) -> &MembershipView {
+    pub fn view(&self) -> &MembershipView {
         self.snapshot.view()
     }
 
     /// Share the last ordered result and point view until refresh without borrowing the game.
     #[inline(always)]
-    pub(in crate::game) fn ordered_rows(&self) -> &[WalkEntry] {
+    pub fn ordered_rows(&self) -> &[WalkEntry] {
         &self.ordered
     }
 
     /// Borrow present physical descriptors from scratch until refresh, independently of the game's borrows.
     #[inline(always)]
-    pub(in crate::game) fn physical_rows(&self) -> impl Iterator<Item = &WalkEntry> + '_ {
+    pub fn physical_rows(&self) -> impl Iterator<Item = &WalkEntry> + '_ {
         self.projected
             .iter()
             .filter(|entry| entry.availability == MembershipAvailability::Present)
@@ -157,7 +157,7 @@ impl MembershipScratch {
 
 /// Use shared game reads after releasing the snapshot's table borrow; only scratch remains borrowed by the join-ordered result.
 #[inline(always)]
-pub(in crate::game) fn walk_all<'scratch>(
+pub fn walk_all<'scratch>(
     game: &ServerGame<'_>,
     dim: Dim,
     scratch: &'scratch mut MembershipScratch,
@@ -178,7 +178,7 @@ pub(in crate::game) fn walk_all<'scratch>(
 
 /// Use shared game reads after releasing the table borrow, visit present bodies within each call, and return unsorted descriptors borrowed only from scratch.
 #[inline(always)]
-pub(in crate::game) fn project_membership_sources<'scratch>(
+pub fn project_membership_sources<'scratch>(
     game: &ServerGame<'_>,
     dim: Dim,
     mode: ProjectionMode,

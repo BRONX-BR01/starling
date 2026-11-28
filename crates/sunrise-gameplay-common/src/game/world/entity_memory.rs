@@ -26,7 +26,10 @@ pub struct ExceptionalMembership(Option<(Journal, MembershipRecord)>);
 impl ExceptionalMembership {
     #[inline(always)]
     pub fn publish(journal: Option<&Journal>, record: Option<MembershipRecord>) -> Self {
-        let Some((journal, record)) = journal.zip(record) else {
+        let Some((journal, record)) = journal
+            .filter(|journal| journal.membership_enabled())
+            .zip(record)
+        else {
             return Self::default();
         };
         journal.push_membership(MembershipChange::Install(record));
@@ -280,6 +283,12 @@ impl EntityMemory {
         journal: &Journal,
         dimension: mod_api::DimensionKey,
     ) {
+        if !journal.membership_enabled() {
+            self.membership_journal = None;
+            self.refused_membership.clear();
+            self.removed_vehicle_membership.clear();
+            return;
+        }
         if self
             .membership_journal
             .as_ref()

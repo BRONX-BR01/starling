@@ -10,6 +10,7 @@
 //! Every level shares the Overworld's clocks, weather parameters, rules, scoreboard, maps and portal arrivals.
 
 use super::entity_residency::{define_resident_access, resident_owners};
+#[cfg(any(test, feature = "state-digest"))]
 use super::resident_walk::MembershipSources;
 use super::{
     Dim, Mob,
@@ -505,7 +506,7 @@ impl crate::game::ServerGame<'_> {
     /// A new epoch invalidates every old producer before rebinding retained levels.
     pub fn reset_entity_residency(&mut self) {
         let table = self.common.resident_entities.table.get_mut();
-        table.reset();
+        table.reset_with_membership(cfg!(any(test, feature = "state-digest")));
         let journal = table.producer();
         self.bind_resident_owners(
             &journal,
@@ -537,11 +538,9 @@ impl crate::game::ServerGame<'_> {
 
 impl crate::game::ServerGame<'_> {
     /// Share the parked stores, world and tickets and the game's transaction/admission records for the lifetime of the result; other shared game borrows remain available.
+    #[cfg(any(test, feature = "state-digest"))]
     #[inline(always)]
-    pub(in crate::game) fn parked_membership_sources(
-        &self,
-        dim: Dim,
-    ) -> Option<MembershipSources<'_>> {
+    pub fn parked_membership_sources(&self, dim: Dim) -> Option<MembershipSources<'_>> {
         let parked = self.server.levels.0.parked.get(&dim)?;
         Some(MembershipSources {
             entities: &parked.entities,

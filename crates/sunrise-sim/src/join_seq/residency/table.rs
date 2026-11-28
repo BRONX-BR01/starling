@@ -826,8 +826,11 @@ impl EntityTable {
             self.uuids
                 .remember(update, self.rows.get(&update.id).copied());
         }
+        let membership_enabled = self.journal.membership_enabled();
         for op in self.pending.drain_membership_ops() {
-            apply_membership_op(&mut self.membership, op);
+            if membership_enabled {
+                apply_membership_op(&mut self.membership, op);
+            }
             let MembershipOp::Legacy(event) = op else {
                 continue;
             };
@@ -1108,7 +1111,12 @@ impl EntityTable {
     }
     /// Retire the epoch and clear cached state. Rebind every retained owner.
     pub fn reset(&mut self) {
-        self.journal.reset_epoch();
+        self.reset_with_membership(self.journal.membership_enabled());
+    }
+
+    /// Start a fresh epoch with the requested membership collection mode; rebind surviving owners.
+    pub fn reset_with_membership(&mut self, enabled: bool) {
+        self.journal.reset_epoch_with_membership(enabled);
         self.pending.clear_structural();
         self.pending.saved_uuids.clear();
         self.membership.clear();
@@ -1224,6 +1232,62 @@ mod tests {
                 self.source.get(&location).copied()
             })
         }
+    }
+
+    #[test]
+    fn disabled_epoch_skips_membership_and_rebinding_enables_a_consistent_view() {
+        let mut table = EntityTable::new(Journal::default());
+        table.reset_with_membership(false);
+        let disabled = table.producer();
+        let observer = disabled.observe_structural_events();
+        let mut scratch = MembershipSnapshot::default();
+        let owner = HOME;
+        let dimension = owner.dimension;
+        let resident = Identity::new(14, JoinSeq::next()).unwrap();
+        let pending = MembershipRecord::bound(
+            Location {
+                owner,
+                join: JoinSeq::next(),
+                source: super::super::Source::Ordinary,
+            },
+            None,
+            IdentityDetails::default(),
+        );
+        let install = Event {
+            owner,
+            change: Change::Install(resident),
+        };
+        disabled.push(install);
+        disabled.push_membership(MembershipChange::Install(pending));
+        assert_eq!(collect_level_entities(&mut table, dimension), [14]);
+        assert_eq!(table.membership.records().count(), 0);
+        assert_eq!(
+            table
+                .membership_snapshot(dimension, &mut scratch)
+                .records()
+                .count(),
+            0
+        );
+        let mut events = Vec::new();
+        observer.drain_into(&mut events);
+        assert_eq!(events, [install]);
+
+        table.reset_with_membership(true);
+        let enabled = table.producer();
+        enabled.push(install);
+        enabled.push_membership(MembershipChange::Install(pending));
+        let view = table.membership_snapshot(dimension, &mut scratch);
+        assert_eq!(
+            view.by_id(resident.id).unwrap().location.join,
+            resident.join
+        );
+        assert_eq!(
+            view.by_owner_join(owner, pending.location.join),
+            Some(&pending)
+        );
+        assert_eq!(view.records().count(), 2);
+        assert_eq!(collect_level_entities(&mut table, dimension), [14]);
+        assert_eq!(table.membership.records().count(), 2);
     }
 
     #[test]

@@ -205,10 +205,11 @@ impl Batches {
     }
 
     pub(super) fn drain_membership_ops(&mut self) -> impl Iterator<Item = MembershipOp> + '_ {
+        let mut ordinals = self.structural_ordinals.drain(..);
         merge_membership_ops(
-            self.structural_ordinals
+            self.structural
                 .drain(..)
-                .zip(self.structural.drain(..)),
+                .map(move |event| (ordinals.next().unwrap_or_default(), event)),
             self.membership.drain(..),
         )
     }
@@ -242,15 +243,35 @@ struct Pending {
     events: Mutex<Batches>,
     ready: AtomicBool,
     retired: AtomicBool,
+    membership_enabled: bool,
     #[cfg(any(test, feature = "test-residency-observer"))]
     observer: OnceLock<Journal>,
 }
 
 /// Shared only by the owners of one game instance and its parked dimensions.
 /// Cloning shares the sink, never an entity or a reference back to the game.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Journal(Arc<Pending>);
+
+impl Default for Journal {
+    fn default() -> Self {
+        Self::with_membership(cfg!(test))
+    }
+}
+
 impl Journal {
+    fn with_membership(membership_enabled: bool) -> Self {
+        Self(Arc::new(Pending {
+            membership_enabled,
+            ..Pending::default()
+        }))
+    }
+
+    /// Whether this epoch collects and materializes membership for passive consumers.
+    pub fn membership_enabled(&self) -> bool {
+        self.0.membership_enabled
+    }
+
     /// Whether these bindings share the same epoch's event sink.
     pub fn same_epoch(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
@@ -274,9 +295,11 @@ impl Journal {
             events.structural.len() < 1_000_000,
             "entity journal was not drained"
         );
-        let ordinal = events.next_ordinal();
+        if self.membership_enabled() {
+            let ordinal = events.next_ordinal();
+            events.structural_ordinals.push(ordinal);
+        }
         events.structural.push(event);
-        events.structural_ordinals.push(ordinal);
         #[cfg(any(test, feature = "test-residency-observer"))]
         if let Some(observer) = self.0.observer.get() {
             observer.push(event);
@@ -286,6 +309,9 @@ impl Journal {
 
     /// Record a membership-only operation without forwarding it to structural observers.
     pub fn push_membership(&self, change: MembershipChange) {
+        if !self.membership_enabled() {
+            return;
+        }
         let mut events = self.0.events.lock().unwrap();
         if self.0.retired.load(Ordering::Relaxed) {
             return;
@@ -302,7 +328,7 @@ impl Journal {
     /// Replace scratch with the ordered structural inputs, leaving every queue untouched.
     pub fn copy_membership_ops_into(&self, scratch: &mut Vec<MembershipOp>) {
         scratch.clear();
-        if !self.0.ready.load(Ordering::Acquire) {
+        if !self.membership_enabled() || !self.0.ready.load(Ordering::Acquire) {
             return;
         }
         let events = self.0.events.lock().unwrap();
@@ -361,7 +387,11 @@ impl Journal {
     /// The fresh sink is the new epoch identity; old producers cannot append to
     /// either queue. Rebind live owners to fresh clones after a table reset.
     pub fn reset_epoch(&mut self) {
-        let next = Self::default();
+        self.reset_epoch_with_membership(self.membership_enabled());
+    }
+
+    pub(super) fn reset_epoch_with_membership(&mut self, enabled: bool) {
+        let next = Self::with_membership(enabled);
         {
             let mut events = self.0.events.lock().unwrap();
             self.0.retired.store(true, Ordering::Relaxed);
@@ -452,11 +482,17 @@ impl<T> Binding<T> {
     }
     /// Emit a zero-ID operation when only the storage join is available.
     pub(super) fn pending_membership(&self, join: JoinSeq, change: PendingIdChange) {
+        if !self.journal.membership_enabled() {
+            return;
+        }
         self.emit_pending(join, change, IdentityDetails::default());
     }
 
     /// Emit a zero-ID operation with identity details borrowed from the body and its already read join.
     pub(super) fn pending_entity(&self, entity: &T, join: JoinSeq, change: PendingIdChange) {
+        if !self.journal.membership_enabled() {
+            return;
+        }
         let details = match change {
             PendingIdChange::Install | PendingIdChange::PutBack => {
                 self.identity_details(Some(entity))

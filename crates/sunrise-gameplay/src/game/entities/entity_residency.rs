@@ -1,14 +1,26 @@
 //! One storage-family dispatch for the server's residency journal.
 use super::commands::Target;
+#[cfg(any(test, feature = "state-digest"))]
 use super::resident_walk::{MembershipBody, MembershipSources, WalkError};
 use mod_api::DimensionKey;
+#[cfg(any(test, feature = "state-digest"))]
 use std::num::NonZeroU32;
+#[cfg(any(test, feature = "state-digest"))]
 use sunrise_gameplay_common::game::dragon_common::dragon_part_id;
 use sunrise_sim::join_seq::{
-    JoinSeq, Joined,
+    Joined,
     residency::{
-        Journal, Kind, Owner, Source,
-        table::{Location, MembershipAddress, MembershipStorage, SourceEntity},
+        Journal, Kind, Owner,
+        table::{Location, SourceEntity},
+    },
+};
+
+#[cfg(any(test, feature = "state-digest"))]
+use sunrise_sim::join_seq::{
+    JoinSeq,
+    residency::{
+        Source,
+        table::{MembershipAddress, MembershipStorage},
     },
 };
 
@@ -197,11 +209,13 @@ impl crate::game::ServerGame<'_> {
     resident_owners!(define_resident_access, self, server.others.0);
 }
 
+#[cfg(any(test, feature = "state-digest"))]
 pub(in crate::game) struct LevelBody<'a> {
     pub(in crate::game) address: MembershipAddress,
     pub(in crate::game) body: MembershipBody<'a>,
 }
 
+#[cfg(any(test, feature = "state-digest"))]
 impl<'a> LevelBody<'a> {
     #[inline(always)]
     fn new(owner: Owner, join: JoinSeq, id: u32, body: MembershipBody<'a>) -> Self {
@@ -220,6 +234,7 @@ impl<'a> LevelBody<'a> {
     }
 }
 
+#[cfg(any(test, feature = "state-digest"))]
 macro_rules! define_level_sources {
     (($sources:ident) $($kind:ident => $target:ident: $($field:tt).+,)*) => {
         #[inline(always)]
@@ -273,6 +288,7 @@ macro_rules! define_level_sources {
     };
 }
 
+#[cfg(any(test, feature = "state-digest"))]
 macro_rules! with_projectile_source {
     (($sources:ident) $($owners:tt)*) => {
         define_level_sources! {
@@ -283,8 +299,10 @@ macro_rules! with_projectile_source {
     };
 }
 
+#[cfg(any(test, feature = "state-digest"))]
 resident_owners!(with_projectile_source, sources, others);
 
+#[cfg(any(test, feature = "state-digest"))]
 #[inline(always)]
 pub(in crate::game) fn locate_dragon_part(
     sources: &MembershipSources<'_>,

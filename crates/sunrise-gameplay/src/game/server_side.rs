@@ -158,11 +158,6 @@ pub(in crate::game) mod end;
 pub(in crate::game) mod entity_initialization;
 #[path = "entities/entity_residency.rs"]
 pub mod entity_residency;
-#[path = "entities/resident_walk.rs"]
-pub(in crate::game) mod resident_walk;
-#[cfg(test)]
-#[path = "entities/resident_walk_tests.rs"]
-mod resident_walk_tests;
 #[path = "modding/entity_sizes.rs"]
 pub mod entity_sizes;
 #[path = "entities/explosion.rs"]
@@ -381,6 +376,12 @@ pub mod native_guest_turn_tests;
 #[cfg(test)]
 #[path = "modding/native_player_inventory_tests.rs"]
 mod native_player_inventory_tests;
+#[cfg(any(test, feature = "state-digest"))]
+#[path = "entities/resident_walk.rs"]
+pub mod resident_walk;
+#[cfg(test)]
+#[path = "entities/resident_walk_tests.rs"]
+mod resident_walk_tests;
 
 #[path = "modding/native_hanging.rs"]
 pub(in crate::game) mod native_hanging;
@@ -552,6 +553,7 @@ pub(in crate::game) mod piston_carry_state;
 pub(in crate::game) mod player_destroy;
 #[path = "items/player_hit_sources.rs"]
 pub(in crate::game) mod player_hit_sources;
+#[cfg(any(test, feature = "state-digest"))]
 #[path = "entities/player_membership.rs"]
 pub(in crate::game) mod player_membership;
 #[path = "entities/player_residency.rs"]
