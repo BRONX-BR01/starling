@@ -493,11 +493,12 @@ mod tests {
         };
 
         // 1. Overflow across layers (sum > i32::MAX) is refused before publishing.
-        let overflow_err = run(&[
+        let Err(overflow_err) = run(&[
             json!({"replace": true, "values": {"minecraft:zombie": i32::MAX - 10}}),
             json!({"values": {"minecraft:skeleton": 100}}),
-        ])
-        .unwrap_err();
+        ]) else {
+            panic!("an overflowing table must be refused");
+        };
         assert!(
             overflow_err.contains("neoforge:monster_room_mobs")
                 && overflow_err.contains("2147483647"),
@@ -505,15 +506,19 @@ mod tests {
         );
 
         // 2. Empty table is refused at load.
-        let empty_err = run(&[json!({"replace": true, "values": {}})]).unwrap_err();
+        let Err(empty_err) = run(&[json!({"replace": true, "values": {}})]) else {
+            panic!("an empty table must be refused");
+        };
         assert!(
             empty_err.contains("neoforge:monster_room_mobs") && empty_err.contains("empty"),
             "expected empty refusal, got: {empty_err}"
         );
 
         // 3. All-zero table is refused at load.
-        let zero_err =
-            run(&[json!({"replace": true, "values": {"minecraft:zombie": 0}})]).unwrap_err();
+        let Err(zero_err) = run(&[json!({"replace": true, "values": {"minecraft:zombie": 0}})])
+        else {
+            panic!("an all-zero table must be refused");
+        };
         assert!(
             zero_err.contains("neoforge:monster_room_mobs") && zero_err.contains("empty"),
             "expected all-zero refusal, got: {zero_err}"

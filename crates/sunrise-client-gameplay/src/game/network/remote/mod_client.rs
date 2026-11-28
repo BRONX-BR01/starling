@@ -846,7 +846,7 @@ impl crate::game::ClientGame<'_> {
                     .map_or(u32::MAX, |id| u32::from(id.0))
             },
         )
-        .map_err(|error| DetailedPacketError(error))?;
+        .map_err(DetailedPacketError)?;
         let base = remote
             .client_base_transformers
             .clone()

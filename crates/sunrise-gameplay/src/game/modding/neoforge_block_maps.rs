@@ -1250,16 +1250,12 @@ mod tests {
         let blocks = names.map(String::from);
         let transformer_ids = ["minecraft:axe"].map(String::from);
         let items = sunrise_items::items::Items::empty();
-        let registries = WorldRegistries::new(
-            [
-                ("minecraft:block", blocks.as_slice()),
-                ("minecraft:block_transformer", transformer_ids.as_slice()),
-            ],
-            None,
-            &items,
-            std::path::Path::new(""),
-            &overlay,
-        );
+        let ids = [
+            ("minecraft:block", blocks.as_slice()),
+            ("minecraft:block_transformer", transformer_ids.as_slice()),
+        ];
+        let registries =
+            WorldRegistries::new(ids, None, &items, std::path::Path::new(""), &overlay);
         let block_id = |name: &str| blocks.iter().position(|id| id == name).map(|i| i as u32);
         let block_maps = load(&overlay, &registries, block_id).unwrap();
         let loaded = load_transform_maps(
@@ -1334,6 +1330,8 @@ mod tests {
             files: &with_appender,
             ..sunrise_world::loot::PackOverlay::default()
         };
+        let registries =
+            WorldRegistries::new(ids, None, &items, std::path::Path::new(""), &overlay2);
         let loaded2 = load_transform_maps(
             &overlay2,
             &registries,
