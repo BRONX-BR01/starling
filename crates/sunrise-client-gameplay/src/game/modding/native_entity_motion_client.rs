@@ -73,7 +73,7 @@ impl crate::game::ClientGame<'_> {
         let (remote, id) = match self.native_client_entity_context(entity) {
             Ok(ctx) => ctx,
             Err(EntityReadError::Stale) => return Err(MoveWriteError::Stale),
-            Err(EntityReadError::Unavailable) => return Err(MoveWriteError::Unavailable),
+            Err(_) => return Err(MoveWriteError::Unavailable),
         };
         Ok((id == remote.entity_id, id))
     }
@@ -675,6 +675,6 @@ impl crate::game::ClientGame<'_> {
     }
 }
 
-use sunrise_gameplay_common::game::side_ops::player::PlayerSideGameExt as _;
-
+use sunrise_gameplay_common::game::dragon_common::DragonCommonGameExt1 as _;
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
+use sunrise_gameplay_common::game::side_ops::player::PlayerSideGameExt as _;
