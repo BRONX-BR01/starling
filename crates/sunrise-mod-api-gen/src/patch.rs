@@ -1881,7 +1881,7 @@ fn mirror(
             || crate::internals::widens_import(path, &[], item);
         let mut withheld = BTreeSet::new();
         for leaf in reexports::imported(source, path, item) {
-            let provided = names.iter().any(|(name, _)| name.to_string() == leaf.name);
+            let provided = names.iter().any(|(name, _)| *name == leaf.name);
             // A path through a private child the mirror doesn't have can't be repeated.
             let relative = leaf
                 .path
@@ -1894,7 +1894,7 @@ fn mirror(
                     )
                     && !mirrored(head)
                     && !own(head)
-                    && !names.iter().any(|(name, _)| name.to_string() == *head)
+                    && !names.iter().any(|(name, _)| *name == *head)
             });
             if own(&leaf.name) || (mirrored(&leaf.name) && leaf.types != Some(false)) {
                 // A child mirror or a copy would collide with the import. A mirrored child takes
@@ -1910,7 +1910,7 @@ fn mirror(
                 let cfg = cfg_predicates(&item.attrs);
                 match names
                     .iter_mut()
-                    .find(|(name, _)| name.to_string() == leaf.name)
+                    .find(|(name, _)| *name == leaf.name)
                 {
                     Some((_, cfgs)) => cfgs.push(cfg),
                     None => names.push((format_ident!("{}", leaf.name), vec![cfg])),
