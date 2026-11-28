@@ -138,6 +138,18 @@ def game_build() -> tuple[str, str]:
     return commit, release
 
 
+def package_digest(path: Path) -> str:
+    """The mod's source digest as Sunrise's native build records it (sunrise_native_build::digest): each file of the
+    package, sorted by name, as its name, its length (a little-endian u64) and its bytes, in one SHA-256."""
+    hash = hashlib.sha256()
+    with zipfile.ZipFile(path) as z:
+        for name, data in sorted((i.filename, z.read(i)) for i in z.infolist() if not i.is_dir()):
+            hash.update(name.encode("utf-8"))
+            hash.update(len(data).to_bytes(8, "little"))
+            hash.update(data)
+    return hash.hexdigest()
+
+
 def unpack(path: Path, into: Path) -> dict:
     """The package's files under `into`, refusing any name that would leave it; its manifest. A package made for
     Horizon (`horizon-mod.toml`, Starling 0.9.0's mods) is adopted on the way (`adopt_horizon`)."""
@@ -682,12 +694,13 @@ def stage_package(path: Path, folder: Path, template: str, commit: str, release:
     (work / "Cargo.toml").write_text(package_manifest(mod_id, version, cargo, work,
                                                       "rlib" if tables else "dylib"))
     own_crates(work, cargo)
-    # `<build> <mod> <version> <rustc release> <panic strategy>`, as sunrise-mod-host's loader reads it
-    # (`identity_parts`): the APK and its mods unwind (build_apk.py BUILD_STD). The entry template adds the
-    # panic strategy itself (`sunrise_native_build`), so the library carries the first four words and
-    # native-mods.json all five. A four-word record made every library refused on the phone, and five words
-    # in the library too gave it "unwind unwind" ("native mods left out").
-    built_as = f"{commit} {mod_id} {version} {release}"
+    # `<build> <mod> <version> <rustc release> <source> <dependencies> <panic strategy>`, as sunrise-mod-host's
+    # loader reads it (sunrise_mod_package::LibraryIdentity, Sunrise's since the sync of 27/11): the APK and its mods
+    # unwind (build_apk.py BUILD_STD). The entry template adds the panic strategy itself (`sunrise_native_build`), so
+    # the library carries the first six words and native-mods.json all seven. The five-word identity of before was
+    # refused on the phone ("incompatible build identity", 2026-11-28). Each library is built alone here, against no
+    # other native mod's library: `none`.
+    built_as = f"{commit} {mod_id} {version} {release} {package_digest(path)} none"
     identity = f"{built_as} unwind"
     side = SIDES.get(manifest.get("side", "both"), "Both")
     hooks = hooks_path(work / "src")
