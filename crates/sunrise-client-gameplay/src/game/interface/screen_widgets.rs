@@ -2519,6 +2519,7 @@ impl crate::game::ClientGame<'_> {
                                         .override_render_highlighted_sprite,
                                     tab_order_group: state.tab_order_group,
                                     tooltip_narration: tooltip_hint,
+                                    glyph_scale: state.glyph_scale,
                                     ..ui::ButtonStyle::default()
                                 },
                                 |rect| match custom_narration {

@@ -950,6 +950,8 @@ pub struct ButtonLabelLayout {
     pub offset: Option<[f32; 2]>,
     pub now_ms: i64,
     pub color: u32,
+    /// `UnicodeGlyphButton`'s `glyphScale`: the label's scale about its top-left, 1.0 for plain.
+    pub glyph_scale: f32,
 }
 
 /// Button label placement at `now_ms`, shared between [`button`] and icon-bearing buttons
@@ -971,18 +973,30 @@ pub fn button_label_at(
             (((left + right) / 2.0).trunc(), right)
         }
     };
-    scrolling_text_with_offset(
-        batch,
-        atlas,
-        label,
-        LabelPlacement {
-            center_x,
-            clip: [left + layout.room, y, right, y + h],
-            offset: layout.offset,
-        },
-        layout.now_ms,
-        layout.color,
-    );
+    let clip = [left + layout.room, y, right, y + h];
+    if (layout.glyph_scale - 1.0).abs() <= f32::EPSILON {
+        scrolling_text_with_offset(
+            batch,
+            atlas,
+            label,
+            LabelPlacement {
+                center_x,
+                clip,
+                offset: layout.offset,
+            },
+            layout.now_ms,
+            layout.color,
+        );
+        return;
+    }
+    // A scaled glyph is centred like the label and clipped to the same box; it does not scroll.
+    let text = label.resolved();
+    let width = atlas.font.width_text(&text) * layout.glyph_scale;
+    let x = center_x - width / 2.0;
+    let y = y + (h - 9.0 * layout.glyph_scale) / 2.0 + 1.0;
+    let start = batch.vertices.len();
+    text_scaled(batch, atlas, &text, x, y, layout.glyph_scale, layout.color);
+    batch.clip_since(start, clip[0], clip[1], clip[2], clip[3]);
 }
 
 /// Extra visual/narration parameters for a styled or mounted button (`ButtonState` /
@@ -997,6 +1011,8 @@ pub struct ButtonStyle<'a> {
     pub tooltip_narration: Option<&'a str>,
     pub action: Option<crate::widgets::Action>,
     pub icon: Option<ButtonIcon>,
+    /// `UnicodeGlyphButton`'s `glyphScale`: the label's scale, 1.0 for plain buttons.
+    pub glyph_scale: f32,
 }
 
 impl Default for ButtonStyle<'_> {
@@ -1010,6 +1026,7 @@ impl Default for ButtonStyle<'_> {
             tooltip_narration: None,
             action: None,
             icon: None,
+            glyph_scale: 1.0,
         }
     }
 }
@@ -1163,6 +1180,7 @@ fn button_core(
                 tooltip_narration: props.tooltip_narration.as_deref(),
                 action: style.action,
                 icon: style.icon,
+                glyph_scale: style.glyph_scale,
             };
             button_draw_resolved(
                 batch,
@@ -1292,6 +1310,7 @@ fn button_draw_resolved(
                 offset,
                 now_ms: crate::hud_overlays::now_ms(),
                 color,
+                glyph_scale: style.glyph_scale,
             },
         );
     }

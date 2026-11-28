@@ -55,6 +55,69 @@ impl ClientGame<'_> {
     ) {
         sunrise_client::ui::tooltip(batch, &self.client.gui.atlas, lines, (at[0], at[1]));
     }
+    /// A label centred in `rect`, sliding back and forth on the GUI clock when too wide
+    /// (`GuiGraphics.drawScrollingString`).
+    pub(in crate::game) fn native_scrolling_text(
+        &self,
+        batch: &mut HudBatch,
+        text: &Text,
+        rect: [f32; 4],
+        argb: u32,
+    ) {
+        let [x, y, w, h] = rect;
+        if !rect.iter().all(|v| v.is_finite()) || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        // `DrawContext::scrolling_text` takes ARGB; text painters take `rgba`'s ABGR.
+        let color = text_color(argb);
+        sunrise_client::ui::scrolling_text(
+            batch,
+            &self.client.gui.atlas,
+            text,
+            x,
+            x + w,
+            y,
+            y + h,
+            color,
+        );
+    }
+    /// `IFontExtension.ellipsize`: `text` when it fits `width` GUI pixels, otherwise its longest
+    /// start followed by `"..."`. When even the ellipsis does not fit, the text is trimmed without
+    /// one, so the result is never wider than `width` (except for a single wide character).
+    pub(in crate::game) fn native_ellipsize(&self, text: &Text, width: f32) -> Text {
+        if !width.is_finite() || width < 0.0 {
+            return Text::empty();
+        }
+        // `ComponentRenderUtils.clipText` takes whole GUI pixels.
+        let width = width.floor() as i32;
+        if width <= 0 {
+            return Text::empty();
+        }
+        let measure = sunrise_client::screen_draw::Measure(&self.client.gui.atlas.font);
+        sunrise_client::screen_draw::ellipsize(&measure, text, width)
+    }
+    /// Draw sprite `name` at its largest aspect-correct size inside `rect`, centred.
+    pub(in crate::game) fn native_sprite_inscribed(
+        &self,
+        batch: &mut HudBatch,
+        name: &str,
+        rect: [f32; 4],
+    ) -> bool {
+        let [x, y, w, h] = rect;
+        if !rect.iter().all(|v| v.is_finite()) || w <= 0.0 || h <= 0.0 {
+            return false;
+        }
+        let Some([sw, sh]) = self.gui_sprite_pixels(name) else {
+            return false;
+        };
+        if sw <= 0.0 || sh <= 0.0 {
+            return false;
+        }
+        let scale = (w / sw).min(h / sh);
+        let (dw, dh) = (sw * scale, sh * scale);
+        let dst = [x + (w - dw) / 2.0, y + (h - dh) / 2.0, dw, dh];
+        self.native_sprite(batch, name, [0.0, 0.0, sw, sh], dst, None)
+    }
 
     /// Draw an item stack with custom count/decoration text (or None) at `at` in GUI units.
     pub(in crate::game) fn native_gui_draw_item_with(
@@ -78,6 +141,12 @@ impl ClientGame<'_> {
                 .is_some_and(|button| self.client.physical_buttons.contains(&button)),
         }
     }
+}
+
+/// Convert a `DrawContext` ARGB colour to the ABGR the HUD painters expect.
+fn text_color(argb: u32) -> u32 {
+    let [a, r, g, b] = argb.to_be_bytes();
+    rgba(r, g, b, a)
 }
 
 #[cfg(test)]
@@ -109,5 +178,13 @@ mod tests {
                 "custom count text must reach the actual GUI geometry"
             );
         });
+    }
+    #[test]
+    fn a_nonwhite_argb_label_keeps_its_colour() {
+        // Opaque red: ARGB 0xFFFF0000 is ABGR 0xFF0000FF to a text painter.
+        assert_eq!(super::text_color(0xFFFF_0000), 0xFF00_00FF);
+        // Opaque teal-ish: ARGB 0xFF112233 keeps R and B swapped.
+        assert_eq!(super::text_color(0xFF11_2233), 0xFF33_2211);
+        assert_eq!(super::text_color(0xFFFF_FFFF), 0xFFFF_FFFF);
     }
 }

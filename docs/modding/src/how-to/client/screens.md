@@ -466,6 +466,34 @@ widget consumes typing so screen hotkeys yield to it and IME stays enabled. A pa
 mounted widget callback disables that mod's widget callbacks for the session and reports an error
 naming the mod without breaking other widgets or the screen.
 
+### Sliders and scrolling panels
+
+Mount [`Slider`] with `event.widgets.add_widget(Box::new(Slider::new(rect, min, max, step,
+value, label)))`; it is vanilla's `AbstractSliderButton` with NeoForge `ExtendedSlider`'s minimum,
+maximum and step. A click or drag sets the value from the track and snaps it to the nearest
+multiple of the step (its magnitude; zero means no snapping); while focused and editing, the arrow
+keys move by one step, Home and End jump to the bounds, and Enter or Space toggles keyboard editing.
+The label draws as `options.generic_value` of the label and value, sliding when too wide;
+`.label_format(|value| ...)` replaces it, and `.glyph_scale(scale)` on a `Button` scales its glyph
+label. Read `value()` or install `.on_change(|value, host| ...)`.
+
+Mount [`ScrollPanel`] with `event.widgets.add_widget(Box::new(ScrollPanel::new(rect,
+content_height).content(|draw, viewport| { /* draw the content in viewport */ })))`. The panel owns
+the scroll from `0` to `max_scroll()`; the wheel, dragging the scrollbar, and the arrow, Page,
+Home and End keys move it, always clamped. The content callback draws inside the panel's clip, and
+`viewport` is already offset by the scroll. A panel shorter than the usual minimum thumb keeps an
+eight-pixel travel so the scroll stays visible.
+
+The drawing helpers those widgets use are available to a mod's own controls:
+`DrawContext::scrolling_text` centres a label or slides it on the GUI clock,
+`DrawContext::ellipsize` cuts styled text to a width with `...` (trimming without one when even the
+ellipsis does not fit), `DrawContext::sprite_inscribed` fits a sprite at its aspect ratio, and
+`DrawContext::draw_menu_background_with_piping` draws the list background with vanilla's header and
+footer separators immediately above and below the panel.
+
+[`Slider`] and [`ScrollPanel`] own in-process callbacks (the change/content functions), so neither
+is a wire type; a mod mounts them rather than serialising them.
+
 ### Opening a mod screen and synchronous transitions
 
 `ClientHost::mod_screen_open(mod_id)` follows vanilla's `Gui.setScreen` and NeoForge's
