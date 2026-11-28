@@ -23,6 +23,7 @@ use mod_api::{
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 // Key mapping IDs (registered under mod id "jei").
@@ -161,6 +162,7 @@ impl Default for JeiClientState {
 
 static CLIENT_STATE: OnceLock<Mutex<JeiClientState>> = OnceLock::new();
 static PAYLOAD_TOKENS: OnceLock<Mutex<PayloadTokens>> = OnceLock::new();
+static COMPUTING_LAYOUT: AtomicBool = AtomicBool::new(false);
 
 pub fn client_state() -> &'static Mutex<JeiClientState> {
     CLIENT_STATE.get_or_init(|| Mutex::new(JeiClientState::default()))
@@ -420,11 +422,13 @@ fn compute_layouts(
     } else {
         Rect2i::from_f32(screen.rect)
     };
+    COMPUTING_LAYOUT.store(true, Ordering::Release);
     let mut exclusions: Vec<Rect2i> = host
         .screen_exclusion()
         .into_iter()
         .map(Rect2i::from_f32)
         .collect();
+    COMPUTING_LAYOUT.store(false, Ordering::Release);
     // J1: incorporate every visible toast rectangle from `ScreensClientHost::visible_toasts`.
     for toast in host.visible_toasts() {
         exclusions.push(Rect2i::from_f32(toast));
@@ -511,7 +515,7 @@ pub fn on_screen_exclusion_areas(
     screen: &ScreenView<'_>,
     areas: &mut Vec<[f32; 4]>,
 ) {
-    if !is_jei_overlay_screen(screen) {
+    if COMPUTING_LAYOUT.load(Ordering::Acquire) || !is_jei_overlay_screen(screen) {
         return;
     }
     let Ok(st) = client_state().lock() else {
@@ -581,18 +585,26 @@ fn draw_jei_overlay(
     clear_hits: bool,
 ) {
     let size = draw.size();
+    let overlay_enabled = match client_state().lock() {
+        Ok(mut st) => {
+            st.last_screen_size = size;
+            if clear_hits {
+                st.slot_hits.clear();
+                st.hovered_slot = None;
+            }
+            st.overlay_enabled
+        }
+        Err(_) => return,
+    };
+    if !overlay_enabled {
+        return;
+    }
+    // Compute layouts BEFORE locking `client_state` because `host.screen_exclusion()`
+    // dispatches `Hooks::screen_exclusion_areas` (which locks `client_state`).
+    let (right, left) = compute_layouts(host, screen, size);
     let Ok(mut st) = client_state().lock() else {
         return;
     };
-    st.last_screen_size = size;
-    if clear_hits {
-        st.slot_hits.clear();
-        st.hovered_slot = None;
-    }
-    if !st.overlay_enabled {
-        return;
-    }
-    let (right, left) = compute_layouts(host, screen, size);
     st.last_ingredient_layout = right.clone();
     st.last_bookmark_layout = left.clone();
 
