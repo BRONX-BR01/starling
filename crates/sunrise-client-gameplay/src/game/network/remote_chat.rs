@@ -329,11 +329,10 @@ impl crate::game::ClientGame<'_> {
             return Ok((Some(outcome), false));
         }
         let sent = match kind {
-            PendingClientCommandKind::Signed if !self.studio_command(command) => {
+            PendingClientCommandKind::Signed => {
                 self.send_server_command(command)?;
                 true
             }
-            PendingClientCommandKind::Signed => false,
             PendingClientCommandKind::Unattended => self.send_server_unattended_command(command),
         };
         Ok((None, sent))
@@ -625,6 +624,15 @@ impl crate::game::ClientGame<'_> {
             prompt.focus = focus;
         }
         false
+    }
+
+    pub(in crate::game) fn command_prompt_press_child(&mut self, tag: u64) -> bool {
+        if self.client.command_prompt.0.is_none() || tag > 1 {
+            return false;
+        }
+        self.play_audio_button_click();
+        self.answer_command_prompt(tag == 0);
+        true
     }
 
     pub(in crate::game::client_side) fn command_prompt_click(&mut self) -> bool {

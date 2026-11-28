@@ -3,7 +3,9 @@
 //! Language and Resource Packs, laid out like vanilla's HeaderAndFooter /
 //! OptionsList screens and drawn with the shared widgets.
 mod draw;
+mod input_resolver;
 mod pack_drop;
+pub(crate) use input_resolver::tab_step_grouped;
 
 use std::time::Instant;
 
@@ -150,6 +152,9 @@ pub(crate) const ACCESSIBILITY_OPTIONS: &[Opt] = &[
     Opt::RotateWithMinecarts,
     Opt::HighContrastBlockOutlines,
 ];
+
+#[cfg(test)]
+pub(crate) use pages::TEST_PAGES;
 
 /// The pages crates registered (`sunrise_hooks::pages`), as `Page::Added` indexes them.
 pub(crate) fn registered_pages() -> &'static [&'static dyn sunrise_hooks::pages::Page] {
@@ -1516,7 +1521,7 @@ pub fn binding_text(key: &str, modifiers: u32) -> Text {
     text.append(keybinds::display_name(key))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
     Main,
     Video,
@@ -1558,15 +1563,11 @@ pub enum Page {
     ControllerRadialPick,
     /// Sunrise Settings at its Gameplay page (the extras, `extras_ui`).
     Extras,
-    /// PvP & HUD (`pvp`): the extras a PvP player sets, on their own page.
-    Pvp,
     /// CreditsAndAttributionScreen.
     Credits,
     /// Sunrise Settings (`sunrise_ui`): one screen of every page Sunrise adds, as a mod's
     /// settings screen hangs off vanilla's Options.
     Sunrise,
-    /// Replay Studio: saved recordings browser and 3D video editor launcher.
-    Studio,
     /// AI Agent: agent control on or off, whether an agent is connected, the connection details.
     Agent,
     /// SkinCustomizationScreen: the skin layers and Main Hand.
@@ -1587,10 +1588,6 @@ pub(crate) enum Act {
     Key(&'static str),
     ResetKey(&'static str),
     ResetKeys,
-    /// PvP & HUD's PvP preset (`pvp::apply_preset`).
-    PvpPreset,
-    /// PvP & HUD's Edit HUD button.
-    HudEditor,
     /// A native mod's key (mod, key) waits for a key; a button of its page.
     /// A key a native mod registered (mod, mapping) waits for a key, or is reset.
     ModKey(usize, usize),
@@ -1702,9 +1699,6 @@ pub enum Event {
     },
     /// An accepted button press or the release of a slider.
     ButtonClick,
-    /// Sunrise's own: download the Modrinth hit at this index of the pack
-    /// screen's browser. The game owns the packs folder, not this screen.
-    DownloadPack(usize),
     /// Close the options screens (back to the pause menu or title).
     Close,
     /// Settings changed: apply and save them.
@@ -1755,8 +1749,6 @@ pub enum Event {
     NativeSetting(usize, usize),
     /// Roll the credits (`CreditsAndAttributionScreen.openCreditsScreen`).
     Credits,
-    /// PvP & HUD's Edit HUD: open the HUD editor over the game.
-    HudEditor,
     /// Copy how an agent connects (the AI Agent page).
     CopyAgentDetails,
     /// The AI Agent page's recording button: start or stop.
@@ -1771,10 +1763,6 @@ pub enum Event {
     ListMusicTracks,
     /// A Music page row: play this track of this event now.
     PlayMusicTrack(String, String),
-    /// Open the recordings folder in the system file browser.
-    OpenStudioFolder,
-    /// Start playback from the selected Studio recording.
-    OpenStudioReplay(std::path::PathBuf),
 }
 /// A row of the Music page: the track, and the pool it is played from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1794,6 +1782,7 @@ pub struct MusicGroup {
 }
 pub struct OptionsUi {
     frame_draw: Option<draw::FrameDraw>,
+    active_pointer: Option<input_resolver::ActivePointerTarget>,
     pub stack: Vec<Page>,
     scroll: f32,
     pub(crate) dragging: Option<Opt>,
@@ -1821,17 +1810,12 @@ pub struct OptionsUi {
     /// The glyphs menus show (`Glyphs::of`: the setting, else the pad's family, and a Nintendo
     /// pad's letters when it goes by them). The game sets it each frame.
     pub pad_glyphs: crate::pad_glyph::Glyphs,
-    /// The pad's focus drives the page: its hidden pointer sits mid-widget, so a tooltip goes
-    /// under the widget instead of beside the pointer.
-    pub pad_driving: bool,
     pub languages: Vec<LanguageInfo>,
     language_choice: Option<String>,
     language_search: ui::EditBox,
     pub(crate) settings_search: ui::EditBox,
     /// The Mods screen (`Page::Mods`), made when the page opens.
     pub mods_screen: Option<crate::mods_screen::ModsScreen>,
-    /// Sunrise's `packBrowser` extra: the pack screen's Add button.
-    pub pack_browser: bool,
     /// Packs: the packs found and the selection the screen opens with.
     pub pack_infos: Vec<crate::pack_screen::PackInfo>,
     pub pack_selection: Vec<String>,
@@ -1880,7 +1864,6 @@ pub struct OptionsUi {
     pub calibration: Option<crate::hdr_calibration::Calibration>,
     /// The window as calibration found it before making it fullscreen (the game keeps it).
     pub calibration_window: Option<crate::hdr_calibration::WindowState>,
-    pub studio: crate::studio_ui::StudioUi,
     /// The AI Agent page's status lines (set by the game while it shows).
     pub agent_status: Vec<String>,
     /// A repro recording is running: the AI Agent page's button says stop.
@@ -1904,9 +1887,6 @@ pub struct OptionsUi {
     /// The list's rows as last laid out: each row's top and bottom (GUI
     /// pixels), for the narration's row under the mouse.
     row_bands: Vec<[f32; 2]>,
-    /// The PvP & HUD items that take a whole row (`wide_extras`), measured
-    /// when the page is drawn.
-    wide_extras: Vec<crate::extras::Item>,
     /// The page layout's revision: every change to an input the layout reads
     /// (the page, the scroll, the search text, a setting's shown value) bumps
     /// it, so the layout is made again once and not on every draw or click.
@@ -1927,6 +1907,7 @@ impl Default for OptionsUi {
         settings_search.focused = false;
         Self {
             frame_draw: None,
+            active_pointer: None,
             stack: vec![Page::Main],
             scroll: 0.0,
             dragging: None,
@@ -1941,13 +1922,11 @@ impl Default for OptionsUi {
             pending_mod_key: None,
             selected_pad_action: None,
             pad_glyphs: crate::pad_glyph::Glyphs::default(),
-            pad_driving: false,
             languages: Vec::new(),
             language_choice: None,
             language_search: search,
             settings_search,
             mods_screen: None,
-            pack_browser: false,
             pack_infos: Vec::new(),
             pack_selection: Vec::new(),
             pack_screen: None,
@@ -1971,7 +1950,6 @@ impl Default for OptionsUi {
             pack_configs: Default::default(),
             calibration: None,
             calibration_window: None,
-            studio: Default::default(),
             agent_status: Vec::new(),
             agent_recording: false,
             music_groups: Vec::new(),
@@ -1982,7 +1960,6 @@ impl Default for OptionsUi {
             size: (427.0, 240.0),
             framebuffer: [1280, 720],
             row_bands: Vec::new(),
-            wide_extras: Vec::new(),
             rev: 0,
             layout_cache: None,
             #[cfg(test)]
@@ -2019,37 +1996,6 @@ fn option_widget(s: &Settings, opt: Opt, x: f32, y: f32, w: f32) -> Widget {
 }
 /// The least GUI size a shell screen lays its keys out for, before it has been drawn at its own.
 const MIN_KEY_GUI: (f32, f32) = (480.0, 240.0);
-/// The PvP & HUD page's rows: its items under their headers.
-fn pvp_rows() -> Vec<Result<crate::extras::Item, &'static str>> {
-    crate::pvp::rows()
-        .into_iter()
-        .map(|r| r.map(crate::extras::Item::Pvp))
-        .collect()
-}
-/// The items of PvP & HUD's rows whose label, with any of their first values, is wider than a
-/// half-width button holds (`width` measures text with the screen's font): those take the
-/// whole row, so no label slides past its edges, in any language.
-fn wide_extras(s: &Settings, width: impl Fn(&str) -> f32) -> Vec<crate::extras::Item> {
-    // A button's label keeps 2 px off each edge (`AbstractButton.renderString`'s margin),
-    // past which it slides back and forth.
-    let room = 150.0 - 4.0;
-    pvp_rows()
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(|&item| {
-            let mut e = s.extras.clone();
-            (0..4).any(|_| {
-                let label = Text::option_name_value(
-                    Text::literal(item.caption_text()),
-                    Text::literal(item.value(&e)),
-                )
-                .plain();
-                item.cycle(&mut e, false);
-                width(&label) > room
-            })
-        })
-        .collect()
-}
 /// Rows of an OptionsList: (big?, options) or a header.
 enum Row {
     Big(Opt),
@@ -2087,8 +2033,6 @@ fn tooltip_text(s: &Settings, wd: &Widget) -> Option<Text> {
         Act::Cycle(opt) => Some(opt.tooltip_key(s)),
         Act::Push(Page::Language) => Some("options.language.tooltip".into()),
         Act::Push(Page::Accessibility) => Some("options.accessibility.tooltip".into()),
-        Act::PvpPreset => Some("sunrise.pvp.preset.tooltip".into()),
-        Act::HudEditor => Some("sunrise.pvp.editor.tooltip".into()),
         // A toggle, choice or colour shows its tooltip as a range's slider does.
         Act::NativeSetting(i, j) => s
             .mods
@@ -2292,7 +2236,35 @@ impl OptionsUi {
             shell.blur_search();
         }
     }
-    /// A switch of `sunrise-extras.txt` as the Gameplay page draws it: "Caption: On".
+    /// Synchronize `OptionsUi`'s own focus identity with game-level keyboard/controller navigation.
+    pub fn sync_navigation_focus(
+        &mut self,
+        s: &Settings,
+        size: (f32, f32),
+        pos: Option<(f32, f32)>,
+        keyboard: bool,
+    ) {
+        let Some((x, y)) = pos else {
+            return;
+        };
+        let layout = self.built_layout(s, size.0, size.1);
+        let (widgets, top, bottom, _) = layout.parts();
+        let visible = |wd: &Widget| !wd.list || (wd.y < bottom && wd.y + wd.h > top);
+        if let Some((idx, wd)) = widgets.iter().enumerate().find(|(_, wd)| {
+            visible(wd)
+                && ui::hovered((x, y), wd.x, wd.y, wd.w, wd.h)
+                && (!wd.list || y >= top && y < bottom)
+        }) {
+            self.focus = Some(focus_id(idx, wd));
+            self.focus_from_keyboard = keyboard;
+        }
+    }
+    /// Clear keyboard/controller navigation focus on this options screen.
+    pub fn clear_navigation_focus(&mut self) {
+        self.focus = None;
+        self.focus_from_keyboard = false;
+    }
+    /// A switch from `sunrise-extras.txt` on the AI Agent page: "Caption: On".
     fn extra_button(&self, s: &Settings, item: crate::extras::Item) -> Widget {
         let label = Text::option_name_value(
             Text::literal(item.caption_text()),
@@ -2306,6 +2278,18 @@ impl OptionsUi {
     }
     pub fn page(&self) -> Page {
         *self.stack.last().unwrap_or(&Page::Main)
+    }
+    /// Distinguishes sub-pages and confirm/error views that share `ScreenView.id == "options"`.
+    pub fn sub_page_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.page().hash(&mut hasher);
+        self.pack_screen
+            .as_ref()
+            .is_some_and(crate::pack_screen::PackScreen::confirming)
+            .hash(&mut hasher);
+        self.resource_error.is_some().hash(&mut hasher);
+        hasher.finish()
     }
     /// Whether the screen's focus is a search box that takes the keys (an
     /// `EditBox` that `canConsumeInput`): the language list's, the settings
@@ -2366,10 +2350,10 @@ impl OptionsUi {
         self.data_pack_stamp = (crate::datapack::folder_stamp(&dir), Instant::now());
         self.data_pack_dir = Some(dir);
     }
-    /// `PackSelectionScreen.tick`'s watcher: once a second, the Data Packs
-    /// folder's packs are listed again if it changed, the selection kept
+    /// `PackSelectionScreen.tick`'s watcher (`PackSelectionScreen.java:175-180`): once a second,
+    /// the Data Packs folder's packs are listed again if it changed, the selection kept
     /// (the search text and scroll start over).
-    fn watch_data_packs(&mut self, atlas: &HudAtlas, size: (f32, f32)) {
+    pub fn watch_data_packs(&mut self, atlas: &HudAtlas, size: (f32, f32)) {
         let Some(dir) = &self.data_pack_dir else {
             return;
         };
@@ -2432,6 +2416,7 @@ impl OptionsUi {
         self.pending_mod_key = None;
     }
     fn push(&mut self, page: Page) {
+        self.active_pointer = None;
         self.relayout();
         self.stack.push(page);
         self.scroll = 0.0;
@@ -2465,9 +2450,6 @@ impl OptionsUi {
         }
         if let Some(at) = Self::controller_page(page) {
             self.controller.show(at);
-        }
-        if page == Page::Studio {
-            self.studio.refresh();
         }
     }
     /// A controller's or the keyboard's focus landed on `rect`: a row of a shell screen's list
@@ -2542,7 +2524,7 @@ impl OptionsUi {
             Page::Font => "options.font.title",
             Page::Packs => "resourcePack.title",
             Page::Mods => "sunrise.pages.mods",
-            Page::NativeMod(_) => "Mod Settings",
+            Page::NativeMod(_) => "sunrise.mods.settings",
             Page::Added(i) => pages::title(i),
             Page::ShaderOptions => "sunrise.pages.shader_options",
             Page::PackOptions => "sunrise.pack.options.title",
@@ -2551,7 +2533,6 @@ impl OptionsUi {
             Page::ControllerRadial => "sunrise.pages.controller_radial",
             Page::ControllerRadialName => "sunrise.radial.name_title",
             Page::ControllerRadialPick => "sunrise.radial.pick_title",
-            Page::Pvp => "sunrise.pages.pvp",
             Page::Credits => "credits_and_attribution.screen.title",
             // `sunrise-ctl options` names some of its pages by what they were before.
             Page::Sunrise
@@ -2560,7 +2541,6 @@ impl OptionsUi {
             | Page::GraphicsHdr
             | Page::Extras
             | Page::ShaderPacks => "sunrise.pages.settings",
-            Page::Studio => "sunrise.pages.studio",
             Page::Agent => "sunrise.pages.agent",
             Page::Music => "sunrise.pages.music",
         }
@@ -2625,6 +2605,22 @@ impl OptionsUi {
         };
         let mut category: Option<&str> = None;
         for (j, setting) in page.settings.iter().enumerate() {
+            if let Some(visibility) = &setting.visible_when {
+                let visible = page
+                    .settings
+                    .iter()
+                    .find(|controller| controller.key == visibility.choice_setting)
+                    .is_some_and(|controller| {
+                        matches!(
+                            &controller.value,
+                            crate::mod_list::NativeSettingValue::Choice { index, .. }
+                                if *index == visibility.choice_index
+                        )
+                    });
+                if !visible {
+                    continue;
+                }
+            }
             if setting.category.as_deref() != category {
                 category = setting.category.as_deref();
                 if let Some(category) = category {
@@ -2660,67 +2656,6 @@ impl OptionsUi {
 
     fn list_rows(&self, s: &Settings) -> Vec<Row> {
         match self.page() {
-            Page::Pvp => {
-                // Each section's switches two to a row, as vanilla's
-                // OptionsList.addSmall lays out an options screen; one whose label would run
-                // past half a row in this language (`wide_extras`) gets the whole row.
-                let extra = |item: crate::extras::Item, width: f32| {
-                    let value = Text::option_name_value(
-                        Text::literal(item.caption_text()),
-                        Text::literal(item.value(&s.extras)),
-                    )
-                    .plain();
-                    let label = if item.key_name().is_some() && self.selected_key == item.key_name()
-                    {
-                        Text::literal(format!("> {value} <")).with_color(text::YELLOW)
-                    } else {
-                        Text::literal(value)
-                    };
-                    let widget = button(0.0, 0.0, width, label, Act::Extra(item));
-                    // A setting of a switch that is off does nothing: inactive,
-                    // as vanilla greys out an option that can't apply.
-                    if item
-                        .parent()
-                        .is_some_and(|parent| parent.switch(&s.extras) == Some(false))
-                    {
-                        inactive(widget)
-                    } else {
-                        widget
-                    }
-                };
-                // PvP & HUD opens with its preset (Sunrise Settings has the way there).
-                let preset = button(0.0, 0.0, 150.0, tr("sunrise.pvp.preset"), Act::PvpPreset);
-                // The editor moves what the game shows: only from a world.
-                let edit = button(0.0, 0.0, 150.0, tr("sunrise.pvp.editor"), Act::HudEditor);
-                let edit = if self.in_world { edit } else { inactive(edit) };
-                let mut rows = vec![Row::Buttons(preset, Some(edit))];
-                let mut section = Vec::new();
-                let flush = |rows: &mut Vec<Row>, section: &mut Vec<crate::extras::Item>| {
-                    let mut half = None;
-                    for item in section.drain(..) {
-                        if self.wide_extras.contains(&item) {
-                            rows.extend(half.take().map(|h| Row::Buttons(extra(h, 150.0), None)));
-                            rows.push(Row::Buttons(extra(item, 310.0), None));
-                        } else if let Some(h) = half.take() {
-                            rows.push(Row::Buttons(extra(h, 150.0), Some(extra(item, 150.0))));
-                        } else {
-                            half = Some(item);
-                        }
-                    }
-                    rows.extend(half.map(|h| Row::Buttons(extra(h, 150.0), None)));
-                };
-                for row in pvp_rows() {
-                    match row {
-                        Err(header) => {
-                            flush(&mut rows, &mut section);
-                            rows.push(Row::Header(header));
-                        }
-                        Ok(item) => section.push(item),
-                    }
-                }
-                flush(&mut rows, &mut section);
-                rows
-            }
             Page::Agent => {
                 // No AI first: it hides every AI feature, so with it on it is all the page has,
                 // and turns them back on from here.
@@ -3085,7 +3020,35 @@ impl OptionsUi {
             let (handled, events) = self.drag(s, atlas, (x, y), size, framebuffer, right);
             return (events, handled);
         }
-        let (events, handled) = self.click_unrevised(s, atlas, x, y, size, framebuffer, right);
+        // Vanilla `AbstractWidget.isValidClickButton`: a non-primary press declined by a slider
+        // leaves focus and dragging intact so the later primary release still runs through
+        // `release_resolved`'s liveness check.
+        if !right {
+            self.active_pointer = None;
+        }
+        let (events, handled) = if crate::widgets::has_input_overrides() {
+            match self.resolve_pointer_press(s, atlas, (x, y), size, right) {
+                input_resolver::PointerPressRoute::Block => (Vec::new(), false),
+                input_resolver::PointerPressRoute::PassThrough => {
+                    self.click_unrevised(s, atlas, x, y, size, framebuffer, right)
+                }
+                input_resolver::PointerPressRoute::Select {
+                    target,
+                    mapped: (mx, my),
+                } => {
+                    let (events, handled) =
+                        crate::widgets::with_selected_engine_widget(&target.key, || {
+                            self.click_unrevised(s, atlas, mx, my, size, framebuffer, right)
+                        });
+                    if !right && handled && self.sub_page_key() == target.page_key {
+                        self.active_pointer = Some(target);
+                    }
+                    (events, handled)
+                }
+            }
+        } else {
+            self.click_unrevised(s, atlas, x, y, size, framebuffer, right)
+        };
         // A click that changed nothing the layout reads (an empty spot, a
         // focus move) keeps the built layout.
         if !events.is_empty() {
@@ -3105,12 +3068,25 @@ impl OptionsUi {
         right: bool,
     ) -> (bool, Vec<Event>) {
         self.capture_video_atlas(s);
+        if let Some(res) = self.drag_resolved(s, atlas, (x, y), size, framebuffer, right) {
+            return res;
+        }
+        self.drag_inner(s, atlas, (x, y), size, framebuffer, right)
+    }
+    pub(super) fn drag_inner(
+        &mut self,
+        s: &mut Settings,
+        atlas: &HudAtlas,
+        (x, y): (f32, f32),
+        size: (f32, f32),
+        framebuffer: [i32; 2],
+        right: bool,
+    ) -> (bool, Vec<Event>) {
         if self.resource_error.is_some() {
             return (false, Vec::new());
         }
-        match self.page() {
-            Page::Studio | Page::ControllerRadialName => return (false, Vec::new()),
-            _ => {}
+        if self.page() == Page::ControllerRadialName {
+            return (false, Vec::new());
         }
         if self.page() == Page::HdrCalibration
             && let Some(calibration) = &mut self.calibration
@@ -3133,7 +3109,12 @@ impl OptionsUi {
             }
         }
         match self.page() {
-            Page::Mods => return (self.mods_page(s, size).drag(f64::from(y)), Vec::new()),
+            Page::Mods => {
+                return (
+                    self.mods_page(s, atlas, size).drag(f64::from(y)),
+                    Vec::new(),
+                );
+            }
             Page::Packs => return (self.packs(atlas, size).drag(f64::from(y)), Vec::new()),
             _ => {}
         }
@@ -3191,27 +3172,6 @@ impl OptionsUi {
             }
             return (Vec::new(), false);
         }
-        if self.page() == Page::Studio {
-            if right {
-                return (Vec::new(), false);
-            }
-            use crate::studio_ui::StudioAction;
-            let events = match self.studio.click((x, y), size) {
-                StudioAction::None => Vec::new(),
-                StudioAction::Refresh => vec![Event::ButtonClick],
-                StudioAction::OpenReplay(path) => {
-                    vec![Event::ButtonClick, Event::OpenStudioReplay(path)]
-                }
-                StudioAction::OpenFolder => vec![Event::ButtonClick, Event::OpenStudioFolder],
-                StudioAction::Back => {
-                    let mut events = vec![Event::ButtonClick];
-                    events.extend(self.back(s));
-                    events
-                }
-            };
-            let handled = !events.is_empty();
-            return (events, handled);
-        }
         if self.page() == Page::HdrCalibration
             && let Some(c) = &mut self.calibration
         {
@@ -3256,7 +3216,7 @@ impl OptionsUi {
                 return (events, false);
             }
             let m = crate::screen_draw::Measure(&atlas.font);
-            let screen = self.mods_page(s, size);
+            let screen = self.mods_page(s, atlas, size);
             let before = screen.search_focused();
             let (action, sound, handled) = screen.click_with_outcome(&m, x as f64, y as f64);
             if !before && screen.search_focused() {
@@ -3310,9 +3270,6 @@ impl OptionsUi {
                     None => Event::OpenPackFolder,
                 }),
                 crate::pack_screen::Action::Done => events.extend(self.back(s)),
-                crate::pack_screen::Action::BrowsePick(i) => {
-                    events.push(Event::DownloadPack(i));
-                }
                 crate::pack_screen::Action::Options(id) => self.open_pack_options(&id),
                 crate::pack_screen::Action::None => {}
             }
@@ -3325,7 +3282,14 @@ impl OptionsUi {
         let mut events = Vec::new();
         if matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds) {
             let search = &mut self.settings_search;
-            search.focused = ui::hovered((x, y), search.x, search.y, search.width, search.height);
+            let msg = (!search.message.is_empty()).then(|| Text::literal(&search.message));
+            search.focused =
+                crate::widgets::matches_selected_engine_widget(
+                    crate::widgets::WidgetBucket::Field,
+                    msg.as_ref(),
+                    None,
+                    0,
+                ) && ui::hovered((x, y), search.x, search.y, search.width, search.height);
             if search.focused {
                 self.focus = Some(FocusId::Search);
                 self.focus_from_keyboard = false;
@@ -3338,7 +3302,14 @@ impl OptionsUi {
         }
         if self.page() == Page::Language {
             let search = &mut self.language_search;
-            search.focused = ui::hovered((x, y), search.x, search.y, search.width, search.height);
+            let msg = (!search.message.is_empty()).then(|| Text::literal(&search.message));
+            search.focused =
+                crate::widgets::matches_selected_engine_widget(
+                    crate::widgets::WidgetBucket::Field,
+                    msg.as_ref(),
+                    None,
+                    0,
+                ) && ui::hovered((x, y), search.x, search.y, search.width, search.height);
             if search.focused {
                 self.focus = Some(FocusId::Search);
                 self.focus_from_keyboard = false;
@@ -3368,11 +3339,57 @@ impl OptionsUi {
             self.scrollbar_drag_y = Some(y);
             return (events, true);
         }
+        let mut counts: std::collections::HashMap<(String, crate::widgets::WidgetBucket), u32> =
+            std::collections::HashMap::new();
         for (wd_idx, wd) in widgets.iter().enumerate() {
+            let visible = !wd.list || (wd.y < bottom && wd.y + wd.h > top);
+            let occ = match &wd.kind {
+                WKind::Button { label, .. } if visible => {
+                    let entry = counts
+                        .entry((
+                            crate::widgets::stable_key_from_text(label),
+                            crate::widgets::WidgetBucket::Button,
+                        ))
+                        .or_insert(0);
+                    let o = *entry;
+                    *entry += 1;
+                    o
+                }
+                WKind::Slider { label, .. } if visible => {
+                    let entry = counts
+                        .entry((
+                            crate::widgets::stable_key_from_text(label),
+                            crate::widgets::WidgetBucket::Slider,
+                        ))
+                        .or_insert(0);
+                    let o = *entry;
+                    *entry += 1;
+                    o
+                }
+                _ => 0,
+            };
             if !ui::hovered((x, y), wd.x, wd.y, wd.w, wd.h) {
                 continue;
             }
             if wd.list && (y < top || y >= bottom) {
+                continue;
+            }
+            let selected_match = match &wd.kind {
+                WKind::Button { label, .. } => crate::widgets::matches_selected_engine_widget(
+                    crate::widgets::WidgetBucket::Button,
+                    Some(label),
+                    None,
+                    occ,
+                ),
+                WKind::Slider { label, .. } => crate::widgets::matches_selected_engine_widget(
+                    crate::widgets::WidgetBucket::Slider,
+                    Some(label),
+                    None,
+                    occ,
+                ),
+                _ => true,
+            };
+            if !selected_match {
                 continue;
             }
             // AbstractWidget.mouseClicked rejects inactive buttons before the
@@ -3412,7 +3429,7 @@ impl OptionsUi {
                             if let Some(name) = item.key_name() {
                                 self.selected_key = Some(name);
                             } else {
-                                item.cycle(&mut s.extras, self.shift);
+                                item.cycle(&mut s.extras);
                                 events.push(Event::Changed);
                             }
                         }
@@ -3467,11 +3484,6 @@ impl OptionsUi {
                                 events.push(Event::NativeSetting(*i, *j));
                             }
                         }
-                        Act::PvpPreset => {
-                            crate::pvp::apply_preset(s);
-                            events.push(Event::Changed);
-                        }
-                        Act::HudEditor => events.push(Event::HudEditor),
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
@@ -3511,11 +3523,23 @@ impl OptionsUi {
         }
     }
     pub fn release(&mut self) -> Vec<Event> {
-        self.release_with_outcome().0
+        self.active_pointer = None;
+        self.release_inner().0
     }
 
     /// The release's events and whether an active slider/scrollbar accepted it.
-    pub fn release_with_outcome(&mut self) -> (Vec<Event>, bool) {
+    pub fn release_with_outcome(
+        &mut self,
+        s: &Settings,
+        atlas: &HudAtlas,
+        size: (f32, f32),
+    ) -> (Vec<Event>, bool) {
+        if let Some(res) = self.release_resolved(s, atlas, size) {
+            return res;
+        }
+        self.release_inner()
+    }
+    pub(super) fn release_inner(&mut self) -> (Vec<Event>, bool) {
         let mut handled = self.scrollbar_drag_y.take().is_some();
         if let Some(p) = &mut self.pack_screen {
             handled |= p.release();
@@ -3650,10 +3674,6 @@ impl OptionsUi {
             let (handled, outputs) = shell.wheel(s, size, cursor, amount);
             return (handled, self.shell_events(s, outputs));
         }
-        if self.page() == Page::Studio {
-            self.studio.wheel(amount);
-            return (true, Vec::new());
-        }
         let plain = self.resource_error.is_none()
             && !(self.pack_screen.is_some() && self.stack.last() == Some(&Page::Packs))
             && self.stack.last() != Some(&Page::Mods);
@@ -3727,7 +3747,7 @@ impl OptionsUi {
                 (true, self.cycle_option(s, opt, amount > 0.0, framebuffer))
             }
             Some(HoveredControl::Extra(item)) if amount != 0.0 => {
-                item.cycle(&mut s.extras, amount > 0.0);
+                item.cycle(&mut s.extras);
                 (true, vec![Event::Changed])
             }
             Some(_) => (false, Vec::new()),
@@ -3748,10 +3768,6 @@ impl OptionsUi {
         }
         if let Some(shell) = self.shell_mut() {
             shell.scroll(s, size, amount);
-            return;
-        }
-        if self.page() == Page::Studio {
-            self.studio.wheel(amount);
             return;
         }
         if self.page() == Page::Mods {
@@ -3796,14 +3812,22 @@ impl OptionsUi {
         vec![Event::Changed]
     }
     /// The Mods screen at this GUI size, made on first use from the installed mods.
-    fn mods_page(&mut self, s: &Settings, size: (f32, f32)) -> &mut crate::mods_screen::ModsScreen {
+    fn mods_page(
+        &mut self,
+        s: &Settings,
+        atlas: &HudAtlas,
+        size: (f32, f32),
+    ) -> &mut crate::mods_screen::ModsScreen {
+        let m = crate::screen_draw::Measure(&atlas.font);
         let (w, h) = (size.0 as i32, size.1 as i32);
         let in_world = self.in_world;
-        let screen = self
-            .mods_screen
-            .get_or_insert_with(|| crate::mods_screen::ModsScreen::new(w, h, in_world, &s.mods));
+        let screen = self.mods_screen.get_or_insert_with(|| {
+            let mut screen = crate::mods_screen::ModsScreen::new(w, h, in_world, &s.mods);
+            screen.update_panel_metrics(&m);
+            screen
+        });
         if screen.width != w || screen.height != h {
-            screen.resize(w, h);
+            screen.resize(&m, w, h);
         }
         screen
     }
@@ -3833,7 +3857,6 @@ impl OptionsUi {
                     self.pack_infos.clone(),
                     &self.pack_selection,
                 );
-                screen.browsing_allowed = self.pack_browser;
                 screen.changed = std::mem::take(&mut self.pack_reselected);
                 self.pack_screen = Some(screen);
             }
@@ -3884,6 +3907,7 @@ impl OptionsUi {
             .map(|c| c.picture(&atlas.font, size))
     }
     pub fn back(&mut self, s: &mut Settings) -> Vec<Event> {
+        self.active_pointer = None;
         self.relayout();
         let mut events = Vec::new();
         // A pack's screen goes back to the one that opened it.
@@ -4200,11 +4224,11 @@ impl OptionsUi {
                     return (true, Vec::new());
                 }
                 K::ArrowUp => {
-                    p.step(-1);
+                    p.step(&m, -1);
                     return (true, Vec::new());
                 }
                 K::ArrowDown => {
-                    p.step(1);
+                    p.step(&m, 1);
                     return (true, Vec::new());
                 }
                 _ => {}
@@ -4312,29 +4336,119 @@ impl OptionsUi {
             }
         }
 
-        // Gather focusables on the current page
+        // Gather focusables on the current page, respecting active engine input overrides.
         let layout = self.built_layout(s, self.size.0, self.size.1);
         let (widgets, top, bottom, content) = layout.parts();
         let has_search = (self.page() == Page::Language) || self.settings_search_active();
-        let mut focusables: Vec<(FocusId, [f32; 4], bool)> = Vec::new();
+        let mut focusables: Vec<(FocusId, [f32; 4], bool, i32)> = Vec::new();
+        let mut counts: std::collections::HashMap<(String, crate::widgets::WidgetBucket), u32> =
+            std::collections::HashMap::new();
+        let next_occ = |counts: &mut std::collections::HashMap<
+            (String, crate::widgets::WidgetBucket),
+            u32,
+        >,
+                        key_str: String,
+                        bucket: crate::widgets::WidgetBucket,
+                        visible: bool| {
+            if visible {
+                let entry = counts.entry((key_str, bucket)).or_insert(0);
+                let occ = *entry;
+                *entry += 1;
+                occ
+            } else {
+                0
+            }
+        };
         if has_search {
             let search = if self.page() == Page::Language {
                 &self.language_search
             } else {
                 &self.settings_search
             };
-            focusables.push((
-                FocusId::Search,
+            let msg = (!search.message.is_empty()).then(|| Text::literal(&search.message));
+            let key_str = msg
+                .as_ref()
+                .map(crate::widgets::stable_key_from_text)
+                .unwrap_or_default();
+            let occ = next_occ(
+                &mut counts,
+                key_str,
+                crate::widgets::WidgetBucket::Field,
+                true,
+            );
+            if let Some(rect) = crate::widgets::resolve_engine_input(
+                crate::widgets::WidgetBucket::Field,
+                msg.as_ref(),
+                None,
+                occ,
                 [search.x, search.y, search.width, search.height],
-                false,
-            ));
+                true,
+            ) {
+                let group = crate::widgets::resolve_engine_tab_order_group(
+                    crate::widgets::WidgetBucket::Field,
+                    msg.as_ref(),
+                    None,
+                    occ,
+                    0,
+                );
+                focusables.push((FocusId::Search, rect, false, group));
+            }
         }
         for (i, wd) in widgets.iter().enumerate() {
+            let visible = !wd.list || (wd.y < bottom && wd.y + wd.h > top);
             match &wd.kind {
-                WKind::Button { active: true, .. }
-                | WKind::Slider { .. }
-                | WKind::LanguageRow { .. } => {
-                    focusables.push((focus_id(i, wd), [wd.x, wd.y, wd.w, wd.h], wd.list));
+                WKind::Button { label, active, .. } => {
+                    let occ = next_occ(
+                        &mut counts,
+                        crate::widgets::stable_key_from_text(label),
+                        crate::widgets::WidgetBucket::Button,
+                        visible,
+                    );
+                    if let Some(rect) = crate::widgets::resolve_engine_input(
+                        crate::widgets::WidgetBucket::Button,
+                        Some(label),
+                        None,
+                        occ,
+                        [wd.x, wd.y, wd.w, wd.h],
+                        *active,
+                    ) {
+                        let group = crate::widgets::resolve_engine_tab_order_group(
+                            crate::widgets::WidgetBucket::Button,
+                            Some(label),
+                            None,
+                            occ,
+                            0,
+                        );
+                        focusables.push((focus_id(i, wd), rect, wd.list, group));
+                    }
+                }
+                WKind::Slider { label, .. } => {
+                    let occ = next_occ(
+                        &mut counts,
+                        crate::widgets::stable_key_from_text(label),
+                        crate::widgets::WidgetBucket::Slider,
+                        visible,
+                    );
+                    if let Some(rect) = crate::widgets::resolve_engine_input(
+                        crate::widgets::WidgetBucket::Slider,
+                        Some(label),
+                        None,
+                        occ,
+                        [wd.x, wd.y, wd.w, wd.h],
+                        true,
+                    ) {
+                        let group = crate::widgets::resolve_engine_tab_order_group(
+                            crate::widgets::WidgetBucket::Slider,
+                            Some(label),
+                            None,
+                            occ,
+                            0,
+                        );
+                        focusables.push((focus_id(i, wd), rect, wd.list, group));
+                    }
+                }
+                WKind::LanguageRow { .. } => {
+                    focusables.push((focus_id(i, wd), [wd.x, wd.y, wd.w, wd.h], wd.list, 0));
                 }
                 _ => {}
             }
@@ -4343,29 +4457,17 @@ impl OptionsUi {
             return (false, Vec::new());
         }
 
-        // 1. Tab / Shift+Tab navigation
+        // 1. Tab / Shift+Tab navigation (ordered stably by resolved tab_order_group)
         if key == K::Tab {
+            let groups: Vec<i32> = focusables.iter().map(|&(_, _, _, g)| g).collect();
             let at = self
                 .focus
                 .as_ref()
                 .and_then(|fid| focusables.iter().position(|(id, ..)| id == fid));
-            let next_idx = match at {
-                None => {
-                    if shift {
-                        focusables.len() - 1
-                    } else {
-                        0
-                    }
-                }
-                Some(p) => {
-                    if shift {
-                        (p + focusables.len() - 1) % focusables.len()
-                    } else {
-                        (p + 1) % focusables.len()
-                    }
-                }
+            let Some(next_idx) = input_resolver::tab_step_grouped(&groups, at, shift) else {
+                return (false, Vec::new());
             };
-            let (next_id, rect, in_list) = &focusables[next_idx];
+            let (next_id, rect, in_list, _) = &focusables[next_idx];
             self.focus = Some(next_id.clone());
             self.focus_from_keyboard = true;
             self.can_change_value = matches!(next_id, FocusId::Slider(_));
@@ -4404,7 +4506,7 @@ impl OptionsUi {
                         gamepad::Button::DPadLeft
                     };
                     if let Some(next_idx) = gamepad::focus_step_rect(from, dir, &rects) {
-                        let (next_id, rect, in_list) = &focusables[next_idx];
+                        let (next_id, rect, in_list, _) = &focusables[next_idx];
                         self.focus = Some(next_id.clone());
                         self.focus_from_keyboard = true;
                         self.can_change_value = false;
@@ -4441,7 +4543,7 @@ impl OptionsUi {
                     let step = gamepad::focus_step_strict(from, dir, &rects)
                         .or_else(|| gamepad::focus_step_vague(from, dir, &rects));
                     if let Some(next_idx) = step {
-                        let (next_id, rect, in_list) = &focusables[next_idx];
+                        let (next_id, rect, in_list, _) = &focusables[next_idx];
                         self.focus = Some(next_id.clone());
                         self.focus_from_keyboard = true;
                         self.can_change_value = false;
@@ -4469,6 +4571,11 @@ impl OptionsUi {
 
         // 4. Enter / Space selection keys
         if matches!(key, K::Enter | K::NumpadEnter | K::Space) {
+            if let Some(fid) = &self.focus
+                && !focusables.iter().any(|(id, ..)| id == fid)
+            {
+                return (false, Vec::new());
+            }
             match &self.focus {
                 Some(FocusId::Slider(_)) => {
                     self.can_change_value = !self.can_change_value;
@@ -4512,7 +4619,7 @@ impl OptionsUi {
                             if let Some(name) = item.key_name() {
                                 self.selected_key = Some(name);
                             } else {
-                                item.cycle(&mut s.extras, shift);
+                                item.cycle(&mut s.extras);
                                 events.push(Event::Changed);
                             }
                         }
@@ -4567,11 +4674,6 @@ impl OptionsUi {
                                 events.push(Event::NativeSetting(i, j));
                             }
                         }
-                        Act::PvpPreset => {
-                            crate::pvp::apply_preset(s);
-                            events.push(Event::Changed);
-                        }
-                        Act::HudEditor => events.push(Event::HudEditor),
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
@@ -5335,7 +5437,7 @@ mod tests {
         );
     }
 
-    /// The Gameplay page joins caption and value with the language's `options.generic_value`
+    /// The AI Agent page joins caption and value with the language's `options.generic_value`
     /// (26.3's templates), not an English ": " (#6072).
     #[test]
     fn extras_captions_use_the_languages_separator() {
@@ -5429,13 +5531,7 @@ mod tests {
         // Every page's name and the rows that open Sunrise's other pages are there, in the
         // table's words, not as their keys.
         let (opens, _) = lang::scoped(de(), || {
-            let keys = [
-                "sunrise.settings.tab.tools",
-                "sunrise.settings.tab.extras",
-                "sunrise.pages.open.studio",
-                "sunrise.pages.open.agent",
-                "sunrise.pages.open.pvp",
-            ];
+            let keys = ["sunrise.settings.tab.tools", "sunrise.pages.open.agent"];
             keys.map(lang::get)
         });
         for text in &opens {
@@ -5488,6 +5584,7 @@ mod tests {
                     tooltip: None,
                     value: crate::mod_list::NativeSettingValue::Toggle(true),
                     category: None,
+                    visible_when: None,
                 }],
                 ..Default::default()
             }),
@@ -5539,6 +5636,7 @@ mod tests {
             label: key.into(),
             tooltip: None,
             category: category.map(str::to_owned),
+            visible_when: None,
             value,
         };
         s.mods.installed.push(crate::mod_list::Installed {
@@ -5663,6 +5761,160 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_page_shows_only_matching_conditional_settings() {
+        use crate::mod_list::{NativeSetting, NativeSettingValue as V, SettingVisibility};
+        let mut s = Settings::default();
+        let ui = OptionsUi::default();
+        let mode = NativeSetting {
+            key: "zoom_mode".into(),
+            label: "zoom.mode".into(),
+            tooltip: None,
+            category: None,
+            visible_when: None,
+            value: V::Choice {
+                options: vec!["zoom.key".into(), "zoom.spyglass".into()],
+                index: 0,
+            },
+        };
+        let magnification = NativeSetting {
+            key: "magnification".into(),
+            label: "zoom.magnification".into(),
+            tooltip: None,
+            category: None,
+            visible_when: Some(SettingVisibility {
+                choice_setting: "zoom_mode".into(),
+                choice_index: 1,
+            }),
+            value: V::Range {
+                min: 2.0,
+                max: 10.0,
+                step: 1.0,
+                value: 5.0,
+            },
+        };
+        s.mods.installed.push(crate::mod_list::Installed {
+            id: "native".into(),
+            title: "Native 1.0".into(),
+            description: String::new(),
+            problem: None,
+            dev: false,
+            native: Some(crate::mod_list::NativePage {
+                settings: vec![mode.clone(), magnification],
+                ..Default::default()
+            }),
+        });
+
+        let has_setting = |ui: &OptionsUi, s: &Settings, index| {
+            ui.native_rows(s, 0).iter().any(|row| {
+                matches!(row, Row::Buttons(widget, _) if matches!(widget.kind, WKind::Slider { opt: Opt::ModSetting(0, j), .. } if j == index))
+            })
+        };
+        assert!(
+            !has_setting(&ui, &s, 1),
+            "reopened mode hides saved scale row"
+        );
+        assert!(matches!(
+            &s.mods.installed[0].native.as_ref().unwrap().settings[1].value,
+            V::Range { value: 5.0, .. }
+        ));
+
+        s.mods.installed[0].native.as_mut().unwrap().settings[0]
+            .value
+            .click();
+        assert!(has_setting(&ui, &s, 1));
+        assert!(matches!(
+            &s.mods.installed[0].native.as_ref().unwrap().settings[1].value,
+            V::Range { value: 5.0, .. }
+        ));
+        s.mods.installed[0].native.as_mut().unwrap().settings[0]
+            .value
+            .click();
+        assert!(!has_setting(&ui, &s, 1));
+    }
+
+    #[test]
+    fn hiding_a_mod_setting_drops_its_keyboard_focus_and_slider_drag() {
+        use crate::mod_list::{NativeSetting, NativeSettingValue as V, SettingVisibility};
+
+        let mut settings = Settings::default();
+        settings.mods.installed.push(crate::mod_list::Installed {
+            id: "native".into(),
+            title: "Native".into(),
+            description: String::new(),
+            problem: None,
+            dev: false,
+            native: Some(crate::mod_list::NativePage {
+                settings: vec![
+                    NativeSetting {
+                        key: "mode".into(),
+                        label: "mode".into(),
+                        tooltip: None,
+                        category: None,
+                        visible_when: None,
+                        value: V::Choice {
+                            options: vec!["a".into(), "b".into()],
+                            index: 0,
+                        },
+                    },
+                    NativeSetting {
+                        key: "scale".into(),
+                        label: "scale".into(),
+                        tooltip: None,
+                        category: None,
+                        visible_when: Some(SettingVisibility {
+                            choice_setting: "mode".into(),
+                            choice_index: 0,
+                        }),
+                        value: V::Range {
+                            min: 0.0,
+                            max: 2.0,
+                            step: 0.5,
+                            value: 1.0,
+                        },
+                    },
+                ],
+                ..Default::default()
+            }),
+        });
+
+        let mut ui = OptionsUi::default();
+        ui.show(Page::NativeMod(0));
+        let scale = Opt::ModSetting(0, 1);
+        ui.focus = Some(FocusId::Slider(scale));
+        ui.focus_from_keyboard = true;
+        ui.can_change_value = true;
+        ui.dragging = Some(scale);
+        ui.slider_value = Some((scale, 0.75, std::time::Instant::now()));
+
+        settings.mods.installed[0].native.as_mut().unwrap().settings[0]
+            .value
+            .click();
+        ui.layout_changed();
+        let _ = ui.built_layout(&settings, 480.0, 270.0);
+
+        assert_eq!(ui.focus, None);
+        assert!(!ui.focus_from_keyboard);
+        assert_eq!(ui.dragging, None);
+        assert_eq!(ui.slider_value, None);
+        assert!(!ui.can_change_value);
+    }
+
+    #[test]
+    fn rebuilding_video_layout_keeps_separately_drawn_search_focus() {
+        let settings = Settings::default();
+        let mut ui = OptionsUi::default();
+        ui.show(Page::Video);
+        ui.focus = Some(FocusId::Search);
+        ui.focus_from_keyboard = true;
+        ui.layout_changed();
+
+        let _ = ui.built_layout(&settings, 480.0, 270.0);
+
+        assert_eq!(ui.focus, Some(FocusId::Search));
+        assert!(ui.focus_from_keyboard);
+    }
+
+    #[test]
     fn an_uncategorized_mod_page_has_no_headings() {
         use crate::mod_list::{NativeSetting, NativeSettingValue as V};
         let mut s = Settings::default();
@@ -5672,6 +5924,7 @@ mod tests {
             label: key.into(),
             tooltip: None,
             category: None,
+            visible_when: None,
             value,
         };
         s.mods.installed.push(crate::mod_list::Installed {
@@ -5719,6 +5972,7 @@ mod tests {
             label: name.into(),
             tooltip: Some(key.into()),
             category: None,
+            visible_when: None,
             value,
         };
         s.mods.installed.push(crate::mod_list::Installed {
@@ -5991,7 +6245,6 @@ mod tests {
             Page::PackOptions,
             Page::Mods,
             Page::Packs,
-            Page::Studio,
         ] {
             let mut ui = OptionsUi::default();
             ui.show(page);
@@ -6365,7 +6618,7 @@ mod tests {
         let atlas = atlas();
         let mut s = Settings::default();
         let mut ui = OptionsUi::default();
-        ui.show(Page::Pvp);
+        ui.show(Page::Agent);
         let (widgets, _, _, _) = ui.layout(&s, 480.0, 480.0);
         let extra = widgets
             .iter()
@@ -6451,6 +6704,7 @@ mod tests {
                     tooltip: None,
                     value: crate::mod_list::NativeSettingValue::Toggle(true),
                     category: None,
+                    visible_when: None,
                 }],
                 own_screen: false,
             }),
@@ -7015,8 +7269,7 @@ mod tests {
         assert_eq!(ui.page(), Page::PadBinds);
     }
 
-    /// Every way a pad or a wheel scrolls a page on the shell moves the same list: Replay Studio's
-    /// took the wheel and missed `scroll_at`, so a stick couldn't scroll it.
+    /// The wheel and stick scroll the same settings list.
     #[test]
     fn the_wheel_and_the_stick_scroll_a_page_on_the_shell_alike() {
         let mut s = Settings::default();
@@ -7553,12 +7806,10 @@ mod tests {
         );
         assert_eq!(s.extras.shader_pack_key, "key.keyboard.k");
         // Reset All puts every Sunrise key back too.
-        s.extras.pvp.editor_key = "key.keyboard.h".into();
         s.extras.sort_key = "key.keyboard.y".into();
         for (name, _) in crate::extras::KEYS {
             assert!(s.extras.reset_key(name));
         }
-        assert_eq!(s.extras.pvp.editor_key, "key.keyboard.unknown");
         assert_eq!(s.extras.sort_key, "key.keyboard.unknown");
         assert!(!s.extras.reset_key("key.attack"));
     }
@@ -7905,47 +8156,6 @@ mod tests {
         assert_eq!(s.language, "de_de");
     }
 
-    /// An Extras or PvP & HUD label wider than half a row takes the whole row, so every label
-    /// fits its button: "Keep channels for UI sounds: Off" did not.
-    #[test]
-    fn pvp_labels_fit_their_buttons() {
-        // Vanilla's font: 6 px a glyph, a few narrower ones.
-        let width = |t: &str| {
-            t.chars()
-                .map(|c| match c {
-                    'i' | '\'' | ':' | '.' | ',' | '!' => 2.0,
-                    'l' => 3.0,
-                    ' ' | 't' | 'I' => 4.0,
-                    'f' | 'k' => 5.0,
-                    _ => 6.0,
-                })
-                .sum::<f32>()
-        };
-        let s = Settings::default();
-        let mut ui = OptionsUi::default();
-        {
-            ui.stack = vec![Page::Main, Page::Pvp];
-            ui.wide_extras = wide_extras(&s, width);
-            let rows = ui.list_rows(&s);
-            let buttons: Vec<&Widget> = rows
-                .iter()
-                .flat_map(|r| match r {
-                    Row::Buttons(a, b) => std::iter::once(a).chain(b.as_ref()).collect(),
-                    _ => Vec::new(),
-                })
-                .collect();
-            for b in &buttons {
-                let WKind::Button { label, .. } = &b.kind else {
-                    continue;
-                };
-                let label = label.plain();
-                assert!(width(&label) <= b.w - 4.0, "{label} on {}", b.w);
-            }
-            // Short ones keep vanilla's two to a row.
-            assert!(buttons.iter().any(|b| b.w == 150.0));
-        }
-    }
-
     /// Every setting a player reaches, from the Options screen through every button that opens
     /// a page, is in one place, and every page has one way in. Vanilla's own repeats stay as
     /// vanilla has them; Video Settings is vanilla's own screen, and Sunrise Settings' graphics
@@ -8050,7 +8260,6 @@ mod tests {
                         Act::Cycle(Opt::GraphicsBackend) => "graphics-api".to_owned(),
                         Act::Cycle(opt) => format!("{opt:?}"),
                         Act::Extra(e) => format!("extra:{e:?}"),
-                        Act::PvpPreset => "pvp-preset".to_owned(),
                         Act::Push(to) => {
                             ways_in
                                 .entry(format!("{to:?}"))
@@ -8166,7 +8375,7 @@ mod tests {
         // Video Settings... is vanilla's VideoSettingsScreen; the graphics settings are Sunrise
         // Settings'.
         assert!(main.contains(&Page::Video) && !main.contains(&Page::Graphics));
-        // Sunrise Settings' rows that open Sunrise's other pages: Tools', then Extras'.
+        // Without registered pages, only Tools opens another Sunrise page.
         let opens = |s: &Settings| -> Vec<(Tab, Page)> {
             use crate::settings_shell::Screen;
             let sheets = crate::sunrise_ui::SunriseScreen::default().sheets(s);
@@ -8181,14 +8390,7 @@ mod tests {
             });
             rows.collect()
         };
-        assert_eq!(
-            opens(&s),
-            [
-                (Tab::Tools, Page::Studio),
-                (Tab::Tools, Page::Agent),
-                (Tab::Extras, Page::Pvp)
-            ]
-        );
+        assert_eq!(opens(&s), [(Tab::Tools, Page::Agent)]);
         // No AI keeps the way to the AI Agent page, where it is turned off again.
         let mut no_ai = Settings::default();
         no_ai.extras.no_ai = true;
@@ -8640,6 +8842,7 @@ mod tests {
     fn options_keyboard_space_enter_emits_button_click_for_cycle_and_default_buttons() {
         use winit::keyboard::KeyCode;
         let mut ui = OptionsUi::default();
+        ui.show(Page::Accessibility);
         let mut s = Settings::default();
         let atlas = atlas();
 
@@ -8925,6 +9128,750 @@ mod tests {
             .set("maxAnisotropyBit", crate::options_file::V::Int(3));
         let events = ui.back(&mut s);
         assert!(events.contains(&Event::ReloadTextures));
+    }
+
+    #[test]
+    fn sub_page_key_distinguishes_pages_and_error_overlay() {
+        let mut ui = OptionsUi::default();
+        ui.open(true);
+        let main = ui.sub_page_key();
+        ui.show(Page::Video);
+        let video = ui.sub_page_key();
+        assert_ne!(main, video);
+        ui.show(Page::NativeMod(0));
+        let mod0 = ui.sub_page_key();
+        ui.show(Page::NativeMod(1));
+        let mod1 = ui.sub_page_key();
+        assert_ne!(mod0, mod1);
+        ui.resource_error = Some("failed".into());
+        assert_ne!(mod1, ui.sub_page_key());
+    }
+
+    #[test]
+    fn options_discovery_leaves_shell_and_pack_state_unchanged() {
+        let atlas = atlas();
+        let s = Settings::default();
+        let output = crate::gfx::EffectiveOutput::default();
+        let mut batch = HudBatch::new([854, 480], s.gui_scale_inputs());
+
+        // 1. Settings shell page: discovery must not reset frame_draw, consume reveal_page or
+        // focus_next, or write drawn.
+        let mut ui = OptionsUi::default();
+        ui.open_at(true, Page::Graphics);
+        ui.sunrise.show(crate::sunrise_ui::Tab::Graphics(
+            crate::graphics_ui::Page::General,
+        ));
+        ui.sunrise
+            .focus_soon(crate::sunrise_ui::SunriseRow::ShaderOptions);
+        let before = ui.sunrise.test_state_flags();
+        assert_eq!(before, (false, true, true, false));
+        let ((), collected) = crate::widgets::with_widget_collector(|| {
+            ui.draw_background(&s, output, &mut batch, &atlas);
+            ui.draw_contents(&s, &mut batch, &atlas, (0.0, 0.0));
+            ui.draw_overlays(&mut batch, &atlas, (0.0, 0.0));
+        });
+        assert!(
+            !collected.is_empty(),
+            "shell discovery must collect widgets"
+        );
+        assert_eq!(
+            ui.sunrise.test_state_flags(),
+            before,
+            "shell discovery must leave frame_draw, reveal_page, focus_next, and drawn untouched"
+        );
+        // Also verify an in-flight live draw survives discovery without losing frame_draw.
+        ui.draw_background(&s, output, &mut batch, &atlas);
+        let in_flight = ui.sunrise.test_state_flags();
+        assert!(in_flight.0, "live draw_background prepares frame_draw");
+        let _ = crate::widgets::with_widget_collector(|| {
+            ui.draw_contents(&s, &mut batch, &atlas, (0.0, 0.0));
+        });
+        assert_eq!(
+            ui.sunrise.test_state_flags(),
+            in_flight,
+            "discovery during an in-flight shell frame must not mutate shell state"
+        );
+        ui.draw_contents(&s, &mut batch, &atlas, (0.0, 0.0));
+        ui.draw_overlays(&mut batch, &atlas, (0.0, 0.0));
+
+        // 2. Packs and Mods pages: discovery must not lazily initialize or consume screen state.
+        let mut packs_ui = OptionsUi::default();
+        packs_ui.open_at(true, Page::Packs);
+        packs_ui.pack_reselected = true;
+        let ((), pack_collected) = crate::widgets::with_widget_collector(|| {
+            packs_ui.draw_contents(&s, &mut batch, &atlas, (0.0, 0.0));
+        });
+        assert!(
+            !pack_collected.is_empty(),
+            "packs discovery must collect widgets"
+        );
+        assert!(packs_ui.pack_screen.is_none());
+        assert!(packs_ui.pack_reselected);
+
+        let mut mods_ui = OptionsUi::default();
+        mods_ui.open_at(true, Page::Mods);
+        let ((), mods_collected) = crate::widgets::with_widget_collector(|| {
+            mods_ui.draw_contents(&s, &mut batch, &atlas, (0.0, 0.0));
+        });
+        assert!(
+            !mods_collected.is_empty(),
+            "mods discovery must collect widgets"
+        );
+        assert!(mods_ui.mods_screen.is_none());
+
+        // 3. Initialized Mods panel: discovery must leave panel metrics and scroll untouched.
+        let size = (batch.width, batch.height);
+        let m = crate::screen_draw::Measure(&atlas.font);
+        let mods_panel = mods_ui.mods_page(&s, &atlas, size);
+        mods_panel.step(&m, 1);
+        let mods_state_before = mods_panel.panel_state();
+        assert!(
+            mods_state_before.0 > 0,
+            "initialized Mods panel must compute metrics during selection update"
+        );
+        let ((), mods_init_collected) = crate::widgets::with_widget_collector(|| {
+            mods_ui.draw_contents(&s, &mut batch, &atlas, (0.0, 0.0));
+        });
+        assert!(
+            !mods_init_collected.is_empty(),
+            "initialized Mods discovery must collect widgets"
+        );
+        assert_eq!(
+            mods_ui.mods_screen.as_ref().unwrap().panel_state(),
+            mods_state_before,
+            "discovery on an initialized Mods panel must not mutate panel metrics or scroll"
+        );
+    }
+
+    #[test]
+    fn options_enter_and_space_respect_disabled_and_hidden_overrides() {
+        let atlas = atlas();
+        let mut s = Settings::default();
+
+        // 1. Disabled or hidden Done button must not activate on Enter or Space.
+        let mut ui = OptionsUi::default();
+        ui.open(false);
+        ui.size = (854.0, 480.0);
+        ui.focus = Some(FocusId::Act(Act::Done));
+        let done_key = crate::widgets::EngineWidgetKey {
+            key: crate::widgets::stable_key_from_text(&tr("gui.done")),
+            bucket: crate::widgets::WidgetBucket::Button,
+            occurrence: 0,
+        };
+        for ov in [
+            crate::widgets::EngineWidgetOverride {
+                active: Some(false),
+                ..Default::default()
+            },
+            crate::widgets::EngineWidgetOverride {
+                visible: Some(false),
+                ..Default::default()
+            },
+        ] {
+            let mut maps = crate::widgets::EngineOverrideMaps::default();
+            maps.overrides.insert(done_key.clone(), ov);
+            for key in [
+                winit::keyboard::KeyCode::Enter,
+                winit::keyboard::KeyCode::Space,
+            ] {
+                let (handled, events) = crate::widgets::with_input_overrides(&mut maps, || {
+                    ui.key_input(&mut s, &atlas, key, None, false)
+                });
+                assert!(!handled, "disabled/hidden Done must ignore {key:?}");
+                assert!(events.is_empty());
+            }
+        }
+
+        // 2. Disabled or hidden cycle button must not activate on Enter or Space.
+        let mut cycle_ui = OptionsUi::default();
+        cycle_ui.open_at(false, Page::Video);
+        cycle_ui.size = (854.0, 480.0);
+        let initial_vsync = s.vsync;
+        let vsync_label = option_widget(&s, Opt::Vsync, 0.0, 0.0, 150.0);
+        let WKind::Button { label, .. } = vsync_label.kind else {
+            panic!("Opt::Vsync must be a cycle button");
+        };
+        let vsync_key = crate::widgets::EngineWidgetKey {
+            key: crate::widgets::stable_key_from_text(&label),
+            bucket: crate::widgets::WidgetBucket::Button,
+            occurrence: 0,
+        };
+        cycle_ui.focus = Some(FocusId::Cycle(Opt::Vsync));
+        for ov in [
+            crate::widgets::EngineWidgetOverride {
+                active: Some(false),
+                ..Default::default()
+            },
+            crate::widgets::EngineWidgetOverride {
+                visible: Some(false),
+                ..Default::default()
+            },
+        ] {
+            let mut maps = crate::widgets::EngineOverrideMaps::default();
+            maps.overrides.insert(vsync_key.clone(), ov);
+            for key in [
+                winit::keyboard::KeyCode::Enter,
+                winit::keyboard::KeyCode::Space,
+            ] {
+                let (handled, events) = crate::widgets::with_input_overrides(&mut maps, || {
+                    cycle_ui.key_input(&mut s, &atlas, key, None, false)
+                });
+                assert!(!handled, "disabled/hidden cycle button must ignore {key:?}");
+                assert!(events.is_empty());
+                assert_eq!(s.vsync, initial_vsync);
+            }
+        }
+    }
+
+    #[test]
+    fn options_tab_respects_tab_order_group_overrides() {
+        let atlas = atlas();
+        let mut s = Settings::default();
+        let mut ui = OptionsUi::default();
+        ui.open(false);
+        ui.size = (854.0, 480.0);
+
+        let done_key = crate::widgets::EngineWidgetKey {
+            key: crate::widgets::stable_key_from_text(&tr("gui.done")),
+            bucket: crate::widgets::WidgetBucket::Button,
+            occurrence: 0,
+        };
+        let mut maps = crate::widgets::EngineOverrideMaps::default();
+        maps.overrides.insert(
+            done_key,
+            crate::widgets::EngineWidgetOverride {
+                tab_order_group: Some(-10),
+                ..Default::default()
+            },
+        );
+
+        crate::widgets::with_input_overrides(&mut maps, || {
+            let _ = ui.key_input(&mut s, &atlas, winit::keyboard::KeyCode::Tab, None, false);
+        });
+        assert_eq!(
+            ui.focus,
+            Some(FocusId::Act(Act::Done)),
+            "negative tab_order_group override must visit Done first on Tab"
+        );
+
+        crate::widgets::with_input_overrides(&mut maps, || {
+            let _ = ui.key_input(&mut s, &atlas, winit::keyboard::KeyCode::Tab, None, false);
+        });
+        assert_eq!(
+            ui.focus,
+            Some(FocusId::Slider(Opt::Fov)),
+            "second Tab must advance to the first default-group widget (FOV)"
+        );
+
+        crate::widgets::with_input_overrides(&mut maps, || {
+            let _ = ui.key_input(&mut s, &atlas, winit::keyboard::KeyCode::Tab, None, true);
+        });
+        assert_eq!(
+            ui.focus,
+            Some(FocusId::Act(Act::Done)),
+            "Shift+Tab from FOV must step back to the negative-group Done button"
+        );
+    }
+
+    #[test]
+    fn single_options_entry_resolver_hosted_settings_page() {
+        let atlas = atlas();
+        let mut s = Settings::default();
+        let size = (854.0, 480.0);
+        let fb = [854, 480];
+
+        // 1. First click after switching Main -> Graphics BEFORE any draw resolves against
+        // Graphics's current layout and overrides (not Main's).
+        let mut ui = OptionsUi::default();
+        ui.open(true);
+        ui.size = size;
+        ui.push(Page::Graphics);
+        let collected = ui.collect_page_widgets(&s, &atlas, size);
+        let done_rect = ui
+            .sunrise
+            .foot_at(&s, size)
+            .into_iter()
+            .find_map(|(target, rect)| (target == shell::Target::Done).then_some(rect))
+            .expect("Graphics foot exposes Done target");
+        let done = collected
+            .iter()
+            .find(|w| w.key.bucket == crate::widgets::WidgetBucket::Button && w.rect == done_rect)
+            .expect("Graphics exposes Done button");
+        let search = collected
+            .iter()
+            .find(|w| w.key.bucket == crate::widgets::WidgetBucket::Field)
+            .expect("Graphics exposes Search field");
+        let mut maps = crate::widgets::EngineOverrideMaps::default();
+        maps.overrides.insert(
+            done.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                visible: Some(false),
+                ..Default::default()
+            },
+        );
+        let (events, handled) = crate::widgets::with_input_overrides(&mut maps, || {
+            ui.click_with_outcome(
+                &mut s,
+                &atlas,
+                done.rect[0] + done.rect[2] * 0.5,
+                done.rect[1] + done.rect[3] * 0.5,
+                size,
+                fb,
+                false,
+                false,
+            )
+        });
+        assert!(
+            !handled,
+            "hidden Done on newly switched Graphics page must be blocked"
+        );
+        assert!(events.is_empty());
+        assert_eq!(ui.page(), Page::Graphics);
+
+        // 2. Overlapping moved widgets: move Done over Search; clicking overlap fires Done
+        // (pops back to Main) and does NOT focus Search.
+        let mut overlap_maps = crate::widgets::EngineOverrideMaps::default();
+        overlap_maps.overrides.insert(
+            done.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                rect: Some(search.rect),
+                ..Default::default()
+            },
+        );
+        let (events, handled) = crate::widgets::with_input_overrides(&mut overlap_maps, || {
+            ui.click_with_outcome(
+                &mut s,
+                &atlas,
+                search.rect[0] + search.rect[2] * 0.5,
+                search.rect[1] + search.rect[3] * 0.5,
+                size,
+                fb,
+                false,
+                false,
+            )
+        });
+        assert!(handled);
+        assert!(events.contains(&Event::ButtonClick));
+        assert_eq!(
+            ui.page(),
+            Page::Main,
+            "moved Done over Search must activate Done"
+        );
+        assert_ne!(ui.sunrise.focused(), Some(shell::Target::Search));
+
+        // 3. Hidden focused Done takes no Enter/Space; Tab follows tab_order_group in both
+        // directions; focused Search consumes Space without activating any button.
+        ui.push(Page::Graphics);
+        ui.sunrise.set_focus(Some(shell::Target::Done));
+        for key in [
+            winit::keyboard::KeyCode::Enter,
+            winit::keyboard::KeyCode::Space,
+        ] {
+            let (handled, events) = crate::widgets::with_input_overrides(&mut maps, || {
+                ui.key_input(&mut s, &atlas, key, None, false)
+            });
+            assert!(!handled, "hidden focused Done must ignore {key:?}");
+            assert!(events.is_empty());
+            assert_eq!(ui.page(), Page::Graphics);
+        }
+
+        ui.sunrise.set_focus(None);
+        let mut group_maps = crate::widgets::EngineOverrideMaps::default();
+        group_maps.overrides.insert(
+            done.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                tab_order_group: Some(-10),
+                ..Default::default()
+            },
+        );
+        crate::widgets::with_input_overrides(&mut group_maps, || {
+            let _ = ui.key_input(&mut s, &atlas, winit::keyboard::KeyCode::Tab, None, false);
+        });
+        assert_eq!(ui.sunrise.focused(), Some(shell::Target::Done));
+        crate::widgets::with_input_overrides(&mut group_maps, || {
+            let _ = ui.key_input(&mut s, &atlas, winit::keyboard::KeyCode::Tab, None, false);
+        });
+        assert_eq!(ui.sunrise.focused(), Some(shell::Target::Search));
+        crate::widgets::with_input_overrides(&mut group_maps, || {
+            let _ = ui.key_input(&mut s, &atlas, winit::keyboard::KeyCode::Tab, None, true);
+        });
+        assert_eq!(ui.sunrise.focused(), Some(shell::Target::Done));
+
+        // Focused Search consumes Space instead of activating a button.
+        ui.sunrise.set_focus(Some(shell::Target::Search));
+        let (handled, events) = crate::widgets::with_input_overrides(&mut group_maps, || {
+            ui.key_input(
+                &mut s,
+                &atlas,
+                winit::keyboard::KeyCode::Space,
+                Some(" "),
+                false,
+            )
+        });
+        assert!(!handled);
+        assert!(events.is_empty());
+        assert_eq!(ui.page(), Page::Graphics);
+
+        // 4. Hosted row identity: a click dispatched with a different selected widget identity
+        // must not activate or start dragging the hosted row under the pointer.
+        let graphics_widgets = ui.collect_page_widgets(&s, &atlas, size);
+        let hosted_slider = graphics_widgets
+            .iter()
+            .find(|w| w.key.bucket == crate::widgets::WidgetBucket::Slider)
+            .expect("Graphics exposes at least one hosted slider row");
+        let other_key = done.key.clone();
+        let (row_events, row_handled) =
+            crate::widgets::with_selected_engine_widget(&other_key, || {
+                ui.click_unrevised(
+                    &mut s,
+                    &atlas,
+                    hosted_slider.rect[0] + hosted_slider.rect[2] * 0.5,
+                    hosted_slider.rect[1] + hosted_slider.rect[3] * 0.5,
+                    size,
+                    fb,
+                    false,
+                )
+            });
+        assert!(
+            !row_handled,
+            "hosted row must not activate when a different widget identity is selected"
+        );
+        assert!(row_events.is_empty());
+    }
+
+    #[test]
+    fn single_options_entry_resolver_mods_and_packs_pages() {
+        let atlas = atlas();
+        let mut s = Settings::default();
+        let size = (854.0, 480.0);
+        let fb = [854, 480];
+
+        // 1. Mods: switch Main -> Mods and click before draw; move OpenFolder over Back.
+        let mut ui = OptionsUi::default();
+        ui.open(true);
+        ui.size = size;
+        ui.push(Page::Mods);
+        let mods_widgets = ui.collect_page_widgets(&s, &atlas, size);
+        let open_folder = mods_widgets
+            .iter()
+            .find(|w| w.key.key == "sunrise.mods.open_folder")
+            .expect("Mods exposes OpenFolder button");
+        let back = mods_widgets
+            .iter()
+            .find(|w| w.key.key == "gui.back")
+            .expect("Mods exposes Back button");
+        let mut mods_maps = crate::widgets::EngineOverrideMaps::default();
+        mods_maps.overrides.insert(
+            open_folder.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                rect: Some(back.rect),
+                ..Default::default()
+            },
+        );
+        let (events, handled) = crate::widgets::with_input_overrides(&mut mods_maps, || {
+            ui.click_with_outcome(
+                &mut s,
+                &atlas,
+                back.rect[0] + back.rect[2] * 0.5,
+                back.rect[1] + back.rect[3] * 0.5,
+                size,
+                fb,
+                false,
+                false,
+            )
+        });
+        assert!(handled);
+        assert!(
+            events.contains(&Event::OpenModFolder),
+            "moved OpenFolder over Back must trigger OpenModFolder"
+        );
+        assert_eq!(ui.page(), Page::Mods, "Back underneath must not run");
+
+        // 2. Packs: switch to Packs and click before draw; move OpenFolder over Done, hide Done.
+        ui.push(Page::Packs);
+        let packs_widgets = ui.collect_page_widgets(&s, &atlas, size);
+        let pack_folder = packs_widgets
+            .iter()
+            .find(|w| w.key.key == "pack.openFolder")
+            .expect("Packs exposes OpenFolder button");
+        let pack_done = packs_widgets
+            .iter()
+            .find(|w| w.key.key == "gui.done")
+            .expect("Packs exposes Done button");
+        let mut pack_maps = crate::widgets::EngineOverrideMaps::default();
+        pack_maps.overrides.insert(
+            pack_folder.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                rect: Some(pack_done.rect),
+                ..Default::default()
+            },
+        );
+        let (events, handled) = crate::widgets::with_input_overrides(&mut pack_maps, || {
+            ui.click_with_outcome(
+                &mut s,
+                &atlas,
+                pack_done.rect[0] + pack_done.rect[2] * 0.5,
+                pack_done.rect[1] + pack_done.rect[3] * 0.5,
+                size,
+                fb,
+                false,
+                false,
+            )
+        });
+        assert!(handled);
+        assert!(
+            events.contains(&Event::OpenPackFolder),
+            "moved OpenFolder over Done must trigger OpenPackFolder"
+        );
+        assert_eq!(ui.page(), Page::Packs, "Done underneath must not run");
+    }
+
+    #[test]
+    fn single_options_entry_resolver_hdr_calibration_and_radial_name() {
+        let atlas = atlas();
+        let mut s = Settings::default();
+        let size = (854.0, 480.0);
+        let fb = [854, 480];
+
+        // 1. HDR Calibration: move slider over Cancel -> press/drag updates slider without Cancel;
+        // hiding slider mid-drag cancels drag without emitting ButtonClick/Changed on release;
+        // hiding Next blocks Enter while Escape still cancels.
+        let mut ui = OptionsUi::default();
+        ui.open(true);
+        ui.size = size;
+        ui.calibration = Some(crate::hdr_calibration::Calibration::new(
+            &s,
+            &crate::gfx::EffectiveOutput::NONE,
+        ));
+        ui.push(Page::HdrCalibration);
+        let hdr_widgets = ui.collect_page_widgets(&s, &atlas, size);
+        let slider = hdr_widgets
+            .iter()
+            .find(|w| w.key.bucket == crate::widgets::WidgetBucket::Slider)
+            .expect("HDR exposes calibration slider");
+        let cancel = hdr_widgets
+            .iter()
+            .find(|w| w.key.key == lang::get_or("gui.cancel", "Cancel"))
+            .expect("HDR exposes Cancel button");
+        let next = hdr_widgets
+            .iter()
+            .find(|w| w.key.key == lang::get("Next"))
+            .expect("HDR exposes Next button");
+
+        let mut hdr_maps = crate::widgets::EngineOverrideMaps::default();
+        hdr_maps.overrides.insert(
+            slider.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                rect: Some(cancel.rect),
+                ..Default::default()
+            },
+        );
+        let (_, handled) = crate::widgets::with_input_overrides(&mut hdr_maps, || {
+            ui.click_with_outcome(
+                &mut s,
+                &atlas,
+                cancel.rect[0] + 4.0,
+                cancel.rect[1] + cancel.rect[3] * 0.5,
+                size,
+                fb,
+                false,
+                false,
+            )
+        });
+        assert!(handled);
+        assert_eq!(
+            ui.page(),
+            Page::HdrCalibration,
+            "moved slider over Cancel must not trigger Cancel"
+        );
+        let (dragged, _) = crate::widgets::with_input_overrides(&mut hdr_maps, || {
+            ui.drag(
+                &mut s,
+                &atlas,
+                (
+                    cancel.rect[0] + cancel.rect[2] - 4.0,
+                    cancel.rect[1] + cancel.rect[3] * 0.5,
+                ),
+                size,
+                fb,
+                false,
+            )
+        });
+        assert!(dragged, "moved slider must continue receiving drag");
+
+        // Hide the slider mid-drag: drag cancels and release emits no action.
+        hdr_maps.overrides.insert(
+            slider.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                visible: Some(false),
+                ..Default::default()
+            },
+        );
+        let (dragged_after_hide, drag_events) =
+            crate::widgets::with_input_overrides(&mut hdr_maps, || {
+                ui.drag(
+                    &mut s,
+                    &atlas,
+                    (cancel.rect[0] + 10.0, cancel.rect[1] + 5.0),
+                    size,
+                    fb,
+                    false,
+                )
+            });
+        assert!(
+            !dragged_after_hide,
+            "hiding slider mid-drag must cancel drag"
+        );
+        assert!(drag_events.is_empty());
+        let (rel_events, rel_handled) = crate::widgets::with_input_overrides(&mut hdr_maps, || {
+            ui.release_with_outcome(&s, &atlas, size)
+        });
+        assert!(!rel_handled);
+        assert!(rel_events.is_empty());
+
+        // Press slider, then hide it BEFORE release with NO intervening drag: fresh lookup on
+        // release must cancel the drag without firing ButtonClick or Changed.
+        hdr_maps.overrides.insert(
+            slider.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                rect: Some(cancel.rect),
+                ..Default::default()
+            },
+        );
+        let (_, pressed_again) = crate::widgets::with_input_overrides(&mut hdr_maps, || {
+            ui.click_with_outcome(
+                &mut s,
+                &atlas,
+                cancel.rect[0] + 4.0,
+                cancel.rect[1] + cancel.rect[3] * 0.5,
+                size,
+                fb,
+                false,
+                false,
+            )
+        });
+        assert!(pressed_again);
+        hdr_maps.overrides.insert(
+            slider.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                visible: Some(false),
+                ..Default::default()
+            },
+        );
+        let (stale_rel_events, stale_rel_handled) =
+            crate::widgets::with_input_overrides(&mut hdr_maps, || {
+                ui.release_with_outcome(&s, &atlas, size)
+            });
+        assert!(
+            !stale_rel_handled,
+            "release without intervening drag must cancel when widget became ineligible"
+        );
+        assert!(stale_rel_events.is_empty());
+
+        // Hidden Next blocks Enter; Escape still cancels.
+        hdr_maps.overrides.insert(
+            next.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                visible: Some(false),
+                ..Default::default()
+            },
+        );
+        let (enter_handled, enter_events) =
+            crate::widgets::with_input_overrides(&mut hdr_maps, || {
+                ui.key_input(&mut s, &atlas, winit::keyboard::KeyCode::Enter, None, false)
+            });
+        assert!(!enter_handled, "hidden HDR Next must block Enter");
+        assert!(enter_events.is_empty());
+        assert_eq!(ui.page(), Page::HdrCalibration);
+        let (esc_handled, _) = crate::widgets::with_input_overrides(&mut hdr_maps, || {
+            ui.key_input(
+                &mut s,
+                &atlas,
+                winit::keyboard::KeyCode::Escape,
+                None,
+                false,
+            )
+        });
+        assert!(esc_handled);
+        assert_eq!(
+            ui.page(),
+            Page::Main,
+            "Escape must remain a page cancel action"
+        );
+
+        // 2. RadialName: focused field consumes Space; hidden Done blocks Enter; Escape goes Back;
+        // moved Done over Cancel applies Done and does not Cancel.
+        ui.radial.screen.naming = Some(crate::radial_editor::NameEntry::new(0, "Alpha"));
+        ui.push(Page::ControllerRadialName);
+        let rn_widgets = ui.collect_page_widgets(&s, &atlas, size);
+        let rn_done = rn_widgets
+            .iter()
+            .find(|w| w.key.key == lang::get("gui.done"))
+            .expect("RadialName exposes Done button");
+        let rn_cancel = rn_widgets
+            .iter()
+            .find(|w| w.key.key == lang::get("gui.cancel"))
+            .expect("RadialName exposes Cancel button");
+
+        let mut rn_maps = crate::widgets::EngineOverrideMaps::default();
+        rn_maps.overrides.insert(
+            rn_done.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                visible: Some(false),
+                ..Default::default()
+            },
+        );
+        let (_, space_events) = crate::widgets::with_input_overrides(&mut rn_maps, || {
+            ui.key_input(
+                &mut s,
+                &atlas,
+                winit::keyboard::KeyCode::Space,
+                Some(" "),
+                false,
+            )
+        });
+        assert!(space_events.is_empty());
+        assert_eq!(
+            ui.radial.screen.naming.as_ref().unwrap().value(),
+            "Alpha ",
+            "focused RadialName field must consume Space"
+        );
+        let (enter_handled, enter_events) =
+            crate::widgets::with_input_overrides(&mut rn_maps, || {
+                ui.key_input(&mut s, &atlas, winit::keyboard::KeyCode::Enter, None, false)
+            });
+        assert!(!enter_handled, "hidden RadialName Done must block Enter");
+        assert!(enter_events.is_empty());
+        assert_eq!(ui.page(), Page::ControllerRadialName);
+
+        // Move Done over Cancel: clicking overlap fires Done (Event::Changed + pops back).
+        let mut rn_overlap = crate::widgets::EngineOverrideMaps::default();
+        rn_overlap.overrides.insert(
+            rn_done.key.clone(),
+            crate::widgets::EngineWidgetOverride {
+                rect: Some(rn_cancel.rect),
+                ..Default::default()
+            },
+        );
+        let (events, handled) = crate::widgets::with_input_overrides(&mut rn_overlap, || {
+            ui.click_with_outcome(
+                &mut s,
+                &atlas,
+                rn_cancel.rect[0] + rn_cancel.rect[2] * 0.5,
+                rn_cancel.rect[1] + rn_cancel.rect[3] * 0.5,
+                size,
+                fb,
+                false,
+                false,
+            )
+        });
+        assert!(handled);
+        assert!(
+            ui.radial.screen.naming.is_none(),
+            "moved Done over Cancel must apply Done (taking naming), not Cancel"
+        );
+        assert!(events.contains(&Event::Changed));
+        assert_eq!(ui.page(), Page::Main);
     }
 }
 

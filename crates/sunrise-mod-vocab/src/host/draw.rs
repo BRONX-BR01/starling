@@ -159,7 +159,9 @@ pub trait DrawContext {
     /// a clock the scene owns, kept per calling mod and clock id. A scene of blocks
     /// alone keeps no state. Refused by name ([`SceneError`]): over a cap (16
     /// entities, 512 live particles, 4 animating scenes a frame), an entity
-    /// `entity` would refuse, or input that isn't drawable.
+    /// `entity` would refuse, or input that isn't drawable. A nonpositive or nonfinite scale
+    /// is `BadView` before anything else happens: it keeps no scene, advances no clock and
+    /// spends none of the frame's animation budget.
     /// API @API:scenes_in_screens@.
     fn draw_scene(
         &mut self,
@@ -268,7 +270,11 @@ pub trait BlockEntityDrawContext {
     }
     /// Keeps what this call drew, with neither `block_entity_submit` nor
     /// `block_entity_render_bounding_box` called until its state, block entity,
-    /// light or resource packs change. Parts marked with `spin` keep turning on the
+    /// light, resource packs or the font's glyph cache change. A kept draw not drawn
+    /// for 100 ticks is dropped, and the next frame that draws the block submits it
+    /// again. A draw that fills the frame's entity quad batch is not kept (it may have
+    /// been cut short; a later frame with room extracts it again), even when it fits
+    /// exactly. Parts marked with `spin` keep turning on the
     /// animation clock (`animation_time`); other geometry stays as submitted. Do not bake frame-dependent
     /// values into kept vertices: item glint and time-dependent item models stop
     /// where they were, and neighboring blocks do not invalidate the cache.
@@ -367,7 +373,10 @@ pub trait BlockEntityDrawContext {
     /// from its front), textured with the `uv` rectangle (u0, v0, u1, v1 in
     /// texels of 16 per side) of `sprite` (`mymod:entity/screen`,
     /// `mymod:block/casing`, `block/stone`) times the 0xRRGGBB `tint`
-    /// (0xFFFFFF for none). False for an unknown sprite. Its UVs are texels of 16; those of
+    /// (0xFFFFFF for none). True when the quad's four vertices are appended to the current
+    /// draw; false, with nothing appended, for an unknown sprite, a transformed position or UV
+    /// that is not finite, or a quad the frame's batch has no room for, as
+    /// [`Self::textured_quad`] answers. Its UVs are texels of 16; those of
     /// [`Self::textured_quad`] are unit.
     fn quad(&mut self, sprite: &str, corners: [[f32; 3]; 4], uv: [f32; 4], tint: u32) -> bool {
         unimplemented!("BlockEntityDrawContext::draw_quad")
@@ -396,9 +405,11 @@ pub trait BlockEntityDrawContext {
     /// It takes only a dynamic texture id: a render type made for any other id, such as a
     /// texture in the resource packs, draws nothing and returns false.
     ///
-    /// Returns false, appending nothing, when `render_type` is not one of the three
-    /// texture-taking built-ins or is stale, when no dynamic texture named by it is live, when a
-    /// corner or UV is not finite, or in a first-person hand draw. It never panics.
+    /// Returns true when the quad's four vertices are appended to the current draw. Returns
+    /// false, appending nothing, when `render_type` is not one of the three texture-taking
+    /// built-ins or is stale, when no dynamic texture named by it is live, when a corner or UV
+    /// is not finite, when the frame's batch has no room for the quad, or in a first-person hand
+    /// or arm draw (`render_hand`, `render_arm`). It never panics.
     fn textured_quad(
         &mut self,
         render_type: RenderTypeRef,

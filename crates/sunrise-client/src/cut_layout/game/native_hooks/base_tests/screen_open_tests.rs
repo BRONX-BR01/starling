@@ -171,13 +171,10 @@ pub(crate) fn with_game_of(
 ) {
     with_mods(mods, || {
         crate::game::server_side::native_entity_refs::tests::with_client_game(|game| {
-            game.player = Some(
-                sunrise_sim::motion::PlayerMotion::new(
-                    game.motion,
-                    sunrise_core::geometry::Vec3::ZERO,
-                )
-                .unwrap(),
-            );
+            game.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                game.motion,
+                sunrise_core::geometry::Vec3::ZERO,
+            ));
             test(game);
         });
     });
@@ -208,6 +205,7 @@ pub(crate) fn observed(id: &'static str, overlay: bool) -> Option<ObservedScreen
         menu: None,
         menu_generation: None,
         dialog_key: None,
+        sub_page: 0,
         title: None,
         rect: [0.0; 4],
         screen_size: [0.0; 2],
@@ -269,7 +267,7 @@ fn title_hook_requests_one_orderly_quit() {
     impl Hooks for QuitProbe {
         fn screen_key_pressed_pre(
             &self,
-            host: &dyn ClientHost,
+            host: &mut dyn ClientHost,
             event: &mut ScreenKeyPressedPreEvent<'_>,
         ) -> Flow {
             if event.screen.id != "title" {
@@ -458,13 +456,10 @@ fn mod_screen_open_replaces_vanilla_screens_overlays_and_mod_screens() {
             let renderer = game.new_renderer(window).unwrap();
             game.test_set_renderer(renderer);
             *game.test_title_mut() = None;
-            game.player = Some(
-                sunrise_sim::motion::PlayerMotion::new(
-                    game.motion,
-                    sunrise_core::geometry::Vec3::ZERO,
-                )
-                .unwrap(),
-            );
+            game.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                game.motion,
+                sunrise_core::geometry::Vec3::ZERO,
+            ));
             game.client.focused = true;
 
             // 2) Opens over `Screen::Paused`, fires opening/closing/init_post.

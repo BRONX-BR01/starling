@@ -40,7 +40,6 @@ impl crate::game::ClientGame<'_> {
                 self.mobs[index].kind.id.trim_start_matches("minecraft:")
             );
             self.remote_sweep_event(&kind, true);
-            self.pvp_attacked(id, distance);
             self.remote_player_attack(index);
         } else if let Some(projectile) = self
             .common
@@ -49,7 +48,7 @@ impl crate::game::ClientGame<'_> {
             .iter()
             .find(|p| p.id as i32 == id)
         {
-            if !sunrise_gameplay_common::game::deflect_common::redirectable(projectile) {
+            if !self.projectile_redirectable(projectile) {
                 let bullet = matches!(
                     projectile.kind,
                     sunrise_sim::projectiles::ProjectileKind::ShulkerBullet { .. }

@@ -541,6 +541,7 @@ name = "cargo-sunrise-mod"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "cap-std",
  "dunce",
  "getrandom 0.4.3",
  "libc",
@@ -4651,7 +4652,6 @@ dependencies = [
  "sunrise-java-properties",
  "sunrise-level",
  "sunrise-mod-api",
- "sunrise-mod-api-gen",
  "sunrise-mod-api-macros",
  "sunrise-mod-package",
  "sunrise-mod-runtime",
@@ -4832,7 +4832,6 @@ dependencies = [
  "rustix 1.1.5",
  "serde",
  "serde_json",
- "sha1",
  "sha2 0.10.9",
  "smallvec",
  "sunrise-assets",
@@ -4945,6 +4944,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sunrise-entity-data"
+version = "0.1.0"
+dependencies = [
+ "sunrise-core",
+ "sunrise-game-data",
+ "sunrise-mod-vocab",
+ "sunrise-world",
+]
+
+[[package]]
 name = "sunrise-friends"
 version = "0.1.0"
 dependencies = [
@@ -5016,6 +5025,7 @@ dependencies = [
  "sunrise-core",
  "sunrise-game-data",
  "sunrise-gameplay-common",
+ "sunrise-hooks",
  "sunrise-items",
  "sunrise-java-properties",
  "sunrise-level",
@@ -5759,6 +5769,7 @@ dependencies = [
  "fs4",
  "getrandom 0.3.4",
  "glam",
+ "indexmap",
  "log",
  "mio",
  "png",
@@ -5773,7 +5784,9 @@ dependencies = [
  "sunrise-border",
  "sunrise-command",
  "sunrise-core",
+ "sunrise-entity-data",
  "sunrise-game-data",
+ "sunrise-hooks",
  "sunrise-items",
  "sunrise-java-properties",
  "sunrise-level",
@@ -5865,6 +5878,7 @@ dependencies = [
  "sunrise-mod-vocab",
  "sunrise-threads",
  "tar",
+ "tempfile",
  "ureq",
  "xxhash-rust",
 ]

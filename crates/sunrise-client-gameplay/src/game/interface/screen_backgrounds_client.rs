@@ -27,7 +27,7 @@ impl crate::game::ClientGame<'_> {
         }
         // Camera.depthFar, as the renderer's far plane.
         let depth_far = sunrise_client::camera::depth_far(
-            self.terrain_distance(),
+            self.effective_render_distance(),
             self.client.settings.cloud_range,
         );
         if !self.client.border_renderer.prepare(
@@ -116,8 +116,12 @@ impl crate::game::ClientGame<'_> {
         batch: &mut HudBatch,
         overlay_id: &'static str,
     ) {
+        if sunrise_client::widgets::is_collecting_widgets() {
+            return;
+        }
         if self.observed_overlay_now() == Some(overlay_id) {
             self.draw_mounted_screen_widgets(batch);
+            self.draw_pending_widget_tooltip(batch);
         }
     }
     pub fn draw_screen_phase(
@@ -125,6 +129,9 @@ impl crate::game::ClientGame<'_> {
         batch: &mut HudBatch,
         phase: sunrise_client::screen_draw::RenderPhase,
     ) {
+        if sunrise_client::widgets::is_collecting_widgets() {
+            return;
+        }
         use sunrise_client::screen_draw::RenderPhase;
         if matches!(phase, RenderPhase::Foreground) {
             if !self.screen_over_playing() {
@@ -156,6 +163,10 @@ impl crate::game::ClientGame<'_> {
     /// This is a notice; mounted children draw
     /// inside the Pre-guarded contents pass (`draw_screen_phase`).
     pub(in crate::game) fn draw_screen_with_post_hook(&self, batch: &mut HudBatch) {
+        if sunrise_client::widgets::is_collecting_widgets() {
+            return;
+        }
+        self.draw_pending_widget_tooltip(batch);
         if let Some(view) = self.screen_render_view(batch) {
             self.screen_render_end(batch, &view);
         }
@@ -163,24 +174,42 @@ impl crate::game::ClientGame<'_> {
     /// `ScreenEvent.Render.Pre` for the open screen: whether it draws.
     /// Background and Foreground are reported by the screen while drawing.
     pub(in crate::game) fn draw_screen_with_pre_hook(&self, batch: &mut HudBatch) -> bool {
-        match self.screen_render_view(batch) {
+        if sunrise_client::widgets::is_collecting_widgets() {
+            return true;
+        }
+        let drawn = match self.screen_render_view(batch) {
             Some(view) => self.screen_render_begin(batch, &view),
             None => true,
+        };
+        if !drawn {
+            sunrise_client::widgets::mark_render_vetoed();
         }
+        drawn
     }
     /// `draw_screen_with_post_hook` for the title's own screen, once a frame,
     /// after it has drawn and before the toasts.
     pub(in crate::game) fn draw_title_screen_with_post_hook(&self, batch: &mut HudBatch) {
+        if sunrise_client::widgets::is_collecting_widgets() {
+            return;
+        }
+        self.draw_pending_widget_tooltip(batch);
         if let Some(view) = self.title_screen_render_view(batch) {
             self.screen_render_end(batch, &view);
         }
     }
     /// `draw_screen_with_pre_hook` for the title's own screens.
     pub(in crate::game) fn draw_title_screen_with_pre_hook(&self, batch: &mut HudBatch) -> bool {
-        match self.title_screen_render_view(batch) {
+        if sunrise_client::widgets::is_collecting_widgets() {
+            return true;
+        }
+        let drawn = match self.title_screen_render_view(batch) {
             Some(view) => self.screen_render_begin(batch, &view),
             None => true,
+        };
+        if !drawn {
+            sunrise_client::widgets::mark_render_vetoed();
         }
+        drawn
     }
     /// `Screen.extractBlurredBackground` over the panorama or the world and
     /// HUD, when `menuBackgroundBlurriness` is at least 1.
@@ -209,6 +238,9 @@ impl crate::game::ClientGame<'_> {
         screen: &str,
         batch: &mut HudBatch,
     ) {
+        if sunrise_client::widgets::is_collecting_widgets() {
+            return;
+        }
         let mut canceled = false;
         self.native_screen_transparent_background(screen, batch, &mut canceled);
         if !canceled {
@@ -250,34 +282,10 @@ impl crate::game::ClientGame<'_> {
         debug_assert_eq!(self.slot_count(), self.slots().len());
         Some(self.screen_view(batch, screen))
     }
-    /// Whether the screen on top asked for the panorama through
-    /// [`sunrise_client::screen_draw::Backdrop`].
-    ///
-    /// This is the opt-in path for Sunrise's own screens: a screen sets its
-    /// `backdrop` and the renderer draws the panorama behind it, instead of
-    /// every such screen needing its own branch in `shows_panorama`. Vanilla
-    /// screens leave the backdrop at `None` and so never reach this.
-    ///
-    /// Only in a menu: in a world the panorama would replace the world the
-    /// player is standing in, which is not what any of these screens want.
-    pub(in crate::game::client_side) fn screen_wants_panorama(&self) -> bool {
-        use sunrise_client::screen_draw::Backdrop;
-        if self.common.player.is_some() {
-            return false;
-        }
-        self.client
-            .chat_ui
-            .options
-            .pack_screen
-            .as_ref()
-            .is_some_and(|p| p.backdrop == Backdrop::Panorama)
-    }
     /// The frame shows the title's panorama, not a level: the title screen, or a
     /// LevelLoadingScreen (Reason.OTHER), which draws it too.
     pub fn shows_panorama(&self) -> bool {
-        // The two cases that always had one: the title screen and waiting on
-        // a server. Left exactly as they were.
-        self.client.title.0.is_some() || self.remote_loading() || self.screen_wants_panorama()
+        self.client.title.0.is_some() || self.remote_loading()
     }
     /// `GameRenderer.update`'s `requestedPostEffects`: `end_of_frame` (a resource
     /// pack's own chain), then the server's `LocalPlayer.postEffects`, then the

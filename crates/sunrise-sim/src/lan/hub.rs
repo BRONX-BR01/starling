@@ -213,6 +213,8 @@ pub struct TickCtx<'a> {
 
 /// Destination placement and viewed-level handoff after the command-tree send.
 pub struct LevelChange {
+    /// A direct teleport keeps its prior velocity instead of sending a stop.
+    pub keep_motion: bool,
     at: [f64; 3],
     yaw: f32,
     pitch: Option<f32>,
@@ -1465,6 +1467,15 @@ impl Hub {
         if g.brand == "sunrise" {
             super::recipes::send_content(g);
             super::recipes::advertise_viewer_channels(g);
+            // If a `/reload` committed between configuration and placement, resend the current
+            // generation's tags before sending its data maps so client listeners never pair old
+            // tag membership with new data-map rows.
+            if g.sender.config_sync_generation != 0
+                && g.sender.config_sync_generation != self.sync.generation
+            {
+                g.send(&C::UpdateTags(self.sync.tags_for_brand(&g.brand)));
+            }
+            crate::data_map_net::sync_connection(&g.sender, &self.lan.shared.data_maps_known);
         }
         self.send_permission_level(i);
         Some(i)
@@ -1774,18 +1785,9 @@ impl Hub {
 
     /// ClientboundUpdateMobEffectPacket for one of the guest's effects.
     fn send_effect(&mut self, i: usize, e: &EffectInstance, blend: bool) -> Option<SentEffect> {
-        let effect = self
-            .sync
-            .id("minecraft:mob_effect", crate::brewing::namespaced(e.id))?;
+        self.send_entity_effect(i, self.guests[i].entity_id, e, blend)?;
         let flags = PlayerEffects::flags(e);
         let g = &self.guests[i];
-        g.send(&C::UpdateMobEffect(play::UpdateMobEffect {
-            id: g.entity_id,
-            effect,
-            amplifier: e.amplifier,
-            duration: e.duration,
-            flags: flags | if blend { 8 } else { 0 },
-        }));
         Some(SentEffect {
             id: e.id,
             amplifier: e.amplifier,
@@ -1793,6 +1795,29 @@ impl Hub {
             duration: e.duration,
             tick_count: g.effects.tick_count,
         })
+    }
+
+    /// `new ClientboundUpdateMobEffectPacket(entityId, effect, blend)` to guest `i`, for its own
+    /// effect or another entity's (`PlayerList.sendActiveEffects`). None for an effect the
+    /// registry sync does not name.
+    pub fn send_entity_effect(
+        &self,
+        i: usize,
+        entity_id: i32,
+        e: &EffectInstance,
+        blend: bool,
+    ) -> Option<()> {
+        let effect = self
+            .sync
+            .id("minecraft:mob_effect", crate::brewing::namespaced(e.id))?;
+        self.guests[i].send(&C::UpdateMobEffect(play::UpdateMobEffect {
+            id: entity_id,
+            effect,
+            amplifier: e.amplifier,
+            duration: e.duration,
+            flags: PlayerEffects::flags(e) | if blend { 8 } else { 0 },
+        }));
+        Some(())
     }
 
     /// PlayerList.sendActivePlayerEffects: every effect, unblended, when the
@@ -2092,7 +2117,7 @@ impl Hub {
         relatives: i32,
         shift: [f64; 3],
     ) {
-        self.send_position_correction(i, position, relatives, shift, None);
+        self.send_position_correction(i, position, relatives, shift, 0.0, None);
     }
 
     fn send_position_correction(
@@ -2101,6 +2126,7 @@ impl Hub {
         position: Option<[f64; 3]>,
         relatives: i32,
         shift: [f64; 3],
+        yaw_shift: f32,
         travel_velocity: Option<[f64; 3]>,
     ) {
         let ticks = self.ticks;
@@ -2122,7 +2148,7 @@ impl Hub {
             let id = g.teleport_counter;
             g.awaiting_teleport = Some((id, g.position));
             g.pending_travel_velocity = travel_velocity;
-            let turn = relatives & (play::relative::Y_ROT | play::relative::X_ROT) != 0;
+            use play::relative::{X_ROT, Y_ROT};
             // A relative axis (X, Y, Z: bits 0 to 2) goes as its shift: none for a rotation or
             // motion alone (`follow_passage`), the displacement for a move.
             let at =
@@ -2131,8 +2157,12 @@ impl Hub {
                 teleport: id,
                 position: at,
                 delta: travel_velocity.unwrap_or([0.0; 3]),
-                yaw: if turn { 0.0 } else { g.yaw },
-                pitch: if turn { 0.0 } else { g.pitch },
+                yaw: if relatives & Y_ROT != 0 {
+                    yaw_shift
+                } else {
+                    g.yaw
+                },
+                pitch: if relatives & X_ROT != 0 { 0.0 } else { g.pitch },
                 relatives,
             }));
         });
@@ -2348,7 +2378,7 @@ impl Hub {
                 Some(ParticleData::GeyserBase(water_blocks, burst_impulse_base))
             }
             T::Vibration => {
-                use mod_api::client::particles::PositionSource;
+                use mod_api::PositionSource;
                 use sunrise_protocol::entity_data::PositionSource as NetworkPositionSource;
                 let (source, _, ticks) = options.vibration.as_ref()?;
                 let source = match source {
@@ -2453,7 +2483,7 @@ impl Hub {
             ) => Some(ParticleData::GeyserBase(*water_blocks, *burst_impulse_base)),
             (T::GeyserBase | T::GeyserPoof, _) => return None,
             (T::Vibration, D::Vibration { source, ticks }) => {
-                use mod_api::client::particles::PositionSource;
+                use mod_api::PositionSource;
                 use sunrise_protocol::entity_data::PositionSource as NetworkPositionSource;
                 let source = match source {
                     PositionSource::Block(pos) => NetworkPositionSource::Block(*pos),
@@ -2685,6 +2715,7 @@ impl Hub {
             &crate::fast_hash::FxHashMap<u32, sunrise_mod_runtime::attachments::Attachments>,
         >,
     ) {
+        let prepare_span = crate::spans::guard("lan_track_prepare");
         let mut all: Vec<EntityState> = Vec::with_capacity(ctx.entities.len() + self.guests.len());
         let modified_particles =
             mod_api::__private::listened(mod_api::HookId::EffectParticleModification);
@@ -2767,11 +2798,13 @@ impl Hub {
             self.sync_attachments.then_some(&attachment_lookup);
         level.range_percent = Some(self.entity_range_percent);
         let (types, sync) = (&mut self.entity_types, &self.sync);
+        drop(prepare_span);
         level.tick(&entities, &self.riding, &mut viewers, attachments, |kind| {
             entity_type(types, sync, kind)
         });
         drop(viewers);
         drop(player_attachments);
+        let send_span = crate::spans::guard("lan_track_send");
         // While a mod listens, a player's output that started or stopped tracking waits for the
         // game to tell the mods at each pairing's packet (`tracking_pass`).
         let hold = tracking_pass::tracking_listened();
@@ -2799,6 +2832,7 @@ impl Hub {
         }
         self.entity_out = outs;
         self.send_view_entities(views);
+        drop(send_span);
         self.entities.insert(self.config.dimension.clone(), level);
     }
 
@@ -3111,8 +3145,16 @@ impl Hub {
     pub fn finish_reload_resources(&mut self, owners: &mut AdvancementOwners<'_>) {
         self.native_reload_pending = false;
         let sync = self.sync.clone();
-        // broadcastAll(ClientboundUpdateTagsPacket).
-        self.broadcast(&C::UpdateTags(sync.tags.clone()));
+        // broadcastAll(ClientboundUpdateTagsPacket), then synced data maps.
+        for guest in self.online_players() {
+            guest.send(&C::UpdateTags(sync.tags_for_brand(&guest.brand)));
+            if guest.brand == "sunrise" {
+                crate::data_map_net::sync_connection(
+                    &guest.sender,
+                    &self.lan.shared.data_maps_known,
+                );
+            }
+        }
         // For each player: ClientboundUpdateRecipesPacket, then sendInitialRecipeBook.
         for i in 0..self.guests.len() {
             if !self.guests[i].placed {
@@ -3597,7 +3639,7 @@ fn equipment_source(g: &Guest, index: usize) -> Option<&ItemStack> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     mod carried_check_tests;
     mod cave_air_tests;
     mod collision_exclusion_tests;
@@ -4473,8 +4515,10 @@ mod tests {
         assert!(Arc::ptr_eq(&registry, &hub.rule_registry));
     }
 
-    /// [`hub_with_a_guest`] over a sync the test built.
-    fn hub_with_sync(sync: SyncData) -> (Hub, std::sync::mpsc::Receiver<crate::lan::Out>) {
+    /// A hub with one placed guest, no network listener, and the test's registries.
+    pub(in crate::lan) fn hub_with_sync(
+        sync: SyncData,
+    ) -> (Hub, std::sync::mpsc::Receiver<crate::lan::Out>) {
         hub_with_net(
             sync,
             crate::lan::NetConfig {
@@ -4918,6 +4962,7 @@ mod tests {
             hub.guests.update(0, |g| {
                 g.menu = Some(super::super::menu::Menu {
                     window: 1,
+                    active_chest: None,
                     kind: 2,
                     pos: Some(k),
                     slots: super::super::menu::Slots::Block(k),
@@ -5812,8 +5857,7 @@ mod tests {
         let assets = crate::assets::Assets::load(&root).unwrap();
         let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
         let mut body =
-            crate::motion::PlayerMotion::new(&resources, sunrise_core::geometry::Vec3::ZERO)
-                .unwrap();
+            crate::motion::PlayerMotion::new(&resources, sunrise_core::geometry::Vec3::ZERO);
         body.ticks_frozen = 140;
         let (mut hub, rx) = hub_with_a_guest();
         {
@@ -5860,6 +5904,57 @@ mod tests {
             }
         }
         sent
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn nether_portal_landing_rotates_the_same_body_and_sends_its_delta() {
+        use play::relative::{DELTA_X, DELTA_Y, DELTA_Z, ROTATE_DELTA, X_ROT, Y_ROT};
+        use sunrise_core::geometry::Vec3;
+        let relatives = DELTA_X | DELTA_Y | DELTA_Z | ROTATE_DELTA | X_ROT | Y_ROT;
+        let motion = crate::test_fixtures::prepared_motion();
+        let at = [10.5, 70.0, 10.5];
+        for (turn, expected_z) in [(0.0, 0.0), (90.0, 2.0)] {
+            let (mut hub, rx) = hub_with_a_guest();
+            let mut body = Box::new(crate::motion::PlayerMotion::new(&motion, Vec3::ZERO));
+            body.velocity = Vec3::new(1.0, 0.25, 0.0);
+            let identity = std::ptr::from_ref(body.as_ref());
+            hub.guests.update(0, |g| {
+                g.motion = Some(body);
+                g.yaw = 15.0;
+                g.pitch = 24.0;
+                g.known_movement = [2.0, 0.5, 0.0];
+                g.landing = true;
+            });
+            hub.land(0, at, turn, relatives);
+            let body = hub.guests[0].motion.as_deref().unwrap();
+            assert_eq!(std::ptr::from_ref(body), identity);
+            assert_eq!(body.position.components(), at);
+            assert_eq!(body.yaw, 15.0 + turn);
+            assert_eq!(body.velocity.y, 0.5);
+            assert_eq!(body.velocity.z, expected_z);
+            if turn == 0.0 {
+                assert_eq!(body.velocity.x, 2.0);
+            }
+            let correction = rx
+                .try_iter()
+                .find_map(|out| {
+                    let crate::lan::Out::Packet(bytes) = out else {
+                        return None;
+                    };
+                    let mut reader = sunrise_protocol::buf::Reader::new(&bytes);
+                    let id = reader.varint().unwrap();
+                    match C::decode(id, reader.rest()) {
+                        Ok(C::PlayerPosition(packet)) => Some(packet),
+                        _ => None,
+                    }
+                })
+                .expect("portal position correction");
+            assert_eq!(correction.position, at);
+            assert_eq!((correction.yaw, correction.pitch), (turn, 0.0));
+            assert_eq!(correction.relatives, relatives);
+            assert_eq!(correction.delta, [0.0; 3]);
+        }
     }
 
     /// A command's teleport carries its relative axes as the position
@@ -6792,6 +6887,7 @@ mod tests {
         hub.guests.update(0, |g| {
             g.menu = Some(super::super::menu::Menu {
                 window: 1,
+                active_chest: None,
                 kind: 2,
                 pos: Some(pos),
                 slots: super::super::menu::Slots::Block(pos),

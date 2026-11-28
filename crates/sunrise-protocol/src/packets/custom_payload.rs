@@ -79,7 +79,6 @@ fn uses_registered_payload_codec(channel: &str, play: bool, clientbound: bool) -
                 clientbound
             }
         }
-        "sunrise:lod" => play || clientbound,
         crate::attachment_sync::CHANNEL
         | crate::collider_sync::CHANNEL
         | crate::connection_groups::CHANNEL
@@ -249,7 +248,6 @@ mod tests {
             ("sunrise:passage_sync", [false, false, false, true]),
             ("sunrise:passage_cross", [false, false, true, false]),
             ("sunrise:carry_age", [false, false, true, false]),
-            ("sunrise:lod", [false, true, true, true]),
             ("sunrise:block_registry", [true, true, false, false]),
             ("sunrise:recipe_content", [false, false, false, true]),
             ("sunrise:recipe_transfer", [false, false, true, true]),
@@ -282,6 +280,10 @@ mod tests {
             assert!(ClientboundPayload::check(channel, 1_048_577, None).is_err());
         }
         assert!(is_reserved_channel("sunrise:recipe_check"));
+        assert!(is_reserved_channel("sunrise:custom_registries"));
+        assert!(is_reserved_channel("sunrise:data_map_known"));
+        assert!(is_reserved_channel("sunrise:data_map_known_reply"));
+        assert!(is_reserved_channel("sunrise:data_map_sync"));
         assert!(is_reserved_channel("sunrise:datapack_registries"));
         assert!(is_reserved_channel("sunrise:datapack_offer"));
         assert!(is_reserved_channel("sunrise:perf"));
