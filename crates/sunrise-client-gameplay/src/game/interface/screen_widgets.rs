@@ -67,6 +67,7 @@ pub(in crate::game) struct ActiveEngineTarget {
     pub(in crate::game) key: widgets::EngineWidgetKey,
     pub(in crate::game) button: i32,
     pub(in crate::game) native_action: Option<u64>,
+    pub(in crate::game) original_rect: [f32; 4],
     pub(in crate::game) redirect: Option<([f32; 4], [f32; 4])>,
 }
 
@@ -1567,14 +1568,63 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
+    fn inventory_press_child(
+        &mut self,
+        tag: u64,
+        button: MouseButton,
+        mapped_cursor: (f32, f32),
+        original_rect: [f32; 4],
+        capture_drag: bool,
+    ) -> bool {
+        let left = button == MouseButton::Left;
+        let right = button == MouseButton::Right;
+        let subsystem = tag >> 32;
+        let payload = (tag & 0xFFFF_FFFF) as u32;
+        let handled = match subsystem {
+            1 => left && self.merchant_press_child(payload as usize),
+            2 => left && self.beacon_press_child(payload),
+            3 => left && self.anvil_name_press_child(mapped_cursor, original_rect),
+            4 => {
+                (left || right)
+                    && self.recipe_book_press_child(
+                        payload,
+                        right,
+                        mapped_cursor,
+                        original_rect,
+                        capture_drag,
+                    )
+            }
+            _ => false,
+        };
+        if handled {
+            self.client.inv_clicks.skip_release();
+        }
+        handled
+    }
+
+    fn inventory_drag_child(&mut self, tag: u64, mapped_cursor: (f32, f32)) -> bool {
+        let subsystem = tag >> 32;
+        let payload = (tag & 0xFFFF_FFFF) as u32;
+        subsystem == 4 && self.recipe_book_drag_child(payload, mapped_cursor)
+    }
+
+    fn inventory_release_child(&mut self, tag: u64) -> bool {
+        let subsystem = tag >> 32;
+        let payload = (tag & 0xFFFF_FFFF) as u32;
+        subsystem == 4 && self.recipe_book_release_child(payload)
+    }
+
     /// Dispatch a press directly to the selected engine child's native action bound on its
     /// reconciled widget record, without re-entering whole-screen coordinate hit-testing.
+    /// `capture_drag` is true only for a live primary-button pointer press, so a programmatic
+    /// `press(id)` or non-primary press never retargets an in-flight physical drag.
     fn dispatch_selected_child_press(
         &mut self,
         tag: u64,
         button: MouseButton,
         mapped_cursor: (f32, f32),
         original_rect: [f32; 4],
+        capture_drag: bool,
     ) -> Result<bool> {
         let left = button == MouseButton::Left;
         if self.client.command_prompt.0.is_some() {
@@ -1599,7 +1649,7 @@ impl crate::game::ClientGame<'_> {
         }
         if self.dialog_open() {
             return Ok(if left {
-                self.dialog_press_child(tag, mapped_cursor, original_rect)?
+                self.dialog_press_child(tag, mapped_cursor, original_rect, capture_drag)?
             } else {
                 false
             });
@@ -1618,8 +1668,19 @@ impl crate::game::ClientGame<'_> {
             return Ok(left && self.sign_edit_press_child(tag));
         }
         match self.client.screen {
-            super::Screen::BlockEditor => {
-                Ok(left && self.block_editor_press_child(tag, mapped_cursor, original_rect))
+            super::Screen::BlockEditor => Ok(left
+                && self.block_editor_press_child(tag, mapped_cursor, original_rect, capture_drag)),
+            super::Screen::Inventory => Ok(self.inventory_press_child(
+                tag,
+                button,
+                mapped_cursor,
+                original_rect,
+                capture_drag,
+            )),
+            super::Screen::Creative => {
+                let right = button == MouseButton::Right;
+                Ok((left || right)
+                    && self.creative_press_child(tag, right, mapped_cursor, original_rect))
             }
             super::Screen::Stats => Ok(left && self.stats_press_child(tag)),
             super::Screen::DebugOptions => {
@@ -1656,6 +1717,45 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
+    /// Dispatch a drag directly to the captured engine child's bound native action tag so page
+    /// state cannot retarget an in-flight physical gesture to another child.
+    fn dispatch_selected_child_drag(
+        &mut self,
+        tag: u64,
+        button: MouseButton,
+        mapped_cursor: (f32, f32),
+        original_rect: [f32; 4],
+    ) -> Result<bool> {
+        let left = button == MouseButton::Left;
+        if !left {
+            return Ok(false);
+        }
+        if self.dialog_open() {
+            return Ok(self.dialog_drag_child(tag, mapped_cursor, original_rect));
+        }
+        match self.client.screen {
+            super::Screen::BlockEditor => Ok(self.block_editor_drag_child(tag, mapped_cursor)),
+            super::Screen::Inventory => Ok(self.inventory_drag_child(tag, mapped_cursor)),
+            _ => Ok(false),
+        }
+    }
+
+    /// Dispatch a release directly to the captured engine child's bound native action tag.
+    fn dispatch_selected_child_release(&mut self, tag: u64, button: MouseButton) -> Result<bool> {
+        let left = button == MouseButton::Left;
+        if !left {
+            return Ok(false);
+        }
+        if self.dialog_open() {
+            return Ok(self.dialog_release_child(tag));
+        }
+        match self.client.screen {
+            super::Screen::BlockEditor => Ok(self.block_editor_release_child(tag)),
+            super::Screen::Inventory => Ok(self.inventory_release_child(tag)),
+            _ => Ok(false),
+        }
+    }
+
     /// Cancel any in-flight native drag on the active screen when the captured widget becomes
     /// ineligible (hidden, disabled, removed, or replaced) mid-drag.
     fn cancel_active_engine_drag(&mut self) {
@@ -1665,6 +1765,9 @@ impl crate::game::ClientGame<'_> {
         }
         match self.client.screen {
             super::Screen::BlockEditor => self.block_editor_cancel_drag(),
+            super::Screen::Inventory => {
+                let _ = self.recipe_book_release();
+            }
             super::Screen::WorldOptions => {
                 let _ = self.world_options_release();
             }
@@ -1732,6 +1835,7 @@ impl crate::game::ClientGame<'_> {
                                 key: t.key.clone(),
                                 button: t.button,
                                 native_action: t.native_action,
+                                original_rect: hit.original_rect,
                                 redirect,
                             })
                         }
@@ -1748,9 +1852,25 @@ impl crate::game::ClientGame<'_> {
                 self.cancel_active_engine_drag();
                 Ok(false)
             }
-            DragTarget::Ready(target) => self.dispatch_selected_engine_target(&target, |game| {
-                game.screen_drag_response(overlay, button, framebuffer, gui)
-            }),
+            DragTarget::Ready(target) => {
+                if let Some(tag) = target.native_action {
+                    let mapped_cursor = if let Some((resolved, original)) = target.redirect {
+                        Self::map_redirect_cursor(self.client.cursor, resolved, original)
+                    } else {
+                        self.client.cursor
+                    };
+                    self.dispatch_selected_child_drag(
+                        tag,
+                        button,
+                        mapped_cursor,
+                        target.original_rect,
+                    )
+                } else {
+                    self.dispatch_selected_engine_target(&target, |game| {
+                        game.screen_drag_response(overlay, button, framebuffer, gui)
+                    })
+                }
+            }
             DragTarget::None => self.with_screen_input_overrides(|game| {
                 game.screen_drag_response(overlay, button, framebuffer, gui)
             }),
@@ -1823,6 +1943,7 @@ impl crate::game::ClientGame<'_> {
                                     key: t.key,
                                     button: t.button,
                                     native_action: t.native_action,
+                                    original_rect: hit.original_rect,
                                     redirect,
                                 })
                             }
@@ -1838,10 +1959,15 @@ impl crate::game::ClientGame<'_> {
                     self.cancel_active_engine_drag();
                     Ok(false)
                 }
-                ReleaseTarget::Matched(target) => self
-                    .dispatch_selected_engine_target(&target, |game| {
-                        game.route_screen_button(button, code, false, double_click)
-                    }),
+                ReleaseTarget::Matched(target) => {
+                    if let Some(tag) = target.native_action {
+                        self.dispatch_selected_child_release(tag, button)
+                    } else {
+                        self.dispatch_selected_engine_target(&target, |game| {
+                            game.route_screen_button(button, code, false, double_click)
+                        })
+                    }
+                }
                 ReleaseTarget::None => self.with_screen_input_overrides(|game| {
                     game.route_screen_button(button, code, false, double_click)
                 }),
@@ -1929,6 +2055,7 @@ impl crate::game::ClientGame<'_> {
                     key,
                     button: code,
                     native_action,
+                    original_rect: original,
                     redirect,
                 };
                 if is_primary {
@@ -1946,7 +2073,13 @@ impl crate::game::ClientGame<'_> {
                     self.client.cursor
                 };
                 let res = if let Some(tag) = native_action {
-                    self.dispatch_selected_child_press(tag, button, mapped_cursor, original)
+                    self.dispatch_selected_child_press(
+                        tag,
+                        button,
+                        mapped_cursor,
+                        original,
+                        is_primary,
+                    )
                 } else {
                     self.dispatch_selected_engine_target(&target, |game| {
                         game.route_screen_button(button, code, true, double_click)
@@ -3766,7 +3899,7 @@ impl ScreenWidgets for crate::game::ClientGame<'_> {
                 }
                 let center = (ox + ow * 0.5, oy + oh * 0.5);
                 let handled = if let Some(tag) = native_action {
-                    self.dispatch_selected_child_press(tag, MouseButton::Left, center, rect)
+                    self.dispatch_selected_child_press(tag, MouseButton::Left, center, rect, false)
                         .unwrap_or(false)
                 } else {
                     let prev_cursor = self.client.cursor;

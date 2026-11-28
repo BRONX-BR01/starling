@@ -410,6 +410,156 @@ impl crate::game::ClientGame<'_> {
         }
         self.paint_book_grouped(batch, &drawn)
     }
+    pub(in crate::game) fn mod_book_press_child(
+        &mut self,
+        payload: u32,
+        right: bool,
+        mapped_cursor: (f32, f32),
+        original_rect: [f32; 4],
+        capture_drag: bool,
+    ) -> bool {
+        self.refresh_mod_book();
+        let Some((open, filtering)) = self.mod_book_flags() else {
+            return false;
+        };
+        let Some(batch) = self.batch_for_size() else {
+            return false;
+        };
+        if payload == 0 {
+            if right {
+                return false;
+            }
+            if let Some(book) = self.native_screen_book().cloned() {
+                self.request_custom_book_settings(
+                    &book,
+                    mod_api::RecipeBookSettings {
+                        open: !open,
+                        filtering,
+                    },
+                );
+                return true;
+            }
+            return false;
+        }
+        if !open || self.common.spectator() {
+            return false;
+        }
+        let (xo, yo) = self.book_origin(&batch);
+        let subkind = payload >> 16;
+        let idx = (payload & 0xFFFF) as usize;
+        if right && subkind != 2 {
+            return false;
+        }
+        match (subkind, idx) {
+            (0, 1) => {
+                if let Some(search) = self.client.recipe_ui.0.search.as_mut() {
+                    search.x = original_rect[0];
+                    search.y = original_rect[1];
+                    if capture_drag {
+                        self.client.recipe_ui.0.search_drag = true;
+                    }
+                    search.focused = true;
+                    search.reset_blink();
+                    if mapped_cursor.0 >= search.x {
+                        let index = search.index_at(&self.client.gui.atlas, mapped_cursor.0);
+                        search.set_cursor(index, false);
+                    }
+                    return true;
+                }
+                false
+            }
+            (0, 2) => {
+                if let Some(book) = self.native_screen_book().cloned() {
+                    self.request_custom_book_settings(
+                        &book,
+                        mod_api::RecipeBookSettings {
+                            open,
+                            filtering: !filtering,
+                        },
+                    );
+                    return true;
+                }
+                false
+            }
+            (0, 3) => self.client.recipe_ui.0.custom.turn_page(true),
+            (0, 4) => self.client.recipe_ui.0.custom.turn_page(false),
+            (0, 5) => self.client.recipe_ui.0.custom.turn_categories(true),
+            (0, 6) => self.client.recipe_ui.0.custom.turn_categories(false),
+            (1, tab_idx) => {
+                let ui = &mut self.client.recipe_ui.0.custom;
+                let Some(index) = ui.visible_tabs().get(tab_idx).copied() else {
+                    return false;
+                };
+                let Some(id) = ui
+                    .presentation
+                    .as_ref()
+                    .and_then(|p| p.tab_ids.get(index))
+                    .cloned()
+                else {
+                    return false;
+                };
+                ui.selected = (index != 0).then_some(id);
+                ui.page = 0;
+                ui.presentation = None;
+                true
+            }
+            (2, slot_idx) => {
+                let swap_index = self.swap_index();
+                let placeable = self
+                    .native_screen_menu()
+                    .is_some_and(|menu| mod_api::RecipeBookLayout::declaring_mod(menu).is_some());
+                let ui = &mut self.client.recipe_ui.0.custom;
+                let Some(recipe) = ui
+                    .presentation
+                    .as_ref()
+                    .and_then(|p| p.recipes.get(ui.page * 20 + slot_idx))
+                    .cloned()
+                else {
+                    return false;
+                };
+                if !right && placeable {
+                    let source = recipe.sources[swap_index % recipe.sources.len()];
+                    self.request_mod_book_recipe(recipe.recipe, source);
+                    return true;
+                }
+                let (bx, by) = Self::button_pos(xo, yo, slot_idx);
+                let (x, y) = screen::overlay_origin(
+                    bx as i32,
+                    by as i32,
+                    recipe.overlay.len(),
+                    xo as i32,
+                    yo as i32,
+                );
+                ui.overlay = Some(placement::PlacementOverlay {
+                    view: OverlayView {
+                        x,
+                        y,
+                        recipes: recipe.overlay,
+                    },
+                    recipe: recipe.recipe,
+                    sources: recipe.sources,
+                });
+                true
+            }
+            (3, overlay_idx) => {
+                let Some(overlay) = self.client.recipe_ui.0.custom.overlay.take() else {
+                    return false;
+                };
+                let placeable = self
+                    .native_screen_menu()
+                    .is_some_and(|menu| mod_api::RecipeBookLayout::declaring_mod(menu).is_some());
+                if !right
+                    && placeable
+                    && let Some(&source) = overlay.sources.get(overlay_idx)
+                {
+                    self.request_mod_book_recipe(overlay.recipe, source);
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
     pub(in crate::game) fn mod_book_click(&mut self, right: bool) -> bool {
         self.refresh_mod_book();
         let Some((open, filtering)) = self.mod_book_flags() else {

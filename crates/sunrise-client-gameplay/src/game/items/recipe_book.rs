@@ -877,6 +877,183 @@ impl crate::game::ClientGame<'_> {
     // ---- clicks ----
 
     /// A click while a screen with a recipe book is open; true when the book
+    /// Directly activate a recipe book widget by its bound native action payload without
+    /// coordinate re-hit-testing. `capture_drag` is true only for live primary-button pointer
+    /// presses so a programmatic `press(id)` never retargets an in-flight search selection drag.
+    pub(in crate::game) fn recipe_book_press_child(
+        &mut self,
+        payload: u32,
+        right: bool,
+        mapped_cursor: (f32, f32),
+        original_rect: [f32; 4],
+        capture_drag: bool,
+    ) -> bool {
+        if self.native_screen_shown() {
+            return self.mod_book_press_child(
+                payload,
+                right,
+                mapped_cursor,
+                original_rect,
+                capture_drag,
+            );
+        }
+        let Some(book_type) = self.active_book() else {
+            return false;
+        };
+        let Some(batch) = self.batch_for_size() else {
+            return false;
+        };
+        self.ensure_book();
+        if payload == 0 {
+            if right {
+                return false;
+            }
+            let open = !self.book_open(book_type);
+            self.common.level.recipe_book.open[book_type.index()] = open;
+            self.build_screen();
+            self.send_book_settings(book_type);
+            if !open {
+                self.client.recipe_ui.0.overlay = None;
+            }
+            self.play_audio("minecraft:ui.button.click", None, 0.25, 1.0);
+            return true;
+        }
+        if !self.book_open(book_type) || self.common.spectator() {
+            return false;
+        }
+        self.refresh_book_view(book_type);
+        let (xo, yo) = self.book_origin(&batch);
+        let subkind = payload >> 16;
+        let idx = (payload & 0xFFFF) as usize;
+        if right && subkind != 2 {
+            return false;
+        }
+        match (subkind, idx) {
+            (0, 1) => {
+                if let Some(search) = self.client.recipe_ui.0.search.as_mut() {
+                    search.x = original_rect[0];
+                    search.y = original_rect[1];
+                    if capture_drag {
+                        self.client.recipe_ui.0.search_drag = true;
+                    }
+                    search.focused = true;
+                    search.reset_blink();
+                    let char_idx = search.index_at(&self.client.gui.atlas, mapped_cursor.0);
+                    search.set_cursor(char_idx, false);
+                    return true;
+                }
+                false
+            }
+            (0, 2) => {
+                let filtering = !self.book_filtering(book_type);
+                self.common.level.recipe_book.filtering[book_type.index()] = filtering;
+                self.send_book_settings(book_type);
+                self.client.recipe_ui.0.page = 0;
+                self.play_audio("minecraft:ui.button.click", None, 0.25, 1.0);
+                true
+            }
+            (0, 3) => {
+                let pages = self.client.recipe_ui.0.view.buttons.len().div_ceil(20);
+                if pages > 1 && self.client.recipe_ui.0.page + 1 < pages {
+                    self.client.recipe_ui.0.page += 1;
+                    self.play_audio("minecraft:ui.button.click", None, 0.25, 1.0);
+                    true
+                } else {
+                    false
+                }
+            }
+            (0, 4) => {
+                let pages = self.client.recipe_ui.0.view.buttons.len().div_ceil(20);
+                if pages > 1 && self.client.recipe_ui.0.page > 0 {
+                    self.client.recipe_ui.0.page -= 1;
+                    self.play_audio("minecraft:ui.button.click", None, 0.25, 1.0);
+                    true
+                } else {
+                    false
+                }
+            }
+            (1, tab_idx) => {
+                let Some(tab) = self.client.recipe_ui.0.view.tabs.get(tab_idx).copied() else {
+                    return false;
+                };
+                if self.client.recipe_ui.0.tab.unwrap_or(Tab::Search) != tab {
+                    self.client.recipe_ui.0.tab = Some(tab);
+                    self.client.recipe_ui.0.page = 0;
+                }
+                self.play_audio("minecraft:ui.button.click", None, 0.25, 1.0);
+                true
+            }
+            (2, slot_idx) => {
+                let first = self.client.recipe_ui.0.page * 20;
+                let Some(button) = self
+                    .client
+                    .recipe_ui
+                    .0
+                    .view
+                    .buttons
+                    .get(first + slot_idx)
+                    .cloned()
+                else {
+                    return false;
+                };
+                if right {
+                    if button.entries.len() > 1 {
+                        let (x, y) = Self::button_pos(xo, yo, slot_idx);
+                        self.open_overlay(&button, x, y, xo, yo);
+                    }
+                } else {
+                    let step = self.swap_index();
+                    let (entry, _) = button.entries[step % button.entries.len()];
+                    let shift = self.shift_down();
+                    if self.try_place(entry, shift) {
+                        self.remember_click(entry);
+                        self.close_narrow_book(book_type, &batch);
+                    }
+                }
+                true
+            }
+            (3, overlay_idx) => {
+                let Some(overlay) = self.client.recipe_ui.0.overlay.take() else {
+                    return false;
+                };
+                if !right && let Some(&(entry, _)) = overlay.entries.get(overlay_idx) {
+                    let shift = self.shift_down();
+                    if self.try_place(entry, shift) {
+                        self.remember_click(entry);
+                        self.close_narrow_book(book_type, &batch);
+                    }
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    pub(in crate::game) fn recipe_book_drag_child(
+        &mut self,
+        payload: u32,
+        mapped_cursor: (f32, f32),
+    ) -> bool {
+        if payload != 1
+            || !self.client.recipe_ui.0.search_drag
+            || !(self.mod_book_open() || self.active_book().is_some_and(|b| self.book_open(b)))
+        {
+            return false;
+        }
+        if let Some(search) = self.client.recipe_ui.0.search.as_mut()
+            && search.focused
+        {
+            search.drag_to(&self.client.gui.atlas, mapped_cursor.0);
+            return true;
+        }
+        false
+    }
+
+    pub(in crate::game) fn recipe_book_release_child(&mut self, payload: u32) -> bool {
+        payload == 1 && std::mem::take(&mut self.client.recipe_ui.0.search_drag)
+    }
+
     /// used it.
     pub(in crate::game::client_side) fn recipe_book_click(&mut self, right: bool) -> bool {
         if self.native_screen_shown() {
@@ -1892,18 +2069,21 @@ impl crate::game::ClientGame<'_> {
     ) {
         let hover = inside(self.client.cursor, bx, by, 20.0, 18.0);
         let rect = [bx, by, 20.0, 18.0];
-        match sunrise_client::widgets::resolve_engine_widget(
-            sunrise_client::widgets::EngineWidgetInput {
-                bucket: sunrise_client::widgets::WidgetBucket::Button,
-                rect,
-                label: None,
-                explicit_key: Some("recipe_book/button"),
-                active: true,
-                hovered: hover,
-                focused: false,
-                tab_order_group: 0,
-            },
-        ) {
+        let resolved = sunrise_client::widgets::with_native_action(4 << 32, || {
+            sunrise_client::widgets::resolve_engine_widget(
+                sunrise_client::widgets::EngineWidgetInput {
+                    bucket: sunrise_client::widgets::WidgetBucket::Button,
+                    rect,
+                    label: None,
+                    explicit_key: Some("recipe_book/button"),
+                    active: true,
+                    hovered: hover,
+                    focused: false,
+                    tab_order_group: 0,
+                },
+            )
+        });
+        match resolved {
             sunrise_client::widgets::ResolvedEngineWidget::Skip => {}
             sunrise_client::widgets::ResolvedEngineWidget::Unchanged => {
                 batch.sprite(
@@ -2259,6 +2439,9 @@ impl crate::game::ClientGame<'_> {
         let mut tooltip: Option<Vec<(sunrise_game_data::text::Text, u32)>> = None;
         let mut cursor_call = 0usize;
         let mut suppress_item_tooltip = false;
+        let mut tab_idx: u64 = 0;
+        let mut slot_idx: u64 = 0;
+        let mut overlay_idx: u64 = 0;
         for (widget_idx, widget) in drawn.widgets.iter().enumerate() {
             if !collecting {
                 for call_idx in cursor_call..widget.range.start {
@@ -2284,18 +2467,49 @@ impl crate::game::ClientGame<'_> {
                     ))
                 }
             };
-            match sunrise_client::widgets::resolve_engine_widget(
-                sunrise_client::widgets::EngineWidgetInput {
-                    bucket: widget.bucket,
-                    rect: widget.rect,
-                    label: label.as_ref(),
-                    explicit_key: Some(widget.explicit_key.as_str()),
-                    active: widget.active,
-                    hovered: widget.hovered,
-                    focused: widget.focused,
-                    tab_order_group: 0,
-                },
-            ) {
+            let native_tag = match widget.explicit_key.as_str() {
+                "itemGroup.search" => Some((4 << 32) | 1),
+                "recipe_book/filter" => Some((4 << 32) | 2),
+                "recipe_book/page_forward" => Some((4 << 32) | 3),
+                "recipe_book/page_backward" => Some((4 << 32) | 4),
+                "recipe_book/category_page_forward" => Some((4 << 32) | 5),
+                "recipe_book/category_page_backward" => Some((4 << 32) | 6),
+                "recipe_book/slot" => {
+                    let tag = (4 << 32) | (2 << 16) | slot_idx;
+                    slot_idx += 1;
+                    Some(tag)
+                }
+                "recipe_book/overlay_recipe" => {
+                    let tag = (4 << 32) | (3 << 16) | overlay_idx;
+                    overlay_idx += 1;
+                    Some(tag)
+                }
+                key if key.starts_with("recipe_book/tab:") => {
+                    let tag = (4 << 32) | (1 << 16) | tab_idx;
+                    tab_idx += 1;
+                    Some(tag)
+                }
+                _ => None,
+            };
+            let resolve = || {
+                sunrise_client::widgets::resolve_engine_widget(
+                    sunrise_client::widgets::EngineWidgetInput {
+                        bucket: widget.bucket,
+                        rect: widget.rect,
+                        label: label.as_ref(),
+                        explicit_key: Some(widget.explicit_key.as_str()),
+                        active: widget.active,
+                        hovered: widget.hovered,
+                        focused: widget.focused,
+                        tab_order_group: 0,
+                    },
+                )
+            };
+            let resolved = match native_tag {
+                Some(tag) => sunrise_client::widgets::with_native_action(tag, resolve),
+                None => resolve(),
+            };
+            match resolved {
                 sunrise_client::widgets::ResolvedEngineWidget::Skip => {
                     if drawn.hovered_recipe_widget == Some(widget_idx) {
                         suppress_item_tooltip = true;

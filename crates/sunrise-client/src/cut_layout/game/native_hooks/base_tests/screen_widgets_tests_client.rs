@@ -3811,7 +3811,8 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             let alpha_msg = ApiText::literal("Alpha");
             let beta_msg = ApiText::literal("Beta");
             let gain_msg = ApiText::literal("Gain");
-            let (alpha_id, beta_id, gain_id, shared_rect) = {
+            let mix_msg = ApiText::literal("Mix");
+            let (alpha_id, beta_id, gain_id, mix_id, shared_rect) = {
                 let widgets = game.screen_widgets().unwrap();
                 let children = widgets.children();
                 let alpha = children
@@ -3826,11 +3827,15 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
                     .iter()
                     .find(|c| c.message.as_ref() == Some(&gain_msg))
                     .expect("BlockEditor exposes Gain slider");
+                let mix = children
+                    .iter()
+                    .find(|c| c.message.as_ref() == Some(&mix_msg))
+                    .expect("BlockEditor exposes Mix slider");
                 assert_eq!(
                     alpha.rect, beta.rect,
                     "Alpha and Beta share identical original bounds"
                 );
-                (alpha.id, beta.id, gain.id, alpha.rect)
+                (alpha.id, beta.id, gain.id, mix.id, alpha.rect)
             };
             // Pressing Alpha by id activates ONLY button 1, never coincident button 2.
             assert!(game.screen_widgets().unwrap().press(alpha_id));
@@ -3970,6 +3975,44 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
                 be_log.lock().unwrap().is_empty(),
                 "hide-then-release must not dispatch release to the hidden widget or underneath"
             );
+
+            // Two-receiver BlockEditor drag: programmatic press(mix_id) while a live physical
+            // drag owns Gain must not retarget subsequent drag motion to Mix.
+            assert!(game.screen_widgets().unwrap().set_visible(gain_id, true));
+            move_mouse(
+                game,
+                win_id,
+                f64::from(shared_rect[0] + 10.0),
+                f64::from(shared_rect[1] + shared_rect[3] * 0.5),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            assert_eq!(
+                std::mem::take(&mut *be_log.lock().unwrap()),
+                vec!["slider:3".to_owned()],
+                "physical Left press captures Gain slider"
+            );
+            assert!(game.screen_widgets().unwrap().press(mix_id));
+            assert_eq!(
+                std::mem::take(&mut *be_log.lock().unwrap()),
+                vec!["slider:4".to_owned()],
+                "ID-directed press(mix_id) invokes Mix once"
+            );
+            move_mouse(
+                game,
+                win_id,
+                f64::from(shared_rect[0] + shared_rect[2] - 10.0),
+                f64::from(shared_rect[1] + shared_rect[3] * 0.5),
+            );
+            assert_eq!(
+                std::mem::take(&mut *be_log.lock().unwrap()),
+                vec!["slider:3".to_owned()],
+                "subsequent physical drag motion must still drive Gain, never Mix"
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, false);
+            assert_eq!(
+                game.client.screen_state.0.widgets.active_redirect_button(),
+                None
+            );
             game.close_block_editor();
             game.observe_screen();
 
@@ -4067,6 +4110,229 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
                 "UNCHANGED",
                 "non-widget text link underneath moved dialog button must not run"
             );
+
+            // Two-receiver Dialog drag: programmatic press(second_id) while a live physical
+            // drag owns First slider must not retarget subsequent drag motion to Second.
+            let two_slider_dialog = sunrise_command::snbt::parse_fully(
+                r#"{type:"minecraft:notice",title:"Sliders",inputs:[{type:"minecraft:number_range",key:"first",label:"First",start:0.0f,end:100.0f,initial:10.0f},{type:"minecraft:number_range",key:"second",label:"Second",start:0.0f,end:100.0f,initial:10.0f}],action:{label:"CloseSliders"}}"#,
+            )
+            .unwrap();
+            game.show_dialog(&two_slider_dialog);
+            game.observe_screen();
+            let close_sliders_msg = ApiText::literal("CloseSliders");
+            let (first_rect, second_id, close_sliders_id) = {
+                let widgets = game.screen_widgets().unwrap();
+                let children = widgets.children();
+                let first = children
+                    .iter()
+                    .find(|c| {
+                        c.message
+                            .as_ref()
+                            .is_some_and(|m| format!("{m:?}").contains("First"))
+                    })
+                    .expect("Dialog exposes First slider");
+                let second = children
+                    .iter()
+                    .find(|c| {
+                        c.message
+                            .as_ref()
+                            .is_some_and(|m| format!("{m:?}").contains("Second"))
+                    })
+                    .expect("Dialog exposes Second slider");
+                let close = children
+                    .iter()
+                    .find(|c| c.message.as_ref() == Some(&close_sliders_msg))
+                    .expect("Dialog exposes CloseSliders button");
+                (first.rect, second.id, close.id)
+            };
+            move_mouse(
+                game,
+                win_id,
+                f64::from(first_rect[0] + 6.0),
+                f64::from(first_rect[1] + first_rect[3] * 0.5),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            assert!(game.screen_widgets().unwrap().press(second_id));
+            let _ = game.hud([640, 480]);
+            sunrise_client::widgets::end_frame(52_011);
+            let (first_before_drag, second_after_press) = {
+                let widgets = game.screen_widgets().unwrap();
+                let children = widgets.children();
+                let first = children
+                    .iter()
+                    .find(|c| {
+                        c.message
+                            .as_ref()
+                            .is_some_and(|m| format!("{m:?}").contains("First"))
+                    })
+                    .unwrap()
+                    .message
+                    .clone();
+                let second = children
+                    .iter()
+                    .find(|c| c.id == second_id)
+                    .unwrap()
+                    .message
+                    .clone();
+                (first, second)
+            };
+            move_mouse(
+                game,
+                win_id,
+                f64::from(first_rect[0] + first_rect[2] - 6.0),
+                f64::from(first_rect[1] + first_rect[3] * 0.5),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, false);
+            let _ = game.hud([640, 480]);
+            sunrise_client::widgets::end_frame(52_012);
+            let (first_after_drag, second_after_drag) = {
+                let widgets = game.screen_widgets().unwrap();
+                let children = widgets.children();
+                let first = children
+                    .iter()
+                    .find(|c| {
+                        c.message
+                            .as_ref()
+                            .is_some_and(|m| format!("{m:?}").contains("First"))
+                    })
+                    .unwrap()
+                    .message
+                    .clone();
+                let second = children
+                    .iter()
+                    .find(|c| c.id == second_id)
+                    .unwrap()
+                    .message
+                    .clone();
+                (first, second)
+            };
+            assert_ne!(
+                first_after_drag, first_before_drag,
+                "physical drag must continue moving the captured First dialog slider"
+            );
+            assert_eq!(
+                second_after_drag, second_after_press,
+                "ID-directed press(second_id) must not retarget the live physical drag to Second"
+            );
+            assert!(game.screen_widgets().unwrap().press(close_sliders_id));
+            assert!(!game.dialog_open());
+
+            // Station declined-press + bound Merchant trade press:
+            // 1) Beacon confirm button with no payment/power selected declines even if forced active.
+            game.open_station_client(
+                sunrise_gameplay_common::game::stations_common::Station::new_kind(
+                    sunrise_gameplay_common::game::stations_common::Kind::Beacon,
+                    [0, 64, 0],
+                ),
+            );
+            game.set_screen(Screen::Inventory);
+            game.observe_screen();
+            let beacon_done_id = {
+                let widgets = game.screen_widgets().unwrap();
+                widgets
+                    .children()
+                    .iter()
+                    .find(|c| c.message.as_ref() == Some(&done_msg))
+                    .expect("Beacon exposes confirm button")
+                    .id
+            };
+            assert!(
+                game.screen_widgets()
+                    .unwrap()
+                    .set_active(beacon_done_id, true)
+            );
+            assert!(
+                !game.screen_widgets().unwrap().press(beacon_done_id),
+                "unpaid Beacon confirm press must decline via bound native identity"
+            );
+            assert_eq!(
+                game.client.screen,
+                Screen::Inventory,
+                "declined Beacon confirm press must leave the station open"
+            );
+            game.close_container_client();
+            game.set_screen(Screen::Playing);
+            game.observe_screen();
+
+            // 2) Merchant trade button moved over another trade button dispatches its bound row.
+            use sunrise_items::items::ItemStack;
+            let offer_a = sunrise_sim::merchant::MerchantOffer {
+                base_cost_a: sunrise_sim::merchant::ItemCost {
+                    stack: ItemStack::new("minecraft:emerald", 1),
+                },
+                cost_b: None,
+                result: ItemStack::new("minecraft:bread", 2),
+                uses: 0,
+                max_uses: 12,
+                reward_exp: true,
+                special_price_diff: 0,
+                demand: 0,
+                price_multiplier: 0.0,
+                xp: 1,
+            };
+            let offer_b = sunrise_sim::merchant::MerchantOffer {
+                base_cost_a: sunrise_sim::merchant::ItemCost {
+                    stack: ItemStack::new("minecraft:emerald", 2),
+                },
+                cost_b: None,
+                result: ItemStack::new("minecraft:apple", 3),
+                uses: 0,
+                max_uses: 12,
+                reward_exp: true,
+                special_price_diff: 0,
+                demand: 0,
+                price_multiplier: 0.0,
+                xp: 1,
+            };
+            game.open_remote_merchant(
+                sunrise_sim::merchant::Session::new(vec![offer_a, offer_b], true),
+                None,
+            );
+            game.observe_screen();
+            let (trade0_id, trade1_rect) = {
+                let widgets = game.screen_widgets().unwrap();
+                let children = widgets.children();
+                assert!(
+                    children.len() >= 2,
+                    "Merchant exposes both trade offer buttons"
+                );
+                (children[0].id, children[1].rect)
+            };
+            if let Some(m) = game
+                .common
+                .station
+                .as_mut()
+                .and_then(|s| s.merchant.as_mut())
+            {
+                m.session.selection_hint = 1;
+            }
+            assert!(
+                game.screen_widgets()
+                    .unwrap()
+                    .set_bounds(trade0_id, trade1_rect)
+            );
+            let _ = game.hud([640, 480]);
+            sunrise_client::widgets::end_frame(52_013);
+            move_mouse(
+                game,
+                win_id,
+                f64::from(trade1_rect[0] + trade1_rect[2] * 0.5),
+                f64::from(trade1_rect[1] + trade1_rect[3] * 0.5),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            send_mouse_button(game, win_id, MouseButton::Left, false);
+            assert_eq!(
+                game.common
+                    .station
+                    .as_ref()
+                    .and_then(|s| s.merchant.as_ref())
+                    .map(|m| m.focused),
+                Some(Some(0)),
+                "moved Merchant trade 0 over trade 1 must focus and select bound row 0"
+            );
+            game.close_container_client();
+            game.set_screen(Screen::Playing);
+            game.observe_screen();
 
             // Moving an engine slider over another engine button routes press, drag, and release
             // exclusively to the moved slider; the button underneath receives none.

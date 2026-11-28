@@ -182,6 +182,84 @@ impl crate::game::ClientGame<'_> {
             .map(|(x, y)| [x + SHIFT, y, 22.0, 22.0])
             .collect()
     }
+    /// Directly activate a beacon button by its bound native action payload, without coordinate
+    /// re-hit-testing. Returns `false` when the button's live preconditions fail (declined press).
+    pub(in crate::game) fn beacon_press_child(&mut self, payload: u32) -> bool {
+        let subkind = payload >> 16;
+        let effect = (payload & 0xFFFF) as usize;
+        let levels = self.beacon_levels();
+        let Some((sel, paid)) = self
+            .common
+            .station
+            .as_ref()
+            .filter(|s| s.kind == super::stations::Kind::Beacon)
+            .map(|s| (s.beacon, s.inputs[0].is_some()))
+        else {
+            return false;
+        };
+        match subkind {
+            0 | 1 => {
+                let primary = subkind == 1;
+                if effect >= EFFECTS.len() {
+                    return false;
+                }
+                let tier = EFFECTS[effect].1;
+                let selected = if primary {
+                    sel[0] == Some(effect)
+                } else {
+                    sel[1] == Some(effect)
+                };
+                if tier <= levels.min(if primary { 3 } else { 4 })
+                    && !selected
+                    && (primary || levels >= 4)
+                {
+                    if let Some(s) = self.common.station.as_mut() {
+                        if primary {
+                            s.beacon[0] = Some(effect);
+                            if s.beacon[1] != Some(effect) {
+                                s.beacon[1] = None;
+                            }
+                        } else {
+                            s.beacon[1] = Some(effect);
+                        }
+                    }
+                    self.play_audio("minecraft:ui.button.click", None, 0.25, 1.0);
+                    true
+                } else {
+                    false
+                }
+            }
+            2 => {
+                if levels >= 4
+                    && let Some(p) = sel[0]
+                    && sel[1] != Some(p)
+                    && let Some(s) = self.common.station.as_mut()
+                {
+                    s.beacon[1] = Some(p);
+                    self.play_audio("minecraft:ui.button.click", None, 0.25, 1.0);
+                    true
+                } else {
+                    false
+                }
+            }
+            3 => {
+                if paid && sel[0].is_some() {
+                    self.play_audio("minecraft:ui.button.click", None, 0.25, 1.0);
+                    self.confirm_beacon(sel);
+                    self.close_beacon_screen();
+                    true
+                } else {
+                    false
+                }
+            }
+            4 => {
+                self.play_audio("minecraft:ui.button.click", None, 0.25, 1.0);
+                self.close_beacon_screen();
+                true
+            }
+            _ => false,
+        }
+    }
     pub(in crate::game::client_side) fn beacon_click(&mut self, local: (f32, f32)) -> bool {
         let l = (local.0 - SHIFT, local.1);
         let levels = self.beacon_levels();
@@ -435,44 +513,53 @@ impl crate::game::ClientGame<'_> {
                 if primary { "primary" } else { "secondary" },
                 EFFECTS[e].0
             );
-            button(batch, x, y, active, selected, &icon, &key, None);
+            let tag = (2 << 32) | (u64::from(primary) << 16) | (e as u64);
+            sunrise_client::widgets::with_native_action(tag, || {
+                button(batch, x, y, active, selected, &icon, &key, None);
+            });
         }
         if let Some(p) = sel[0] {
             let (x, y) = upgrade_button();
             let icon = format!("mob_effect/{}", EFFECTS[p].0);
-            button(
-                batch,
-                x,
-                y,
-                levels >= 4,
-                sel[1] == Some(p),
-                &icon,
-                "beacon/upgrade",
-                None,
-            );
+            sunrise_client::widgets::with_native_action((2 << 32) | (2 << 16), || {
+                button(
+                    batch,
+                    x,
+                    y,
+                    levels >= 4,
+                    sel[1] == Some(p),
+                    &icon,
+                    "beacon/upgrade",
+                    None,
+                );
+            });
         }
         let confirm_label = Text::translate("gui.done", &[]);
-        button(
-            batch,
-            164.0,
-            107.0,
-            paid && sel[0].is_some(),
-            false,
-            "container/beacon/confirm",
-            "gui.done",
-            Some(&confirm_label),
-        );
+        sunrise_client::widgets::with_native_action((2 << 32) | (3 << 16), || {
+            button(
+                batch,
+                164.0,
+                107.0,
+                paid && sel[0].is_some(),
+                false,
+                "container/beacon/confirm",
+                "gui.done",
+                Some(&confirm_label),
+            );
+        });
         let cancel_label = Text::translate("gui.cancel", &[]);
-        button(
-            batch,
-            190.0,
-            107.0,
-            true,
-            false,
-            "container/beacon/cancel",
-            "gui.cancel",
-            Some(&cancel_label),
-        );
+        sunrise_client::widgets::with_native_action((2 << 32) | (4 << 16), || {
+            button(
+                batch,
+                190.0,
+                107.0,
+                true,
+                false,
+                "container/beacon/cancel",
+                "gui.cancel",
+                Some(&cancel_label),
+            );
+        });
         let slots: Vec<usize> = (0..36).chain([INPUT]).collect();
         self.draw_hovered_slot_highlight(batch, false, ox, oy);
         for i in slots {
