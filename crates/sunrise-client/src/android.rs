@@ -643,6 +643,18 @@ const PLAYER_FILES: &[&str] = &[
     "options.txt",
 ];
 
+/// What else of the player's moves with the game folder, ahead of `PLAYER_FILES`, though the Files
+/// app shows none of it among the app's own files: the launcher's settings and its other profiles'
+/// instances, what the catalogs installed (their list, the native mods waiting for a Compile) and
+/// the skins.
+const MOVED_TOO: &[&str] = &[
+    "android-launcher.json",
+    "profiles",
+    "mod-browser.json",
+    "sunrise-native-mods",
+    "skins",
+];
+
 /// Folders whose images are the game's own (world icons, skins, pack art), made ahead with a
 /// `.nomedia` so the gallery never lists what lands in them; screenshots are not.
 const NO_MEDIA: &[&str] = &[
@@ -741,8 +753,9 @@ fn game_folder(private: &Path, notes: &mut Vec<String>) -> PathBuf {
 
 /// Copy the player's files to shared storage, then set the private copies aside.
 fn move_player_files(private: &Path, shared: &Path) -> std::io::Result<usize> {
-    let present: Vec<&str> = PLAYER_FILES
+    let present: Vec<&str> = MOVED_TOO
         .iter()
+        .chain(PLAYER_FILES)
         .copied()
         .filter(|name| private.join(name).exists())
         .collect();
@@ -1237,16 +1250,16 @@ pub fn args() -> Vec<String> {
     ARGS.get().cloned().unwrap_or_default()
 }
 
-/// The game's command line and environment: `--resources` in the game folder, then
-/// `sunrise-args.txt` there (written over adb for tests), which may override it: one argument per
-/// line, or `NAME=value` for an environment variable (`SUNRISE_GPU_CULL=0`, `WGPU_BACKEND=...`).
-fn command_line(home: &Path) -> (Vec<String>, Vec<(String, String)>) {
+/// The game's command line and environment: `--resources` in the app's private files `private`,
+/// then `sunrise-args.txt` there (written over adb for tests), which may override it: one argument
+/// per line, or `NAME=value` for an environment variable (`SUNRISE_GPU_CULL=0`, `WGPU_BACKEND=...`).
+fn command_line(private: &Path) -> (Vec<String>, Vec<(String, String)>) {
     let mut args = vec![
         "--resources".to_owned(),
-        home.join("resources").display().to_string(),
+        private.join("resources").display().to_string(),
     ];
     let mut env = Vec::new();
-    let text = std::fs::read_to_string(home.join("sunrise-args.txt")).unwrap_or_default();
+    let text = std::fs::read_to_string(private.join("sunrise-args.txt")).unwrap_or_default();
     for line in text.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -1573,6 +1586,9 @@ pub fn main(
     {
         hide_from_gallery(&home);
     }
+    // Starling: what an earlier Starling (on Horizon) kept under Horizon's names, before anything
+    // reads the settings: the test arguments next, then the launcher's or the game's own.
+    let adopted = [adopt_horizon_names(&home), adopt_horizon_names(&private)].concat();
     let (args, env) = command_line(&private);
     // SAFETY: no other thread of ours runs yet; the game reads these from its threads afterwards.
     unsafe {
@@ -1637,14 +1653,14 @@ pub fn main(
             folder.display(),
             private.display()
         );
-        for note in notes {
+        for note in notes.iter().chain(&adopted) {
             log::info!("{note}");
         }
         winit::platform::android::set_input_hook(input::hook);
         crate::ha_launcher::run(android_app(), folder);
         finish_and_exit()
     }
-    crate::ha_launcher::game_started(&folder, &home);
+    crate::ha_launcher::game_started(&folder);
     if let Err(error) =
         crate::diagnostics::initialize(&private, serde_json::json!({"abi":std::env::consts::ARCH}))
     {
@@ -1654,9 +1670,6 @@ pub fn main(
     // A chosen custom GPU driver replaces the system's libvulkan before anything loads Vulkan
     // (#470). Its report waits for the log: none runs yet.
     let _ = GPU_DRIVER_NOTES.set(load_custom_driver());
-    // Starling: what an earlier Starling (on Horizon) kept under Horizon's names, before anything
-    // reads the settings.
-    let adopted = [adopt_horizon_names(&home), adopt_horizon_names(&private)].concat();
     crate::entry::set_after_log(move || {
         for line in &adopted {
             log::info!("{line}");
@@ -1747,9 +1760,10 @@ pub fn recovery_report(
             }
         })
     };
+    // The instance the game played in: a profile past the first has its logs in its own folder.
     let player = value("--player-dir")
         .or_else(|| value("--home"))
-        .unwrap_or_else(|| game.to_path_buf());
+        .unwrap_or_else(|| crate::ha_launcher::chosen_instance(game));
     if export {
         // Exit history can be unavailable on an older Android; logs remain exportable.
         if let Err(error) = crate::diagnostics::recovery_exits(private, env, activity) {
