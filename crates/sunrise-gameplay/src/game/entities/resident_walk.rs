@@ -1,12 +1,10 @@
-use super::entity_residency::{
-    level_target, locate_dragon_part, locate_level_body, visit_level_bodies,
-};
+use super::entity_residency::{level_target, locate_dragon_part, visit_level_bodies};
 use super::lan_actions_server::turn_state::DisplacedPlayer;
 use super::player_membership::project_actor_membership;
 use crate::game::ServerGame;
 use mod_api::{__private::GeneralEntityTypeDeclaration, GeneralSavePolicy};
 use std::num::NonZeroU32;
-use sunrise_core::nbt::Tag;
+use sunrise_core::{fast_hash::FxHashSet, nbt::Tag};
 use sunrise_gameplay_common::{
     game::{
         Dim, FallingBlock,
@@ -18,7 +16,7 @@ use sunrise_gameplay_common::{
         fangs_common::Fangs,
         fireworks::Rocket,
         fishing_common::Hook,
-        general::{GeneralRow, quarantined_kind},
+        general::GeneralRow,
         lightning_common::Bolt,
         minecarts::{CartKind, Minecart},
         native_lifecycle_common::NativeLifecycle,
@@ -131,6 +129,7 @@ pub struct MembershipScratch {
     snapshot: MembershipSnapshot,
     projected: Vec<WalkEntry>,
     ordered: Vec<WalkEntry>,
+    seen: FxHashSet<MembershipAddress>,
 }
 
 impl MembershipScratch {
@@ -187,6 +186,7 @@ pub fn project_membership_sources<'scratch>(
 ) -> Result<&'scratch [WalkEntry], WalkError> {
     scratch.projected.clear();
     scratch.ordered.clear();
+    scratch.seen.clear();
     let sources = if dim == game.common.dim {
         MembershipSources {
             entities: &game.common.entities,
@@ -226,10 +226,11 @@ pub fn project_membership_sources<'scratch>(
             if !observed.location.join.is_joined() {
                 return Err(WalkError::Unjoined(observed));
             }
-            return recorded
-                .map(|_| ())
-                .ok_or_else(|| unrecorded_body(view, observed));
+            if recorded.is_none() {
+                return Err(unrecorded_body(view, observed));
+            }
         }
+        scratch.seen.insert(observed);
         let member = recorded.unwrap_or_else(|| {
             MembershipRecord::bound(observed.location, observed.id, Default::default())
         });
@@ -242,17 +243,13 @@ pub fn project_membership_sources<'scratch>(
     for &member in view.records() {
         let address = member.address();
         let at = member.location;
-        let (row, observed) = match (address.storage, at.owner.kind) {
+        if scratch.seen.contains(&address) {
+            continue;
+        }
+        let observed = match (address.storage, at.owner.kind) {
             (MembershipStorage::Bound, Kind::Player | Kind::Hook) => continue,
-            (MembershipStorage::Bound, Kind::DragonPart) => {
-                (None, locate_dragon_part(&sources, at))
-            }
-            (MembershipStorage::Bound, _) => {
-                let row = locate_level_body(&sources, at);
-                let observed = row.as_ref().map(|row| row.address);
-                (row, observed)
-            }
-            _ => (None, None),
+            (MembershipStorage::Bound, Kind::DragonPart) => locate_dragon_part(&sources, at),
+            _ => None,
         };
         if mode == ProjectionMode::Walk
             && address.storage == MembershipStorage::Bound
@@ -265,14 +262,7 @@ pub fn project_membership_sources<'scratch>(
             Err(_) if mode == ProjectionMode::Recorder => continue,
             Err(error) => return Err(WalkError::Source { address, error }),
         };
-        if mode == ProjectionMode::Recorder && availability == MembershipAvailability::Present {
-            continue;
-        }
-        let entry = level.entry(member, availability, row.as_ref().map(|row| &row.body));
-        if let Some(row) = row {
-            visit(entry, row.body);
-        }
-        projected.push(entry);
+        projected.push(level.entry(member, availability, None));
     }
     project_actor_membership(game, dim, &sources, mode, view, projected, visit)?;
     Ok(projected)
@@ -321,21 +311,26 @@ impl LevelProjection<'_, '_> {
             let id = member.id.map_or(0, NonZeroU32::get);
             let target = level_target(kind, id);
             let persist = self.sources.persist;
-            member.qualifiers.level_removal |= persist.removals.contains(&target);
-            if let Source::DragonPart(offset) = member.location.source {
-                let root_id = id.wrapping_sub(1).wrapping_sub(u32::from(offset));
-                member.qualifiers.level_removal |=
-                    persist.removals.contains(&Target::Dragon(root_id));
+            if id != 0 || self.mode == ProjectionMode::Recorder {
+                member.qualifiers.level_removal |= persist.removals.contains(&target);
+                if let Source::DragonPart(offset) = member.location.source {
+                    let root_id = id.wrapping_sub(1).wrapping_sub(u32::from(offset));
+                    member.qualifiers.level_removal |=
+                        persist.removals.contains(&Target::Dragon(root_id));
+                }
+                member.qualifiers.destroying_vehicle |=
+                    persist.destroying_vehicles.contains(&target);
             }
-            member.qualifiers.destroying_vehicle |= persist.destroying_vehicles.contains(&target);
             if id != 0 {
                 member.qualifiers.transaction_removal |= self.transaction_removal(id);
             }
             if let Some(body) = body {
                 self.body_facts(&mut member, id, body);
             } else if id != 0 {
-                member.details.known_uuid =
-                    member.details.known_uuid.or_else(|| persist.uuid_of(id));
+                member.details.known_uuid = member
+                    .details
+                    .known_uuid
+                    .or_else(|| persist.uuids.get(&id).copied());
             }
             let provisional = self.provisional_admission(member, id);
             member.qualifiers.provisional_admission |= provisional;
@@ -359,15 +354,18 @@ impl LevelProjection<'_, '_> {
         };
         let persist = self.sources.persist;
         member.details.known_uuid = match self.mode {
+            ProjectionMode::Walk if id == 0 => live_uuid.or(member.details.known_uuid),
             ProjectionMode::Walk => live_uuid
                 .or(member.details.known_uuid)
-                .or_else(|| persist.uuid_of(id)),
-            ProjectionMode::Recorder => live_uuid.or_else(|| persist.uuid_of(id)).or_else(|| {
-                let Tag::IntArray(words) = persist.raw.get(&id)?.get("UUID")? else {
-                    return None;
-                };
-                words.as_slice().try_into().ok()
-            }),
+                .or_else(|| persist.uuids.get(&id).copied()),
+            ProjectionMode::Recorder => live_uuid
+                .or_else(|| persist.uuids.get(&id).copied())
+                .or_else(|| {
+                    let Tag::IntArray(words) = persist.raw.get(&id)?.get("UUID")? else {
+                        return None;
+                    };
+                    words.as_slice().try_into().ok()
+                }),
         };
         match body {
             MembershipBody::Mob(row) => {
@@ -397,7 +395,10 @@ impl LevelProjection<'_, '_> {
                     "minecraft:text_display" => EntitySubtype::TextDisplay,
                     _ => EntitySubtype::Ordinary,
                 };
-                if quarantined_kind(kind) {
+                if kind
+                    .split_once(':')
+                    .is_some_and(|(ns, _)| ns != "minecraft")
+                {
                     member.policy.turn = TurnRoute::None;
                     member.policy.pairing = false;
                     member.policy.join_hook = false;
@@ -466,11 +467,13 @@ impl LevelProjection<'_, '_> {
 
     #[inline(always)]
     fn provisional_admission(&self, member: MembershipRecord, id: u32) -> bool {
+        if id == 0 {
+            return false;
+        }
         let lifecycle = self.sources.native_lifecycle;
-        if id != 0
-            && (lifecycle.held_joins.contains(&id)
-                || lifecycle.admitting_joins.contains(&id)
-                || lifecycle.membership_admissions.contains(&id))
+        if lifecycle.held_joins.contains(&id)
+            || lifecycle.admitting_joins.contains(&id)
+            || lifecycle.membership_admissions.contains(&id)
         {
             return true;
         }
@@ -484,7 +487,7 @@ impl LevelProjection<'_, '_> {
             return false;
         }
         let awaiting = |notice: &Announcement| match *notice {
-            Announcement::FreshJoin { id: pending, .. } => id != 0 && pending == id,
+            Announcement::FreshJoin { id: pending, .. } => pending == id,
             Announcement::Joins { through, .. } => join > persist.joined_seq && join <= through,
             _ => false,
         };

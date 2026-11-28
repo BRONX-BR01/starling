@@ -5,8 +5,6 @@ use super::resident_walk::{MembershipBody, MembershipSources, WalkError};
 use mod_api::DimensionKey;
 #[cfg(any(test, feature = "state-digest"))]
 use std::num::NonZeroU32;
-#[cfg(any(test, feature = "state-digest"))]
-use sunrise_gameplay_common::game::dragon_common::dragon_part_id;
 use sunrise_sim::join_seq::{
     Joined,
     residency::{
@@ -238,28 +236,6 @@ impl<'a> LevelBody<'a> {
 macro_rules! define_level_sources {
     (($sources:ident) $($kind:ident => $target:ident: $($field:tt).+,)*) => {
         #[inline(always)]
-        pub(in crate::game) fn locate_level_body<'a>(
-            $sources: &MembershipSources<'a>,
-            at: Location,
-        ) -> Option<LevelBody<'a>> {
-            let body = match at.owner.kind {
-                $(Kind::$kind => {
-                    let index = $sources$(.$field)+.locate(at.join)?;
-                    let row = &$sources$(.$field)+[index];
-                    LevelBody::new(at.owner, row.join_seq(), row.id, MembershipBody::$kind(row))
-                })*
-                Kind::Dragon => {
-                    let dragon = &$sources.entities.dragon;
-                    dragon.locate(at.join)?;
-                    let row = dragon.as_ref()?;
-                    LevelBody::new(at.owner, row.join_seq(), row.id, MembershipBody::Dragon(row))
-                }
-                Kind::DragonPart | Kind::Player | Kind::Hook => return None,
-            };
-            Some(body)
-        }
-
-        #[inline(always)]
         pub(in crate::game) fn visit_level_bodies<'a>(
             $sources: &MembershipSources<'a>,
             dimension: DimensionKey,
@@ -321,8 +297,9 @@ pub(in crate::game) fn locate_dragon_part(
             join: root.join_seq(),
             source: Source::DragonPart(offset),
         },
-        id: NonZeroU32::new(root.id)
-            .and_then(|id| NonZeroU32::new(dragon_part_id(id.get(), usize::from(offset)))),
+        id: NonZeroU32::new(root.id).and_then(|id| {
+            NonZeroU32::new(id.get().wrapping_add(1).wrapping_add(u32::from(offset)))
+        }),
         storage: MembershipStorage::Bound,
     })
 }
