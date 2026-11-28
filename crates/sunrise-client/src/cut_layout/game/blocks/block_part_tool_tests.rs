@@ -202,6 +202,22 @@ fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_nei
                 "update_from_neighbors": false,
                 "consume_on_use": false,
                 "item_damage_per_use": 2
+            },
+            {
+                "block_state_provider": {
+                    "type": "minecraft:rotated",
+                    "state": {
+                        "type": "minecraft:rule_based",
+                        "rules": [{
+                            "if_true": {
+                                "type": "minecraft:matching_blocks",
+                                "blocks": "minecraft:bedrock"
+                            },
+                            "then": { "id": "minecraft:oak_log" }
+                        }]
+                    }
+                },
+                "sound": "minecraft:item.axe.strip"
             }
         ]);
         let transformers = Transformers::build([("test:wand", &wand_rules)], registry).unwrap();
@@ -324,6 +340,37 @@ fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_nei
             );
         })
         .unwrap();
+
+        // 6. A `minecraft:rotated` provider with no fixed direction draws from the level random
+        //    before its nested rule misses; the draw must remain consumed on the level random so
+        //    the next action's draw differs from the pre-miss state.
+        use sunrise_core::random::RandomSource as _;
+        game.world
+            .set(6, 64, 0, state("minecraft:cobblestone"))
+            .unwrap();
+        let before_state = game.world.random.state();
+        let mut baseline = game.world.random.clone();
+        let draw_without_miss = baseline.next_long();
+        game.as_guest(12, |game| {
+            let held = game.common.inventory[0].clone().unwrap();
+            assert!(
+                !game
+                    .use_block_transformer(&held, &hit_on([6, 64, 0]))
+                    .unwrap(),
+                "rotated provider with non-matching nested rule must miss on cobblestone"
+            );
+        })
+        .unwrap();
+        assert_ne!(
+            game.world.random.state(),
+            before_state,
+            "level random must advance even when a rotated provider misses"
+        );
+        assert_ne!(
+            game.world.random.next_long(),
+            draw_without_miss,
+            "next draw after a rotated provider miss must differ from the unconsumed baseline"
+        );
     });
 }
 
