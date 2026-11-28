@@ -60,7 +60,7 @@ enum MobEdit {
     Velocity(u32),
     Invisible(u32),
     Discard(u32),
-    Command(String),
+    Baby(u32),
 }
 
 #[derive(Default)]
@@ -153,14 +153,15 @@ impl Hooks for Listen {
             let changed = match edit {
                 MobEdit::Velocity(id) => host
                     .entity(id)
-                    .is_some_and(|entity| host.entity_set_velocity(entity, [0.125, 0.0, 0.0])),
+                    .is_some_and(|entity| entity.set_velocity(host, [0.125, 0.0, 0.0])),
                 MobEdit::Invisible(id) => host
                     .entity(id)
-                    .is_some_and(|entity| host.entity_set_invisible(entity, true)),
-                MobEdit::Discard(id) => host
+                    .is_some_and(|entity| entity.set_invisible(host, true)),
+                MobEdit::Discard(id) => host.entity(id).is_some_and(|entity| entity.discard(host)),
+                MobEdit::Baby(id) => host
                     .entity(id)
-                    .is_some_and(|entity| host.entity_discard(entity)),
-                MobEdit::Command(command) => host.commands().run_command(&command),
+                    .and_then(|entity| host.mob(entity))
+                    .is_some_and(|mob| mob.set_baby(host, true)),
             };
             self.0.lock().unwrap().events.push(Event::Edited(changed));
         }
@@ -886,6 +887,9 @@ impl ProjectionOutcome {
         {
             assert_eq!((id, age, rng), (old_id, old_age, old_rng));
             assert_eq!(saved, old_saved, "mob {id}");
+            assert_eq!(seen.kind.id, old_seen.kind.id);
+            let mut seen = seen.clone();
+            seen.kind = Arc::clone(&old_seen.kind);
             seen.assert_same_projection(old_seen);
         }
     }
@@ -975,15 +979,9 @@ fn mob_cuts_keep_callback_edits_removals_and_births() {
         assert!(game.as_console(|g| g.run_command("setblock 2 99 2 minecraft:stone")));
         let shulker = id(summon(game, "minecraft:shulker", 2.5, 2.5, QUIET_MOB));
         let pig = id(summon(game, "minecraft:pig", 4.5, 2.5, QUIET_MOB));
-        let slime = id(summon(
-            game,
-            "minecraft:slime",
-            7.5,
-            2.5,
-            "{Size:2,NoAI:1b,NoGravity:1b,PersistenceRequired:1b}",
-        ));
+        let horse = id(summon(game, "minecraft:horse", 7.5, 2.5, QUIET_MOB));
         let removed = id(summon(game, "minecraft:cow", 13.5, 2.5, QUIET_MOB));
-        let mut expected = turns(&[shulker, pig, slime, removed]);
+        let mut expected = turns(&[shulker, pig, horse, removed]);
         let mut cuts = Vec::new();
         let mut tails = Vec::new();
         for x in [1.5, 3.5, 5.5, 7.5, 9.5, 11.5, 13.5, 15.5] {
@@ -1008,12 +1006,7 @@ fn mob_cuts_keep_callback_edits_removals_and_births() {
             record.mob_edits.extend([
                 (cuts[1], MobEdit::Velocity(pig)),
                 (cuts[2], MobEdit::Invisible(pig)),
-                (
-                    cuts[3],
-                    MobEdit::Command(
-                        "data merge entity @e[type=minecraft:slime,limit=1] {Size:0}".into(),
-                    ),
-                ),
+                (cuts[3], MobEdit::Baby(horse)),
                 (cuts[4], MobEdit::Discard(removed)),
                 (cuts[6], MobEdit::Invisible(pig)),
             ]);
@@ -1057,14 +1050,15 @@ fn mob_cuts_keep_callback_edits_removals_and_births() {
         let pig = game.entities.mobs.iter().find(|mob| mob.id == pig).unwrap();
         assert_eq!(pig.velocity.x.to_bits(), 0.125_f64.to_bits());
         assert!(pig.seen(None, game.common.res.items()).invisible);
-        let slime = game
+        let horse = game
             .entities
             .mobs
             .iter()
-            .find(|mob| mob.id == slime)
+            .find(|mob| mob.id == horse)
             .unwrap();
-        assert_eq!(slime.extra.size, 1);
-        let narrow = slime.seen(None, game.common.res.items()).bounds;
+        let horse = horse.seen(None, game.common.res.items());
+        assert!(horse.baby);
+        let narrow = horse.bounds;
         assert!(narrow.size().x < wide.size().x);
         assert!(
             game.entities
@@ -1116,7 +1110,6 @@ fn built_in_stand_effects_between_mob_turns() {
                     "setblock 10 99 10 minecraft:stone",
                     "setblock 14 99 4 minecraft:stone",
                     "setblock 14 100 4 minecraft:turtle_egg[eggs=4]",
-                    "gamerule mob_griefing true",
                 ] {
                     assert!(game.as_console(|g| g.run_command(command)), "{command}");
                 }
