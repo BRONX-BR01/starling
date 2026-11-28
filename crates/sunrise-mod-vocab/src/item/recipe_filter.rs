@@ -468,6 +468,12 @@ mod tests {
             decode_item("mymod:"),
             Err(crate::wire::WireError::Invalid("RecipeItem"))
         );
+        for empty_namespace in [":ingots", "#:ingots"] {
+            assert_eq!(
+                decode_item(empty_namespace),
+                Err(crate::wire::WireError::Invalid("RecipeItem"))
+            );
+        }
         assert!(decode_item("#c:ingots").is_ok());
         let mut out = crate::wire::Writer::new();
         out.put(&id("", ""));
