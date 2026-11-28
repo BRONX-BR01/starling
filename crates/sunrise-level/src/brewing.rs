@@ -76,7 +76,6 @@ pub struct PotionContents {
     pub custom_effects: Vec<crate::effects::EffectInstance>,
     pub custom_name: Option<sunrise_core::nbt::JavaString>,
 }
-
 impl PotionContents {
     pub fn from_stack(stack: &ItemStack) -> Self {
         let data = stack.data();
@@ -1123,6 +1122,19 @@ mod tests {
         assert!(!contents_empty(&stack));
         // Glowing's colour; hidden poison contributes no weight.
         assert_eq!(contents_color(&stack), 0xFF94_A061);
+        // A custom amplifier reads through its byte: `-56b` is 200, so speed's weight
+        // is 201, not the 0/1 the old clamp gave (#6850).
+        stack.data_mut().potion_extra = vec![(
+            "custom_effects".into(),
+            Tag::List(vec![
+                Tag::compound([
+                    ("id", Tag::String("minecraft:speed".into())),
+                    ("amplifier", Tag::Byte(-56)),
+                ]),
+                Tag::compound([("id", Tag::String("minecraft:poison".into()))]),
+            ]),
+        )];
+        assert_eq!(contents_color(&stack), 0xFF33_EAFE);
         stack
             .data_mut()
             .potion_extra
