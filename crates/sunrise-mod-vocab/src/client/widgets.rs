@@ -38,6 +38,14 @@ pub use text_edit::{
     java_whitespace, multiline_word_position, utf16_len, utf16_prefix, word_position,
 };
 
+#[path = "widgets_scroll_panel.rs"]
+mod scroll_panel;
+pub use scroll_panel::ScrollPanel;
+
+#[path = "widgets_slider.rs"]
+mod slider;
+pub use slider::Slider;
+
 /// Custom GUI art for a [`Button`], using the sprite ids accepted by [`DrawContext::sprite`].
 #[derive(Clone, Debug, PartialEq, sunrise_mod_api_macros::Wire)]
 #[non_exhaustive]
@@ -164,6 +172,9 @@ pub struct ButtonState {
     pub tab_order_group: i32,
     /// Override for drawing the highlighted button sprite (`AbstractButton.setOverrideRenderHighlightedSprite`).
     pub override_render_highlighted_sprite: Option<bool>,
+    /// The scale of the button's glyph label (`UnicodeGlyphButton`'s `glyphScale`), default 1.0.
+    /// The label is drawn at this scale, centred and clipped to the button.
+    pub glyph_scale: f32,
 }
 
 /// Press callback for a mounted [`Button`] (`Button.OnPress`).
@@ -210,6 +221,7 @@ impl Button {
                 tooltip_delay: Duration::ZERO,
                 tab_order_group: 0,
                 override_render_highlighted_sprite: None,
+                glyph_scale: 1.0,
             },
             on_press: Some(Box::new(on_press)),
             narration: None,
@@ -231,6 +243,7 @@ impl Button {
                 tooltip_delay: Duration::ZERO,
                 tab_order_group: 0,
                 override_render_highlighted_sprite: None,
+                glyph_scale: 1.0,
             },
             on_press: None,
             narration: None,
@@ -290,6 +303,15 @@ impl Button {
     /// Force or suppress the highlighted button sprite (`AbstractButton.setOverrideRenderHighlightedSprite`).
     pub fn override_render_highlighted_sprite(mut self, highlighted: bool) -> Self {
         self.state.override_render_highlighted_sprite = Some(highlighted);
+        self
+    }
+
+    /// Set the scale of the button's glyph label (`UnicodeGlyphButton`'s `glyphScale`). A
+    /// non-finite or non-positive scale is ignored, keeping the current one.
+    pub fn glyph_scale(mut self, scale: f32) -> Self {
+        if scale.is_finite() && scale > 0.0 {
+            self.state.glyph_scale = scale;
+        }
         self
     }
 
@@ -993,3 +1015,7 @@ pub trait ScreenWidgets {
 #[cfg(test)]
 #[path = "widgets_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "widgets_extra_tests.rs"]
+mod extra_tests;

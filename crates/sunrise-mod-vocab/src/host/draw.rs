@@ -232,6 +232,50 @@ pub trait DrawContext {
     fn draw_menu_background(&mut self, rect: [f32; 4], in_world: bool) {
         unimplemented!("DrawContext::draw_menu_background")
     }
+    /// [`draw_menu_background`](Self::draw_menu_background), then - when `piping` - vanilla's list
+    /// header and footer separators, as `BackgroundWithPipingWidget` draws them: a two-pixel
+    /// header immediately above `rect` and a two-pixel footer immediately below it, both as wide
+    /// as `rect`, in the same in-world or menu style. `piping` false draws exactly what
+    /// `draw_menu_background` does. A negative or non-finite rectangle draws nothing when piping.
+    fn draw_menu_background_with_piping(&mut self, rect: [f32; 4], in_world: bool, piping: bool) {
+        self.draw_menu_background(rect, in_world);
+        if piping && rect.iter().all(|v| v.is_finite()) && rect[2] > 0.0 && rect[3] > 0.0 {
+            self.fill([rect[0], rect[1] - 2.0, rect[2], 2.0], 0xFF000000);
+            self.fill([rect[0], rect[1] + rect[3], rect[2], 2.0], 0xFF000000);
+        }
+    }
+    /// `GuiGraphics.drawScrollingString`: `text` centred in `rect` (`[x, y, w, h]` in GUI
+    /// pixels, as [`fill`](Self::fill) takes it) when it fits, in `argb`; when it is wider than
+    /// the rectangle, its left edge is pinned to `rect` and the line slides back and forth on the
+    /// GUI clock inside a clip to `rect`, as vanilla's `ActiveTextCollector.defaultScrollingHelper`
+    /// does. A zero or negative width or height draws nothing. [`TextFormError`] when the text's
+    /// component metadata cannot be represented.
+    fn scrolling_text(
+        &mut self,
+        text: &Text,
+        rect: [f32; 4],
+        argb: u32,
+    ) -> Result<(), TextFormError> {
+        let _ = (text, rect, argb);
+        unimplemented!("DrawContext::scrolling_text")
+    }
+    /// `IFontExtension.ellipsize`: `text` when it fits `width` GUI pixels, else its longest start
+    /// that fits with `"..."` after it. When even the ellipsis is at least as wide as `width`,
+    /// the text is trimmed without one, so the result stays inside `width` where a character
+    /// allows. The styles of the kept spans are kept, and the ellipsis is unstyled. A non-finite
+    /// or negative width returns empty text. [`TextFormError`] when the text's component metadata
+    /// cannot be represented.
+    fn ellipsize(&self, text: &Text, width: f32) -> Result<Text, TextFormError> {
+        let _ = (text, width);
+        unimplemented!("DrawContext::ellipsize")
+    }
+    /// `GuiGraphicsExtractorExtension.blitInscribed`: sprite `name` at its largest size that keeps
+    /// its aspect ratio inside `rect` (`[x, y, w, h]` in GUI pixels), centred in it. False when
+    /// the sprite is unknown or the rectangle has no area.
+    fn sprite_inscribed(&mut self, name: &str, rect: [f32; 4]) -> bool {
+        let _ = (name, rect);
+        unimplemented!("DrawContext::sprite_inscribed")
+    }
     /// Repeats sprite `sprite` across `rect` (`[x, y, w, h]` in GUI pixels) with each tile
     /// sized `size` GUI pixels square, tinted by `argb`. False when the sprite is not in the HUD atlas.
     /// API @API:screen_transparent_background@.
