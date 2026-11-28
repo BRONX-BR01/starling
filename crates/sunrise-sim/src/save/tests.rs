@@ -2781,7 +2781,9 @@ fn both_light_pads_survive_full_chunk_save_and_reload() {
 #[test]
 #[ignore = "daily"]
 fn a_published_connection_cell_is_not_saved() {
-    let root = PathBuf::from(std::env::var_os("SUNRISE_TEST_RESOURCES").unwrap());
+    let root = crate::prepared_test_root::prepared_root(&[
+        sunrise_core::prepared_test_support::SERVER_INPUTS,
+    ]);
     let facts = std::fs::read(root.join("facts.json")).unwrap();
     let (registry, _) =
         sunrise_world::registry::BlockRegistry::from_facts_json_bytes(&facts).unwrap();
