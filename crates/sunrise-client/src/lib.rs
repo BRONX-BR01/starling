@@ -42,7 +42,7 @@ mod test_game_dir;
 
 // The one way a unit test gets prepared data: `SUNRISE_TEST_RESOURCES`, else the checkout's
 // `.local/sunrise-client/<version>`, with every input it names required.
-#[cfg(all(test, feature = "client"))]
+#[cfg(test)]
 #[path = "../../sunrise-core/src/prepared_test_root.rs"]
 pub(crate) mod prepared_test_root;
 
