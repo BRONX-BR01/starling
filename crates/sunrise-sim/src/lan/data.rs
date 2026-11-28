@@ -92,40 +92,67 @@ pub fn is_dynamic_registry(registry: &str) -> bool {
 pub struct StaticLayerView {
     pub ids: BTreeMap<String, std::collections::BTreeSet<String>>,
     pub tags: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    pub prebound_tags: BTreeMap<String, BTreeMap<String, bool>>,
 }
 
 impl StaticLayerView {
-    /// Apply the discovered static registry IDs and bound tags (`!members.is_empty()`) to `base`.
+    /// Apply the discovered static registry IDs and complete bound tags (prebound plus static)
+    /// to `base` in one `with_tags` call.
     pub fn apply_to(
         &self,
         base: &sunrise_world::conditions::LoadConditions,
     ) -> sunrise_world::conditions::LoadConditions {
+        let tags = self
+            .prebound_tags
+            .iter()
+            .map(|(registry, tags)| {
+                (
+                    registry.as_str(),
+                    tags.iter()
+                        .map(|(tag, held)| (tag.as_str(), *held))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .chain(self.tags.iter().map(|(registry, tags)| {
+                (
+                    registry.as_str(),
+                    tags.iter()
+                        .map(|(tag, members)| (tag.as_str(), !members.is_empty()))
+                        .collect::<Vec<_>>(),
+                )
+            }));
         base.clone()
             .with_registries(
                 self.ids
                     .iter()
                     .map(|(registry, ids)| (registry.as_str(), ids.iter().map(String::as_str))),
             )
-            .with_tags(self.tags.iter().map(|(registry, tags)| {
-                (
-                    registry.as_str(),
-                    tags.iter()
-                        .map(|(tag, members)| (tag.as_str(), !members.is_empty())),
-                )
-            }))
+            .with_tags(tags)
     }
 }
 
 /// Discover all static built-in registries from `Builtin::find(root)` and all frozen mod custom
 /// static registries from `custom_registry_directories()`, excluding dynamic registries
 /// (`is_dynamic_registry`), and bind their tags from `root` + `tag_overlay` through
-/// [`registry_tag_bindings`] (skipping registries already present in `prebound_tags`).
-pub fn bind_static_layer(
+/// [`registry_tag_bindings`] (preserving `prebound_tags` in the returned view without re-binding
+/// those registries).
+pub fn bind_static_layer<'a, I>(
     root: &Path,
     tag_overlay: &sunrise_world::loot::PackOverlay<'_>,
-    prebound_tags: &HashSet<&str>,
-) -> Result<StaticLayerView, String> {
+    prebound_tags: impl IntoIterator<Item = (&'a str, I)>,
+) -> Result<StaticLayerView, String>
+where
+    I: IntoIterator<Item = (&'a str, bool)>,
+{
     let mut view = StaticLayerView::default();
+    for (registry, tags) in prebound_tags {
+        view.prebound_tags.insert(
+            registry.to_owned(),
+            tags.into_iter()
+                .map(|(tag, held)| (tag.to_owned(), held))
+                .collect(),
+        );
+    }
     let builtin = Builtin::find(root)
         .map(|path| Builtin::load(&path))
         .transpose()
@@ -151,7 +178,7 @@ pub fn bind_static_layer(
         );
     }
     for (registry, ids) in &view.ids {
-        if prebound_tags.contains(registry.as_str()) {
+        if view.prebound_tags.contains_key(registry) {
             continue;
         }
         let bound = registry_tag_bindings(root, tag_overlay, registry, |id| ids.contains(id))?;

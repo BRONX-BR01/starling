@@ -117,10 +117,9 @@ pub fn load_world_rest<P: RestPresentation + Sync>(
         api_values::resolve_item_registry(&items)?;
         log::info!("load items: {:.2}s", started.elapsed().as_secs_f32());
         progress.set(7);
-        let prebound: std::collections::HashSet<&str> =
-            items.bound_tags().map(|(registry, _)| registry).collect();
-        let static_view = sunrise_sim::lan::data::bind_static_layer(root, overlay, &prebound)?;
-        let conditions = static_view.apply_to(&overlay.conditions.with_tags(items.bound_tags()));
+        let static_view =
+            sunrise_sim::lan::data::bind_static_layer(root, overlay, items.bound_tags())?;
+        let conditions = static_view.apply_to(overlay.conditions);
         let overlay = &sunrise_world::loot::PackOverlay {
             conditions: &conditions,
             ..*overlay

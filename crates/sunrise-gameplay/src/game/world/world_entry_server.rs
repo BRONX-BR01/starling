@@ -475,25 +475,14 @@ impl crate::game::ServerGame<'_> {
             items.retain_unbound_tags(self.items());
         }
         class_tags::install(&mut items, self.common.res.facts());
-        let mut view = load_conditions::RegistryView {
-            ids: Default::default(),
-            tags: items
-                .bound_tags()
-                .map(|(registry, tags)| {
-                    let tags = tags.map(|(tag, held)| (tag.to_owned(), held));
-                    (registry.to_owned(), tags.collect())
-                })
-                .collect(),
-        };
         use sunrise_sim::lan::data::{
             BIOME_REGISTRY, REGISTRY_KINDS, SyncData, bind_static_layer, is_dynamic_registry,
         };
-        let prebound_tags: std::collections::HashSet<&str> =
-            view.tags.keys().map(String::as_str).collect();
-        let static_layer = bind_static_layer(root, &tag_files, &prebound_tags)?;
-        for (key, ids) in static_layer.ids {
-            view.ids.insert(key, ids);
-        }
+        let static_layer = bind_static_layer(root, &tag_files, items.bound_tags())?;
+        let mut view = load_conditions::RegistryView {
+            ids: static_layer.ids,
+            tags: static_layer.prebound_tags,
+        };
         view.ids.insert(
             "minecraft:item".into(),
             items.items.keys().map(ToString::to_string).collect(),

@@ -67,7 +67,7 @@ impl RecipeFilters {
     ) -> Self {
         let mut filters = Vec::new();
         for (file, bytes) in files {
-            let v: Value = match serde_json::from_slice(&bytes) {
+            let mut v: Value = match serde_json::from_slice(&bytes) {
                 Ok(v) => v,
                 Err(e) => {
                     log::warn!("Sunrise: recipe filter {file} not loaded: {e}");
@@ -77,10 +77,11 @@ impl RecipeFilters {
             if !conditions.allows_id(&v, "recipe_filter", &file) {
                 continue;
             }
-            for (i, f) in v["filters"].as_array().into_iter().flatten().enumerate() {
-                if !conditions.allows_id(f, "recipe_filter", &format!("{file}#{i}")) {
-                    continue;
-                }
+            let Some(entries) = v.get_mut("filters").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            conditions.filter_list_id(entries, "recipe_filter", &file);
+            for (i, f) in entries.iter().enumerate() {
                 match parse_filter(f) {
                     Ok(f) => filters.push(f),
                     Err(e) => log::warn!("Sunrise: recipe filter {file} #{i} skipped: {e}"),
@@ -159,8 +160,6 @@ fn parse_filter(v: &Value) -> Result<RecipeFilter, String> {
                 | "remove"
                 | "replace_input"
                 | "replace_output"
-                | "neoforge:conditions"
-                | "fabric:load_conditions"
         ) {
             return Err(format!("unknown key `{k}`"));
         }
@@ -575,7 +574,8 @@ mod tests {
         let _ = RecipeFilters::load(&root, &bad_overlay);
         let err = bad_cond.check_errors().unwrap_err();
         assert!(
-            err.contains("mymod:bad_element#0") && err.contains("unknown:elem_cond"),
+            err.contains("data/mymod/recipe_filter/bad_element.json#0")
+                && err.contains("unknown:elem_cond"),
             "{err}"
         );
     }

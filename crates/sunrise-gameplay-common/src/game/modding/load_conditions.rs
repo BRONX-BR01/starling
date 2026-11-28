@@ -377,7 +377,7 @@ pub fn worldgen_load_conditions(
     let static_view = sunrise_sim::lan::data::bind_static_layer(
         resources,
         &tag_overlay,
-        &std::collections::HashSet::new(),
+        std::iter::empty::<(&str, std::iter::Empty<(&str, bool)>)>(),
     )?;
     Ok(static_view.apply_to(&base.clone().with_features(["minecraft:vanilla"])))
 }

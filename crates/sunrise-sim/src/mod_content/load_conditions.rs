@@ -316,7 +316,7 @@ pub fn build_with_conditions(
     let static_view = crate::lan::data::bind_static_layer(
         &tables_root,
         &mod_tag_overlay,
-        &std::collections::HashSet::new(),
+        std::iter::empty::<(&str, std::iter::Empty<(&str, bool)>)>(),
     )?;
     let bound_conditions =
         static_view.apply_to(&conditions.clone().with_features(["minecraft:vanilla"]));
