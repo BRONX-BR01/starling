@@ -13,10 +13,11 @@ import html
 import json
 import os
 import shutil
-import struct
 import sys
-import zlib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import png_exact  # noqa: E402
 
 SIDES = ("base", "head")
 RUN_MARK = ".shader-scenes-run"
@@ -28,76 +29,19 @@ SAME, DIFFERENT, INVALID, SETUP_FAILED = 0, 1, 2, 3
 
 # PNG -----------------------------------------------------------------------------------------------------------
 
-class PictureError(ValueError):
-    """A picture this tool cannot compare; the message says why."""
+# Every way a picture can be damaged is a PictureError naming it (tools/png_exact.py, shared with the frame-identity
+# harness).
+PictureError = png_exact.PngError
 
 
 def _png_rows(path, size):
-    """The checked structure of an 8-bit RGB or RGBA, non-interlaced PNG of exactly `size`: (channels, the
-    decompressed filtered rows). Every way a file can be damaged is a PictureError naming it: a chunk running past
-    the file, a bad CRC, a short IHDR, a missing IEND, a zlib stream that is invalid, cut short or longer than the
-    rows, a row filter PNG doesn't define. Any other size is refused before its pixels are decompressed, which also
-    bounds the memory a picture takes."""
-    data = Path(path).read_bytes()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise PictureError(f"{path}: not a PNG")
-    pos, header, chunks, ended = 8, None, [], False
-    while pos < len(data):
-        first = pos == 8
-        if pos + 12 > len(data):
-            raise PictureError(f"{path}: a chunk header runs past the end of the file")
-        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
-        end = pos + 8 + length
-        if end + 4 > len(data):
-            raise PictureError(f"{path}: chunk {kind!r} runs past the end of the file")
-        body = data[pos + 8:end]
-        if struct.unpack(">I", data[end:end + 4])[0] != zlib.crc32(kind + body):
-            raise PictureError(f"{path}: chunk {kind!r} fails its CRC")
-        pos = end + 4
-        if first and kind != b"IHDR":
-            raise PictureError(f"{path}: the first chunk is {kind!r}, not IHDR")
-        if kind == b"IHDR":
-            if header is not None:
-                raise PictureError(f"{path}: a second IHDR")
-            if len(body) != 13:
-                raise PictureError(f"{path}: IHDR is {len(body)} bytes, not 13")
-            header = struct.unpack(">IIBBBBB", body)
-            if header[4] != 0 or header[5] != 0:
-                raise PictureError(f"{path}: IHDR compression method {header[4]} or filter method {header[5]} "
-                                   "is not 0, the only one PNG defines")
-        elif kind == b"IDAT":
-            chunks.append(body)
-        elif kind == b"IEND":
-            if body:
-                raise PictureError(f"{path}: IEND carries {len(body)} bytes; it must be empty")
-            ended = True
-            break
-    if header is None:
-        raise PictureError(f"{path}: no IHDR")
-    if not ended:
-        raise PictureError(f"{path}: no IEND: the file is cut short")
-    width, height, depth, colour, _, _, interlace = header
-    if [width, height] != list(size):
-        raise PictureError(f"{path}: {width}x{height}, the scene asks for {size[0]}x{size[1]}")
-    if depth != 8 or colour not in (2, 6) or interlace:
-        raise PictureError(f"{path}: bit depth {depth}, colour type {colour}, interlace {interlace}: "
-                           "only 8-bit RGB or RGBA without interlace")
-    channels = 3 if colour == 2 else 4
-    expected = (width * channels + 1) * height
-    stream = zlib.decompressobj()
-    try:
-        raw = stream.decompress(b"".join(chunks), expected + 1)
-    except zlib.error as error:
-        raise PictureError(f"{path}: invalid image data ({error})") from None
-    if not stream.eof:
-        raise PictureError(f"{path}: the image data is cut short or longer than its rows")
-    if len(raw) != expected:
-        raise PictureError(f"{path}: {len(raw)} bytes of rows, {expected} expected")
-    stride = width * channels + 1
-    for y in range(height):
-        if raw[y * stride] > 4:
-            raise PictureError(f"{path}: unknown filter type {raw[y * stride]}")
-    return channels, raw
+    """The checked structure of a PNG of exactly `size` that this report compares: 8-bit RGB or RGBA, as the game's
+    screenshots are (its 16-bit HDR pictures are named -hdr.png and not compared here). (channels, the
+    decompressed filtered rows); any other size is refused before its pixels are decompressed."""
+    width, height, bpp, raw, (depth, colour) = png_exact.decode(path, size)
+    if depth != 8 or colour not in (2, 6):
+        raise PictureError(f"{path}: bit depth {depth}, colour type {colour}: only 8-bit RGB or RGBA")
+    return bpp, raw
 
 
 def check_png(path, size):
@@ -110,49 +54,13 @@ def read_png(path, size):
     the file stores them."""
     channels, raw = _png_rows(path, size)
     width, height = size
-    stride = width * channels
-    rows = bytearray()
-    prior = bytearray(stride)
-    for y in range(height):
-        start = y * (stride + 1)
-        line = bytearray(raw[start + 1:start + 1 + stride])
-        _unfilter(raw[start], line, prior, channels)
-        rows += line
-        prior = line
-    return width, height, channels, bytes(rows)
-
-
-def _unfilter(kind, line, prior, bpp):
-    n = len(line)
-    if kind == 1:
-        for i in range(bpp, n):
-            line[i] = (line[i] + line[i - bpp]) & 255
-    elif kind == 2:
-        for i in range(n):
-            line[i] = (line[i] + prior[i]) & 255
-    elif kind == 3:
-        for i in range(n):
-            left = line[i - bpp] if i >= bpp else 0
-            line[i] = (line[i] + ((left + prior[i]) >> 1)) & 255
-    elif kind == 4:
-        for i in range(n):
-            a = line[i - bpp] if i >= bpp else 0
-            b = prior[i]
-            c = prior[i - bpp] if i >= bpp else 0
-            p = a + b - c
-            pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-            line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+    return width, height, channels, b"".join(png_exact.unfilter(width, height, channels, raw))
 
 
 def write_png(path, width, height, rgb):
-    """An 8-bit RGB PNG of `rgb` (rows top to bottom, no filter)."""
-    def chunk(kind, body):
-        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    """An 8-bit RGB PNG of `rgb` (rows top to bottom)."""
     stride = width * 3
-    raw = b"".join(b"\x00" + rgb[y * stride:(y + 1) * stride] for y in range(height))
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-                           + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+    png_exact.write_png(path, width, height, [rgb[y * stride:(y + 1) * stride] for y in range(height)])
 
 
 def sha256_file(path):
@@ -293,12 +201,17 @@ def identity_problems(records):
 
 
 def describe_inputs(record):
-    """One line of what a run's pictures were drawn with, for the report."""
+    """One line of what a run's pictures were drawn with, for the report: the build (its sunrise-client's sha256),
+    the environment its --env set, the renderer and the prepared resources."""
     renderer = record.get("renderer") if isinstance(record.get("renderer"), dict) else {}
-    resources = record.get("resources_sha256")
-    return (f"{renderer.get('gpu')} ({renderer.get('vendor')}, {renderer.get('device_type')}), driver "
-            f"{renderer.get('driver')}, backend {renderer.get('backend')}; resources "
-            f"{resources[:12] if isinstance(resources, str) else None}")
+
+    def short(value):
+        return value[:12] if isinstance(value, str) else None
+    env = record.get("env") if isinstance(record.get("env"), dict) else {}
+    overrides = ", ".join(f"{k}={v}" for k, v in sorted(env.items())) or "none"
+    return (f"build {short(record.get('binary_sha256'))}, --env {overrides}; {renderer.get('gpu')} "
+            f"({renderer.get('vendor')}, {renderer.get('device_type')}), driver {renderer.get('driver')}, backend "
+            f"{renderer.get('backend')}; resources {short(record.get('resources_sha256'))}")
 
 
 def unrecorded_pictures(folder, record):
@@ -331,7 +244,11 @@ def side_view(folder, record, view, size):
     path = Path(folder) / name
     if not path.is_file():
         return None, problems + [f"{name} is missing"]
-    if sha256_file(path) != entry["sha256"]:
+    try:
+        digest = sha256_file(path)
+    except OSError as error:
+        return None, problems + [f"{name} can't be read ({error})"]
+    if digest != entry["sha256"]:
         problems.append(f"{name} is not the file the capture recorded (its sha256 changed)")
     else:
         try:

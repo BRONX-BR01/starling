@@ -1010,10 +1010,44 @@ class ReportTests(unittest.TestCase):
 
     def test_the_report_names_what_each_side_drew_on(self):
         with tempfile.TemporaryDirectory() as out:
-            self.both(out)
+            self.make_run(out, "base", "none", {"a": self.pixels, "b": self.pixels}, binary_sha256="b" * 64)
+            self.make_run(out, "head", "none", {"a": self.pixels, "b": self.pixels}, binary_sha256="c" * 64,
+                          env={"SUNRISE_PACK_PLAN": "on", "A": "1"})
             report = self.compare(out)
-            self.assertIn("head drawn on: AMD Radeon RX 7900 XTX (RADV NAVI31) (AMD, discrete), driver radv Mesa "
-                          "25.2.4, backend Vulkan; resources r", report["packs"]["none"]["notes"])
+            notes = report["packs"]["none"]["notes"]
+            self.assertIn("base drawn on: build bbbbbbbbbbbb, --env none; AMD Radeon RX 7900 XTX (RADV NAVI31) (AMD, "
+                          "discrete), driver radv Mesa 25.2.4, backend Vulkan; resources r", notes)
+            self.assertIn("head drawn on: build cccccccccccc, --env A=1, SUNRISE_PACK_PLAN=on; AMD Radeon RX 7900 XTX "
+                          "(RADV NAVI31) (AMD, discrete), driver radv Mesa 25.2.4, backend Vulkan; resources r", notes)
+            self.assertIn("SUNRISE_PACK_PLAN=on", (Path(out) / "report" / "report.md").read_text())
+
+    def test_an_unreadable_picture_is_invalid_and_the_other_views_still_compare(self):
+        with tempfile.TemporaryDirectory() as out:
+            folder = self.both(out)
+            with mock.patch.object(rp, "sha256_file", side_effect=lambda p, real=rp.sha256_file: (
+                    (_ for _ in ()).throw(PermissionError(13, "Permission denied")) if Path(p).name == "a.png"
+                    and Path(p).parent == folder else real(p))):
+                report = self.compare(out)
+            self.assertEqual(report["status"], rp.INVALID)
+            self.assertEqual(self.rows(report)["a"]["head"]["problems"], ["a.png can't be read ([Errno 13] "
+                                                                          "Permission denied)"])
+            self.assertTrue(self.rows(report)["b"]["equal"])
+
+    def test_bytes_after_iend_or_after_the_compressed_stream_are_refused(self):
+        rows = [bytes(12), bytes(12)]
+        whole = png(4, 2, rows)
+        stream = zlib.compress(b"".join(b"\0" + r for r in rows))
+        for data, problem in ((whole + b"x", "1 bytes after IEND"),
+                              (whole + chunk(b"tEXt", b"a\0b"), "15 bytes after IEND"),
+                              (png(4, 2, rows, idat=stream + b"\0\0"), "bytes after the image data's compressed stream"),
+                              (png(4, 2, rows, idat=stream + zlib.compress(b"more")),
+                               "bytes after the image data's compressed stream")):
+            with self.subTest(problem=problem), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "p.png"
+                path.write_bytes(data)
+                with self.assertRaises(rp.PictureError) as caught:
+                    rp.check_png(path, [4, 2])
+                self.assertEqual(str(caught.exception), f"{path}: {problem}")
 
     def test_malformed_identity_picture_or_pack_fields_are_invalid_with_exit_two(self):
         cases = ((lambda r, _: r.update(world_id=[]), "a", "records no valid world_id"),
