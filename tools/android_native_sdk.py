@@ -339,31 +339,38 @@ def patch_tool() -> Path:
     return target / "release" / "sunrise-android-patch"
 
 
-def patched(mod_id: str, work: Path, folder: Path, commit: str, abi: str) -> list[tuple[str, str]] | None:
-    """The patch crates of `mod_id`'s `[native.*]` rows, each a workspace package `smod-<id>-patched-<crate>` with
-    the library name the generator gave it (`sunrise_patched` for the game crate's copies, `sunrise_patched_<crate>`
-    for a lower crate's, which the install expressions name), and those expressions; None when it has none.
-    Returns the expressions and, for the library crate, each patch crate's (package, library) pair."""
+def patched(set_id: str, mixins: list[dict], folder: Path, commit: str, abi: str) -> list[tuple[str, str]] | None:
+    """The patch crates of the `[native.*]` rows of every mod in `mixins`, made in one run of the tool as Sunrise's
+    desktop makes them: rows of several mods on one function go into one copy of it. Each crate is a workspace
+    package `smod-<set_id>-patched-<crate>` with the library name the generator gave it (`sunrise_patched` for the
+    game crate's copies, `sunrise_patched_<crate>` for a lower crate's, which the install expressions name); None
+    when no row makes one. Returns the expressions and, for the library crate, each patch crate's (package, library)
+    pair. One mod built apart brought its own copy of a function another one had changed too, and the game refused
+    the second ("a patched copy was already installed", Better Inventory, Supercam and Hookline, 2026-11-28)."""
+    ids = ", ".join(m["id"] for m in mixins)
     source = os.environ.get("SUNRISE_UNSTAGED_SOURCE")
     if not (ROOT / "functions.json").is_file() or not source:
-        sys.exit(f"mods: {mod_id} has [native.*] rows: build from the staged game, with SUNRISE_UNSTAGED_SOURCE")
+        sys.exit(f"mods: {ids} have [native.*] rows: build from the staged game, with SUNRISE_UNSTAGED_SOURCE")
     # Outside `target`, which may be a link (the tool refuses output paths through one), and outside the
     # workspace's member glob.
-    scratch = folder.parent / ".android-patch" / mod_id
+    scratch = folder.parent / ".android-patch" / set_id
     if scratch.exists():
         shutil.rmtree(scratch)
     done = subprocess.run([str(patch_tool()), str(ROOT), source, commit, str(scratch), build_apk.TARGETS[abi][0],
-                           ",".join(GAME_FEATURES), str(work)], cwd=ROOT, capture_output=True, text=True)
+                           ",".join(GAME_FEATURES), *(str(m["work"]) for m in mixins)],
+                          cwd=ROOT, capture_output=True, text=True)
     if done.returncode != 0:
-        sys.exit(f"mods: {mod_id}: {done.stderr.strip()}")
+        sys.exit(f"mods: {ids}: {done.stderr.strip()}")
     result = json.loads(done.stdout.strip().splitlines()[-1])
     if result is None:
         return None
     libraries = workspace_libraries()
-    # The mod's crate by the name its helpers call it, as the desktop's build names it
+    # Each mod's crate by the name its helpers call it, as the desktop's build names it
     # (`api::Project::crate_name`): its manifest's library name, else its package's (`mod-flair` is `mod_flair`).
-    own = tomllib.loads((work / "Cargo.toml").read_text())
-    own_name = own.get("lib", {}).get("name") or own["package"]["name"].replace("-", "_")
+    owns = []
+    for m in mixins:
+        own = tomllib.loads((m["work"] / "Cargo.toml").read_text())
+        owns.append((own.get("lib", {}).get("name") or own["package"]["name"].replace("-", "_"), m))
     # The crates from crates.io the game's own source names (`winit`), as sunrise-client takes them: its Android
     # table's over its own.
     game = tomllib.loads((ROOT / "crates" / "sunrise-client" / "Cargo.toml").read_text())
@@ -372,7 +379,7 @@ def patched(mod_id: str, work: Path, folder: Path, commit: str, abi: str) -> lis
     names = result["names"]
     crates = []
     for name in names:
-        dest = folder / f"{mod_id}-patched-{name}"
+        dest = folder / f"{set_id}-patched-{name}"
         shutil.copytree(Path(result["dir"]) / name, dest)
         # The generator re-exports every module of the copied ones, a test module too (`native_hooks`'s
         # `*_tests`, `#![cfg(test)]` inside), which the game built for a phone doesn't have.
@@ -381,16 +388,18 @@ def patched(mod_id: str, work: Path, folder: Path, commit: str, abi: str) -> lis
                 if not re.fullmatch(r"\s*pub use ::sunrise_\w+(::\w+)*_tests;\s*", line)]
         lib.write_bytes(game_calls("".join(kept)).encode("utf-8"))
         text = "".join(f.read_text(encoding="utf-8") for f in (dest / "src").rglob("*.rs"))
-        package_name = f"smod-{mod_id}-patched-{name}"
+        package_name = f"smod-{set_id}-patched-{name}"
         lines = ["[package]", f'name = "{package_name}"', 'version = "0.0.0"', 'edition = "2024"',
                  "publish = false", "", "[lib]", f'name = "{name}"', 'path = "src/lib.rs"',
                  'crate-type = ["rlib"]', "", "[dependencies]",
-                 f'{own_name} = {{ path = "{work.as_posix()}", package = "smod-{mod_id}" }}']
+                 # The combined copies call into each mod's handlers.
+                 *(f'{own_name} = {{ path = "{m["work"].as_posix()}", package = "smod-{m["id"]}" }}'
+                   for own_name, m in owns)]
         # The game crate's copies may call a lower crate's copied functions (`sunrise_patched_<crate>`).
         for other in names:
             if other != name and other.startswith(name + "_") and re.search(r"\b" + re.escape(other) + r"\b", text):
-                lines.append(f'{other} = {{ path = "{(folder / f"{mod_id}-patched-{other}").as_posix()}", '
-                             f'package = "smod-{mod_id}-patched-{other}" }}')
+                lines.append(f'{other} = {{ path = "{(folder / f"{set_id}-patched-{other}").as_posix()}", '
+                             f'package = "smod-{set_id}-patched-{other}" }}')
         for lib_name, path in sorted(libraries.items()):
             if re.search(r"\b" + re.escape(lib_name) + r"\s*::", text):
                 package = tomllib.loads((path / "Cargo.toml").read_text())["package"]["name"]
@@ -660,10 +669,10 @@ GAME_FEATURES = ("audio", "sunrise-extras")
 
 
 def stage_package(path: Path, folder: Path, template: str, commit: str, release: str, abi: str,
-                  built: list, from_horizon: list, check: bool = False) -> None:
+                  built: list, from_horizon: list, mixins: list, check: bool = False) -> None:
     """One package into this workspace as `mods` builds it (`built` and `from_horizon` get its rows): unpacked,
-    adopted from Horizon through the layer, its patch crate made for its [native.*] rows, its entry module written.
-    Exits on a package the build can't take."""
+    adopted from Horizon through the layer, its entry module written. A mod with [native.*] rows goes to `mixins`
+    instead, which `stage_mixins` builds together. Exits on a package the build can't take."""
     work = folder / path.stem
     manifest = unpack(path, work)
     mod_id, version = manifest["id"], manifest["version"]
@@ -675,8 +684,6 @@ def stage_package(path: Path, folder: Path, template: str, commit: str, release:
     tables = sorted(key for key, value in native.items() if isinstance(value, (list, dict)))
     if tables and check:
         sys.exit(f"{path.name}: [native.{', native.'.join(tables)}] rows: `mods --check` takes no mixin mod")
-    if tables and any(t for *_, t in built if t):
-        sys.exit(f"mods: {mod_id}: one mod with [native.*] rows a build")
     if work.name != mod_id:
         work.rename(folder / mod_id)
         work = folder / mod_id
@@ -685,15 +692,20 @@ def stage_package(path: Path, folder: Path, template: str, commit: str, release:
     # The patch tool reads the mod's own manifest (the pinned SDK's path), before it joins this workspace.
     if horizon:
         horizon_layer(work)
+    side = SIDES.get(manifest.get("side", "both"), "Both")
     if tables:
         if not horizon:
             compat(work)
         retarget(mod_id, work)
-    made = patched(mod_id, work, folder, commit, abi) if tables else None
-    installs, patch_crates = made if made else (None, [])
-    (work / "Cargo.toml").write_text(package_manifest(mod_id, version, cargo, work,
-                                                      "rlib" if tables else "dylib"))
+        # The patch tool reads each mod's own manifest (its pinned SDK), so this one joins the workspace after the
+        # tool has run over every mixin mod of the build (stage_mixins), in a library of its own above the mods'
+        # crates and the patch crates.
+        mixins.append({"id": mod_id, "version": version, "work": work, "path": path, "side": side, "cargo": cargo,
+                       "hooks": hooks_path(work / "src").replace("crate::", f"{mod_id}::", 1)})
+        return
+    (work / "Cargo.toml").write_text(package_manifest(mod_id, version, cargo, work, "dylib"))
     own_crates(work, cargo)
+    hooks = hooks_path(work / "src")
     # `<build> <mod> <version> <rustc release> <source> <dependencies> <panic strategy>`, as sunrise-mod-host's
     # loader reads it (sunrise_mod_package::LibraryIdentity, Sunrise's since the sync of 27/11): the APK and its mods
     # unwind (build_apk.py BUILD_STD). The entry template adds the panic strategy itself (`sunrise_native_build`), so
@@ -701,53 +713,89 @@ def stage_package(path: Path, folder: Path, template: str, commit: str, release:
     # refused on the phone ("incompatible build identity", 2026-11-28). Each library is built alone here, against no
     # other native mod's library: `none`.
     built_as = f"{commit} {mod_id} {version} {release} {package_digest(path)} none"
-    identity = f"{built_as} unwind"
-    side = SIDES.get(manifest.get("side", "both"), "Both")
-    hooks = hooks_path(work / "src")
-    if tables:
-        # The library is a crate of its own above the mod's and the patch crate.
-        hooks = hooks.replace("crate::", f"{mod_id}::", 1)
     rows = {
         "NATIVE_BUILD": built_as,
         "MOD_ENTRIES": f'"{mod_id}" => {hooks},',
         "BUILT_MODS": f'mod_api::__private::native::BuiltMod {{ id: "{mod_id}", version: "{version}", '
                       f"side: mod_api::Side::{side} }},",
         "MOD_SLOTS": "",
+        "MOD_REDIRECTS": "",
+    }
+    entry = template
+    for marker, value in rows.items():
+        entry = entry.replace(f"/* {marker} */", value)
+    (work / "src" / "starling_native_entry.rs").write_text(entry)
+    root = work / "src" / "lib.rs"
+    root.write_text(entry_allowed(root.read_text(encoding="utf-8"))
+                    + '\n#[allow(unsafe_code)]\n#[path = "starling_native_entry.rs"]\nmod starling_native_entry;\n',
+                    encoding="utf-8")
+    built.append((mod_id, version, f"{built_as} unwind", [(mod_id, path)], False))
+    if horizon:
+        from_horizon.append(mod_id)
+
+
+# The library of several mods with [native.*] rows built together: what its record names in `mod`, beside the list
+# of the mods it holds (`mods`).
+MIXINS = "mixins"
+
+
+def stage_mixins(mixins: list[dict], folder: Path, template: str, commit: str, release: str, abi: str,
+                 built: list) -> None:
+    """The mods with [native.*] rows (`mixins`, staged by stage_package) as one library, as Sunrise's desktop builds
+    them: the patch tool's copies of every function their rows change, each copy holding the rows of every mod on it
+    (`patched`), and each mod's entry. One mod keeps its own names (`smod-<id>-library`, its id and version in the
+    identity), so a store's library of it alone stays what it was; several are `mixins`, versioned by what they are."""
+    if not mixins:
+        return
+    one = len(mixins) == 1
+    set_id = mixins[0]["id"] if one else MIXINS
+    made = patched(set_id, mixins, folder, commit, abi)
+    installs, patch_crates = made if made else (None, [])
+    for m in mixins:
+        (m["work"] / "Cargo.toml").write_text(package_manifest(m["id"], m["version"], m["cargo"], m["work"], "rlib"))
+        own_crates(m["work"], m["cargo"])
+    if one:
+        version, digest = mixins[0]["version"], package_digest(mixins[0]["path"])
+    else:
+        # Which mods, at which versions and with which files: another set is another library.
+        listed = "".join(f"{m['id']} {m['version']} {package_digest(m['path'])}\n"
+                         for m in sorted(mixins, key=lambda m: m["id"]))
+        digest = hashlib.sha256(listed.encode("utf-8")).hexdigest()
+        version = f"set-{digest[:12]}"
+    # The identity's fields as stage_package's: the library stands alone, against no other native mod's library.
+    built_as = f"{commit} {set_id} {version} {release} {digest} none"
+    rows = {
+        "NATIVE_BUILD": built_as,
+        "MOD_ENTRIES": "".join(f'"{m["id"]}" => {m["hooks"]},\n' for m in mixins),
+        "BUILT_MODS": "".join(f'mod_api::__private::native::BuiltMod {{ id: "{m["id"]}", version: "{m["version"]}", '
+                              f'side: mod_api::Side::{m["side"]} }},\n' for m in mixins),
+        "MOD_SLOTS": "",
         "MOD_REDIRECTS": "".join(f"{i},\n" for i in installs or ()),
     }
     entry = template
     for marker, value in rows.items():
         entry = entry.replace(f"/* {marker} */", value)
-    if not tables:
-        (work / "src" / "starling_native_entry.rs").write_text(entry)
-        root = work / "src" / "lib.rs"
-        root.write_text(entry_allowed(root.read_text(encoding="utf-8"))
-                        + '\n#[allow(unsafe_code)]\n#[path = "starling_native_entry.rs"]\nmod starling_native_entry;\n',
-                        encoding="utf-8")
-    else:
-        library = folder / f"{mod_id}-library"
-        (library / "src").mkdir(parents=True)
-        api = (ROOT / "crates" / "sunrise-mod-api").as_posix()
-        host = (ROOT / "crates" / "sunrise-mod-host").as_posix()
-        (library / "Cargo.toml").write_text("\n".join([
-            "[package]", f'name = "smod-{mod_id}-library"', f'version = "{version}"', 'edition = "2024"',
-            "publish = false", "", "[lib]", f'name = "{mod_id}_library"', 'path = "src/lib.rs"',
-            'crate-type = ["dylib"]', "", "[dependencies]",
-            f'mod_api = {{ path = "{api}", package = "sunrise-mod-api", default-features = false }}',
-            # As crates/sunrise-android takes it: the host's defaults are the desktop's (controllers).
-            f'sunrise_mod_host = {{ path = "{host}", package = "sunrise-mod-host", default-features = false }}',
-            f'{mod_id} = {{ path = "{work.as_posix()}", package = "smod-{mod_id}" }}',
-            *(f'{name} = {{ path = "{dest.as_posix()}", package = "{package}" }}'
-              for package, name, dest in patch_crates),
-        ]) + "\n")
-        (library / "src" / "lib.rs").write_text(
-            # After the template: it opens with its inner doc comment.
-            entry + f"\nextern crate {mod_id};\n"
-            + "".join(f"extern crate {name};\n" for _, name, _ in patch_crates)
-            + "extern crate sunrise_mod_host as _;\n")
-    built.append((mod_id, version, identity, path, bool(tables)))
-    if horizon and not tables:
-        from_horizon.append(mod_id)
+    library = folder / f"{set_id}-library"
+    (library / "src").mkdir(parents=True)
+    api = (ROOT / "crates" / "sunrise-mod-api").as_posix()
+    host = (ROOT / "crates" / "sunrise-mod-host").as_posix()
+    (library / "Cargo.toml").write_text("\n".join([
+        "[package]", f'name = "smod-{set_id}-library"', f'version = "{mixins[0]["version"] if one else "0.0.0"}"',
+        'edition = "2024"', "publish = false", "", "[lib]", f'name = "{set_id}_library"', 'path = "src/lib.rs"',
+        'crate-type = ["dylib"]', "", "[dependencies]",
+        f'mod_api = {{ path = "{api}", package = "sunrise-mod-api", default-features = false }}',
+        # As crates/sunrise-android takes it: the host's defaults are the desktop's (controllers).
+        f'sunrise_mod_host = {{ path = "{host}", package = "sunrise-mod-host", default-features = false }}',
+        *(f'{m["id"]} = {{ path = "{m["work"].as_posix()}", package = "smod-{m["id"]}" }}' for m in mixins),
+        *(f'{name} = {{ path = "{dest.as_posix()}", package = "{package}" }}'
+          for package, name, dest in patch_crates),
+    ]) + "\n")
+    (library / "src" / "lib.rs").write_text(
+        # After the template: it opens with its inner doc comment.
+        entry + "".join(f"\nextern crate {m['id']};" for m in mixins) + "\n"
+        + "".join(f"extern crate {name};\n" for _, name, _ in patch_crates)
+        + "extern crate sunrise_mod_host as _;\n")
+    built.append((set_id, version, f"{built_as} unwind", [(m["id"], m["path"]) for m in mixins], True))
 
 
 def mods(out: Path, packages: list[Path], profile: str, abi: str, check: bool = False) -> None:
@@ -762,11 +810,11 @@ def mods(out: Path, packages: list[Path], profile: str, abi: str, check: bool = 
     placeholder()
     if os.environ.get("SUNRISE_UNSTAGED_SOURCE") and not os.environ.get("SUNRISE_ANDROID_PATCH"):
         os.environ["SUNRISE_ANDROID_PATCH"] = str(patch_tool())
-    built, from_horizon, refused = [], [], {}
+    built, from_horizon, refused, mixins = [], [], {}, []
     for path in packages:
         before = set(folder.iterdir())
         try:
-            stage_package(path, folder, template, commit, release, abi, built, from_horizon, check)
+            stage_package(path, folder, template, commit, release, abi, built, from_horizon, mixins, check)
         except (Exception, SystemExit) as error:  # noqa: BLE001 - `--check` answers for each package
             if not check:
                 raise
@@ -775,6 +823,7 @@ def mods(out: Path, packages: list[Path], profile: str, abi: str, check: bool = 
             # What it left in the workspace would fail every other package's check.
             for left in set(folder.iterdir()) - before:
                 shutil.rmtree(left, ignore_errors=True)
+    stage_mixins(mixins, folder, template, commit, release, abi, built)
     if not built and not check:
         sys.exit("mods: nothing to build")
 
@@ -793,20 +842,25 @@ def mods(out: Path, packages: list[Path], profile: str, abi: str, check: bool = 
         shutil.rmtree(out)
     (out / "sunrise-native-mods").mkdir(parents=True)
     records = []
-    for mod_id, version, identity, path, staged in built:
-        library = out / f"lib{mod_id}.so"
-        name = f"lib{mod_id}_library.so" if staged else f"lib{mod_id}.so"
+    for lib_id, version, identity, held, staged in built:
+        library = out / f"lib{lib_id}.so"
+        name = f"lib{lib_id}_library.so" if staged else f"lib{lib_id}.so"
         made = next((p for p in (deps / name, deps / "deps" / name) if p.is_file()), None)
         if made is None:
             sys.exit(f"mods: no {name} under {deps}")
         build_apk.run(build_apk.ndk_tool(ndk, "llvm-strip"), "--strip-unneeded", "-o", library, made)
-        records.append({"file": library.name, "sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
-                        "mod": mod_id, "identity": identity})
-        # The whole package, its source too: the game reads it as the desktop reads the one beside its
-        # executable, and a `[native]` manifest without its source is refused ("inconsistent code declaration").
-        unpack(path, out / "sunrise-native-mods" / mod_id)
+        record = {"file": library.name, "sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
+                  "mod": lib_id, "identity": identity}
+        if lib_id == MIXINS:
+            # The loader reads `mod` for its messages; the store and the game read the mods it holds here.
+            record["mods"] = [mod_id for mod_id, _ in held]
+        records.append(record)
+        for mod_id, path in held:
+            # The whole package, its source too: the game reads it as the desktop reads the one beside its
+            # executable, and a `[native]` manifest without its source is refused ("inconsistent code declaration").
+            unpack(path, out / "sunrise-native-mods" / mod_id)
     (out / "native-mods.json").write_text(json.dumps({"libraries": records}, indent=2) + "\n")
-    print(f"mods: {', '.join(m for m, *_ in built)} for {commit[:10]} in {out}")
+    print(f"mods: {', '.join(m for _, _, _, held, _ in built for m, _ in held)} for {commit[:10]} in {out}")
 
 
 def check_mods(out: Path, built: list, from_horizon: list, refused: dict, profile: str, ndk: Path, sdkdir: Path,
@@ -841,10 +895,11 @@ def check_mods(out: Path, built: list, from_horizon: list, refused: dict, profil
         # Cargo stopped before the compiler (a manifest, the lockfile): its own words, at the end of its output.
         game.append(" ".join(output.split())[-600:])
     answers = {}
-    for mod_id, version, _identity, path, _staged in built:
-        found = errors.get(mod_id, [])
-        answers[path.name] = {"mod": mod_id, "version": version, "ok": not found and not game,
-                              "errors": len(found), "first": found[:8]}
+    for _lib_id, version, _identity, held, _staged in built:
+        for mod_id, path in held:
+            found = errors.get(mod_id, [])
+            answers[path.name] = {"mod": mod_id, "version": version, "ok": not found and not game,
+                                  "errors": len(found), "first": found[:8]}
     for name, why in refused.items():
         answers[name] = {"ok": False, "refused": why}
     if out.exists():

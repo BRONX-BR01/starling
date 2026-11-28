@@ -25,8 +25,10 @@ def error(package_id, message, code="E0308", file="src/lib.rs", line=7):
 
 class CheckMods(unittest.TestCase):
     def answers(self, output, done=False, refused=None):
-        built = [("alpha", "1.0.0", "", Path("/m/alpha.smod"), False),
-                 ("beta", "0.2.0", "", Path("/m/beta.smod"), False)]
+        # (library, version, identity, the mods it holds with their packages, staged): `mods --check` takes no
+        # mixin mod, so each library holds its own mod.
+        built = [("alpha", "1.0.0", "", [("alpha", Path("/m/alpha.smod"))], False),
+                 ("beta", "0.2.0", "", [("beta", Path("/m/beta.smod"))], False)]
         with tempfile.TemporaryDirectory() as temp, \
                 mock.patch.object(sdk.build_apk, "build_library", return_value=(done, output)):
             out = Path(temp) / "out"
