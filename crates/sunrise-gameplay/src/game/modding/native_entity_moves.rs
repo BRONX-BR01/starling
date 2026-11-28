@@ -722,6 +722,7 @@ impl crate::game::ServerGame<'_> {
                     to,
                     &self.common.world,
                     self.common.collision,
+                    self.common.border.geometry(),
                     &entities,
                 )
                 .ok_or(MoveWriteError::Unavailable)?

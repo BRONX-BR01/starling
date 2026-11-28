@@ -300,15 +300,17 @@ fn move_by_moves_a_player_and_refuses_what_it_cannot() {
                 .is_none(),
             "ending the turn after an in-place move sends no teleport packet"
         );
-        // Nothing moves for a non-finite delta or a collision query exceeding budget.
-        let held = b.entity().position(game);
+        // Nothing moves for a non-finite delta or a sweep exceeding vanilla `Cursor3D`'s
+        // 32-bit int cell count (`BlockCollisions` walks `aabb.expandTowards(movement)` before
+        // `VoxelShape` collision against the border).
+        let held = b.entity().position(game).unwrap();
         for (delta, expected) in [
             ([f64::NAN, 0.0, 0.0], mod_api::MoveWriteError::NotFinite),
             (
                 [0.0, f64::INFINITY, 0.0],
                 mod_api::MoveWriteError::NotFinite,
             ),
-            ([4.0e7, 0.0, 0.0], mod_api::MoveWriteError::Unavailable),
+            ([1.0e9, 0.0, 0.0], mod_api::MoveWriteError::Unavailable),
         ] {
             assert_eq!(
                 game.entity_move_by(b.entity(), delta, MoveCause::SelfMovement),
@@ -316,7 +318,21 @@ fn move_by_moves_a_player_and_refuses_what_it_cannot() {
                 "{delta:?}"
             );
         }
-        assert_eq!(b.entity().position(game), held);
+        assert_eq!(b.entity().position(game), Some(held));
+        // Vanilla `Entity.collectAllColliders` adds `WorldBorder.getCollisionShape()` when
+        // `isInsideCloseToBorder` holds: moving across the default border (+29_999_984) stops
+        // at `29_999_984.0 - f64::from(0.6_f32) / 2.0`.
+        let border_stop = 29_999_984.0 - f64::from(0.6_f32) / 2.0;
+        let moved = game
+            .entity_move_by(b.entity(), [4.0e7, 0.0, 0.0], MoveCause::SelfMovement)
+            .unwrap();
+        assert_eq!(moved[0].to_bits(), (border_stop - held[0]).to_bits());
+        assert_eq!(moved[1].to_bits(), 0.0_f64.to_bits());
+        assert_eq!(moved[2].to_bits(), 0.0_f64.to_bits());
+        let stopped = b.entity().position(game).unwrap();
+        assert_eq!(stopped[0].to_bits(), border_stop.to_bits());
+        assert_eq!(stopped[1].to_bits(), held[1].to_bits());
+        assert_eq!(stopped[2].to_bits(), held[2].to_bits());
     });
 }
 

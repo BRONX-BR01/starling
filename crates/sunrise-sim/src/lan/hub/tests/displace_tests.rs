@@ -27,10 +27,19 @@ fn the_move_stops_at_a_wall() {
     let walls: Vec<(i32, i32)> = (0..=170).map(|z| (23, z)).collect();
     let (_, side) = standing(fixture, &walls);
     let conn = side.guest().conn;
+    let border = crate::worldborder::WorldBorder::default();
     let to = plus(START, [10.0, 0.0, 0.0]);
     let reached = side
         .hub
-        .settle_conn(conn, START, to, &side.world, &fixture.collision, &[])
+        .settle_conn(
+            conn,
+            START,
+            to,
+            &side.world,
+            &fixture.collision,
+            border.geometry(),
+            &[],
+        )
         .expect("the level answers");
     // The block at x 23 is the wall: the player's box ends against it.
     assert!((reached[0] - 22.7).abs() < 1e-6, "{reached:?}");
@@ -38,8 +47,15 @@ fn the_move_stops_at_a_wall() {
     // Free air: all of it.
     let free = plus(START, [-5.0, 0.0, 0.0]);
     assert_eq!(
-        side.hub
-            .settle_conn(conn, START, free, &side.world, &fixture.collision, &[]),
+        side.hub.settle_conn(
+            conn,
+            START,
+            free,
+            &side.world,
+            &fixture.collision,
+            border.geometry(),
+            &[],
+        ),
         Some(free)
     );
 }
