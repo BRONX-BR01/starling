@@ -581,7 +581,12 @@ class Sunrise:
         done = subprocess.run([str(self.ctl), "--socket", str(self.socket), *map(str, words)], env=self.env,
                               capture_output=True, text=True, timeout=timeout)
         lines = [l for l in done.stdout.splitlines() if l.startswith("{")]
-        reply = json.loads(lines[-1]) if lines else {"error": done.stderr.strip() or "no reply"}
+        try:
+            reply = json.loads(lines[-1]) if lines else {"error": done.stderr.strip() or "no reply"}
+        except ValueError as error:
+            reply = {"error": f"a reply that is not JSON ({error})"}
+        if not isinstance(reply, dict):
+            reply = {"error": f"a reply that is not an object ({reply!r})"}
         if check and "error" in reply:
             raise RuntimeError(f"sunrise-ctl {' '.join(map(str, words))}: {reply['error']}")
         return reply
@@ -1130,10 +1135,10 @@ class Game:
                    str(self.folder / "game"), "--home", str(self.folder / "home"), "--world", WORLD, "--offscreen",
                    "--width", str(width), "--height", str(height), "--control-socket", str(self.ctl.socket),
                    *self.game_args]
-        self.proc = start_game(self.args, self.scenes, command, self.env, self.folder / "game-stdout.log",
-                               self.folder / "game")
         limit = self.scenes["load_timeout_seconds"]
         try:
+            self.proc = start_game(self.args, self.scenes, command, self.env, self.folder / "game-stdout.log",
+                                   self.folder / "game")
             if not wait_for_socket(self.ctl, self.proc, limit):
                 raise RuntimeError(f"Sunrise did not open its control socket; see {self.folder / 'game-stdout.log'}")
             self.client_pid = find_descendant(self.proc.pid, self.client)
@@ -1153,8 +1158,9 @@ class Game:
                     self.ctl("quit", check=False, timeout=120)
                 except (OSError, subprocess.TimeoutExpired):
                     pass
-                stop_game(self.proc)
-                self.after_cleanup = self.processes()
+                finally:
+                    stop_game(self.proc)
+                    self.after_cleanup = self.processes()
             if self.log.exists():
                 shutil.copy(self.log, self.folder / "game.log")
         finally:

@@ -1455,6 +1455,43 @@ class ExitStatusTests(unittest.TestCase):
                              rp.DIFFERENT)
 
 
+class GameCleanupTests(unittest.TestCase):
+    scenes = ss.parse_scenes(scene())
+
+    def game(self, tmp):
+        args = argparse.Namespace(resources=tmp, display="headless")
+        return ss.Game(args, self.scenes, Path(tmp) / "run", CliTests.build(tmp), {}, [])
+
+    def test_a_start_that_fails_removes_its_socket_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = self.game(tmp)
+            self.assertTrue(game.sock_dir.is_dir())
+            with mock.patch.object(ss, "start_game", side_effect=SystemExit("--display headless needs gamescope")), \
+                    self.assertRaises(SystemExit):
+                game.__enter__()
+            self.assertFalse(game.sock_dir.exists())
+
+    def test_a_reply_that_is_not_json_is_an_error_reply(self):
+        done = subprocess.CompletedProcess([], 0, stdout='{"ok": tru\n', stderr="")
+        with mock.patch.object(ss.subprocess, "run", return_value=done):
+            reply = ss.Sunrise("ctl", "sock", {})("quit", check=False)
+        self.assertTrue(reply["error"].startswith("a reply that is not JSON"))
+        done = subprocess.CompletedProcess([], 0, stdout='{"a": 1}\n[1]\n', stderr="")
+        with mock.patch.object(ss.subprocess, "run", return_value=done):
+            self.assertEqual(ss.Sunrise("ctl", "sock", {})("quit", check=False), {"a": 1})
+
+    def test_the_game_is_stopped_whatever_its_quit_does(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = self.game(tmp)
+            game.proc = mock.Mock(pid=1, poll=mock.Mock(return_value=None))
+            stopped = []
+            game.ctl = mock.Mock(side_effect=ValueError("a quit that broke"))
+            with mock.patch.object(ss, "stop_game", side_effect=stopped.append), self.assertRaises(ValueError):
+                game.__exit__(None, None, None)
+            self.assertEqual(stopped, [game.proc])
+            self.assertFalse(game.sock_dir.exists())
+
+
 class ProcessTests(unittest.TestCase):
     def test_each_process_is_named_with_what_it_was_doing(self):
         self.assertEqual(ss.describe_processes({"gamescope": {"pid": 10, "status": None},
