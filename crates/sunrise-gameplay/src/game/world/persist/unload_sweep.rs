@@ -186,10 +186,13 @@ impl crate::game::ServerGame<'_> {
             .entities
             .rockets
             .retain(|r| keep_row(r.id, r.position, &mut self.common.persist.transient));
-        self.common
-            .entities
-            .tridents
-            .retain(|t| keep_row(t.id, t.position, &mut self.common.persist.transient));
+        self.common.entities.tridents.retain(|t| {
+            keep_row(
+                t.core.id,
+                t.core.position,
+                &mut self.common.persist.transient,
+            )
+        });
         self.common
             .entities
             .tnts

@@ -310,7 +310,7 @@ impl crate::game::ServerGame<'_> {
                 // before any callback in the sweep can resolve them again.
                 Target::Projectile(id) => self.remove_projectile(id),
                 Target::Trident(id) => {
-                    self.common.entities.tridents.retain(|t| t.id != id);
+                    self.common.entities.tridents.retain(|t| t.core.id != id);
                     self.forget_entity(id);
                 }
                 Target::Boat(_) | Target::Cart(_)

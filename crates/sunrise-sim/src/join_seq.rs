@@ -114,6 +114,20 @@ macro_rules! impl_joined {
     )*};
 }
 
+#[macro_export]
+macro_rules! impl_joined_core {
+    ($($ty:ty),* $(,)?) => {$(
+        impl $crate::join_seq::Joined for $ty {
+            fn join_seq(&self) -> $crate::join_seq::JoinSeq {
+                self.core.join
+            }
+            fn set_join_seq(&mut self, seq: $crate::join_seq::JoinSeq) {
+                self.core.join = seq;
+            }
+        }
+    )*};
+}
+
 /// One kind's entity list, with explicit structural operations and immutable slice access.
 /// `DIRECT = false` closes mutable element access: state edits are scoped and
 /// whole-value replacement must carry the attachment slot through `store_back`.

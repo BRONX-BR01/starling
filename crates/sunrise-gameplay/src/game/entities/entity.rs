@@ -2547,7 +2547,7 @@ impl ServerEntity for ThrownTrident {
         Some(self.previous)
     }
     fn portal_sweeps(&self) -> bool {
-        !self.in_ground || self.previous != self.position
+        !self.in_ground || self.previous != self.core.position
     }
 }
 

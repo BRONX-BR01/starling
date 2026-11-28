@@ -122,7 +122,7 @@ impl crate::game::ClientGame<'_> {
                     .entities
                     .tridents
                     .iter()
-                    .find(|trident| trident.id == id)?
+                    .find(|trident| trident.core.id == id)?
                     .fire_ticks,
                 false,
                 None,

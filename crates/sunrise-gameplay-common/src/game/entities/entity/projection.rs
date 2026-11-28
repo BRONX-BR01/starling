@@ -119,11 +119,11 @@ pub fn knot_bounds(fence: [i32; 3]) -> Aabb {
 }
 
 macro_rules! impl_vanilla_typed_projection {
-    ($ty:ty { $($extra:item)* }) => {
+    ($ty:ty $(, $core:ident)? { $($extra:item)* }) => {
         impl EntityProjection for $ty {
             #[inline(always)]
             fn projected_id(&self) -> u32 {
-                self.id
+                self.$($core .)?id
             }
             #[inline(always)]
             fn projected_kind(&self) -> Cow<'_, str> {
@@ -131,11 +131,11 @@ macro_rules! impl_vanilla_typed_projection {
             }
             #[inline(always)]
             fn projected_position(&self) -> Vec3 {
-                self.position
+                self.$($core .)?position
             }
             #[inline(always)]
             fn projected_velocity(&self) -> Option<Vec3> {
-                Some(self.velocity)
+                Some(self.$($core .)?velocity)
             }
             #[inline(always)]
             fn projected_rotation(&self) -> Option<[f32; 2]> {
@@ -151,6 +151,12 @@ macro_rules! impl_vanilla_typed_projection {
             }
             $($extra)*
         }
+    };
+}
+
+macro_rules! impl_vanilla_typed_core_projection {
+    ($ty:ty { $($extra:item)* }) => {
+        impl_vanilla_typed_projection!($ty, core { $($extra)* });
     };
 }
 
@@ -241,7 +247,7 @@ impl_vanilla_typed_projection!(Projectile {
 
 impl_vanilla_typed_projection!(Rocket {});
 
-impl_vanilla_typed_projection!(ThrownTrident {
+impl_vanilla_typed_core_projection!(ThrownTrident {
     #[inline(always)]
     fn projected_body_fire_ticks(&self) -> Option<i32> {
         Some(self.fire_ticks)
@@ -986,7 +992,7 @@ pub fn with_common_entity_projection<R>(
             .entities
             .tridents
             .iter()
-            .find(|e| e.id == id)
+            .find(|e| e.core.id == id)
             .map(|e| visit(e)),
         Target::Fangs(id) => common
             .entities
@@ -1325,13 +1331,13 @@ mod tests {
     #[test]
     fn thrown_trident_projection_matches_body() {
         let mut trident = ThrownTrident::remote(110, Vec3::new(9.0, 68.0, -1.0), 42.0, -18.0);
-        trident.velocity = Vec3::new(-0.3, 0.2, 0.4);
+        trident.core.velocity = Vec3::new(-0.3, 0.2, 0.4);
         trident.ground.on_ground = true;
         trident.fire_ticks = 55;
-        assert_eq!(trident.projected_id(), trident.id);
+        assert_eq!(trident.projected_id(), trident.core.id);
         assert_eq!(trident.projected_kind(), "minecraft:trident");
-        assert_eq!(trident.projected_position(), trident.position);
-        assert_eq!(trident.projected_velocity(), Some(trident.velocity));
+        assert_eq!(trident.projected_position(), trident.core.position);
+        assert_eq!(trident.projected_velocity(), Some(trident.core.velocity));
         assert_eq!(
             trident.projected_rotation(),
             Some([trident.yaw, trident.pitch])

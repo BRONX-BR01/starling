@@ -2833,8 +2833,8 @@ impl crate::game::ServerGame<'_> {
         keys: &HashSet<ChunkKey>,
     ) -> Option<(ChunkKey, Tag)> {
         let (id, at) = (
-            self.common.entities.tridents[i].id,
-            self.common.entities.tridents[i].position,
+            self.common.entities.tridents[i].core.id,
+            self.common.entities.tridents[i].core.position,
         );
         keys.contains(&chunk_of(at)).then(|| {
             let (uuid, reg) = (self.uuid_for(id), self.common.pack.assets.registry);

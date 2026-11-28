@@ -1519,7 +1519,7 @@ impl crate::game::ServerGame<'_> {
             }
             Target::Falling(id) => self.common.entities.falling.retain(|f| f.id != id),
             Target::Rocket(id) => self.common.entities.rockets.retain(|r| r.id != id),
-            Target::Trident(id) => self.common.entities.tridents.retain(|t| t.id != id),
+            Target::Trident(id) => self.common.entities.tridents.retain(|t| t.core.id != id),
             Target::Spawner(id) => self.remove_ominous_spawner(id),
             Target::Cloud(id) => self.remove_breath_cloud(id),
             Target::Bolt(id) => self.remove_bolt(id),
