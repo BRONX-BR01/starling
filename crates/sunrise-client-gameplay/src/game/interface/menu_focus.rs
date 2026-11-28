@@ -1517,8 +1517,10 @@ impl crate::game::ClientGame<'_> {
             (Act::Press, Some(focus)) => {
                 let focus = self.menu_focus_reveal(focus);
                 self.client.menu_focus.focus = Some(focus);
-                // AbstractButton.keyPressed: onPress, with its click sound.
-                self.menu_click_at(event_loop, focus.center(), false);
+                // AbstractButton.keyPressed: activate the selected child by widget identity.
+                if !self.press_focused_target(focus) {
+                    self.menu_click_at(event_loop, focus.center(), false);
+                }
             }
             (Act::ToggleSlider, _) => self.client.menu_focus.slider_edit = !slider_edit,
             (Act::Nudge(sign), Some(focus)) => self.menu_focus_nudge(event_loop, focus, sign),

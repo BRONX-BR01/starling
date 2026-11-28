@@ -843,12 +843,6 @@ impl Manifest {
                     "{MANIFEST}: a built-in mod cannot declare [native]"
                 ));
             }
-            if !m.id.starts_with(BUILTIN_PREFIX) {
-                return Err(format!(
-                    "{MANIFEST}: built-in mod id {:?} must start with {BUILTIN_PREFIX:?}",
-                    m.id
-                ));
-            }
             if m.served_by.is_some() {
                 return Err(format!(
                     "{MANIFEST}: a built-in mod cannot declare served_by"
@@ -3079,11 +3073,9 @@ issues = \"http://example.org/issues\"
             both.client_builtin_declaration_for([("block", "sunrise_probe:ore")].into_iter())
                 .is_none()
         );
-        assert!(
-            Manifest::parse(&builtin.replace("sunrise_probe", "probe"))
-                .unwrap_err()
-                .contains("sunrise_")
-        );
+        // Built-in ports may keep upstream mod ids without the `sunrise_` prefix.
+        let port = Manifest::parse(&builtin.replace("sunrise_probe", "geckolib")).unwrap();
+        assert!(port.builtin && port.id == "geckolib");
         let with_native = format!(
             "{builtin}[native]\ngame = '26.3'\nsunrise = '{}'\n",
             "a".repeat(40)

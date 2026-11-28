@@ -1326,7 +1326,7 @@ pub struct ClientBossBar {
 
 /// What the player used last to navigate a screen (`net.minecraft.client.InputType`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-// exhaustive: mirrors vanilla InputType's four variants
+#[non_exhaustive]
 // no wire: local client UI input-type state.
 pub enum InputType {
     /// No input recorded yet.

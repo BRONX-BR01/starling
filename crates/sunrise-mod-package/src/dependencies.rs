@@ -743,6 +743,122 @@ pub fn rewrite(
     Ok(enabled)
 }
 
+/// Result of resolving which mods load given the player's saved `disabled` toggles (`mod.<id>:false`).
+///
+/// If an enabled mod requires a compatible built-in mod (directly or transitively on the target
+/// side), that built-in loads even when its saved toggle is off. The saved preference is never
+/// rewritten: when the last dependent is disabled, the built-in returns to the player's choice.
+/// Optional dependencies never turn anything on; missing or incompatible required dependencies
+/// are refused, naming who needs what (FML `ModSorter.java:300-338`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EffectiveMods {
+    /// Every mod id that will load on `installation_side` (enabled non-built-ins and active built-ins).
+    pub enabled: std::collections::BTreeSet<String>,
+    /// Built-in mod ids that are saved off in `disabled` but turned on because at least one
+    /// enabled mod requires them. Each value is the sorted list of enabled mod ids that directly
+    /// declare a required dependency on that built-in.
+    pub required_builtins: BTreeMap<String, Vec<String>>,
+}
+
+/// Resolve the effective set of loaded mods for build planning, game startup, and the launcher.
+pub fn resolve_effective_mods(
+    available: &[&crate::Manifest],
+    disabled: &std::collections::BTreeSet<String>,
+    installation_side: Side,
+) -> Result<EffectiveMods, Error> {
+    use std::collections::{BTreeSet, VecDeque};
+
+    let runs_on_side = |declared: Side| match declared {
+        Side::Both => true,
+        Side::Client => installation_side == Side::Client,
+        Side::Server => installation_side == Side::Server,
+        _ => false,
+    };
+
+    let mut by_id: HashMap<&str, &crate::Manifest> = HashMap::with_capacity(available.len());
+    for manifest in available {
+        if by_id.insert(manifest.id.as_str(), *manifest).is_some() {
+            return Err(Error::Duplicate(manifest.id.clone()));
+        }
+    }
+
+    let mut enabled: BTreeSet<String> = BTreeSet::new();
+    let mut queue: VecDeque<&crate::Manifest> = VecDeque::new();
+    for manifest in available {
+        if runs_on_side(manifest.side) && !disabled.contains(&manifest.id) {
+            enabled.insert(manifest.id.clone());
+            queue.push_back(*manifest);
+        }
+    }
+
+    let mut required_builtins: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    while let Some(owner) = queue.pop_front() {
+        for (target_id, dep) in &owner.dependencies {
+            let details = dep.details();
+            if details.optional || !runs_on_side(details.side) {
+                continue;
+            }
+            let note = format_note(details.reason.as_deref(), details.url.as_deref());
+            let Some(&target) = by_id.get(target_id.as_str()) else {
+                return Err(Error::Missing {
+                    owner: owner.id.clone(),
+                    target: target_id.clone(),
+                    note,
+                });
+            };
+            if !runs_on_side(target.side) {
+                return Err(Error::Missing {
+                    owner: owner.id.clone(),
+                    target: target_id.clone(),
+                    note,
+                });
+            }
+            if disabled.contains(target_id) && !target.builtin {
+                return Err(Error::Missing {
+                    owner: owner.id.clone(),
+                    target: target_id.clone(),
+                    note,
+                });
+            }
+            if !details.version.matches(&target.version) {
+                return Err(Error::Version {
+                    owner: owner.id.clone(),
+                    target: target_id.clone(),
+                    version: target.version.to_string(),
+                    requirement: details.version.to_string(),
+                    note,
+                });
+            }
+            if target.builtin && disabled.contains(target_id) {
+                required_builtins
+                    .entry(target_id.clone())
+                    .or_default()
+                    .insert(owner.id.clone());
+            }
+            if enabled.insert(target.id.clone()) {
+                queue.push_back(target);
+            }
+        }
+    }
+
+    Ok(EffectiveMods {
+        enabled,
+        required_builtins: required_builtins
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().collect()))
+            .collect(),
+    })
+}
+
+fn format_note(reason: Option<&str>, url: Option<&str>) -> String {
+    match (reason, url) {
+        (Some(r), Some(u)) => format!(" ({r}; {u})"),
+        (Some(r), None) => format!(" ({r})"),
+        (None, Some(u)) => format!(" ({u})"),
+        (None, None) => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1567,6 +1683,72 @@ mod tests {
         assert!(
             matches!(&missing, Error::Missing { owner, target, .. } if owner == "consumer" && target == "sunrise_probe"),
             "{missing}"
+        );
+    }
+
+    #[test]
+    fn resolve_effective_mods_enables_required_builtins_transitively_and_respects_toggles() {
+        use std::collections::BTreeSet;
+
+        let base = manifest("sunrise_base", "builtin=true\nside='client'\n");
+        let mid = manifest(
+            "sunrise_mid",
+            "builtin=true\nside='client'\n[dependencies]\nsunrise_base='^1'\n",
+        );
+        let opt_builtin = manifest("sunrise_opt", "builtin=true\nside='client'\n");
+        let consumer = manifest(
+            "consumer",
+            "[dependencies]\nsunrise_mid='^1'\nsunrise_opt={ version='^1', optional=true }\n",
+        );
+        let all = [&consumer, &mid, &base, &opt_builtin];
+
+        // 1. Off-but-required built-in loads transitively; optional stays off.
+        let disabled = BTreeSet::from([
+            "sunrise_mid".to_owned(),
+            "sunrise_base".to_owned(),
+            "sunrise_opt".to_owned(),
+        ]);
+        let eff = resolve_effective_mods(&all, &disabled, Side::Client).unwrap();
+        assert!(eff.enabled.contains("consumer"));
+        assert!(eff.enabled.contains("sunrise_mid"));
+        assert!(eff.enabled.contains("sunrise_base"));
+        assert!(!eff.enabled.contains("sunrise_opt"));
+        assert_eq!(
+            eff.required_builtins.get("sunrise_mid").map(Vec::as_slice),
+            Some(["consumer".to_owned()].as_slice())
+        );
+        assert_eq!(
+            eff.required_builtins.get("sunrise_base").map(Vec::as_slice),
+            Some(["sunrise_mid".to_owned()].as_slice())
+        );
+        assert!(!eff.required_builtins.contains_key("sunrise_opt"));
+
+        // 2. Disabling the last dependent returns the built-ins to the player's saved off choice.
+        let mut disabled_all = disabled.clone();
+        disabled_all.insert("consumer".to_owned());
+        let eff_off = resolve_effective_mods(&all, &disabled_all, Side::Client).unwrap();
+        assert!(!eff_off.enabled.contains("sunrise_mid"));
+        assert!(!eff_off.enabled.contains("sunrise_base"));
+        assert!(eff_off.required_builtins.is_empty());
+
+        // 3. Missing required mod is refused naming owner and target.
+        let missing = resolve_effective_mods(&[&consumer], &disabled, Side::Client).unwrap_err();
+        assert!(
+            matches!(&missing, Error::Missing { owner, target, .. } if owner == "consumer" && target == "sunrise_mid"),
+            "{missing}"
+        );
+
+        // 4. Incompatible required built-in version is refused naming owner, target, and version.
+        let wrong_ver = crate::Manifest::parse(
+            "id='sunrise_mid'\nname='Mid'\nversion='2.0.0'\nside='client'\nbuiltin=true\n",
+        )
+        .unwrap();
+        let incompat =
+            resolve_effective_mods(&[&consumer, &wrong_ver], &disabled, Side::Client).unwrap_err();
+        assert!(
+            matches!(&incompat, Error::Version { owner, target, version, requirement, .. }
+                if owner == "consumer" && target == "sunrise_mid" && version == "2.0.0" && requirement == "^1"),
+            "{incompat}"
         );
     }
 }

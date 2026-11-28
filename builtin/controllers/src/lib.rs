@@ -171,6 +171,17 @@ impl SharedSnapshot {
         }
     }
 
+    /// Read already-loaded settings without performing any disk I/O (used by render hooks).
+    pub(crate) fn read_loaded() -> Option<Self> {
+        let sh = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        sh.loaded.then(|| Self {
+            settings: sh.settings.clone(),
+            in_use: sh.in_use,
+            keyboard_took_over: sh.keyboard_took_over,
+            style: sh.style,
+        })
+    }
+
     pub(crate) fn glyphs(&self) -> Glyphs {
         Glyphs::of(&self.settings, self.style)
     }
@@ -1152,7 +1163,9 @@ impl mod_api::Hooks for Controllers {
     }
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
-        let snap = SharedSnapshot::take(host);
+        let Some(snap) = SharedSnapshot::read_loaded() else {
+            return;
+        };
         let glyphs = snap.glyphs();
         let shown_for =
             Duration::from_secs_f64(5.0 * f64::from(host.gui_options().notification_display_time));
@@ -1600,5 +1613,33 @@ mod asset_and_config_tests {
         assert!(back_right.key_presses.backward);
         assert!(!back_right.key_presses.left);
         assert!(!back_right.key_presses.forward);
+    }
+
+    #[test]
+    fn shared_snapshot_read_loaded_does_not_load_from_disk() {
+        let mut sh = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = sh.loaded;
+        sh.loaded = false;
+        drop(sh);
+        assert!(SharedSnapshot::read_loaded().is_none());
+        let mut sh = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        sh.loaded = prev;
+    }
+
+    #[test]
+    fn shipping_pad_command_rejects_synthetic_input_and_hardware_simulation() {
+        for sub in [
+            "stick",
+            "trigger",
+            "connection",
+            "family",
+            "release",
+            "south",
+        ] {
+            assert!(
+                !commands::HELP.iter().any(|h| h.contains(sub)),
+                "shipping /pad help must not advertise synthetic subcommand {sub}"
+            );
+        }
     }
 }
