@@ -500,13 +500,14 @@ mod tests {
         order: i64,
     ) -> sunrise_gameplay_common::game::general::GeneralRow {
         sunrise_gameplay_common::game::general::GeneralRow {
-            id,
+            core: sunrise_sim::entity_core::EntityCore::new(
+                id,
+                Vec3::new(0.0, 64.0, 0.0),
+                Vec3::ZERO,
+            ),
             uuid: [id as i32, 0, 0, 1],
-            join: Default::default(),
             type_slot: 0,
-            position: Vec3::new(0.0, 64.0, 0.0),
             previous: Vec3::new(0.0, 64.0, 0.0),
-            velocity: Vec3::ZERO,
             rotation: [0.0; 2],
             previous_rotation: [0.0; 2],
             owner: None,

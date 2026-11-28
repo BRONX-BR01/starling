@@ -1113,8 +1113,7 @@ fn a_falling_block_finishes_each_hit_before_the_next_victim() {
                 size_answer: None,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0; 2],
-                join: Default::default(),
-                id: 225050,
+                core: sunrise_sim::entity_core::EntityCore::new(225050, at, Vec3::ZERO),
                 blocks_building: true,
                 state: game
                     .pack
@@ -1123,9 +1122,7 @@ fn a_falling_block_finishes_each_hit_before_the_next_victim() {
                     .default_state("minecraft:anvil")
                     .unwrap(),
                 start_pos: BlockPos::containing(at),
-                position: at,
                 previous: at,
-                velocity: Vec3::ZERO,
                 age: 1,
                 no_gravity: false,
                 portal: Default::default(),

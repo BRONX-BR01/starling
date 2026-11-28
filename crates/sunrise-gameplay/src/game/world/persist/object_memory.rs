@@ -284,15 +284,16 @@ impl crate::game::ServerGame<'_> {
                 attachment_lifetime: Default::default(),
                 // Entity.load's rotation, which nothing turns afterwards.
                 rotation: entity_nbt::loaded_rotation(&tag),
-                join: Default::default(),
-                id: self.server.next_entity,
+                core: sunrise_sim::entity_core::EntityCore::new(
+                    self.server.next_entity,
+                    position,
+                    velocity,
+                ),
                 state,
                 blocks_building: false,
                 // DATA_START_POS is not persisted by vanilla.
                 start_pos: sunrise_core::position::BlockPos::default(),
-                position,
                 previous: position,
-                velocity,
                 age,
                 no_gravity,
                 portal: sunrise_sim::nether_portal::PortalState {
@@ -404,12 +405,13 @@ impl crate::game::ServerGame<'_> {
                     used_portal,
                     attachment_lifetime: Default::default(),
                     rotation: [0.0, 0.0],
-                    join: Default::default(),
                     no_gravity: entity_nbt::flag(&tag, "NoGravity"),
-                    id,
-                    position,
+                    core: sunrise_sim::entity_core::EntityCore::new(
+                        id,
+                        position,
+                        entity_nbt::motion(&tag),
+                    ),
                     previous: position,
-                    velocity: entity_nbt::motion(&tag),
                     fuse,
                     ticks: 0,
                     ground: sunrise_world::ground_support::GroundState::from_ground_flag(
