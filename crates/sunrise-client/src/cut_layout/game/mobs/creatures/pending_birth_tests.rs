@@ -1076,17 +1076,17 @@ fn mob_split_constructs_all_children_before_any_join_and_cleans_up_on_unwind() {
                     ("construct", first),
                     ("construct", first + 1),
                     ("construct", first + 2),
-                    ("split", dying.id),
+                    ("split", dying.core.id),
                     ("join", first),
                     ("join", first + 1),
                 ]
             );
             game.native_joins_flush(false, 0);
             assert!(game.entity_initialization.active.is_none());
-            assert!(game.entities.mobs.iter().any(|m| m.id == first));
+            assert!(game.entities.mobs.iter().any(|m| m.core.id == first));
             assert_eq!(marker.get(game, Holder::Entity(first), |&v| v), Ok(7));
             for id in [first + 1, first + 2] {
-                assert!(!game.entities.mobs.iter().any(|m| m.id == id));
+                assert!(!game.entities.mobs.iter().any(|m| m.core.id == id));
                 assert!(!game.entity_attachments.contains_key(&id));
                 assert!(!game.persist.uuids.contains_key(&id));
                 assert!(
@@ -1486,7 +1486,7 @@ fn a_later_birth_unwind_does_not_lose_or_replay_a_cube_removal() {
                 game.tick_creature_entities().unwrap();
             });
             assert_eq!(calls.load(Ordering::Relaxed), 1);
-            assert!(!game.entities.mobs.iter().any(|m| m.id == cube_id));
+            assert!(!game.entities.mobs.iter().any(|m| m.core.id == cube_id));
             let slime_counts = |game: &sunrise_gameplay::game::ServerGame<'_>| {
                 let slimes = game
                     .entities
@@ -1495,7 +1495,7 @@ fn a_later_birth_unwind_does_not_lose_or_replay_a_cube_removal() {
                     .filter(|m| m.species() == Species::Slime);
                 let (mut splits, mut oozing) = (0, 0);
                 for slime in slimes {
-                    if slime.position.x == 10.0 && slime.position.z == 10.0 {
+                    if slime.core.position.x == 10.0 && slime.core.position.z == 10.0 {
                         oozing += 1;
                     } else {
                         splits += 1;
@@ -1505,7 +1505,7 @@ fn a_later_birth_unwind_does_not_lose_or_replay_a_cube_removal() {
             };
             assert_eq!(slime_counts(game), (3, 2));
             for mob in &mut game.common.entities.mobs {
-                if mob.id == parent || mob.id == parent + 1 {
+                if mob.core.id == parent || mob.core.id == parent + 1 {
                     mob.no_ai = true;
                 }
             }

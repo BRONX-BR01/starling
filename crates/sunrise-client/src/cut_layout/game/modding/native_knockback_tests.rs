@@ -170,7 +170,7 @@ fn the_bridge_names_the_attacker_and_what_it_holds() {
         };
         let mut push = |pushed: Hurting<'_>, attack: &Attack| {
             let victim = match &pushed {
-                Hurting::Mob(mob, _) => mob.id as i32,
+                Hurting::Mob(mob, _) => mob.core.id as i32,
                 _ => 12,
             };
             let plan = game.prepare_knockback_credit(victim, None, game.server.combat.0.attack());
@@ -551,26 +551,26 @@ fn short_and_full_knockback_entries_fire_one_event_with_same_semantics() {
         let hit = Damage::of(DamageKind::Generic);
         zombie_at(game, 42, Vec3::ZERO);
         let mut mob = game.entities.mobs.pop().unwrap();
-        mob.velocity = Vec3::ZERO;
+        mob.core.velocity = Vec3::ZERO;
         mob.ground.on_ground = false;
         with_detached_credit(game, 42, |level| {
             mob.knockback(level, 0.4, 1.0, 0.0, &hit, 0.0)
         });
-        assert_eq!(mob.velocity, Vec3::new(0.8, 0.0, 0.0));
+        assert_eq!(mob.core.velocity, Vec3::new(0.8, 0.0, 0.0));
         assert_eq!(log.lock().unwrap().knocks.len(), 1, "mob, short entry");
 
-        mob.velocity = Vec3::ZERO;
+        mob.core.velocity = Vec3::ZERO;
         with_detached_credit(game, 42, |level| {
             mob.knockback_full(level, 0.4, 1.0, 0.0, &hit, 0.0, false)
         });
-        assert_eq!(mob.velocity, Vec3::new(0.8, 0.0, 0.0));
+        assert_eq!(mob.core.velocity, Vec3::new(0.8, 0.0, 0.0));
         assert_eq!(log.lock().unwrap().knocks.len(), 2, "mob, full entry");
 
-        mob.velocity = Vec3::ZERO;
+        mob.core.velocity = Vec3::ZERO;
         with_detached_credit(game, 42, |level| {
             mob.knockback_full(level, 0.4, 1.0, 0.0, &hit, 0.0, true)
         });
-        assert_eq!(mob.velocity, Vec3::new(0.8, 0.0, 0.0));
+        assert_eq!(mob.core.velocity, Vec3::new(0.8, 0.0, 0.0));
         assert_eq!(
             log.lock().unwrap().knocks.len(),
             3,
@@ -598,11 +598,11 @@ fn short_and_full_knockback_entries_fire_one_event_with_same_semantics() {
         );
 
         log.lock().unwrap().cancel = true;
-        mob.velocity = Vec3::ZERO;
+        mob.core.velocity = Vec3::ZERO;
         with_detached_credit(game, 42, |level| {
             mob.knockback(level, 0.4, 1.0, 0.0, &hit, 0.0)
         });
-        assert_eq!(mob.velocity, Vec3::ZERO, "canceled short entry");
+        assert_eq!(mob.core.velocity, Vec3::ZERO, "canceled short entry");
         game.player.as_mut().unwrap().velocity = Vec3::ZERO;
         game.knock_back_player(0.4, 1.0, 0.0, source(0), attack, 0.0);
         assert_eq!(
@@ -813,7 +813,7 @@ fn credit_push(game: &mut sunrise_gameplay::game::ServerGame<'_>) {
     let plan = game.prepare_knockback_credit(100, None, game.server.combat.0.attack());
     let mut credit = plan.lend(&mut game.server.last_hurt_by_player);
     let mob = &mut game.entities.mobs[0];
-    mob.velocity = Vec3::ZERO;
+    mob.core.velocity = Vec3::ZERO;
     mob.ground.on_ground = false;
     mob.knockback(
         damage_level_of!(game, &NO_ATTACK, &mut credit, None),
@@ -823,7 +823,7 @@ fn credit_push(game: &mut sunrise_gameplay::game::ServerGame<'_>) {
         &Damage::of(DamageKind::Generic),
         0.0,
     );
-    assert_eq!(mob.velocity, Vec3::new(0.8, 0.0, 0.0));
+    assert_eq!(mob.core.velocity, Vec3::new(0.8, 0.0, 0.0));
 }
 
 #[test]
@@ -850,10 +850,10 @@ fn accepted_wolf_hits_commit_owner_replacement_clearing_and_unresolved_precedenc
         for (owner, strength) in [(Some(12), 0.2), (None, 0.4), (Some(999), 0.4)] {
             game.entities.mobs[1].extra.owner = owner.map(sunrise_sim::lan::playerdata::uuid_ints);
             game.entities.mobs[0].invulnerable = 0;
-            game.entities.mobs[0].velocity = Vec3::ZERO;
+            game.entities.mobs[0].core.velocity = Vec3::ZERO;
             assert!(game.mob_hits_mob(100, 1.0, Damage::mob(101, [1.0, 0.0, 0.0])));
             assert!(
-                (game.entities.mobs[0].velocity.x - strength).abs() < 1e-7,
+                (game.entities.mobs[0].core.velocity.x - strength).abs() < 1e-7,
                 "the listener's credit-dependent strength edit did not apply"
             );
             if owner == Some(12) {
