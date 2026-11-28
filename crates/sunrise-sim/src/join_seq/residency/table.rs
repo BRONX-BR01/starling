@@ -391,7 +391,7 @@ struct MembershipBucket {
 
 impl MembershipBucket {
     fn preferred(&self) -> Option<MembershipAddress> {
-        self.bound.or_else(|| match self.others.as_slice() {
+        self.bound.or(match self.others.as_slice() {
             [only] => Some(*only),
             _ => None,
         })
