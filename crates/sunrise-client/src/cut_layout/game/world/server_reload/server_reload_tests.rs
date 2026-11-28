@@ -1393,6 +1393,7 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
                 // In registry id order.
                 [
                     "minecraft:block",
+                    "minecraft:block_transformer",
                     "minecraft:entity_type",
                     "minecraft:game_event",
                     "minecraft:item",
@@ -1406,7 +1407,7 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
                 .collect()
             };
             let unknown = Err(DataMapError::UnknownType);
-            assert_eq!(*seen.lock().unwrap(), both(6));
+            assert_eq!(*seen.lock().unwrap(), both(7));
             assert_eq!(
                 *reads.lock().unwrap(),
                 [[Ok(Some(10)), Ok(Some(5)), Ok(None), unknown, Ok(Some(3))]]
@@ -1419,7 +1420,7 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
             ];
             assert_eq!(*prof_reads.lock().unwrap(), [expected_prof.clone()]);
             assert!(game.run_command("reload"));
-            assert_eq!(*seen.lock().unwrap(), both(12));
+            assert_eq!(*seen.lock().unwrap(), both(14));
             assert_eq!(
                 reads.lock().unwrap()[1],
                 [Ok(Some(25)), Ok(None), Ok(None), unknown, Ok(Some(3))]
@@ -1736,6 +1737,25 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
             assert!(
                 client.block_transform(&shovel, &hit, false).is_none(),
                 "reloaded empty appender must clear client transform prediction"
+            );
+            assert_eq!(
+                seen.lock()
+                    .unwrap()
+                    .iter()
+                    .rev()
+                    .take(2)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                vec![
+                    (
+                        "minecraft:block_transformer".to_owned(),
+                        DataMapsUpdateCause::ClientSync,
+                    ),
+                    (
+                        "minecraft:block_transformer".to_owned(),
+                        DataMapsUpdateCause::ClientSync,
+                    ),
+                ]
             );
         });
     });
