@@ -117,30 +117,27 @@ pub fn load_world_rest<P: RestPresentation + Sync>(
         api_values::resolve_item_registry(&items)?;
         log::info!("load items: {:.2}s", started.elapsed().as_secs_f32());
         progress.set(7);
-        // The recipe tables, the stations and the recipe book read one folder:
-        // hold its files so it is read once.
-        let conditions = overlay.conditions.with_tags(items.bound_tags());
-        let overlay = &sunrise_world::loot::PackOverlay {
-            conditions: &conditions,
-            ..*overlay
-        };
+        // Startup builds only the vanilla prepared recipe and station fallback tables;
+        // mod data-pack recipes and stations (and their load conditions) run once during
+        // world entry staging with the full RegistryView.
+        let vanilla = &sunrise_world::loot::PackOverlay::NONE;
         let _recipe_files = sunrise_world::json_folder::read(&root.join("data/minecraft/recipe"));
         let sources = startup::time("rest.recipe_sources", || {
             crate::game::lan_common::sync::initial_sources(
                 root,
                 &resources.core.item_data,
                 &items,
-                overlay,
+                vanilla,
             )
         })?;
         let recipes = startup::time("rest.recipes", || {
-            Recipes::from_resolved(root, &items, overlay, &sources)
+            Recipes::from_resolved(root, &items, vanilla, &sources)
         })?;
         let stations = startup::time("rest.stations", || {
             sunrise_sim::stations::StationData::from_sources(
                 root,
                 &items,
-                overlay,
+                vanilla,
                 sunrise_sim::banner::Banners::load(root, resources.item_defaults()),
                 (&sources, &recipes),
             )
