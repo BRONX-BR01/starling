@@ -433,14 +433,15 @@ impl crate::game::ServerGame<'_> {
         self.entity_view_asking(t, adv::facts_asked_in(predicate))
     }
     /// [`Self::entity_view_asked`] with the holder's live scoreboard scores for
-    /// `entity_scores`, without assigning an identity to an entity that has none.
+    /// `entity_scores`. A target without a holder name has an empty score map;
+    /// reading it does not assign an identity.
     pub(in crate::game::server_side) fn entity_view_scored(
         &self,
         t: super::commands::Target,
         predicate: &Value,
     ) -> EntityView {
         let mut view = self.entity_view_asked(t, predicate);
-        view.scores = self.existing_holder_name(t).map(|holder| {
+        let scores = self.existing_holder_name(t).map(|holder| {
             self.common
                 .score
                 .board
@@ -449,6 +450,7 @@ impl crate::game::ServerGame<'_> {
                 .map(|(objective, value)| (objective.name.clone(), value))
                 .collect()
         });
+        view.scores = Some(scores.unwrap_or_default());
         view
     }
     /// [`Self::entity_view_of`] with the player's records `asked` names.
