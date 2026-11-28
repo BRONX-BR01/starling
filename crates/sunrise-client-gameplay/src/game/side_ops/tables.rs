@@ -73,7 +73,7 @@ impl SideOps for crate::game::client_side::ClientState {
         game.client
             .remote
             .as_ref()
-            .map(|remote| &remote.professions)
+            .map(|remote| remote.professions.as_ref())
     }
     fn side_transformers<'__side_g>(
         game: &'__side_g Self::Game<'_>,
