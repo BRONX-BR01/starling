@@ -599,17 +599,25 @@ fn the_jump_riding_scale_follows_the_charge_on_a_jumpable_mount() {
     );
 }
 
-/// NeoForge's `ICommonPacketListener.hasChannel` (#4677): the send test of
-/// `send_payload_to_server` for the current phase, against a server that negotiated a
-/// mod's optional channel and against a vanilla server that offered nothing.
+/// NeoForge's `ICommonPacketListener.hasChannel` (#4677) and `getConnectionType` (#7142, #7172):
+/// the send test of `send_payload_to_server` for the current phase, against a server that
+/// negotiated a mod's optional channel and against a vanilla server that offered nothing, plus
+/// `ConnectionType` surviving reconfiguration and disconnect callbacks until replaced by a new
+/// negotiation.
 #[test]
 #[ignore = "daily"]
 fn has_channel_follows_what_the_server_negotiated() {
     use mod_api::{
-        ConnectionType, Hooks, IPayloadContext, IPayloadHandler, ModEntry, PayloadAccepted,
-        PayloadBytes, PayloadHandleError, PayloadId, PayloadSendError, Registrar,
+        ClientPlayerLoggingOutEvent, ConnectionType, Hooks, IPayloadContext, IPayloadHandler,
+        ModEntry, PayloadAccepted, PayloadBytes, PayloadHandleError, PayloadId, PayloadSendError,
+        Registrar,
     };
-    use std::sync::Arc;
+    use std::{
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+    use sunrise_core::nbt::Tag;
+    use sunrise_protocol::packets::{Empty, configuration as cfg};
     sunrise_gameplay_common::game::in_own_process(
         "cut_layout::game::remote::tests::client_vanilla_reads_tests::has_channel_follows_what_the_server_negotiated",
         || {
@@ -624,7 +632,9 @@ fn has_channel_follows_what_the_server_negotiated() {
                     Ok(())
                 }
             }
-            struct Mod;
+            struct Mod {
+                logout_kinds: Arc<Mutex<Vec<Option<ConnectionType>>>>,
+            }
             #[mod_api::__subscriptions]
             impl Hooks for Mod {
                 fn register(
@@ -638,12 +648,44 @@ fn has_channel_follows_what_the_server_negotiated() {
                         .optional()
                         .play_to_server(PayloadId(CHANNEL.into()), Arc::new(Handler));
                 }
+
+                fn client_player_logging_out(
+                    &self,
+                    host: &mut dyn ClientHost,
+                    _: &mut ClientPlayerLoggingOutEvent,
+                ) {
+                    self.logout_kinds
+                        .lock()
+                        .unwrap()
+                        .push(host.server_connection_type());
+                }
             }
+            let poll_until =
+                |game: &mut sunrise_client_gameplay::game::ClientGame<'_>,
+                 predicate: &dyn Fn(&sunrise_client_gameplay::game::ClientGame<'_>) -> bool,
+                 what: &str| {
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while !predicate(game) {
+                        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+                        game.poll_remote_events(false).unwrap();
+                        if !predicate(game) {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                    }
+                };
             let id = PayloadId(CHANNEL.into());
             let other = PayloadId("channels:undeclared".into());
-            let mods = vec![ModEntry::new("channels", Box::new(Mod))].into();
+            let logout_kinds = Arc::new(Mutex::new(Vec::new()));
+            let mods = vec![ModEntry::new(
+                "channels",
+                Box::new(Mod {
+                    logout_kinds: Arc::clone(&logout_kinds),
+                }),
+            )]
+            .into();
             mod_platform::testing::with_mods(mods, || {
-                // A server that declares the channel too.
+                // A server that declares the channel too, then reconfigures and disconnects
+                // mid-reconfiguration: the peer kind survives both reconfiguration and disconnect.
                 with_client_game(|game| {
                     assert!(!(&*game as &dyn ClientHost).has_channel(&id));
                     assert_eq!((&*game as &dyn ClientHost).server_connection_type(), None);
@@ -651,16 +693,124 @@ fn has_channel_follows_what_the_server_negotiated() {
                         sunrise_sim::raw_payloads::Side::Server,
                     )
                     .unwrap();
-                    let _connection = super::connect_play_test(game, |reader, writer| {
-                        super::offer_test_payloads(reader, writer, &local.manifest);
-                    });
-                    let host: &mut dyn ClientHost = game;
-                    assert_eq!(host.server_connection_type(), Some(ConnectionType::Sunrise));
-                    assert!(host.has_channel(&id));
-                    assert!(!host.has_channel(&other));
+                    let (mut reader, mut writer) =
+                        super::connect_play_test(game, |reader, writer| {
+                            super::offer_test_payloads(reader, writer, &local.manifest);
+                        });
+                    {
+                        let host: &mut dyn ClientHost = game;
+                        assert_eq!(host.server_connection_type(), Some(ConnectionType::Sunrise));
+                        assert!(host.has_channel(&id));
+                        assert!(!host.has_channel(&other));
+                        assert_eq!(
+                            host.send_payload_to_server(&id, PayloadBytes(vec![1])),
+                            Ok(PayloadAccepted::Queued)
+                        );
+                    }
+                    logout_kinds.lock().unwrap().clear();
+                    writer.send(&C::StartConfiguration(Empty).encode()).unwrap();
+                    poll_until(
+                        game,
+                        &|g| {
+                            g.client
+                                .remote
+                                .as_ref()
+                                .is_some_and(|r| r.reconfiguring.is_some())
+                        },
+                        "reconfiguration start",
+                    );
+                    loop {
+                        let (pkt_id, body) = reader.recv().unwrap();
+                        if matches!(
+                            play::Serverbound::decode(pkt_id, &body).unwrap(),
+                            play::Serverbound::ConfigurationAcknowledged(_)
+                        ) {
+                            break;
+                        }
+                    }
                     assert_eq!(
-                        host.send_payload_to_server(&id, PayloadBytes(vec![1])),
-                        Ok(PayloadAccepted::Queued)
+                        (&*game as &dyn ClientHost).server_connection_type(),
+                        Some(ConnectionType::Sunrise)
+                    );
+                    assert!(!(&*game as &dyn ClientHost).has_channel(&id));
+                    writer
+                        .send(
+                            &cfg::Clientbound::Disconnect(cfg::Disconnect {
+                                reason: Tag::String("reconfig disconnect".into()),
+                            })
+                            .encode(),
+                        )
+                        .unwrap();
+                    poll_until(
+                        game,
+                        &|g| g.client.remote.is_none(),
+                        "reconfiguration disconnect",
+                    );
+                    assert_eq!(
+                        std::mem::take(&mut *logout_kinds.lock().unwrap()),
+                        vec![Some(ConnectionType::Sunrise)],
+                        "disconnect callback during reconfiguration must still read Sunrise"
+                    );
+                });
+                // Reconfiguration replaces the peer kind once a new negotiation completes.
+                with_client_game(|game| {
+                    let local = sunrise_sim::raw_payloads::Local::capture(
+                        sunrise_sim::raw_payloads::Side::Server,
+                    )
+                    .unwrap();
+                    let (mut reader, mut writer) =
+                        super::connect_play_test(game, |reader, writer| {
+                            super::offer_test_payloads(reader, writer, &local.manifest);
+                        });
+                    assert_eq!(
+                        (&*game as &dyn ClientHost).server_connection_type(),
+                        Some(ConnectionType::Sunrise)
+                    );
+                    logout_kinds.lock().unwrap().clear();
+                    writer.send(&C::StartConfiguration(Empty).encode()).unwrap();
+                    poll_until(
+                        game,
+                        &|g| {
+                            g.client
+                                .remote
+                                .as_ref()
+                                .is_some_and(|r| r.reconfiguring.is_some())
+                        },
+                        "reconfiguration start before replacement",
+                    );
+                    loop {
+                        let (pkt_id, body) = reader.recv().unwrap();
+                        if matches!(
+                            play::Serverbound::decode(pkt_id, &body).unwrap(),
+                            play::Serverbound::ConfigurationAcknowledged(_)
+                        ) {
+                            break;
+                        }
+                    }
+                    assert_eq!(
+                        (&*game as &dyn ClientHost).server_connection_type(),
+                        Some(ConnectionType::Sunrise)
+                    );
+                    // Complete the second configuration without an offer -> Other.
+                    writer
+                        .send(&cfg::Clientbound::FinishConfiguration(Empty).encode())
+                        .unwrap();
+                    game.acknowledge_test_configuration();
+                    let (pkt_id, body) = reader.recv().unwrap();
+                    assert!(matches!(
+                        cfg::Serverbound::decode(pkt_id, &body).unwrap(),
+                        cfg::Serverbound::FinishConfiguration(_)
+                    ));
+                    assert_eq!(
+                        (&*game as &dyn ClientHost).server_connection_type(),
+                        Some(ConnectionType::Other)
+                    );
+                    assert!(!(&*game as &dyn ClientHost).has_channel(&id));
+                    game.leave_server(None).unwrap();
+                    assert_eq!(
+                        std::mem::take(&mut *logout_kinds.lock().unwrap()),
+                        vec![Some(ConnectionType::Other)],
+                        "disconnect callback after replacement negotiation must read Other"
                     );
                 });
                 // A vanilla server: no offer, so the optional channel is absent.
