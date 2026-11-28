@@ -215,14 +215,11 @@ impl BlockMaps {
             .oxidizes_to
             .iter()
             .map(|(block, (next, generate))| {
-                let mut fields = vec![(
-                    "next_oxidation_stage".to_owned(),
-                    Tag::String(next.as_str().into()),
-                )];
+                let mut fields = vec![("next_oxidation_stage", Tag::String(next.as_str().into()))];
                 if !*generate {
-                    fields.push(("generate_block_transform".to_owned(), Tag::Byte(0)));
+                    fields.push(("generate_block_transform", Tag::Byte(0)));
                 }
-                (block.clone(), Tag::Compound(fields.into_iter().collect()))
+                (block.clone(), Tag::compound(fields))
             })
             .collect();
         oxidizables.sort_by(|a, b| a.0.cmp(&b.0));
@@ -230,11 +227,11 @@ impl BlockMaps {
             .waxes_to
             .iter()
             .map(|(block, (waxed, generate))| {
-                let mut fields = vec![("waxed".to_owned(), Tag::String(waxed.as_str().into()))];
+                let mut fields = vec![("waxed", Tag::String(waxed.as_str().into()))];
                 if !*generate {
-                    fields.push(("generate_block_transform".to_owned(), Tag::Byte(0)));
+                    fields.push(("generate_block_transform", Tag::Byte(0)));
                 }
-                (block.clone(), Tag::Compound(fields.into_iter().collect()))
+                (block.clone(), Tag::compound(fields))
             })
             .collect();
         waxables.sort_by(|a, b| a.0.cmp(&b.0));
