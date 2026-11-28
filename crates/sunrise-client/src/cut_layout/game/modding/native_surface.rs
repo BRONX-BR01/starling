@@ -43,6 +43,7 @@ mod tests {
             ground: sunrise_world::ground_support::GroundState::from_ground_flag(true),
             fall_distance: 0.0,
             age: 0,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,

@@ -301,9 +301,9 @@ impl crate::game::ClientGame<'_> {
         // A client mod hears the pickup while what was taken is still whole (#5595): only of an
         // entity this client tracks, as vanilla acts only on one (`if (from != null)`).
         if mod_api::__private::listened(mod_api::HookId::ClientTakeItemEntity)
-            && let Some(collected) = u32::try_from(p.item).ok().and_then(|id| self.entity(id))
+            && let Some(collected) = self.entity(p.item as u32)
         {
-            let collector = u32::try_from(p.player).ok().and_then(|id| self.entity(id));
+            let collector = self.entity(p.player as u32);
             self.native_client_take_item_entity(collected, collector, p.amount);
         }
         // ClientPacketListener.handleTakeItemEntity: the pickup sound at

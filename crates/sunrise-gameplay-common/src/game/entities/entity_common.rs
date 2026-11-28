@@ -442,6 +442,17 @@ pub trait EntityCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 return (false, true);
             }
         }
+        if !client {
+            // `Entity.baseTick`: `setSharedFlagOnFire(remainingFireTicks > 0)` ORs with
+            // `hasVisualFire` without checking `ItemEntity.fireImmune`; clients apply
+            // `fireImmune` when evaluating `Entity.isOnFire`.
+            let has_visual_fire = self
+                .persist
+                .raw
+                .get(&item.id)
+                .is_some_and(|t| sunrise_sim::entity_nbt::flag(t, "HasVisualFire"));
+            item.synced_fire = item.fire_ticks > 0 || has_visual_fire;
+        }
         let mut step = item.tick_move_before_block_effects(
             &self.world,
             self.res.facts(),

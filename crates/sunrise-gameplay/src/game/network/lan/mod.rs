@@ -1083,14 +1083,15 @@ impl crate::game::ServerGame<'_> {
             e.needs_sync = d.needs_sync;
             e.vertical_collision = d.vertical_collision;
             e.horizontal_collision = d.ground.horizontal_collision;
-            // Entity.DATA_SHARED_FLAGS_ID: glowing 0x40 (the Glowing tag).
-            if self
+            // Entity.DATA_SHARED_FLAGS_ID: on fire 0x01 (`Entity.baseTick` ->
+            // `setSharedFlagOnFire`, without `ItemEntity.fireImmune` on the wire) and glowing 0x40.
+            let glowing = self
                 .common
                 .persist_raw(d.id)
-                .and_then(|t| sunrise_sim::save::number(t.get("Glowing")))
-                .is_some_and(|b| b != 0)
-            {
-                e.meta.push((0, serializer::BYTE, Value::Byte(0x40)));
+                .is_some_and(|t| sunrise_sim::entity_nbt::flag(t, "Glowing"));
+            let flags = u8::from(d.synced_fire) | if glowing { 0x40 } else { 0 };
+            if flags != 0 {
+                e.meta.push((0, serializer::BYTE, Value::Byte(flags as i8)));
             }
             // Entity.DATA_NO_GRAVITY, which `setNoGravity` writes: also false by
             // default, so a flag taken away goes out too.

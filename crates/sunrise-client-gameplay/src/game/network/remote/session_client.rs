@@ -961,6 +961,7 @@ impl crate::game::ClientGame<'_> {
             status: init.status,
             lang: init.lang,
             registries: Arc::new(Dynamic::default()),
+            fire_damage: None,
             variants: Arc::new(sunrise_sim::mobs::variants::VariantTables::default()),
             tags: None,
             enchantments: None,

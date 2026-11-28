@@ -105,7 +105,7 @@ impl crate::game::ClientGame<'_> {
 
     /// Resolve a tracked client entity's typed target across every body store a client holds.
     pub(in crate::game::client_side) fn client_level_entity(&self, id: i32) -> Option<Target> {
-        let uid = u32::try_from(id).ok()?;
+        let uid = id as u32;
         if self.common.dragon.as_ref().is_some_and(|d| d.id == uid) {
             return Some(Target::Dragon(uid));
         }
