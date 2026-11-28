@@ -814,7 +814,7 @@ impl crate::game::ClientGame<'_> {
     ) -> Option<Range<usize>> {
         let view_camera = explicit_view.map_or(render_origin, |v| DVec3::from(v.camera.position));
         let entity = entity_render_state(mob, id, partial, view_camera);
-        let feet = mob.previous.lerp(mob.position, f64::from(partial));
+        let feet = mob.previous.lerp(mob.core.position, f64::from(partial));
         let feet = DVec3::new(feet.x, feet.y, feet.z);
         let pose = mob_pose(
             feet - render_origin,

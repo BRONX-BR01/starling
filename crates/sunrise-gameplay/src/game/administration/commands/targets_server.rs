@@ -75,15 +75,15 @@ mod projection_tests {
             90.0,
         );
         mob.head_pitch = -12.0;
-        mob.velocity = Vec3::new(0.1, -0.05, 0.2);
+        mob.core.velocity = Vec3::new(0.1, -0.05, 0.2);
         mob.ground.on_ground = true;
         mob.fire_ticks = 42;
         mob.air = 195;
         mob.removed = true;
-        assert_eq!(mob.projected_id(), mob.id);
+        assert_eq!(mob.projected_id(), mob.core.id);
         assert_eq!(mob.projected_kind(), Entity::native_type(&mob));
-        assert_eq!(mob.projected_position(), mob.position);
-        assert_eq!(mob.projected_velocity(), Some(mob.velocity));
+        assert_eq!(mob.projected_position(), mob.core.position);
+        assert_eq!(mob.projected_velocity(), Some(mob.core.velocity));
         assert_eq!(mob.projected_rotation(), Some([mob.yaw, mob.head_pitch]));
         assert_eq!(mob.projected_bounds(), Some(mob.bounds()));
         assert_eq!(mob.projected_on_ground(), Some(mob.ground.on_ground));

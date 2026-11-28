@@ -125,7 +125,7 @@ impl ServerGame<'_> {
             .entities
             .mobs
             .iter()
-            .any(|m| m.id == f.owner && m.alive())
+            .any(|m| m.core.id == f.owner && m.alive())
             .then_some(f.owner);
         let bite = move |g: &mut Self| {
             if let Some(p) = g.player_view()
@@ -150,7 +150,7 @@ impl ServerGame<'_> {
             .mobs
             .iter()
             .filter(|m| is_illager(m.species()))
-            .map(|m| m.id)
+            .map(|m| m.core.id)
             .collect();
         // A missing owner hurts everyone (`currentOwner == null`).
         let owner_known = illagers.contains(&f.owner);
@@ -163,7 +163,7 @@ impl ServerGame<'_> {
                 .filter(|m| {
                     let other = Party {
                         illager: is_illager(m.species()),
-                        team: team_of(m.id),
+                        team: team_of(m.core.id),
                     };
                     let root = (m.species() == Species::Vex)
                         .then_some(m.extra.counter2 as u32)
@@ -183,7 +183,7 @@ impl ServerGame<'_> {
                     };
                     fangs_allied(owner, other, root)
                 })
-                .map(|m| m.id)
+                .map(|m| m.core.id)
                 .collect()
         } else {
             Vec::new()
@@ -196,8 +196,10 @@ impl ServerGame<'_> {
             .entities
             .mobs
             .iter()
-            .filter(|m| m.id != f.owner && !allies.contains(&m.id) && m.bounds().intersects(b))
-            .map(|m| m.id)
+            .filter(|m| {
+                m.core.id != f.owner && !allies.contains(&m.core.id) && m.bounds().intersects(b)
+            })
+            .map(|m| m.core.id)
             .collect();
         for id in victims {
             let Some(index) = self.common.mob_index.find(&self.common.entities.mobs, id) else {

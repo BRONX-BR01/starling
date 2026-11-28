@@ -118,7 +118,7 @@ fn the_gift_keeps_the_other_slots_chances() {
         .entities
         .mobs
         .iter()
-        .position(|m| m.id == id(&game, CHANCES))
+        .position(|m| m.core.id == id(&game, CHANCES))
         .unwrap();
     let chances = *game.entities.mobs[i].extra.drop_chances.clone().unwrap();
     // EquipmentSlot.VALUES: mainhand, offhand, feet, legs, chest, head, body, saddle.
@@ -144,7 +144,7 @@ fn an_antenna_that_holds_an_item_keeps_it_and_its_chance() {
         .entities
         .mobs
         .iter()
-        .position(|m| m.id == id(&game, OCCUPIED))
+        .position(|m| m.core.id == id(&game, OCCUPIED))
         .unwrap();
     let chances = game.entities.mobs[i].extra.drop_chances.clone();
     gift(&mut game, OCCUPIED);
@@ -158,7 +158,7 @@ fn an_antenna_that_holds_an_item_keeps_it_and_its_chance() {
         .entities
         .mobs
         .iter()
-        .position(|m| m.id == id(&game, OCCUPIED))
+        .position(|m| m.core.id == id(&game, OCCUPIED))
         .unwrap();
     assert_eq!(
         game.entities.mobs[i].extra.drop_chances, chances,
@@ -173,7 +173,7 @@ fn effective(game: &sunrise_gameplay::game::ServerGame<'_>, uuid: &str) -> Vec<f
         .entities
         .mobs
         .iter()
-        .find(|m| m.id == id(game, uuid))
+        .find(|m| m.core.id == id(game, uuid))
         .unwrap();
     sunrise_sim::mobs::drops::SLOTS
         .iter()
@@ -201,7 +201,7 @@ fn every_other_slot_keeps_its_effective_chance() {
         .entities
         .mobs
         .iter()
-        .position(|m| m.id == id(&game, EMPTY))
+        .position(|m| m.core.id == id(&game, EMPTY))
         .unwrap();
     assert!(
         game.entities.mobs[i].extra.drop_chances.is_some(),

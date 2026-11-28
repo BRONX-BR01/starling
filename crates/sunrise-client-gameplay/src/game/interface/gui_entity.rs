@@ -83,7 +83,7 @@ fn turn(look: GuiEntityLook, centre: [f32; 2]) -> (f32, f32, f32, f32) {
 
 /// `mob` posed still for the screen with the turn `turn` gives it.
 fn pose(mob: &mut Mob, (body, head, pitch, _): (f32, f32, f32, f32)) {
-    mob.previous = mob.position;
+    mob.previous = mob.core.position;
     mob.body_yaw = body;
     mob.previous_body_yaw = body;
     mob.head_yaw = head;
@@ -297,7 +297,7 @@ impl ClientGame<'_> {
                 .entities
                 .mobs
                 .iter()
-                .find(|m| m.id == id && !m.removed),
+                .find(|m| m.core.id == id && !m.removed),
             Target::Player => self.client.player_model.as_ref(),
             _ => None,
         };
@@ -338,7 +338,7 @@ impl ClientGame<'_> {
     /// renderer for its type in place of its model, else the model; then the
     /// mods' layers. Full bright, seen from its own position.
     pub fn gui_entity_geometry(&self, mob: &Mob, out: &mut Vec<Vertex>) {
-        let p = mob.position;
+        let p = mob.core.position;
         let origin = DVec3::new(p.x, p.y, p.z);
         let camera = mod_api::Camera {
             position: origin.to_array(),

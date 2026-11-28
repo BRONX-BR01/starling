@@ -1143,7 +1143,7 @@ impl crate::game::ClientGame<'_> {
             .client
             .player_model
             .as_ref()
-            .is_some_and(|m| m.id == id)
+            .is_some_and(|m| m.core.id == id)
         {
             Some(remote.profile)
         } else {

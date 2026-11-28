@@ -223,7 +223,7 @@ impl Parked {
 
     #[inline(always)]
     fn extract_mob_passenger_for_transfer(&mut self, id: u32) -> Option<Mob> {
-        if let Some(index) = self.entities.mobs.iter().position(|m| m.id == id) {
+        if let Some(index) = self.entities.mobs.iter().position(|m| m.core.id == id) {
             Some(self.entities.mobs.remove_for_transfer(index))
         } else {
             // Boats and carts are only roots, which the caller takes.
@@ -1388,7 +1388,7 @@ impl crate::game::ServerGame<'_> {
                 .entities
                 .mobs
                 .iter()
-                .find(|m| m.id == id)
+                .find(|m| m.core.id == id)
                 .or_else(|| p.persist.off_level.get(&id).and_then(OffLevel::as_mob))
                 .filter(|m| !m.removed);
             if let Some(parent) = mob.and_then(|m| m.extra.mount) {
@@ -1430,7 +1430,7 @@ impl crate::game::ServerGame<'_> {
             .iter()
             .chain(p.persist.off_level.values().filter_map(OffLevel::as_mob))
             .filter(|mob| !mob.removed)
-            .map(|mob| (mob.extra.mount, mob.extra.vehicle_order, mob.id))
+            .map(|mob| (mob.extra.mount, mob.extra.vehicle_order, mob.core.id))
             .collect();
         edges.sort_by_key(|&(_, order, id)| (order, id));
         let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -1462,7 +1462,7 @@ impl crate::game::ServerGame<'_> {
                 self.server.portals.level.entities.insert(id, state);
             }
             if let Some(mut mob) = p.extract_mob_passenger_for_transfer(id) {
-                mob.join = sunrise_sim::join_seq::JoinSeq::UNJOINED;
+                mob.core.join = sunrise_sim::join_seq::JoinSeq::UNJOINED;
                 moved.push(mob);
             }
         }
@@ -1475,8 +1475,8 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game::server_side) fn admit_transferred_object(&mut self, mut object: OffLevel) {
         let id = match &mut object {
             OffLevel::Mob(mob) => {
-                self.rebind_transferred_entity(mob.id, mob);
-                mob.id
+                self.rebind_transferred_entity(mob.core.id, mob);
+                mob.core.id
             }
             OffLevel::Boat(boat) => {
                 self.rebind_transferred_entity(boat.core.id, boat);
@@ -3865,8 +3865,8 @@ mod departure_order_tests {
             let boat = &game.common.entities.boats[0];
             let rider = &game.common.entities.mobs[0];
             assert_eq!(rider.extra.mount, Some(boat.core.id));
-            assert!(rider.join < boat.core.join);
-            assert!(rider.id < boat.core.id);
+            assert!(rider.core.join < boat.core.join);
+            assert!(rider.core.id < boat.core.id);
         });
     }
 }

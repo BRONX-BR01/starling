@@ -99,7 +99,7 @@ pub fn entity_render_state(m: &Mob, id: u32, partial: f32, camera: DVec3) -> Ent
     let upside_down = anim::upside_down(m);
     let flip = if upside_down { -1.0 } else { 1.0 };
     let baby = m.is_baby();
-    let feet = m.previous.lerp(m.position, f64::from(partial));
+    let feet = m.previous.lerp(m.core.position, f64::from(partial));
     let position = [feet.x, feet.y, feet.z];
     let distance_to_camera_sq = (DVec3::from_array(position) - camera).length_squared();
     let living = mod_api::__private::built::LivingRenderState {
@@ -232,7 +232,7 @@ impl crate::game::ClientGame<'_> {
             }
             return true;
         }
-        let id = render_id(mob.id, local, self.own_entity_id());
+        let id = render_id(mob.core.id, local, self.own_entity_id());
         FRAME.with_borrow_mut(|frame| frame.canceled.insert(id));
         false
     }
@@ -271,8 +271,8 @@ impl crate::game::ClientGame<'_> {
             return false;
         };
         let view_camera = explicit_view.map_or(render_origin, |v| DVec3::from(v.camera.position));
-        let entity = entity_render_state(mob, mob.id, partial, view_camera);
-        let feet = mob.previous.lerp(mob.position, f64::from(partial));
+        let entity = entity_render_state(mob, mob.core.id, partial, view_camera);
+        let feet = mob.previous.lerp(mob.core.position, f64::from(partial));
         let feet = DVec3::new(feet.x, feet.y, feet.z);
         let block = [feet.x, feet.y, feet.z].map(|c| c.floor() as i32);
         self.mod_entity_renderer_geometry_with_view(
@@ -327,7 +327,7 @@ impl crate::game::ClientGame<'_> {
     ) -> Option<std::ops::Range<usize>> {
         if let Some(layers) = layers {
             let local = who.as_ref().is_some_and(|who| who.local);
-            let id = render_id(mob.id, local, self.own_entity_id());
+            let id = render_id(mob.core.id, local, self.own_entity_id());
             return self.registered_layer_geometry_with_view(
                 mob,
                 id,
@@ -386,9 +386,13 @@ impl crate::game::ClientGame<'_> {
         out: &mut Vec<Vertex>,
         hook: impl FnOnce(&MobRender<'_>, &mut BlockEntityDraw<'_>),
     ) {
-        let render = mob_render(mob, render_id(mob.id, local, self.own_entity_id()), partial);
+        let render = mob_render(
+            mob,
+            render_id(mob.core.id, local, self.own_entity_id()),
+            partial,
+        );
         let a = f64::from(partial);
-        let feet = mob.previous.lerp(mob.position, a);
+        let feet = mob.previous.lerp(mob.core.position, a);
         let feet = DVec3::new(feet.x, feet.y, feet.z);
         let pose = mob_pose(feet - camera, render.body_yaw);
         self.entity_draw(camera, partial, light, feet, pose, out, |draw| {
@@ -477,11 +481,17 @@ impl render::ModelPosed for crate::game::ClientGame<'_> {
     ) {
         let camera = camera.unwrap_or_else(|| {
             self.common.eye_position().map_or_else(
-                || DVec3::new(mob.position.x, mob.position.y, mob.position.z),
+                || {
+                    DVec3::new(
+                        mob.core.position.x,
+                        mob.core.position.y,
+                        mob.core.position.z,
+                    )
+                },
                 DVec3::from,
             )
         });
-        let id = render_id(mob.id, mob.id == 0, self.own_entity_id());
+        let id = render_id(mob.core.id, mob.core.id == 0, self.own_entity_id());
         let entity = entity_render_state(mob, id, partial, camera);
         render::native_living_model_posed(&self.common.loop_context, &entity, layer, model);
     }

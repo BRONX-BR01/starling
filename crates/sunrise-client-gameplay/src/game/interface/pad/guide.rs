@@ -565,7 +565,7 @@ impl crate::game::ClientGame<'_> {
 
     /// What mob `i` takes from either hand (`remote_mob_would_take`, which stands for the click).
     fn pad_guide_mob(&mut self, i: usize) -> Option<Verb> {
-        if self.is_level_player(self.common.entities.mobs.get(i)?.id as i32) {
+        if self.is_level_player(self.common.entities.mobs.get(i)?.core.id as i32) {
             return None;
         }
         let hand = Hand::BOTH

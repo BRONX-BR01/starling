@@ -12,7 +12,7 @@ pub(super) fn flower_contact_effects(m: &mut Mob, w: &MobWorld) {
     if !m.alive() {
         return;
     }
-    let (from, to) = (m.previous, m.position);
+    let (from, to) = (m.previous, m.core.position);
     let mut flowers = FlowerInside { m, w };
     // The whole path in one pass, as this pass always swept it: no 16-iteration
     // budget, a fresh visited set, nothing queued.

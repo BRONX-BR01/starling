@@ -31,7 +31,7 @@ impl crate::game::ServerGame<'_> {
             .entities
             .mobs
             .iter()
-            .position(|mob| mob.id == id)
+            .position(|mob| mob.core.id == id)
         {
             return Some(&mut self.common.entities.mobs[index]);
         }
@@ -643,9 +643,9 @@ impl crate::game::ServerGame<'_> {
         m.extra.passenger = mount.is_some();
         // The object id preserves load order even when some passengers are
         // retained in the off-level store rather than the resident list.
-        m.extra.vehicle_order = i64::from(m.id);
+        m.extra.vehicle_order = i64::from(m.core.id);
         if finalize {
-            let at = [m.position.x, m.position.y, m.position.z];
+            let at = [m.core.position.x, m.core.position.y, m.core.position.z];
             let difficulty = self.common.local_difficulty(at);
             self.finalize_plain(
                 &mut m,
@@ -654,7 +654,7 @@ impl crate::game::ServerGame<'_> {
             );
         }
         sunrise_sim::mobs::armor::prepare(&m, self.common.motion.attributes());
-        let id = m.id;
+        let id = m.core.id;
         // Refuse residency, not the already-constructed object or its links.
         // A spawner tree has already run this decision in preorder.
         let resident = admitted.unwrap_or_else(|| !self.uuid_admission_refused(Some(uuid)));
@@ -669,7 +669,7 @@ impl crate::game::ServerGame<'_> {
         if resident {
             self.bind_saved_entity_attachments(id, &mut m.attachment_lifetime);
             self.common.entities.mobs.push(m);
-            let join = self.common.entities.mobs.last().unwrap().join;
+            let join = self.common.entities.mobs.last().unwrap().core.join;
             self.flush_resident_mob_parts(id, join);
             if restore_target {
                 self.native_restore_loaded_target(id, anger_uuid);
@@ -728,7 +728,13 @@ impl crate::game::ServerGame<'_> {
             .iter()
             .enumerate()
             .filter(|(_, mob)| mob.extra.mount == Some(id) && !mob.removed)
-            .map(|(index, mob)| (mob.extra.vehicle_order, mob.id, MobObject::Resident(index)))
+            .map(|(index, mob)| {
+                (
+                    mob.extra.vehicle_order,
+                    mob.core.id,
+                    MobObject::Resident(index),
+                )
+            })
             .chain(
                 self.common
                     .persist
@@ -738,7 +744,7 @@ impl crate::game::ServerGame<'_> {
                         let mob = object.as_mob()?;
                         (mob.extra.mount == Some(id) && !mob.removed).then_some((
                             mob.extra.vehicle_order,
-                            mob.id,
+                            mob.core.id,
                             MobObject::OffLevel(object_id),
                         ))
                     }),
@@ -758,7 +764,7 @@ impl crate::game::ServerGame<'_> {
     pub fn mob_passenger_ids(&self, root: u32) -> Vec<u32> {
         self.mob_passenger_objects(root)
             .into_iter()
-            .map(|object| self.mob_at(object).id)
+            .map(|object| self.mob_at(object).core.id)
             .collect()
     }
 
@@ -855,13 +861,13 @@ impl crate::game::ServerGame<'_> {
         // crossing levels in a join listener. Follow the exact restored object, not its UUID.
         use crate::game::natural_spawning::NaturalAdmission;
         if let Some(NaturalAdmission::Detached(candidate)) = &self.server.natural_admission
-            && let Some(&id) = by_source.get(&candidate.id)
+            && let Some(&id) = by_source.get(&candidate.core.id)
             && let Some(mob) = self.mob_object(id)
         {
             self.server.natural_admission = Some(NaturalAdmission::Placed {
                 level: self.common.dim,
                 id,
-                join: mob.join,
+                join: mob.core.join,
             });
         }
         Some(RestoredVehicleTree { root, by_source })
@@ -939,7 +945,7 @@ impl crate::game::ServerGame<'_> {
             .entities
             .mobs
             .iter()
-            .position(|mob| mob.id == id)
+            .position(|mob| mob.core.id == id)
             .map(MobObject::Resident)
             .or_else(|| {
                 self.common
@@ -952,7 +958,7 @@ impl crate::game::ServerGame<'_> {
     }
 
     pub(super) fn mob_object_tree_nbt(&mut self, object: MobObject, transferring: bool) -> Tag {
-        let id = self.mob_at(object).id;
+        let id = self.mob_at(object).core.id;
         let mut tag = self.mob_object_nbt(object);
         self.put_passengers_for(&mut tag, id, transferring);
         tag
@@ -963,7 +969,7 @@ impl crate::game::ServerGame<'_> {
     }
 
     pub(super) fn mob_object_tag(&mut self, object: MobObject, include_id: bool) -> Tag {
-        let id = self.mob_at(object).id;
+        let id = self.mob_at(object).core.id;
         let uuid = self.uuid_for(id);
         // A warden's anger names each suspect by UUID. A mob that has never been
         // loaded or saved has no UUID yet, so give it one, or the save would
@@ -1020,14 +1026,24 @@ impl crate::game::ServerGame<'_> {
         // target still in the world gets it now, so `uuid_of` can name it.
         if let Some(sunrise_sim::mobs::Who::Mob(target)) = self.mob_at(object).extra.angry_at
             && target != 0
-            && self.common.entities.mobs.iter().any(|m| m.id == target)
+            && self
+                .common
+                .entities
+                .mobs
+                .iter()
+                .any(|m| m.core.id == target)
         {
             self.uuid_for(target);
         }
         // The mob that last hurt it, still resident, gets its UUID now, as the
         // anger target does, so `put_last_hurt_by_mob` can name it.
         if let Some(sunrise_sim::mobs::Who::Mob(attacker)) = self.mob_at(object).ai.last_hurt_by
-            && self.common.entities.mobs.iter().any(|m| m.id == attacker)
+            && self
+                .common
+                .entities
+                .mobs
+                .iter()
+                .any(|m| m.core.id == attacker)
         {
             self.uuid_for(attacker);
         }
@@ -1090,12 +1106,12 @@ impl crate::game::ServerGame<'_> {
         let mut links: HashMap<u32, Vec<u32>> = HashMap::new();
         for mob in self.mob_objects() {
             if let Some(vehicle) = mob.extra.mount
-                && (self.common.persist.off_level.contains_key(&mob.id)
+                && (self.common.persist.off_level.contains_key(&mob.core.id)
                     || self.common.persist.off_level.contains_key(&vehicle)
                     || self.common.persist.removed_vehicles.contains_key(&vehicle))
             {
-                links.entry(mob.id).or_default().push(vehicle);
-                links.entry(vehicle).or_default().push(mob.id);
+                links.entry(mob.core.id).or_default().push(vehicle);
+                links.entry(vehicle).or_default().push(mob.core.id);
             }
         }
         for vehicle in self.common.riding.into_iter().chain(

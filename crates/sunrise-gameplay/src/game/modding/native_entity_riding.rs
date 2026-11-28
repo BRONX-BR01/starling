@@ -173,7 +173,7 @@ impl crate::game::ServerGame<'_> {
         match vehicle {
             Target::Boat(_) if is_player => Some(LivingRef::new(first)),
             Target::Mob(id) => {
-                let mob = self.common.entities.mobs.iter().find(|m| m.id == id)?;
+                let mob = self.common.entities.mobs.iter().find(|m| m.core.id == id)?;
                 if is_player {
                     return self
                         .native_player_controls(mob, rider)
@@ -184,7 +184,7 @@ impl crate::game::ServerGame<'_> {
                     .entities
                     .mobs
                     .iter()
-                    .find(|m| m.id == first.id())?;
+                    .find(|m| m.core.id == first.id())?;
                 let tagged = self.items().entity_type_tags.has_bit(
                     rider.kind.flags.entity_tag_slot,
                     sunrise_items::items::EntityTypeTags::NON_CONTROLLING_RIDER,
@@ -276,7 +276,7 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game) fn entity_leash_holder(&self, entity: EntityRef) -> Option<LeashHolder> {
         match self.native_entity_target(entity)? {
             Target::Mob(id) => {
-                let mob = self.common.entities.mobs.iter().find(|m| m.id == id)?;
+                let mob = self.common.entities.mobs.iter().find(|m| m.core.id == id)?;
                 if mob.extra.leash_pending.is_some() {
                     return None;
                 }
@@ -455,7 +455,12 @@ impl crate::game::ServerGame<'_> {
                     // rider keeps their view, whatever the vehicle's yaw.
                     Target::Boat(_) => {}
                     Target::Mob(id) => {
-                        if let Some(mob) = self.common.entities.mobs.iter_mut().find(|m| m.id == id)
+                        if let Some(mob) = self
+                            .common
+                            .entities
+                            .mobs
+                            .iter_mut()
+                            .find(|m| m.core.id == id)
                         {
                             mob.extra.flag = false;
                             mob.extra.counter = 0;
@@ -534,7 +539,7 @@ impl crate::game::ServerGame<'_> {
             _ => return Err(R::UnsupportedVehicle),
         };
         if self.entity(vehicle_id).is_none()
-            || matches!(rider, Target::Mob(id) if self.entities.mobs.iter().all(|m| m.id != id || m.removed))
+            || matches!(rider, Target::Mob(id) if self.entities.mobs.iter().all(|m| m.core.id != id || m.removed))
             || matches!(rider, Target::General(id) if self.general_row(id).is_none())
         {
             return Err(R::NoEntity);
@@ -582,7 +587,7 @@ impl crate::game::ServerGame<'_> {
                         .entities
                         .mobs
                         .iter()
-                        .find(|m| m.id == id)
+                        .find(|m| m.core.id == id)
                         .is_none_or(|m| {
                             m.extra.boarding_cooldown > 0
                                 || matches!(
@@ -644,7 +649,7 @@ impl crate::game::ServerGame<'_> {
                     .entities
                     .mobs
                     .iter()
-                    .find(|m| m.id == id && m.alive())
+                    .find(|m| m.core.id == id && m.alive())
                     .ok_or(R::NoEntity)?;
                 let seats = self.seated_passengers(id);
                 let players = seats

@@ -225,7 +225,7 @@ impl crate::game::CommonGame<'_> {
         self.entities
             .mobs
             .iter()
-            .find(|mob| mob.id == id)
+            .find(|mob| mob.core.id == id)
             .or_else(|| self.persist.off_level.get(&id).and_then(OffLevel::as_mob))
     }
 }

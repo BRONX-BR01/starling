@@ -51,9 +51,14 @@ impl crate::game::ServerGame<'_> {
                 at,
                 false,
                 sunrise_gameplay_common::game::creatures::SpawnSite::Plain,
-            ) && let Some(m) = self.common.entities.mobs.iter_mut().find(|m| m.id == id)
+            ) && let Some(m) = self
+                .common
+                .entities
+                .mobs
+                .iter_mut()
+                .find(|m| m.core.id == id)
             {
-                m.velocity = velocity;
+                m.core.velocity = velocity;
             }
             self.server_play_sound("minecraft:entity.silverfish.hurt", at, 1.0, 1.0);
         }
@@ -324,7 +329,7 @@ impl crate::game::ServerGame<'_> {
             return false;
         };
         let Some(kind) = self.common.entities.mobs.iter().find_map(|m| {
-            (m.id == id && !m.removed && m.species() != sunrise_sim::mobs::Species::Wither)
+            (m.core.id == id && !m.removed && m.species() != sunrise_sim::mobs::Species::Wither)
                 .then(|| m.kind.id.clone())
         }) else {
             return false;
@@ -348,7 +353,7 @@ impl crate::game::ServerGame<'_> {
                 .entities
                 .mobs
                 .iter()
-                .find(|m| m.id == id && !m.removed)
+                .find(|m| m.core.id == id && !m.removed)
                 .and_then(|m| {
                     m.extra
                         .effects
@@ -380,9 +385,9 @@ impl crate::game::ServerGame<'_> {
                     .entities
                     .mobs
                     .iter()
-                    .find(|m| m.id == id && !m.removed)
+                    .find(|m| m.core.id == id && !m.removed)
             {
-                let at = [m.position.x, m.position.y, m.position.z];
+                let at = [m.core.position.x, m.core.position.y, m.core.position.z];
                 self.server_play_sound(sound, at, 1.0, 1.0);
             }
             if mod_api::__private::has_scoped_hook(mod_api::HookId::OnEffectAdded)
@@ -645,7 +650,7 @@ impl crate::game::ServerGame<'_> {
                     // Projectile.hitTargetOrDeflectSelf: Breeze deflects without splashing.
                     if let Who::Mob(id) = who
                         && let Some(index) = game.common.entities.mobs.iter().position(|m| {
-                            m.id == id
+                            m.core.id == id
                                 && m.alive()
                                 && m.species() == sunrise_sim::mobs::Species::Breeze
                         })
@@ -678,8 +683,8 @@ impl crate::game::ServerGame<'_> {
                             .entities
                             .mobs
                             .iter()
-                            .find(|m| m.id == id)
-                            .map(|m| m.position)
+                            .find(|m| m.core.id == id)
+                            .map(|m| m.core.position)
                             .or_else(|| {
                                 game.live_target_bounds(who).map(|b| {
                                     let c = b.center();
@@ -987,7 +992,7 @@ impl crate::game::ServerGame<'_> {
                     .entities
                     .mobs
                     .iter()
-                    .position(|m| m.id == id && m.alive())
+                    .position(|m| m.core.id == id && m.alive())
                 else {
                     return;
                 };
@@ -1125,7 +1130,13 @@ impl crate::game::ServerGame<'_> {
                 }
             }),
             Victim::Mob(mob) => {
-                let Some(i) = self.common.entities.mobs.iter().position(|m| m.id == mob) else {
+                let Some(i) = self
+                    .common
+                    .entities
+                    .mobs
+                    .iter()
+                    .position(|m| m.core.id == mob)
+                else {
                     return;
                 };
                 // Undead invert healing and harming.
@@ -1135,7 +1146,13 @@ impl crate::game::ServerGame<'_> {
                 );
                 for (id, duration, amp) in effects {
                     // A mod's effect hooks may have changed the mobs.
-                    let Some(m) = self.common.entities.mobs.iter_mut().find(|m| m.id == mob) else {
+                    let Some(m) = self
+                        .common
+                        .entities
+                        .mobs
+                        .iter_mut()
+                        .find(|m| m.core.id == mob)
+                    else {
                         return;
                     };
                     match *id {
@@ -1266,7 +1283,7 @@ impl crate::game::ServerGame<'_> {
                     .iter()
                     .filter(|m| {
                         m.species() == sunrise_sim::mobs::Species::Slime
-                            && Some(m.id) != bearer
+                            && Some(m.core.id) != bearer
                             && m.bounds().intersects(near)
                     })
                     .count()
@@ -1280,7 +1297,12 @@ impl crate::game::ServerGame<'_> {
                     [feet.x, feet.y + 0.5, feet.z],
                     false,
                     sunrise_gameplay_common::game::creatures::SpawnSite::Plain,
-                ) && let Some(m) = self.common.entities.mobs.iter_mut().find(|m| m.id == id)
+                ) && let Some(m) = self
+                    .common
+                    .entities
+                    .mobs
+                    .iter_mut()
+                    .find(|m| m.core.id == id)
                 {
                     sunrise_sim::mobs::cube::set_size(m, 2);
                 }
@@ -1667,7 +1689,7 @@ impl crate::game::ServerGame<'_> {
                     m.kind.flags.entity_tag_slot,
                     sunrise_items::items::EntityTypeTags::INVERTED_HEALING_AND_HARM,
                 );
-                hits.push((m.id, 1.0 - d2.sqrt() / 4.0, inverted));
+                hits.push((m.core.id, 1.0 - d2.sqrt() / 4.0, inverted));
             }
         }
         for (mob_id, intensity, inverted) in hits {
@@ -1694,7 +1716,7 @@ impl crate::game::ServerGame<'_> {
                     .entities
                     .mobs
                     .iter()
-                    .position(|m| m.id == mob_id && !m.removed)
+                    .position(|m| m.core.id == mob_id && !m.removed)
                 else {
                     break;
                 };
@@ -1714,7 +1736,7 @@ impl crate::game::ServerGame<'_> {
                         owner.who(),
                         [at.x, at.y, at.z],
                     );
-                    let mob = m.id;
+                    let mob = m.core.id;
                     let mut attack = self.potion_attack(
                         owner.who(),
                         owner.guest,
@@ -1894,7 +1916,14 @@ impl crate::game::ServerGame<'_> {
             .mobs
             .iter()
             .filter(|m| m.alive() && m.bounds().intersects(area))
-            .map(|m| (m.id, m.kind.id.clone(), m.position.x, m.position.z))
+            .map(|m| {
+                (
+                    m.core.id,
+                    m.kind.id.clone(),
+                    m.core.position.x,
+                    m.core.position.z,
+                )
+            })
             .collect();
         for (mob_id, kind, x, z) in candidates {
             let affected = effects
@@ -2358,10 +2387,10 @@ impl sunrise_sim::mobs::ModEffectTicks for ServerGame<'_> {
                 actions: Vec::new(),
             };
         };
-        let holder = LivingRef::new(EntityRef::new(epoch, mob.id));
+        let holder = LivingRef::new(EntityRef::new(epoch, mob.core.id));
         let (keep, changes) = self.mod_effect_tick(
             Some(effect),
-            Some(mob.id as i32),
+            Some(mob.core.id as i32),
             tick_count,
             amplifier,
             holder,

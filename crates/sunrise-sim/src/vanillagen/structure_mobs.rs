@@ -221,7 +221,7 @@ fn run<R: RandomSource>(
     };
     *group = cx.finalize(m, reason, group.take());
     if let Some(rider) = cx.jockey_rider {
-        debug_assert_eq!(rider.id, m.id);
+        debug_assert_eq!(rider.core.id, m.core.id);
         *m = rider;
     }
     cx.created
@@ -311,7 +311,7 @@ fn tree(
     let mut c = saved_mob(m, raw.as_ref(), dimension, items, variants, [0; 4]);
     c.remove(&"UUID".into());
     let riders: Vec<Tag> = (0..mobs.len())
-        .filter(|&j| mobs[j].0.extra.mount == Some(m.id))
+        .filter(|&j| mobs[j].0.extra.mount == Some(m.core.id))
         .map(|j| Tag::Compound(tree(mobs, j, dimension, items, variants)))
         .collect();
     if !riders.is_empty() {
@@ -417,7 +417,7 @@ impl StructureMobFinalizer {
             )?
         };
         let mut uuids = level.generated_uuids.unwrap();
-        let primary_id = mob.id;
+        let primary_id = mob.core.id;
         uuids.push((primary_id, uuid));
         let mut bodies = created;
         if !event.veto_admission {
@@ -430,7 +430,7 @@ impl StructureMobFinalizer {
                 .position(|body| {
                     body.extra
                         .mount
-                        .is_none_or(|mount| !bodies.iter().any(|other| other.id == mount))
+                        .is_none_or(|mount| !bodies.iter().any(|other| other.core.id == mount))
                 })
                 .expect("finalization creates acyclic mount links");
             let mut body = bodies.remove(index);
@@ -442,7 +442,7 @@ impl StructureMobFinalizer {
                     body.extra.rider = None;
                 }
             }
-            let uuid = uuids.iter().find(|(id, _)| *id == body.id).unwrap().1;
+            let uuid = uuids.iter().find(|(id, _)| *id == body.core.id).unwrap().1;
             let mut tag = saved_mob(
                 &body,
                 None,

@@ -171,7 +171,7 @@ impl ServerGame<'_> {
         }
         for m in &self.common.entities.mobs {
             if !m.removed && m.bounds().intersects(area) {
-                out.push(u64::from(m.id));
+                out.push(u64::from(m.core.id));
             }
         }
         out
@@ -191,8 +191,12 @@ impl ServerGame<'_> {
         for m in &mut self.common.entities.mobs {
             if m.alive()
                 && !m.removed
-                && nearby.contains(&u64::from(m.id))
-                && closer_to_center_than(pos, [m.position.x, m.position.y, m.position.z], 32.0)
+                && nearby.contains(&u64::from(m.core.id))
+                && closer_to_center_than(
+                    pos,
+                    [m.core.position.x, m.core.position.y, m.core.position.z],
+                    32.0,
+                )
             {
                 sunrise_sim::mobs::villager_brain::heard_bell(m, now);
             }
@@ -214,9 +218,9 @@ impl ServerGame<'_> {
             if h == PLAYER {
                 return player;
             }
-            let m = mobs.iter().find(|m| u64::from(m.id) == h)?;
+            let m = mobs.iter().find(|m| u64::from(m.core.id) == h)?;
             Some(BellEntity {
-                position: [m.position.x, m.position.y, m.position.z],
+                position: [m.core.position.x, m.core.position.y, m.core.position.z],
                 alive: m.alive() && !m.removed,
                 raider: tags.has_bit(
                     m.kind.flags.entity_tag_slot,
@@ -247,8 +251,8 @@ impl ServerGame<'_> {
                 .entities
                 .mobs
                 .iter()
-                .filter(|m| glow.contains(&u64::from(m.id)))
-                .map(|m| m.id)
+                .filter(|m| glow.contains(&u64::from(m.core.id)))
+                .map(|m| m.core.id)
                 .collect();
             for mob_id in targets {
                 self.add_mob_effect(mob_id, EffectInstance::new("glowing", 60, 0), None);
@@ -543,9 +547,10 @@ impl ServerGame<'_> {
                 .entities
                 .mobs
                 .iter()
-                .find(|m| m.id == id && !m.removed)
+                .find(|m| m.core.id == id && !m.removed)
                 .filter(|m| {
-                    let at = [m.position.x, m.position.y, m.position.z].map(|v| v.floor() as i64);
+                    let at = [m.core.position.x, m.core.position.y, m.core.position.z]
+                        .map(|v| v.floor() as i64);
                     m.alive()
                         && at
                             .iter()
@@ -554,7 +559,7 @@ impl ServerGame<'_> {
                             .sum::<i64>()
                             < 64
                 })
-                .map(|m| m.id),
+                .map(|m| m.core.id),
         };
         if saved.is_some() {
             let target = conduit.target.map(|id| self.mob_uuid(id));
@@ -574,7 +579,7 @@ impl ServerGame<'_> {
             return;
         };
         let m = &mut self.common.entities.mobs[index];
-        let at = [m.position.x, m.position.y, m.position.z];
+        let at = [m.core.position.x, m.core.position.y, m.core.position.z];
         m.damage(
             crate::game::server_side::entity_server::damage_level_of!(
                 self,
@@ -605,8 +610,8 @@ impl ServerGame<'_> {
             // camel husk and zombie nautilus are `Animal`s.
             .filter(|m| m.is_enemy() && !m.removed && m.bounds().intersects(area))
             .map(|m| {
-                let top = m.position.y + f64::from(m.height());
-                (m.id, m.fluids.in_water, m.position, top)
+                let top = m.core.position.y + f64::from(m.height());
+                (m.core.id, m.fluids.in_water, m.core.position, top)
             })
             .collect();
         let candidates: Vec<u32> = near
@@ -780,7 +785,7 @@ pub mod conduit_target_tests {
     /// A mob of `kind` beside the conduit, in the water.
     pub fn summon(game: &mut crate::game::ServerGame<'_>, kind: &str) -> u32 {
         assert!(game.run_command(&format!("summon minecraft:{kind} 4.5 100 8.5")));
-        let id = game.entities.mobs.last().unwrap().id;
+        let id = game.entities.mobs.last().unwrap().core.id;
         game.entities.mobs.last_mut().unwrap().fluids.in_water = true;
         id
     }
