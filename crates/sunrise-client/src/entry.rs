@@ -87,6 +87,12 @@ pub fn installed(patched: &[(&str, &[&str], bool)]) {
         eprintln!("{line}");
     }
     if !refusals.is_empty() {
+        // Starling: on Android the next start goes without the native mods and the Mods page says
+        // why; this one ends without the exit handlers, where a thread-local's destructor aborted,
+        // which the phone took for a crash at every start (2026-11-28).
+        #[cfg(target_os = "android")]
+        game::native_libs_refused(&refusals, game::exit_code::ERROR);
+        #[cfg(not(target_os = "android"))]
         std::process::exit(game::exit_code::ERROR);
     }
 }

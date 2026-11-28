@@ -1122,6 +1122,42 @@ pub(crate) fn native_libs_at_start() {
     }
 }
 
+/// sunrise-android's start refused the native libraries (`entry::installed`: a game function's copy
+/// already installed): the next start opens none of them and the Mods page says why (`notice`);
+/// this process ends now, without the exit handlers. The libraries go aside, not away: Compile
+/// makes them again.
+pub(crate) fn native_libs_refused(refusals: &[String], code: i32) -> ! {
+    let folder = native_libs();
+    let aside = folder.with_extension("refused");
+    let _ = std::fs::remove_dir_all(&aside);
+    let _ = std::fs::rename(&folder, &aside);
+    // The refusal's lines say `Sunrise: <mods>: <function>: a patched copy was already installed;
+    // the game was not started`: the mods and the function are what the player can act on.
+    let first = refusals
+        .first()
+        .map(|line| {
+            line.trim_start_matches("Sunrise: ")
+                .trim_end_matches("; the game was not started")
+                .to_owned()
+        })
+        .unwrap_or_default();
+    let _ = std::fs::create_dir_all(dir());
+    let _ = std::fs::write(
+        dir().join("notice"),
+        format!(
+            "Your native mods didn't open, so this start went without them ({first}). Compile \
+             them again."
+        ),
+    );
+    log::error!("Sunrise: native libraries refused, set aside for the next start: {refusals:?}");
+    unsafe extern "C" {
+        /// Ends the process without its exit handlers (bionic's `_exit`).
+        fn _exit(status: i32) -> !;
+    }
+    // SAFETY: nothing of the process is used after this; the files above are written and closed.
+    unsafe { _exit(code) }
+}
+
 /// The SHA-256 of the file at `path`, if it is there.
 fn file_sha256(path: &std::path::Path) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;

@@ -1435,6 +1435,8 @@ mod native_builds;
 // Starling: the libraries the start opens follow the native mods folder (sunrise-android).
 #[cfg(target_os = "android")]
 pub(crate) use native_builds::native_libs_at_start;
+#[cfg(target_os = "android")]
+pub(crate) use native_builds::native_libs_refused;
 #[path = "game/modding/native_hotbar_slot.rs"]
 mod native_hotbar_slot;
 #[cfg(test)]
