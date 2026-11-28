@@ -397,26 +397,44 @@ impl crate::game::ServerGame<'_> {
                 // resident instance; load_tnt would allocate another id/join.
                 let position = entity_nbt::position(&tag).ok_or_else(stale)?;
                 let uuid = self.uuid_for(id);
+                let default_tnt = self
+                    .common
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:tnt");
                 let block_state = tag
                     .get("block_state")
                     .and_then(|v| entity_nbt::state_from_nbt(self.common.pack.assets.registry, v));
+                let fuse = super::super::persist::tnt_fuse(&tag);
+                let effective = |state: Option<sunrise_world::registry::BlockStateId>| {
+                    state.filter(|&s| Some(s) != default_tnt)
+                };
                 let tnt = self
                     .common
                     .tnts
                     .iter_mut()
                     .find(|tnt| tnt.id == id)
                     .ok_or_else(stale)?;
+                let fuse_changed = tnt.fuse != fuse;
+                let block_changed = effective(tnt.block_state) != effective(block_state);
                 tnt.position = position;
                 tnt.previous = position;
                 tnt.velocity = entity_nbt::motion(&tag);
                 tnt.rotation = entity_nbt::rotation(&tag);
-                tnt.fuse = super::super::persist::tnt_fuse(&tag);
+                tnt.fuse = fuse;
                 tnt.ground.on_ground = entity_nbt::flag(&tag, "OnGround");
                 tnt.fall_distance =
                     sunrise_sim::save::float(tag.get("fall_distance")).unwrap_or(0.0);
                 tnt.no_gravity = entity_nbt::flag(&tag, "NoGravity");
                 tnt.power = entity_nbt::tnt_power(&tag);
                 tnt.block_state = block_state;
+                if fuse_changed {
+                    self.common.persist.force_meta(id, 8);
+                }
+                if block_changed {
+                    self.common.persist.force_meta(id, 9);
+                }
                 // Runtime id/join, owner binding and guest attribution stay live.
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
