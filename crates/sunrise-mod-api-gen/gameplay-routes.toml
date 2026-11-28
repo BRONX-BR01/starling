@@ -2219,12 +2219,22 @@ borrow = "shared"
 kind = "common"
 owner = "::sunrise_gameplay_common::game::CommonGame"
 
+[host.server."PayloadsBackendMut::player_send_bundled_payloads"]
+borrow = "mutable"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::payload_transport::PayloadTransportGameExt1<'_>"
+
 [host.server."PayloadsBackendMut::player_send_payload"]
 borrow = "mutable"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::payload_transport::PayloadTransportGameExt1<'_>"
 
 [host.server."PayloadsServerHost::players_send_payload"]
+borrow = "mutable"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::payload_transport::PayloadTransportGameExt1<'_>"
+
+[host.server."PayloadsServerHost::send_bundled_payloads"]
 borrow = "mutable"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::payload_transport::PayloadTransportGameExt1<'_>"
@@ -2854,12 +2864,32 @@ borrow = "shared"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::tables::WorldTablesExt<'_>"
 
+[host.client."KeysBackend::biome_view"]
+borrow = "shared"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::tables::WorldTablesExt<'_>"
+
+[host.client."KeysBackend::biome_view_id"]
+borrow = "shared"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::tables::WorldTablesExt<'_>"
+
+[host.client."KeysHost::biome"]
+borrow = "shared"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::tables::WorldTablesExt<'_>"
+
 [host.client."ScreensClientHost::open_context_menu"]
 borrow = "mutable"
 kind = "local"
 owner = "crate::game::ClientGame"
 
 [host.client."ScreensClientHost::close_context_menu"]
+borrow = "mutable"
+kind = "local"
+owner = "crate::game::ClientGame"
+
+[host.client."ScreensClientHost::screen_widgets"]
 borrow = "mutable"
 kind = "local"
 owner = "crate::game::ClientGame"

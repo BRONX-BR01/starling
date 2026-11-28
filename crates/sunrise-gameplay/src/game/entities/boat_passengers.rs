@@ -545,14 +545,30 @@ impl crate::game::ServerGame<'_> {
                 .boats
                 .iter()
                 .position(|b| b.id == id)
-                .map(|i| RemovedVehicle::Boat(self.common.entities.boats.remove(i))),
+                .map(|i| {
+                    crate::game::record_departure!(
+                        self.common.dim,
+                        id,
+                        self.common.entities.boats[i].entity_type_name(),
+                        None
+                    );
+                    RemovedVehicle::Boat(self.common.entities.boats.remove(i))
+                }),
             Target::Cart(_) => self
                 .common
                 .entities
                 .carts
                 .iter()
                 .position(|c| c.id == id)
-                .map(|i| RemovedVehicle::Cart(self.common.entities.carts.remove(i))),
+                .map(|i| {
+                    crate::game::record_departure!(
+                        self.common.dim,
+                        id,
+                        self.common.entities.carts[i].kind.id(),
+                        None
+                    );
+                    RemovedVehicle::Cart(self.common.entities.carts.remove(i))
+                }),
             _ => unreachable!(),
         };
         if let Some(vehicle) = vehicle {
