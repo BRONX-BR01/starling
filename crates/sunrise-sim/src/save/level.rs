@@ -311,9 +311,6 @@ impl Level {
             creative: n(data.get("GameType")) == 1,
             game_mode: n(data.get("GameType")) as i32,
             time: n(data.get("Time")),
-            health: 20.0,
-            food: 20,
-            saturation: 5.0,
             dimension: "minecraft:overworld".into(),
             difficulty: "normal".into(),
             ..Self::default()

@@ -121,12 +121,7 @@ pub fn load(guest: &mut Guest, world: &Path) -> bool {
     let Some(tag) = read_saved(world, guest.uuid) else {
         return false;
     };
-    let mut level = Level {
-        health: 20.0,
-        food: 20,
-        saturation: 5.0,
-        ..Level::default()
-    };
+    let mut level = Level::default();
     level.read_player(&tag);
     level.player_extra = Some(tag);
     apply_loaded(guest, &level);
