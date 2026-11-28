@@ -704,6 +704,48 @@ pub fn steam_keyboard(choice: TextKeyboard) -> bool {
     }
 }
 
+/// PS5-style adaptive trigger effect intensity (`Off`, `Weak`, `Medium`, `Strong`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TriggerIntensity {
+    Off,
+    Weak,
+    #[default]
+    Medium,
+    Strong,
+}
+
+impl TriggerIntensity {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Weak, Self::Medium, Self::Strong];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Weak => "weak",
+            Self::Medium => "medium",
+            Self::Strong => "strong",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "off" | "false" => Self::Off,
+            "weak" => Self::Weak,
+            "medium" | "true" => Self::Medium,
+            "strong" => Self::Strong,
+            _ => Self::Medium,
+        }
+    }
+
+    pub fn caption(self) -> &'static str {
+        match self {
+            Self::Off => "options.off",
+            Self::Weak => "sunrise.options.adaptive_triggers.weak",
+            Self::Medium => "sunrise.options.adaptive_triggers.medium",
+            Self::Strong => "sunrise.options.adaptive_triggers.strong",
+        }
+    }
+}
+
 /// The controller settings (`sunrise-controller.txt`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PadSettings {
@@ -711,8 +753,8 @@ pub struct PadSettings {
     pub vibration: bool,
     /// The pad keeps driving the game while its window has no focus.
     pub play_in_background: bool,
-    /// A DualSense's triggers push back (Sunrise's; docs/controllers.md).
-    pub adaptive_triggers: bool,
+    /// A DualSense's adaptive trigger effect intensity (Off / Weak / Medium / Strong).
+    pub adaptive_triggers: TriggerIntensity,
     pub lightbar: Lightbar,
     /// 0..1; 0.5 is the default speed, 1 twice that.
     pub look_sensitivity: f32,
@@ -765,7 +807,7 @@ impl Default for PadSettings {
             enabled: true,
             vibration: true,
             play_in_background: false,
-            adaptive_triggers: true,
+            adaptive_triggers: TriggerIntensity::Medium,
             lightbar: Lightbar::Health,
             look_sensitivity: 0.5,
             invert_x: false,
@@ -876,7 +918,7 @@ impl PadSettings {
                 "enabled" => s.enabled = flag(s.enabled),
                 "vibration" => s.vibration = flag(s.vibration),
                 "playInBackground" => s.play_in_background = flag(s.play_in_background),
-                "adaptiveTriggers" => s.adaptive_triggers = flag(s.adaptive_triggers),
+                "adaptiveTriggers" => s.adaptive_triggers = TriggerIntensity::parse(value),
                 "lightbar" => s.lightbar = Lightbar::parse(value),
                 "lookSensitivity" => s.look_sensitivity = unit(s.look_sensitivity),
                 "invertX" => s.invert_x = flag(s.invert_x),
@@ -995,7 +1037,7 @@ impl PadSettings {
             "enabled:{}\nvibration:{}\nadaptiveTriggers:{}\nlightbar:{}\nlookSensitivity:{}\ninvertX:{}\ninvertY:{}\nmoveDeadzone:{}\nlookDeadzone:{}\ntriggerThreshold:{}\ntoggleSneak:{}\nglyphs:{}\nnintendoLetters:{}\nkeyboard:{}\n",
             bool_text(self.enabled),
             bool_text(self.vibration),
-            bool_text(self.adaptive_triggers),
+            self.adaptive_triggers.name(),
             self.lightbar.name(),
             self.look_sensitivity,
             bool_text(self.invert_x),

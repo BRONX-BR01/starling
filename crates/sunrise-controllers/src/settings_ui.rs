@@ -17,7 +17,7 @@
 use crate::canvas_kit::{self, palette};
 use crate::gamepad::{
     self, Button, Device, GlyphOf, GlyphStyle, GuideDetail, Lightbar, MenuJob, PadSettings,
-    RadialMode, RadialStick, Rect, TextKeyboard,
+    RadialMode, RadialStick, Rect, TextKeyboard, TriggerIntensity,
 };
 use crate::pad_glyph::{self, Glyph, Glyphs};
 use crate::radial::{self, Pages, RadialAction, SLOTS, Slot};
@@ -211,6 +211,7 @@ impl PadOpt {
                 | PadOpt::Keyboard
                 | PadOpt::Glyphs
                 | PadOpt::NintendoButtons
+                | PadOpt::AdaptiveTriggers
                 | PadOpt::Lightbar
         )
     }
@@ -267,7 +268,14 @@ impl PadOpt {
             PadOpt::CraftOnServers => s.craft_on_servers = !s.craft_on_servers,
             PadOpt::NintendoButtons => s.nintendo_letters = !s.nintendo_letters,
             PadOpt::Vibration => s.vibration = !s.vibration,
-            PadOpt::AdaptiveTriggers => s.adaptive_triggers = !s.adaptive_triggers,
+            PadOpt::AdaptiveTriggers => {
+                let all = TriggerIntensity::ALL;
+                let i = all
+                    .iter()
+                    .position(|x| *x == s.adaptive_triggers)
+                    .unwrap_or(0) as isize;
+                s.adaptive_triggers = all[(i + dir).rem_euclid(all.len() as isize) as usize];
+            }
             PadOpt::GameplayGuide => {
                 let all = GuideDetail::ALL;
                 let i = all.iter().position(|x| *x == s.guide_detail).unwrap_or(0) as isize;
@@ -318,7 +326,7 @@ impl PadOpt {
             PadOpt::InvertY => on_off(s.invert_y),
             PadOpt::CraftOnServers => on_off(s.craft_on_servers),
             PadOpt::Vibration => on_off(s.vibration),
-            PadOpt::AdaptiveTriggers => on_off(s.adaptive_triggers),
+            PadOpt::AdaptiveTriggers => canvas_kit::tr(host, s.adaptive_triggers.caption()),
             PadOpt::ToggleSneak => canvas_kit::tr_or(
                 host,
                 if s.toggle_sneak {

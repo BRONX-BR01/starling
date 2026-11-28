@@ -280,6 +280,16 @@ impl Devices {
         if self.shown != Some(state)
             && let Some(output) = &self.output
         {
+            if self.shown.map(|s| s.triggers) != Some(state.triggers) {
+                log::debug!(
+                    "DualSense trigger effect: intensity={:?} use={:?} attack={:?} L={:02x?} R={:02x?}",
+                    settings.adaptive_triggers,
+                    using,
+                    attacking,
+                    state.triggers[0],
+                    state.triggers[1],
+                );
+            }
             output.set(state);
             self.shown = Some(state);
         }
