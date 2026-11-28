@@ -95,7 +95,6 @@ fn setup(game: &mut sunrise_gameplay::game::ServerGame<'_>) -> &'static ModMenuT
         slots: 37,
         player_inventory: true,
         player_equipment: false,
-        player_equipment: false,
         data_slots: 0,
         owned_slots: None,
         results: vec![],

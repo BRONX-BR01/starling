@@ -469,7 +469,6 @@ fn pot_type(slots: usize, crafting: Option<ModCrafting>) -> &'static ModMenuType
         slots,
         player_inventory: true,
         player_equipment: false,
-        player_equipment: false,
         data_slots: 0,
         owned_slots: None,
         results: vec![RESULT],
