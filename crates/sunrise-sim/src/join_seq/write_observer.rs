@@ -1,10 +1,15 @@
-use std::{cell::RefCell, marker::PhantomData, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    marker::PhantomData,
+    rc::Rc,
+};
 
 use crate::fast_hash::FxHashSet;
 
 use super::{ListStamp, ListWrite};
 
 thread_local! {
+    static ACTIVE_LIST: Cell<u64> = const { Cell::new(0) };
     static ACTIVE: RefCell<Option<Ledger>> = const { RefCell::new(None) };
 }
 
@@ -17,6 +22,7 @@ struct Ledger {
 
 pub struct WriteObserver {
     previous: Option<Ledger>,
+    previous_list: u64,
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -29,6 +35,7 @@ impl WriteObserver {
                 unclassified: false,
                 last_index: None,
             })),
+            previous_list: ACTIVE_LIST.replace(stamp.list),
             _thread: PhantomData,
         }
     }
@@ -42,6 +49,7 @@ impl WriteObserver {
     }
 
     pub fn pause(&self, stamp: ListStamp) {
+        ACTIVE_LIST.set(0);
         self.inspect(|ledger| {
             ledger.unclassified |= ledger.stamp.take() != Some(stamp);
             ledger.last_index = None;
@@ -53,6 +61,7 @@ impl WriteObserver {
             ledger.unclassified |= after.writes_since(before) != Some(expected);
             ledger.stamp = Some(after);
         });
+        ACTIVE_LIST.set(after.list);
     }
 
     pub fn reset(&self, stamp: ListStamp) {
@@ -62,6 +71,7 @@ impl WriteObserver {
             ledger.unclassified = false;
             ledger.last_index = None;
         });
+        ACTIVE_LIST.set(stamp.list);
     }
 
     pub fn forget_unwritten_grant(&self, index: usize) {
@@ -101,10 +111,27 @@ impl WriteObserver {
 impl Drop for WriteObserver {
     fn drop(&mut self) {
         let _ = ACTIVE.try_with(|active| drop(active.replace(self.previous.take())));
+        let _ = ACTIVE_LIST.try_with(|active| active.set(self.previous_list));
     }
 }
 
+#[inline(always)]
+pub(super) fn is_watched(stamp: ListStamp) -> bool {
+    ACTIVE_LIST
+        .try_with(|id| id.get() == stamp.list)
+        .unwrap_or(false)
+}
+
+#[inline(always)]
 pub(super) fn record(stamp: ListStamp, write: ListWrite<'_>) {
+    if is_watched(stamp) {
+        record_slow(stamp, write);
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn record_slow(stamp: ListStamp, write: ListWrite<'_>) {
     let _ = ACTIVE.try_with(|active| {
         let Ok(mut active) = active.try_borrow_mut() else {
             return;

@@ -577,9 +577,11 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
     pub fn stamp(&self) -> ListStamp {
         self.2
     }
+    #[inline(always)]
     fn written(&mut self) {
         self.record_write(ListWrite::Unclassified);
     }
+    #[inline(always)]
     fn record_write(&mut self, write: ListWrite<'_>) {
         self.2.writes += 1;
         if matches!(write, ListWrite::AllKeptRetain) {
@@ -587,11 +589,16 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
         }
         write_observer::record(self.2, write);
     }
+    #[inline(always)]
     fn written_at(&mut self, index: usize) {
-        if index < self.0.len() {
-            self.record_write(ListWrite::Indexed(&[index]));
-        } else {
-            self.written();
+        self.2.writes += 1;
+        if write_observer::is_watched(self.2) {
+            let write = if index < self.0.len() {
+                ListWrite::Indexed(std::slice::from_ref(&index))
+            } else {
+                ListWrite::Unclassified
+            };
+            write_observer::record_slow(self.2, write);
         }
     }
     pub fn retain_all(&mut self) {
@@ -937,14 +944,17 @@ impl<T> JoinList<T> {
         &mut self,
         indices: [usize; N],
     ) -> Result<[&mut T; N], std::slice::GetDisjointMutError> {
-        if indices
-            .iter()
-            .enumerate()
-            .all(|(offset, index)| *index < self.0.len() && !indices[..offset].contains(index))
-        {
-            self.record_write(ListWrite::Indexed(&indices));
-        } else {
-            self.written();
+        self.2.writes += 1;
+        if write_observer::is_watched(self.2) {
+            let write =
+                if indices.iter().enumerate().all(|(offset, index)| {
+                    *index < self.0.len() && !indices[..offset].contains(index)
+                }) {
+                    ListWrite::Indexed(&indices)
+                } else {
+                    ListWrite::Unclassified
+                };
+            write_observer::record_slow(self.2, write);
         }
         self.0.get_disjoint_mut(indices)
     }

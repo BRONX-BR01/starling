@@ -24,17 +24,6 @@ mod projection_check {
     }
 
     impl MobProjection<'_> {
-        pub fn assert_retained(&self, expected: &MobProjection<'_>) {
-            self.assert_parts(
-                expected.rows,
-                expected.positions,
-                expected.index,
-                expected.villagers,
-                expected.solids,
-            );
-            self.grid.assert_same_projection(expected.grid);
-        }
-
         pub fn assert_rebuilt(
             &self,
             before_rows: &[Seen],

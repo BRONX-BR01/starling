@@ -8,7 +8,7 @@ use sunrise_gameplay_common::game::{
     native_ticks,
 };
 use sunrise_gameplay_common::lan::mob_players::{GuestViews, acts_on_player};
-use sunrise_sim::join_seq::{WriteObserver, residency::Kind};
+use sunrise_sim::join_seq::{ListStamp, WriteObserver, residency::Kind};
 use sunrise_sim::mobs::seen_grid::{SeenGrid, SnapshotWidths};
 use sunrise_sim::mobs::{
     ai::Pause,
@@ -228,8 +228,8 @@ impl ProjectionBaseline {
 #[inline(always)]
 fn distinct_mob_rows(mobs: &[Mob]) -> bool {
     use sunrise_level::fast_hash::FxHashSet;
-    let mut ids = FxHashSet::default();
-    let mut joins = FxHashSet::default();
+    let mut ids = FxHashSet::with_capacity_and_hasher(mobs.len(), Default::default());
+    let mut joins = FxHashSet::with_capacity_and_hasher(mobs.len(), Default::default());
     mobs.iter().all(|mob| {
         mob.id != 0 && mob.join.is_joined() && ids.insert(mob.id) && joins.insert(mob.join)
     })
@@ -247,15 +247,13 @@ fn projection_items<'a>(game: &'a ServerGame<'_>) -> Option<&'a Arc<Items>> {
 }
 
 #[inline(always)]
-fn repair_projection(
-    baseline: &mut ProjectionBaseline,
+fn projection_repairs(
+    baseline: &ProjectionBaseline,
     observer: &WriteObserver,
     mobs: &sunrise_sim::join_seq::JoinList<Mob>,
-    snapshot: &mut [Seen],
     index: &FxHashMap<u32, u32>,
     uuid: Option<[i32; 4]>,
-    grid: &mut SeenGrid,
-) -> Option<MobRefresh> {
+) -> Option<Vec<(usize, Seen)>> {
     if !observer.is_classified(mobs.stamp()) || baseline.rows.len() != mobs.len() {
         return None;
     }
@@ -272,6 +270,18 @@ fn repair_projection(
         }
         repairs.push((slot, projected));
     }
+    Some(repairs)
+}
+
+#[inline(always)]
+fn repair_projection(
+    baseline: &mut ProjectionBaseline,
+    observer: &WriteObserver,
+    stamp: ListStamp,
+    snapshot: &mut [Seen],
+    grid: &mut SeenGrid,
+    repairs: Vec<(usize, Seen)>,
+) -> Option<MobRefresh> {
     let refresh = if repairs.is_empty() {
         MobRefresh::Reused
     } else {
@@ -285,7 +295,7 @@ fn repair_projection(
     }
     grid.reset_reach(&baseline.widths);
     if refresh == MobRefresh::Repaired {
-        observer.reset(mobs.stamp());
+        observer.reset(stamp);
     }
     Some(refresh)
 }
@@ -417,12 +427,13 @@ impl crate::game::ServerGame<'_> {
                 villager_slots.push(i as u32);
             }
         }
-        let recording =
+        let allow_recording =
             !self.server.ordered.armor_stands.is_empty() && with_unreplaced_seen(|| ()).is_some();
         #[cfg(any(test, feature = "test-support"))]
-        let recording = recording && !FORCE_LEGACY_MOB_REFRESH.get();
-        let mut ambiguous = recording && (index.len() != original_len || !distinct_mob_rows(&mobs));
-        let observer = (recording && !ambiguous).then(|| WriteObserver::start(mobs.stamp()));
+        let allow_recording = allow_recording && !FORCE_LEGACY_MOB_REFRESH.get();
+        let mut recording = false;
+        let mut ambiguous = false;
+        let mut observer = None::<WriteObserver>;
         let mut baseline = None::<ProjectionBaseline>;
         #[cfg(any(test, feature = "test-support"))]
         let mut had_baseline = false;
@@ -1727,21 +1738,26 @@ impl crate::game::ServerGame<'_> {
             if !legacy_unchanged || applied_pushes {
                 let items = projection_items(self);
                 #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
-                let original = baseline.as_ref().map(|_| snapshot.clone());
+                let mut original = None;
                 let recycled = if !applied_pushes
                     && !false_keep
                     && let (Some(current), Some(observer), Some(items)) =
                         (baseline.as_mut(), observer.as_ref(), items)
                     && Arc::ptr_eq(items, &current.items)
+                    && let Some(repairs) =
+                        projection_repairs(current, observer, &mobs, &index, uuid)
                 {
+                    #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+                    {
+                        original = Some(snapshot.clone());
+                    }
                     repair_projection(
                         current,
                         observer,
-                        &mobs,
+                        mobs.stamp(),
                         &mut snapshot,
-                        &index,
-                        uuid,
                         &mut grid,
+                        repairs,
                     )
                 } else {
                     None
@@ -1802,18 +1818,28 @@ impl crate::game::ServerGame<'_> {
                     }
                     grid = SeenGrid::new(snapshot.iter().map(|s| s.bounds));
                     baseline = None;
-                    if let Some(observer) = &observer {
+                    recording |= allow_recording && stand_cut.is_some();
+                    if recording
+                        && !ambiguous
+                        && let Some(items) = items
+                    {
+                        ambiguous = index.len() != snapshot.len()
+                            || index.contains_key(&0)
+                            || !distinct_mob_rows(&mobs);
                         if !ambiguous {
-                            ambiguous = index.len() != snapshot.len() || !distinct_mob_rows(&mobs);
-                        }
-                        if !ambiguous && let Some(items) = items {
                             baseline =
                                 ProjectionBaseline::new(&mobs, &snapshot, &index, &keep, items);
-                            if baseline.is_some() {
-                                false_keep = false;
-                            }
                         }
-                        observer.reset(mobs.stamp());
+                    }
+                    if baseline.is_some() {
+                        false_keep = false;
+                        if let Some(observer) = &observer {
+                            observer.reset(mobs.stamp());
+                        } else {
+                            observer = Some(WriteObserver::start(mobs.stamp()));
+                        }
+                    } else {
+                        observer = None;
                     }
                     #[cfg(any(test, feature = "test-support"))]
                     {
