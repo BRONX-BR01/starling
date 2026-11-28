@@ -206,6 +206,7 @@ pub mod text_display_data;
 pub mod text_grammar;
 pub mod thrown_trident;
 pub mod tick_chunk_membership;
+pub mod tick_schedule;
 pub mod ticket_levels;
 pub mod travel_gate;
 pub mod vanillagen;

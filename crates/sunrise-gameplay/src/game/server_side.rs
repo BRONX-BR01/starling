@@ -629,6 +629,8 @@ pub(in crate::game) mod table_enchant;
 pub(in crate::game) mod test_environments;
 #[path = "administration/test_instances.rs"]
 pub mod test_instances;
+#[path = "world/tick_schedule.rs"]
+pub(in crate::game) mod tick_schedule;
 #[path = "entities/tnt.rs"]
 pub mod tnt;
 #[path = "items/trading.rs"]
