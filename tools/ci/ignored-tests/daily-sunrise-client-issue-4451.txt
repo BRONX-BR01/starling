@@ -599,9 +599,6 @@ sunrise-client cut_layout::game::server_side::explosion::explosion_part_tests::b
 sunrise-client cut_layout::game::server_side::explosion::explosion_part_tests::block_parts_xp_and_explosion_contract lib daily resources
 sunrise-client cut_layout::game::server_side::explosion::shulker_lock_drop_tests::destruction_captures_the_external_shulker_lock_before_removal lib daily resources
 sunrise-client cut_layout::game::server_side::explosion::tests::rays_reusing_their_last_block_explode_what_each_step_did lib daily resources
-sunrise-client cut_layout::game::client_side::extras::mouse_tweaks::result_tests::a_chests_first_slot_keeps_its_own_item lib daily resources
-sunrise-client cut_layout::game::client_side::extras::mouse_tweaks::result_tests::a_predicted_take_carries_the_servers_result_and_empties_its_slot lib daily resources
-sunrise-client cut_layout::game::client_side::extras::mouse_tweaks::result_tests::the_wheel_finds_room_for_a_servers_crafting_result lib daily resources
 sunrise-client cut_layout::game::falling_air_tick_tests::loaded_air_is_discarded_on_first_actual_game_tick lib daily resources
 sunrise-client cut_layout::game::server_side::falling_blocks::geometry_tests::falling_model_cache_matches_direct_vertices lib daily resources
 sunrise-client cut_layout::game::server_side::falling_damage::helmet_tests::falling_impacts_wear_the_helmet_before_normal_armor_and_reduction lib daily resources

@@ -5143,6 +5143,14 @@ name = "sunrise-internals"
 version = "0.1.0"
 
 [[package]]
+name = "sunrise-inventory"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "sunrise-mod-api",
+]
+
+[[package]]
 name = "sunrise-items"
 version = "0.1.0"
 dependencies = [
@@ -5480,6 +5488,7 @@ dependencies = [
  "sunrise-friends",
  "sunrise-game",
  "sunrise-heartbeat",
+ "sunrise-inventory",
  "sunrise-mod-api",
  "sunrise-perf-overlay",
  "sunrise-perf-share",
