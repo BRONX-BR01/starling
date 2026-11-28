@@ -200,7 +200,7 @@ fn optional_and_required_maps_sync_on_join_and_update_on_reload() {
         registries: reloaded,
     })));
     for guest in host.hub.online_players() {
-        data_map_net::sync_connection(&guest.sender, &host.hub.lan.shared.data_maps_known);
+        data_map_net::sync_connection(&guest.sender);
     }
 
     let updated = wait_data_map_sync(&mut host, &session, &mut pending, "minecraft:item");
@@ -560,4 +560,386 @@ fn optional_only_server_allows_vanilla_client_and_sunrise_client_without_map() {
         }
     }
     assert!(saw_login, "vanilla client must receive play Login");
+}
+
+fn connect_sunrise_raw(port: u16, name: &str) -> sunrise_protocol::connection::Connection {
+    use sunrise_protocol::{
+        PROTOCOL_VERSION,
+        connection::Connection,
+        crypto::offline_uuid,
+        packets::{configuration::ClientInformation, handshake, login},
+    };
+    let mut c = Connection::connect("127.0.0.1", port, Duration::from_secs(5)).unwrap();
+    c.reader
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    c.send(
+        &handshake::Serverbound::Intention(handshake::Intention {
+            protocol: PROTOCOL_VERSION,
+            host: "127.0.0.1".into(),
+            port,
+            intent: handshake::LOGIN,
+        })
+        .encode(),
+    )
+    .unwrap();
+    c.send(
+        &login::Serverbound::Hello(login::ServerHello {
+            name: name.into(),
+            uuid: offline_uuid(name),
+        })
+        .encode(),
+    )
+    .unwrap();
+    loop {
+        let (id, payload) = c.recv().unwrap();
+        match login::Clientbound::decode(id, &payload).unwrap() {
+            login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+            login::Clientbound::LoginFinished(_) => {
+                c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+                    .unwrap();
+                break;
+            }
+            other => panic!("unexpected login packet {other:?}"),
+        }
+    }
+    c.send(&cfg::Serverbound::ClientInformation(ClientInformation::new(4)).encode())
+        .unwrap();
+    let mut brand = sunrise_core::vanilla_bytes::Writer::new();
+    brand.string("sunrise");
+    c.send(
+        &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+            channel: "minecraft:brand".into(),
+            data: brand.data,
+        })
+        .encode(),
+    )
+    .unwrap();
+    c.send(
+        &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+            channel: sunrise_protocol::mod_list::CHANNEL.into(),
+            data: sunrise_protocol::mod_list::encode(&[]),
+        })
+        .encode(),
+    )
+    .unwrap();
+    c
+}
+
+/// A combined `sunrise:data_map_sync` snapshot larger than vanilla's 1 MiB discard cap
+/// syncs over real loopback without disconnecting the client (#7122).
+#[test]
+#[ignore = "daily"]
+fn large_combined_snapshot_above_one_mib_syncs_over_loopback() {
+    use sunrise_protocol::packets::custom_payload::CLIENTBOUND_LIMIT;
+
+    let _publication = data_map_net::isolate_server_publication();
+    let entries = LocalDataMaps::from_entries(vec![
+        known("minecraft:block", "neoforge:flammable", false),
+        known("minecraft:block", "neoforge:oxidizables", false),
+    ]);
+
+    let flammable: Vec<(String, Tag)> = (0..20_000)
+        .map(|i| {
+            (
+                format!("test:block_{i:05}"),
+                Tag::compound([("ignite_odds", Tag::Int(5)), ("burn_odds", Tag::Int(20))]),
+            )
+        })
+        .collect();
+    let oxidizables = vec![(
+        "test:copper_0".to_owned(),
+        Tag::compound([("next_oxidation_stage", Tag::String("test:copper_1".into()))]),
+    )];
+    let wire_preview = data_map_net::encode_sync_payload(
+        "minecraft:block",
+        &[
+            ("neoforge:flammable".to_owned(), flammable.clone()),
+            ("neoforge:oxidizables".to_owned(), oxidizables.clone()),
+        ],
+    )
+    .unwrap();
+    assert!(
+        wire_preview.len() > CLIENTBOUND_LIMIT,
+        "test fixture must exceed 1 MiB discard cap (got {} bytes)",
+        wire_preview.len()
+    );
+
+    let mut registries = BTreeMap::new();
+    registries.insert(
+        "minecraft:block".to_owned(),
+        vec![
+            ("neoforge:flammable".to_owned(), flammable),
+            ("neoforge:oxidizables".to_owned(), oxidizables),
+        ],
+    );
+    data_map_net::serve(Some(Arc::new(SyncedDataMapsSnapshot { registries })));
+
+    let (_resources, data) = Resources::new("data-map-sync", "large-snapshot");
+    let mut host = Host::start(SyncData::empty(), "Data map large sync", entries.clone());
+    let session = connect(host.port(), "LargeSyncClient", &data, entries);
+    let mut pending = drive_join(&mut host, &session).expect("client must join");
+    let synced = wait_data_map_sync(&mut host, &session, &mut pending, "minecraft:block");
+    assert_eq!(synced["neoforge:flammable"].len(), 20_000);
+    assert_eq!(synced["neoforge:oxidizables"].len(), 1);
+}
+
+/// A peer that does not negotiate the data-map channel (even if it sends `brand = "sunrise"`)
+/// is disconnected when the server has mandatory maps, and completes configuration immediately
+/// without receiving `sunrise:data_map_known` when the server has only optional maps (#7122).
+#[test]
+#[ignore = "daily"]
+fn negotiation_without_channel_disconnects_on_mandatory_and_skips_on_optional() {
+    let _publication = data_map_net::isolate_server_publication();
+
+    // 1. Mandatory map on server + peer without data-map channel => disconnect naming map.
+    let mandatory_known =
+        LocalDataMaps::from_entries(vec![known("minecraft:item", "chemlib:fuel", true)]);
+    let net = NetConfig {
+        announce: false,
+        ..NetConfig::loopback(0, "No channel mandatory".into(), 8)
+    };
+    let lan = Lan::start_with_data_maps(Arc::new(SyncData::empty()), net, mandatory_known).unwrap();
+    let mut c = connect_sunrise_raw(lan.port, "NoChanMand");
+    let reason = loop {
+        let (id, payload) = c.recv().unwrap();
+        match cfg::Clientbound::decode(id, &payload).unwrap() {
+            cfg::Clientbound::SelectKnownPacks(_) => c
+                .send(
+                    &cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: vec![] })
+                        .encode(),
+                )
+                .unwrap(),
+            cfg::Clientbound::Ping(p) => c
+                .send(&cfg::Serverbound::Pong(cfg::Pong { id: p.id }).encode())
+                .unwrap(),
+            cfg::Clientbound::CustomPayload(p) if p.channel == data_map_net::KNOWN_CHANNEL => {
+                panic!("peer without data-map channel must not receive sunrise:data_map_known");
+            }
+            cfg::Clientbound::Disconnect(d) => {
+                break sunrise_protocol::text::plain(&d.reason, &Default::default());
+            }
+            cfg::Clientbound::FinishConfiguration(_) => {
+                panic!("peer without data-map channel must be disconnected on mandatory map");
+            }
+            _ => {}
+        }
+    };
+    assert!(
+        reason.contains("chemlib:fuel") && reason.contains("minecraft:item"),
+        "expected disconnect naming chemlib:fuel (minecraft:item), got: {reason}"
+    );
+
+    // 2. Optional maps only + peer without data-map channel => skips negotiation and finishes.
+    let optional_known =
+        LocalDataMaps::from_entries(vec![known("minecraft:item", "chemlib:opt_hint", false)]);
+    let net = NetConfig {
+        announce: false,
+        ..NetConfig::loopback(0, "No channel optional".into(), 8)
+    };
+    let lan = Lan::start_with_data_maps(Arc::new(SyncData::empty()), net, optional_known).unwrap();
+    let mut c = connect_sunrise_raw(lan.port, "NoChanOpt");
+    loop {
+        let (id, payload) = c.recv().unwrap();
+        match cfg::Clientbound::decode(id, &payload).unwrap() {
+            cfg::Clientbound::SelectKnownPacks(_) => c
+                .send(
+                    &cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: vec![] })
+                        .encode(),
+                )
+                .unwrap(),
+            cfg::Clientbound::Ping(p) => c
+                .send(&cfg::Serverbound::Pong(cfg::Pong { id: p.id }).encode())
+                .unwrap(),
+            cfg::Clientbound::CustomPayload(p) if p.channel == data_map_net::KNOWN_CHANNEL => {
+                panic!("peer without data-map channel must not receive sunrise:data_map_known");
+            }
+            cfg::Clientbound::Disconnect(d) => {
+                panic!(
+                    "peer without data-map channel must not be disconnected on optional-only server: {:?}",
+                    d.reason
+                );
+            }
+            cfg::Clientbound::FinishConfiguration(_) => break,
+            _ => {}
+        }
+    }
+}
+
+/// On an optional-only server, a peer that negotiates the data-map channel receives
+/// `sunrise:data_map_known` and the server waits for `sunrise:data_map_known_reply` before
+/// sending `RegistryData` or `FinishConfiguration` (`RegistryDataMapNegotiation.run`, #7122).
+#[test]
+#[ignore = "daily"]
+fn negotiation_with_channel_on_optional_only_server_waits_for_reply_before_registries() {
+    use sunrise_protocol::payload_negotiation::{Control, Flow, Manifest, RegistrationPhase};
+
+    let _publication = data_map_net::isolate_server_publication();
+    let optional_known =
+        LocalDataMaps::from_entries(vec![known("minecraft:item", "chemlib:opt_hint", false)]);
+    let mut published = BTreeMap::new();
+    published.insert(
+        "minecraft:item".to_owned(),
+        vec![(
+            "chemlib:opt_hint".to_owned(),
+            vec![("minecraft:coal".to_owned(), Tag::Int(77))],
+        )],
+    );
+    data_map_net::serve(Some(Arc::new(SyncedDataMapsSnapshot {
+        registries: published,
+    })));
+
+    let mut host = Host::start(SyncData::empty(), "Optional waits reply", optional_known);
+    let mut c = connect_sunrise_raw(host.port(), "ChanOptWait");
+    let mut manifest = Manifest::builder();
+    manifest
+        .register(
+            RegistrationPhase::Configuration,
+            data_map_net::KNOWN_CHANNEL,
+            Flow::ToClient,
+            "1",
+            true,
+        )
+        .unwrap();
+    manifest
+        .register(
+            RegistrationPhase::Configuration,
+            data_map_net::KNOWN_REPLY_CHANNEL,
+            Flow::ToServer,
+            "1",
+            true,
+        )
+        .unwrap();
+    manifest
+        .register(
+            RegistrationPhase::Play,
+            data_map_net::SYNC_CHANNEL,
+            Flow::ToClient,
+            "1",
+            true,
+        )
+        .unwrap();
+    let offer = Control::Offer(manifest.finish().unwrap()).encode().unwrap();
+    let mut offered = false;
+
+    // Wait for `sunrise:data_map_known` without replying yet.
+    loop {
+        let (id, payload) = c.recv().unwrap();
+        match cfg::Clientbound::decode(id, &payload).unwrap() {
+            cfg::Clientbound::CustomPayload(p)
+                if p.channel == sunrise_protocol::payload_negotiation::CHANNEL && !offered =>
+            {
+                offered = true;
+                c.send(
+                    &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                        channel: sunrise_protocol::payload_negotiation::CHANNEL.into(),
+                        data: offer.clone(),
+                    })
+                    .encode(),
+                )
+                .unwrap();
+            }
+            cfg::Clientbound::SelectKnownPacks(_) => c
+                .send(
+                    &cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: vec![] })
+                        .encode(),
+                )
+                .unwrap(),
+            cfg::Clientbound::Ping(p) => c
+                .send(&cfg::Serverbound::Pong(cfg::Pong { id: p.id }).encode())
+                .unwrap(),
+            cfg::Clientbound::CustomPayload(p) if p.channel == data_map_net::KNOWN_CHANNEL => {
+                let entries = data_map_net::decode_known(&p.data).unwrap();
+                assert_eq!(
+                    entries,
+                    vec![known("minecraft:item", "chemlib:opt_hint", false)]
+                );
+                break;
+            }
+            cfg::Clientbound::RegistryData(_) | cfg::Clientbound::FinishConfiguration(_) => {
+                panic!("server sent registries/finish before sunrise:data_map_known");
+            }
+            _ => {}
+        }
+    }
+
+    // Server must wait for `sunrise:data_map_known_reply` before sending registries or finish.
+    c.reader
+        .set_read_timeout(Some(Duration::from_millis(150)))
+        .unwrap();
+    match c.recv() {
+        Err(err) if err.is_timed_out() => {}
+        Ok((id, payload)) => {
+            let pkt = cfg::Clientbound::decode(id, &payload).unwrap();
+            panic!(
+                "optional-only server must wait for sunrise:data_map_known_reply before sending {pkt:?}"
+            );
+        }
+        Err(err) => panic!("unexpected recv error while checking wait: {err}"),
+    }
+
+    // Now send the reply; configuration must finish and play must sync the optional map.
+    c.reader
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let mut reply_maps = data_map_net::KnownDataMaps::new();
+    reply_maps
+        .entry("minecraft:item".to_owned())
+        .or_default()
+        .insert("chemlib:opt_hint".to_owned());
+    c.send(
+        &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+            channel: data_map_net::KNOWN_REPLY_CHANNEL.into(),
+            data: data_map_net::encode_known_reply(&reply_maps).unwrap(),
+        })
+        .try_encode()
+        .unwrap(),
+    )
+    .unwrap();
+
+    loop {
+        let (id, payload) = c.recv().unwrap();
+        match cfg::Clientbound::decode(id, &payload).unwrap() {
+            cfg::Clientbound::FinishConfiguration(_) => {
+                c.send(&cfg::Serverbound::FinishConfiguration(Empty).encode())
+                    .unwrap();
+                break;
+            }
+            cfg::Clientbound::Disconnect(d) => {
+                panic!("unexpected disconnect after known_reply: {:?}", d.reason);
+            }
+            _ => {}
+        }
+    }
+
+    c.reader
+        .set_read_timeout(Some(Duration::from_millis(25)))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        host.tick();
+        match c.recv() {
+            Ok((id, payload)) => {
+                if let play::Clientbound::CustomPayload(p) =
+                    play::Clientbound::decode(id, &payload).unwrap()
+                    && p.channel == data_map_net::SYNC_CHANNEL
+                {
+                    let (registry, maps) = data_map_net::decode_sync_payload(&p.data).unwrap();
+                    assert_eq!(registry, "minecraft:item");
+                    assert_eq!(
+                        maps["chemlib:opt_hint"],
+                        vec![("minecraft:coal".to_owned(), Tag::Int(77))]
+                    );
+                    break;
+                }
+            }
+            Err(err) if err.is_timed_out() => {
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for optional sunrise:data_map_sync"
+                );
+            }
+            Err(err) => panic!("unexpected play recv error: {err}"),
+        }
+    }
 }
