@@ -1700,7 +1700,7 @@ mod tests {
         let assets = crate::assets::Assets::load(&root).unwrap();
         let motion_tables = crate::motion::MotionResources::load(&root, &assets).unwrap();
         let mut g = guest_at([0.0, 64.0, 0.5]);
-        let mut body = PlayerMotion::new(&motion_tables, Vec3::new(0.0, 64.0, 0.5)).unwrap();
+        let mut body = PlayerMotion::new(&motion_tables, Vec3::new(0.0, 64.0, 0.5));
         let attribute = "minecraft:block_interaction_range";
         assert!(g.within_block_range([6, 65, 0], 4.0));
         assert!(!g.within_block_range([12, 65, 0], 4.0));

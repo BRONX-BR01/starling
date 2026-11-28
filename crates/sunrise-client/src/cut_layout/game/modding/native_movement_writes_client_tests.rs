@@ -25,8 +25,7 @@ fn loaded_client(game: &mut sunrise_client_gameplay::game::ClientGame<'_>) {
     remote.entity_id = 42;
     remote.loaded_sent = true;
     let mut player =
-        sunrise_sim::motion::PlayerMotion::new(game.common.motion, Vec3::new(0.5, 64.0, 0.5))
-            .unwrap();
+        sunrise_sim::motion::PlayerMotion::new(game.common.motion, Vec3::new(0.5, 64.0, 0.5));
     player.entity_id = remote.entity_id;
     game.player = Some(player);
     game.client.streaming.insert_remote(
