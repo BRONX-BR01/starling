@@ -151,5 +151,34 @@ pub(crate) mod tests {
         };
         assert_eq!(game.provider_int(&scored(5), &entity), Ok(1));
         assert_eq!(game.provider_int(&scored(4), &entity), Ok(0));
+
+        let kind = game.res.mob_types()["minecraft:pig"].clone();
+        let (unidentified, identified) = (12500, 12501);
+        for id in [unidentified, identified] {
+            game.mobs.push(sunrise_sim::mobs::Mob::new(
+                id,
+                kind.clone(),
+                sunrise_core::geometry::Vec3::new(4.5, 200.0, 4.5),
+                0.0,
+            ));
+        }
+        let mob_context = |id| ComputeContext {
+            target: Some(Target::Mob(id)),
+            ..ComputeContext::default()
+        };
+        assert_eq!(game.persist.uuids.get(&unidentified), None);
+        assert_eq!(
+            game.provider_int(&scored(5), &mob_context(unidentified)),
+            Ok(0)
+        );
+        assert_eq!(game.persist.uuids.get(&unidentified), None);
+
+        let uuid = game.uuid_for(identified);
+        let holder = sunrise_sim::save::uuid_text(uuid);
+        game.score.board.set(&holder, "points", 5);
+        assert_eq!(
+            game.provider_int(&scored(5), &mob_context(identified)),
+            Ok(1)
+        );
     }
 }

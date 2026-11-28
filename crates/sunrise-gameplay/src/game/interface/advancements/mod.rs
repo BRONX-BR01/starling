@@ -432,15 +432,15 @@ impl crate::game::ServerGame<'_> {
     ) -> EntityView {
         self.entity_view_asking(t, adv::facts_asked_in(predicate))
     }
-    /// [`Self::entity_view_asked`] with the holder's live scoreboard scores,
-    /// which `entity_scores` reads.
+    /// [`Self::entity_view_asked`] with the holder's live scoreboard scores for
+    /// `entity_scores`, without assigning an identity to an entity that has none.
     pub(in crate::game::server_side) fn entity_view_scored(
-        &mut self,
+        &self,
         t: super::commands::Target,
         predicate: &Value,
     ) -> EntityView {
         let mut view = self.entity_view_asked(t, predicate);
-        view.scores = self.holder_name(t).map(|holder| {
+        view.scores = self.existing_holder_name(t).map(|holder| {
             self.common
                 .score
                 .board
