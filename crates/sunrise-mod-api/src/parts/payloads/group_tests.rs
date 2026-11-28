@@ -4,7 +4,8 @@ use super::*;
 use crate::{
     Backend, BackendMut, ChunkRef, DimensionKey, EntityReadError, EntityRef, Host, IPayloadContext,
     LevelReadError, LevelRef, PAYLOAD_BUNDLE_LIMIT, PayloadAccepted, PayloadBundle, PayloadBytes,
-    PayloadSendError, PayloadToken, PlayerRef, Players, ServerHost, ToClient, Wire, WorldEpoch,
+    PayloadSendError, PayloadTarget, PayloadToken, PlayerRef, Players, ServerHost, ToClient, Wire,
+    WorldEpoch,
 };
 use core::ops::ControlFlow;
 use std::collections::HashMap;
@@ -190,9 +191,27 @@ impl Double {
             if let Some(token) = token {
                 self.table.check_token(token)?;
             }
+            if self.table.drop_counters(&id.0).is_some() {
+                return Err(PayloadSendError::DroppableInBundle(id.clone()));
+            }
             entries.push((id.0.clone(), bytes.to_vec()));
         }
         Ok(entries)
+    }
+    fn deliver_bundle_entries(
+        &mut self,
+        players: &[PlayerRef],
+        entries: &[(String, Vec<u8>)],
+    ) -> u32 {
+        let mut accepted = 0u32;
+        for &player in players {
+            if !self.refused.contains(&player) {
+                self.sent_bundles
+                    .push((player.entity().id(), entries.to_vec()));
+                accepted += 1;
+            }
+        }
+        accepted
     }
 }
 crate::impl_backend_mut_areas!(Double, except(payloads));
@@ -217,22 +236,112 @@ impl crate::prelude::PayloadsServerHost for Double {
             })
             .count() as u32
     }
-    fn players_send_bundled_payloads(
+    fn send_bundled_payloads(
         &mut self,
-        players: &[PlayerRef],
+        target: PayloadTarget<'_>,
         bundle: &PayloadBundle,
     ) -> Result<u32, PayloadSendError> {
-        assert!(!self.tracking_unavailable, "tried delivery after a refusal");
         let entries = self.validate_bundle(bundle)?;
-        let mut accepted = 0u32;
-        for &player in players {
-            if !self.refused.contains(&player) {
-                self.sent_bundles
-                    .push((player.entity().id(), entries.clone()));
-                accepted += 1;
+        match target {
+            PayloadTarget::Players(players) => {
+                assert!(!self.tracking_unavailable, "tried delivery after a refusal");
+                Ok(self.deliver_bundle_entries(players, &entries))
             }
+            PayloadTarget::All => {
+                let players = crate::prelude::ServicesServerHost::players(self).server_players();
+                Ok(self.deliver_bundle_entries(&players, &entries))
+            }
+            PayloadTarget::InLevel(level) => {
+                let mut players = Vec::new();
+                if crate::prelude::LevelEntitiesBackend::level_visit_online_players(
+                    self,
+                    level,
+                    &mut |player| {
+                        players.push(player);
+                        ControlFlow::Continue(())
+                    },
+                )
+                .is_err()
+                {
+                    return Ok(0);
+                }
+                Ok(self.deliver_bundle_entries(&players, &entries))
+            }
+            PayloadTarget::Near {
+                level,
+                pos,
+                radius,
+                except,
+            } => {
+                let mut near = Vec::new();
+                let radius_squared = radius * radius;
+                if crate::prelude::LevelEntitiesBackend::level_visit_online_players(
+                    self,
+                    level,
+                    &mut |player| {
+                        if Some(player) != except
+                            && crate::prelude::EntityPositionBackend::entity_position(
+                                self,
+                                player.entity(),
+                            )
+                            .is_some_and(|at| {
+                                let [dx, dy, dz] = [at[0] - pos[0], at[1] - pos[1], at[2] - pos[2]];
+                                dx * dx + dy * dy + dz * dz < radius_squared
+                            })
+                        {
+                            near.push(player);
+                        }
+                        ControlFlow::Continue(())
+                    },
+                )
+                .is_err()
+                {
+                    return Ok(0);
+                }
+                Ok(self.deliver_bundle_entries(&near, &entries))
+            }
+            PayloadTarget::TrackingChunk(chunk) => {
+                let mut watchers = Vec::new();
+                match crate::prelude::LevelChunksBackend::chunk_visit_watchers(
+                    self,
+                    chunk,
+                    &mut |player| {
+                        watchers.push(player);
+                        ControlFlow::Continue(())
+                    },
+                ) {
+                    Ok(_) => Ok(self.deliver_bundle_entries(&watchers, &entries)),
+                    Err(LevelReadError::Stale) => Ok(0),
+                    Err(LevelReadError::Unavailable) => Err(PayloadSendError::Unavailable),
+                }
+            }
+            PayloadTarget::TrackingEntity { entity, and_self } => {
+                let mut players = Vec::new();
+                match crate::prelude::EntityIdentityBackend::entity_visit_trackers(
+                    self,
+                    entity,
+                    &mut |player| {
+                        players.push(player);
+                        ControlFlow::Continue(())
+                    },
+                ) {
+                    Ok(_) => (),
+                    Err(EntityReadError::Stale) => return Ok(0),
+                    Err(EntityReadError::Unavailable) => return Err(PayloadSendError::Unavailable),
+                }
+                if and_self {
+                    let own = crate::prelude::ServicesServerHost::players(self)
+                        .server_players()
+                        .into_iter()
+                        .find(|player| player.entity() == entity);
+                    if let Some(own) = own.filter(|player| !players.contains(player)) {
+                        players.push(own);
+                    }
+                }
+                Ok(self.deliver_bundle_entries(&players, &entries))
+            }
+            _ => Ok(0),
         }
-        Ok(accepted)
     }
 }
 
@@ -489,11 +598,11 @@ fn payload_bundle_reaches_every_target_and_reuses_staged_entries() {
     assert_eq!(host.sent_bundles[0].1, expected);
     host.sent_bundles.clear();
 
-    // Arbitrary player slice via PayloadsServerHost.
+    // Arbitrary player slice via PayloadsServerHost::send_bundled_payloads.
     assert_eq!(
-        crate::prelude::PayloadsServerHost::players_send_bundled_payloads(
+        crate::prelude::PayloadsServerHost::send_bundled_payloads(
             &mut host,
-            &[player(1), player(3), player(1)],
+            PayloadTarget::Players(&[player(1), player(3), player(1)]),
             &bundle,
         ),
         Ok(3)
@@ -506,7 +615,11 @@ fn payload_bundle_reaches_every_target_and_reuses_staged_entries() {
     );
     host.sent_bundles.clear();
     assert_eq!(
-        crate::prelude::PayloadsServerHost::players_send_bundled_payloads(&mut host, &[], &bundle),
+        crate::prelude::PayloadsServerHost::send_bundled_payloads(
+            &mut host,
+            PayloadTarget::Players(&[]),
+            &bundle,
+        ),
         Ok(0)
     );
     assert!(host.sent_bundles.is_empty());
@@ -599,18 +712,18 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
     host.lookups.set(0);
     assert_eq!(oversized.send(&mut host, player(1)).unwrap_err(), too_large);
     assert_eq!(
-        crate::prelude::PayloadsServerHost::players_send_bundled_payloads(
+        crate::prelude::PayloadsServerHost::send_bundled_payloads(
             &mut host,
-            &[player(1)],
+            PayloadTarget::Players(&[player(1)]),
             &oversized,
         )
         .unwrap_err(),
         too_large
     );
     assert_eq!(
-        crate::prelude::PayloadsServerHost::players_send_bundled_payloads(
+        crate::prelude::PayloadsServerHost::send_bundled_payloads(
             &mut host,
-            &[],
+            PayloadTarget::Players(&[]),
             &oversized,
         )
         .unwrap_err(),
@@ -656,9 +769,9 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
         stale_err
     );
     assert_eq!(
-        crate::prelude::PayloadsServerHost::players_send_bundled_payloads(
+        crate::prelude::PayloadsServerHost::send_bundled_payloads(
             &mut host,
-            &[player(1)],
+            PayloadTarget::Players(&[player(1)]),
             &with_stale,
         )
         .unwrap_err(),
