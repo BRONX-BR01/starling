@@ -587,14 +587,28 @@ pub fn download_files() {
                 assets: true,
             };
             let pins = Pins::starling();
-            let installed = starling_account::files::download(
+            // Resources an older preparer made, set aside to be prepared again
+            // (`preparer::set_aside_stale`): their assets are this version's, so they are
+            // taken instead of downloaded again.
+            let resources = crate::logging::private_home().join("resources");
+            let stale = resources.join("sunrise-resources.json.stale").is_file()
+                && !resources.join("sunrise-resources.json").exists();
+            let installed = starling_account::files::download_reusing(
                 &Sources::live(),
                 &pins,
                 &root,
                 wanted,
+                stale.then_some(resources.as_path()),
                 &progress,
                 &|| cancel.load(Ordering::Relaxed),
             )?;
+            if installed.reused_assets.0 > 0 {
+                log::info!(
+                    "Starling: {} game assets ({} MB) taken from the earlier preparation, not downloaded",
+                    installed.reused_assets.0,
+                    installed.reused_assets.1 / 1_000_000
+                );
+            }
             let done = serde_json::json!({
                 "version": pins.version,
                 "client": installed.client_jar,
