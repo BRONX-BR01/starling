@@ -1,5 +1,6 @@
-use crate::game::{ClientGame, Screen};
+use crate::game::ClientGame;
 use mod_api::TransactionLifecycle;
+use sunrise_gameplay_common::game::Screen;
 use sunrise_gameplay_common::game::transactions::{
     After, ClosingPhase, JournaledPlayer, Kept, KeptPlayer, Level, Pos, StorageSettlement, entities,
 };
