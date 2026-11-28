@@ -259,7 +259,8 @@ class CameraTests(unittest.TestCase):
         self.assertEqual(ss.camera_problems(self.view, self.camera(pos=[1.5, 64.0, -2.0])),
                          ["position [1.5, 64.0, -2.0], view asks for [1.5, 64.0, -2.5]"])
         self.assertEqual(ss.camera_problems(self.view, self.camera(yaw=91.0, pitch=None)),
-                         ["yaw 91.0, view asks for 90.0 (held as 90.0)", "pitch None, view asks for 10.0 (held as 10.0)"])
+                         ["yaw 91.0, view asks for 90.0 (held as 90.0)",
+                          "pitch None, view asks for 10.0 (held as 10.0)"])
         self.assertEqual(ss.camera_problems(self.view, self.camera(screen="paused")), ["screen paused is open"])
         self.assertEqual(ss.camera_problems(self.view, self.camera(spectator=False)), ["not in spectator mode"])
         self.assertEqual(ss.camera_problems(self.view, self.camera(frozen=None)),
@@ -406,7 +407,8 @@ class PackLogTests(unittest.TestCase):
             "[12:00:04] INFO shader pack BSL.zip: 39 programs (x) in 800 ms",
         ])
         self.assertEqual(ss.pack_events(log, "BSL.zip"),
-                         [("programs", 41), ("off", "no gbuffers program compiled"), ("programs", 39)])
+                         [("programs", 41, None, None), ("off", "no gbuffers program compiled"),
+                          ("programs", 39, None, None)])
         self.assertEqual(ss.pack_events(log, "BSL"), [])
 
     def test_moves_are_read_in_order_with_the_loads(self):
@@ -414,7 +416,7 @@ class PackLogTests(unittest.TestCase):
                          "[2] [Server thread/INFO]: System chat: [Player1: Teleported Player1 to 1.5, 64.0, -2.5]",
                          "[3] INFO shader pack BSL.zip: 41 programs (x) in 9 ms"])
         moved = ("move", "Player1", (1.5, 64.0, -2.5))
-        self.assertEqual(ss.pack_events(log, "BSL.zip"), [moved, ("programs", 41)])
+        self.assertEqual(ss.pack_events(log, "BSL.zip"), [moved, ("programs", 41, None, None)])
         self.assertEqual(ss.pack_events(log, ""), [moved])
         # Another entity's teleport has its own name; a line of another form is no move.
         log = "\n".join(["[1] [Render thread/INFO]: [CHAT] Teleported Armor Stand to 3.000000, 64.000000, -1.500000",
@@ -459,6 +461,40 @@ class PackLogTests(unittest.TestCase):
         self.assertEqual(ss.pack_reply_problems({"pack": {"kind": "none", "name": None}}, None), [])
         self.assertEqual(ss.pack_reply_problems(reply, None), [f"a pack ran: {reply['pack']}"])
         self.assertEqual(ss.pack_reply_problems({}, None), ["the capture's reply names no pack"])
+
+
+class BindingTests(unittest.TestCase):
+    """A capture tied to the pack build that drew it, from the reply and the log's latest load."""
+    nether = ss.parse_scenes(scene())["views"][1]
+
+    def reply(self, dimension, build):
+        return {"pack": {"kind": "iris", "name": "/g/shaderpacks/BSL.zip", "dimension": dimension, "build": build}}
+
+    def test_the_reply_and_the_log_name_the_same_build_of_the_views_dimension(self):
+        self.assertEqual(ss.binding_problems(self.reply(-1, 2), self.nether, "BSL.zip", ("programs", 8, -1, 2)), [])
+
+    def test_another_build_or_dimension_is_a_problem(self):
+        # The log's latest load is a later build than the one that drew (a build logged late): not this capture's.
+        self.assertEqual(ss.binding_problems(self.reply(-1, 2), self.nether, "BSL.zip", ("programs", 8, -1, 3)),
+                         ["the capture drew build 2 for dimension -1, not the log's latest load (dimension -1, "
+                          "build 3)"])
+        self.assertEqual(ss.binding_problems(self.reply(0, 1), self.nether, "BSL.zip", ("programs", 9, 0, 1)),
+                         ["the capture drew the pack built for dimension 0, not -1"])
+        # A log of a build before the lines named them.
+        self.assertEqual(ss.binding_problems(self.reply(-1, 2), self.nether, "BSL.zip", ("programs", 8, None, None)),
+                         ["the capture drew build 2 for dimension -1, not the log's latest load (none that names "
+                          "them)"])
+
+    def test_a_reply_without_them_can_not_be_tied_and_none_names_none(self):
+        self.assertEqual(len(ss.binding_problems({"pack": {"kind": "iris", "name": "x"}}, self.nether, "BSL.zip",
+                                                 ("programs", 8, -1, 2))), 1)
+        self.assertEqual(ss.binding_problems(self.reply(None, None), self.nether, None, None), [])
+        self.assertEqual(ss.binding_problems(self.reply(0, 1), self.nether, None, None),
+                         [f"a pack build ran: {self.reply(0, 1)['pack']}"])
+
+    def test_the_load_line_carries_its_dimension_and_build(self):
+        log = "[1] INFO shader pack BSL.zip: 8 programs (deferred final) in 581 ms, dimension -1, build 3"
+        self.assertEqual(ss.pack_events(log, "BSL.zip"), [("programs", 8, -1, 3)])
 
 
 class ReadinessTests(unittest.TestCase):
@@ -527,8 +563,11 @@ class FakeGame:
             raise RuntimeError("sunrise-ctl state: cannot connect")
         if words[0] == "command":
             if " run tp @a " in words[1]:
-                self.log += (self.loads_before_move + [("move", "Player1", tuple(self.view["pos"]))] * self.move_line
-                             + self.loads_on_teleport)
+                # Loads before the move line are the dimension before's; after it, this view's.
+                self.log += ([self.built(e, None) for e in self.loads_before_move]
+                             + [("move", "Player1", tuple(self.view["pos"]))] * self.move_line
+                             + [self.built(e, ss.DIMENSION_IDS[self.view["dimension"]])
+                                for e in self.loads_on_teleport])
             if words[1] in self.failing:
                 return {"success": False}
             if words[1] == "tick query":
@@ -558,15 +597,34 @@ class FakeGame:
                 return {"error": self.refusals.pop(0)}
             if self.writes:
                 Path(words[3]).write_bytes(self.picture)
-            self.log += self.loads_during_capture
+            pack = self.sequence_pack()  # taken when the sequence starts
+            self.log += [self.built(e, ss.DIMENSION_IDS[self.view["dimension"]]) for e in self.loads_during_capture]
             self.captured = True
             if self.day_after is not None:
                 self.day = self.day_after
             # Frame 8 of a 50 ms clock as the game sends it: 0.35 and 0.05 s, each rounded to an f32.
             return {"ok": True, "size": [4, 2], "frames": words[1], "step_ms": 50.0,
                     "frame": {"counter": words[1], "elapsed": 0.3499999940395355, "delta": 0.05000000074505806},
-                    "pack": self.pack, **self.clock}
+                    "pack": pack, **self.clock}
         raise AssertionError(words)
+
+    def built(self, event, dimension):
+        """A load as the game logs it: a ("programs", N) load gets the dimension it was built for (`dimension`, or
+        for a load logged before the move, the last load's) and the next build number."""
+        if event[0] != "programs" or len(event) == 4:
+            return event
+        loads = [e for e in self.log if e[0] == "programs"]
+        if dimension is None:
+            dimension = loads[-1][2] if loads else 0
+        return (*event, dimension, len(loads) + 1)
+
+    def sequence_pack(self):
+        """The pack the reply names: the staged one with the latest load's dimension and build (the game's running
+        build), or none."""
+        loads = [e for e in self.log if e[0] == "programs"]
+        if self.pack.get("kind") == "none":
+            return dict(self.pack, dimension=None, build=None)
+        return dict(self.pack, dimension=loads[-1][2] if loads else None, build=loads[-1][3] if loads else None)
 
     def command(self, line):
         return self("command", line, check=False).get("success", False)
@@ -626,7 +684,9 @@ class CaptureViewTests(unittest.TestCase):
     def test_another_pack_a_moved_clock_or_no_file_is_a_problem(self):
         record, *_ = self.capture(FakeGame(self.view, self.picture, pack={"kind": "shaders", "name": "/x/Other.zip"}),
                                   staged="BSL.zip")
-        self.assertEqual(record["problems"], ["the capture drew {'kind': 'shaders', 'name': '/x/Other.zip'}, not BSL.zip"])
+        other = "{'kind': 'shaders', 'name': '/x/Other.zip', 'dimension': None, 'build': None}"
+        self.assertEqual(record["problems"], [f"the capture's reply names no pack dimension and build ({other}): it "
+                                              "can't be tied to a build", f"the capture drew {other}, not BSL.zip"])
         record, *_ = self.capture(FakeGame(self.view, self.picture, day_after=6001))
         self.assertEqual(record["problems"], ["the time moved during the capture: 6000 to 6001"])
         record, *_ = self.capture(FakeGame(self.view, self.picture, writes=False))
@@ -647,7 +707,8 @@ class CaptureViewTests(unittest.TestCase):
         record, *_ = self.capture(FakeGame(self.view, self.picture, clock={"step_ms": 16.5}))
         self.assertEqual(record["problems"],
                          ["the capture drew 8 frames 16.5 ms apart, the scene asks for 8 frames 50.0 ms apart"])
-        record, *_ = self.capture(FakeGame(self.view, self.picture, clock={"frames": 9, "frame": dict(good, counter=9)}))
+        record, *_ = self.capture(FakeGame(self.view, self.picture,
+                                           clock={"frames": 9, "frame": dict(good, counter=9)}))
         self.assertEqual(record["problems"],
                          ["the capture drew 9 frames 50.0 ms apart, the scene asks for 8 frames 50.0 ms apart",
                           "the picture's frame counter is 9, not 8"])
@@ -670,7 +731,7 @@ class PackEvidenceThroughCaptureTests(unittest.TestCase):
         logging to one log that starts with the world's load. Returns each view's problems; `sent` (a list) gets
         every command the games were sent, `views` (a dict) the records."""
         scenes = scenes or self.scenes
-        log = [self.load] if staged else []
+        log = [(*self.load, 0, 1)] if staged else []
         clock = FakeClock()
         watch = ss.PackWatch(lambda: list(log), clock.time, clock.sleep)
         if staged:
@@ -704,12 +765,15 @@ class PackEvidenceThroughCaptureTests(unittest.TestCase):
         problems = self.views({"b": {"loads_before_move": [self.load]}})
         unasked = "1 pack load(s) came that no dimension change asked for"
         self.assertEqual(problems["a"], [f"{unasked} after this capture; it may have run during it"])
-        self.assertEqual(problems["b"], ["the pack never finished loading in this dimension", unasked])
-        self.assertEqual(problems["c"], ["the pack never finished loading in this dimension"])
+        built = "the capture drew the pack built for dimension 0, not -1"
+        self.assertEqual(problems["b"], ["the pack never finished loading in this dimension", unasked, built])
+        self.assertEqual(problems["c"], ["the pack never finished loading in this dimension", built])
 
     def test_a_load_that_timed_out_is_still_awaited_in_that_dimension(self):
-        self.assertEqual(self.views({}), {"a": [], "b": ["the pack never finished loading in this dimension"],
-                                          "c": ["the pack never finished loading in this dimension"]})
+        # The overworld's build still runs in the Nether: no capture is tied to a Nether build.
+        never = "the pack never finished loading in this dimension"
+        built = "the capture drew the pack built for dimension 0, not -1"
+        self.assertEqual(self.views({}), {"a": [], "b": [never, built], "c": [never, built]})
 
     def test_a_move_while_a_load_is_awaited_leaves_the_next_loads_unplaceable(self):
         scenes = ss.parse_scenes(scene(settle_seconds=0, frames=8, options={"renderDistance": "2"},
@@ -717,7 +781,8 @@ class PackEvidenceThroughCaptureTests(unittest.TestCase):
                                               {"name": "b", "dimension": "the_nether", "pos": [0.0, 70.0, 3.0]},
                                               {"name": "c", "dimension": "overworld", "pos": [1.5, 64.0, -2.5]}]))
         problems = self.views({"c": {"loads_on_teleport": [self.load]}}, scenes)
-        self.assertEqual(problems["b"], ["the pack never finished loading in this dimension"])
+        self.assertEqual(problems["b"], ["the pack never finished loading in this dimension",
+                                         "the capture drew the pack built for dimension 0, not -1"])
         self.assertEqual(problems["c"], ["a load of the dimension before was still awaited at the move into this "
                                          "dimension: the loads after it can't be told apart"])
 
@@ -803,7 +868,8 @@ class PackEvidenceThroughCaptureTests(unittest.TestCase):
         self.assertEqual(problems["b"], ["the pack never finished loading in this dimension",
                                          "1 pack load(s) came that no dimension change asked for",
                                          "1 teleport feedback line(s) of the camera came that no teleport of this "
-                                         "view sent"])
+                                         "view sent",
+                                         "the capture drew the pack built for dimension 0, not -1"])
 
     def test_evidence_against_the_view_before_survives_a_capture_that_stops(self):
         # b's read of the log finds a load nothing asked for, then b's capture times out: a keeps that evidence.
@@ -1051,7 +1117,8 @@ class ReportTests(unittest.TestCase):
         stream = zlib.compress(b"".join(b"\0" + r for r in rows))
         for data, problem in ((whole + b"x", "1 bytes after IEND"),
                               (whole + chunk(b"tEXt", b"a\0b"), "15 bytes after IEND"),
-                              (png(4, 2, rows, idat=stream + b"\0\0"), "bytes after the image data's compressed stream"),
+                              (png(4, 2, rows, idat=stream + b"\0\0"),
+                               "bytes after the image data's compressed stream"),
                               (png(4, 2, rows, idat=stream + zlib.compress(b"more")),
                                "bytes after the image data's compressed stream")):
             with self.subTest(problem=problem), tempfile.TemporaryDirectory() as tmp:
@@ -1123,7 +1190,8 @@ class ReportTests(unittest.TestCase):
 
     def test_pairs_of_other_worlds_scenes_or_packs_are_invalid(self):
         for change, message in (({"world_id": "w2"}, "different worlds"), ({"pack_sha256": "q"}, "different pack"),
-                                ({"scene_hash": "s"}, "different scene"), ({"world_id": None}, "records no valid world_id"),
+                                ({"scene_hash": "s"}, "different scene"),
+                                ({"world_id": None}, "records no valid world_id"),
                                 ({"save_sha256": "t"}, "different saves"),
                                 ({"resources_sha256": "q"}, "different prepared resources"),
                                 ({"renderer": dict(RENDERER, backend="Gl")}, "different renderers"),

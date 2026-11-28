@@ -114,11 +114,11 @@ first view in the End and any view after an End view in another dimension: End v
   that dimension is invalid. A load nothing awaits makes the capture before it and the next one invalid, since the
   log can't place it. Before a capture its move line must be in the log, every awaited load must have come and the
   last must be running; anything the log shows between a capture's start and its reply makes that capture invalid
-  (for `none` the moves are checked the same way). The load line names the pack, its programs and the build's
-  time, not the dimension it was built for: a build of the dimension before that finishes as the move is applied
-  logs after the move line, but the client then starts the new dimension's build at once, so a second load always
-  follows, which nothing awaits and which invalidates the capture; while that build runs no pack is installed and
-  `screenshot-sequence` refuses or fails. A teleport whose feedback line never comes invalidates its view (and, if
+  (for `none` the moves are checked the same way). Each capture is then tied to the build that drew it: the load
+  line names the dimension and build number the build runs as (`, dimension D, build B`), and so does the
+  capture's reply, taken when the sequence starts; the reply's must be the view's dimension and the build of the
+  log's latest load. A build of the game from before these fields can't be tied, so its pack captures are invalid
+  (its `none` captures are not). A teleport whose feedback line never comes invalidates its view (and, if
   it changed dimension, that dimension's views); a line that comes late invalidates the views around it. The capture's reply names the pack that drew
   (its kind and file, taken when the sequence starts; the sequence ends with an error if the pack, the world, the
   settings or the window change while it draws), which must be the staged one, or no pack for `none`.

@@ -638,7 +638,8 @@ def sunrise_settings(status, options):
 # client has applied the move (its dimension change among it) when it logs the line. The position is three %f
 # numbers (six decimals); a setup that teleports another entity logs the same line with that entity's name.
 MOVE_MARK = "[CHAT] Teleported "
-MOVE_LINE = re.compile(r"\[CHAT\] Teleported (?P<who>.+) to (?P<x>-?\d+\.\d+), (?P<y>-?\d+\.\d+), (?P<z>-?\d+\.\d+)\s*\Z")
+MOVE_LINE = re.compile(r"\[CHAT\] Teleported (?P<who>.+) to "
+                       r"(?P<x>-?\d+\.\d+), (?P<y>-?\d+\.\d+), (?P<z>-?\d+\.\d+)\s*\Z")
 # How far a feedback line's position may be from the one sent: half its last decimal (%f's rounding).
 MOVE_EPSILON = 5e-7
 
@@ -662,7 +663,10 @@ def pack_events(log_text, name):
         rest = line[at + len(prefix):]
         loaded = re.match(r"(\d+) programs\b", rest)
         if loaded:
-            out.append(("programs", int(loaded.group(1))))
+            # The build's dimension and number, once it runs (pack_load_line in
+            # crates/sunrise-client-gameplay/src/game/interface/shader_packs.rs); a build before them names neither.
+            bound = re.search(r", dimension (-?\d+), build (\d+)\s*\Z", rest)
+            out.append(("programs", int(loaded.group(1)), *((int(bound[1]), int(bound[2])) if bound else (None, None))))
         elif rest.startswith("turned off: "):
             out.append(("off", rest[len("turned off: "):]))
     return out
@@ -709,6 +713,7 @@ class PackWatch:
         self.extra_moves = 0  # move lines no teleport sent explains, since the last capture
         self.targets = {}  # move number -> the position it sends the camera to
         self.player = None  # the camera player's name, from its first move line
+        self.last_load = None  # the latest load the log shows
 
     def world_opened(self):
         """The world opens in the saved dimension and loads the pack: the first captures await that load."""
@@ -750,10 +755,12 @@ class PackWatch:
                 if self.changes.get(self.moves_seen):
                     self.ambiguous = AWAITED_AT_MOVE if self.pending > 0 else None
                     self.pending = 1
-            elif self.pending:
-                self.pending -= 1
             else:
-                self.stray += 1
+                self.last_load = event
+                if self.pending:
+                    self.pending -= 1
+                else:
+                    self.stray += 1
 
     def _stray_problems(self):
         texts = []
@@ -828,6 +835,34 @@ def wait_loaded(game, view, limit, moved=True):
         return True
     except (TimeoutError, RuntimeError, OSError, subprocess.TimeoutExpired):
         return False
+
+
+# The dimension ids the game's pack builds carry (shader_packs.rs, shader_pack_inputs: the legacy ids).
+DIMENSION_IDS = {"overworld": 0, "the_nether": -1, "the_end": 1}
+
+
+def binding_problems(reply, view, staged_name, last_load):
+    """What ties a capture to the build that drew it: the reply names the running pack's dimension and build number
+    (taken when the sequence starts, which ends with an error if the pack changes), which must be the view's
+    dimension and the build the latest load line in the log names, a build of that dimension. Without a pack, the
+    reply names neither."""
+    pack = reply.get("pack") if isinstance(reply.get("pack"), dict) else {}
+    dimension, build = pack.get("dimension"), pack.get("build")
+    if staged_name is None:
+        return [] if dimension is None and build is None else [f"a pack build ran: {pack}"]
+    if isinstance(dimension, bool) or not isinstance(dimension, int) or isinstance(build, bool) \
+            or not isinstance(build, int):
+        return [f"the capture's reply names no pack dimension and build ({pack}): it can't be tied to a build"]
+    problems = []
+    want = DIMENSION_IDS[view["dimension"]]
+    if dimension != want:
+        problems.append(f"the capture drew the pack built for dimension {dimension}, not {want}")
+    named = last_load and last_load[0] == "programs" and len(last_load) == 4 and last_load[2] is not None
+    logged = tuple(last_load[2:4]) if named else None
+    if logged != (dimension, build):
+        problems.append(f"the capture drew build {build} for dimension {dimension}, not the log's latest load "
+                        f"({'dimension %s, build %s' % logged if logged else 'none that names them'})")
+    return problems
 
 
 def pack_reply_problems(reply, staged_name):
@@ -947,6 +982,8 @@ def capture_view(game, scenes, view, previous, folder, watch, staged_name, expec
     # Hashed as soon as the reply says the file is written, before anything else can touch it.
     picture = Path(folder) / name
     digest = sha256_file(picture) if picture.is_file() and "error" not in reply else None
+    if "error" not in reply:
+        mine += binding_problems(reply, view, staged_name, watch.last_load)
     mine += watch.after_capture()
     after = sunrise_camera(game("state"))
     problems = (camera_problems(view, camera) + settings_problems(expected, camera["settings"])
