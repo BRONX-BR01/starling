@@ -164,6 +164,7 @@ fn content_keys() {
                 "manifest.native"
                     | "manifest.builtin"
                     | "manifest.default_enabled"
+                    | "manifest.library"
                     | "manifest.runtime"
                     | "manifest.internals"
             )

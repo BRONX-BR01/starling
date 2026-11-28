@@ -14,7 +14,6 @@ sunrise-client-lib = { path = "../sunrise-client-lib", optional = true, default-
 sunrise-mod-package = { path = "../sunrise-mod-package", default-features = false, features = ["runtime-process"] }
 
 sunrise-mod-host = { path = "../sunrise-mod-host", default-features = false }
-geckolib = { path = "../../builtin/geckolib" }
 
 [lints]
 workspace = true

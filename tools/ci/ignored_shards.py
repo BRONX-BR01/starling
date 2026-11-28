@@ -85,7 +85,7 @@ def expand(packages):
 
 
 def expand_workspace_members(root, workspace, table):
-    """Expand Cargo workspace member entries (including globs like `builtin/*`) relative to `root`."""
+    """Expand Cargo workspace member entries (including globs like `extras/mods/*`) relative to `root`."""
     excluded = {Path(workspace, folder).as_posix() for folder in table.get("workspace", {}).get("exclude", ())}
     found = [workspace] if "package" in table else []
     base = root / workspace
