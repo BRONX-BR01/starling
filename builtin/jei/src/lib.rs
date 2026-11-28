@@ -6,10 +6,12 @@
 
 pub mod api;
 pub mod bookmarks;
+pub mod gui;
 pub mod layout;
 pub mod network;
 pub mod registry;
 pub mod search;
+pub mod vanilla;
 
 pub use api::{
     AliasRegistration, CatalystRegistration, CategoryIcon, CategoryRegistration, ClickableArea,
@@ -129,12 +131,157 @@ pub struct JeiMod;
 
 #[mod_api::sunrise_mod]
 impl mod_api::Hooks for JeiMod {
-    fn register(
-        &self,
-        _registrar: &mut dyn mod_api::Registrar,
-        _ctx: &mod_api::RegistrationContext,
-    ) {
+    fn register(&self, registrar: &mut dyn mod_api::Registrar, ctx: &mod_api::RegistrationContext) {
         runtime().registrations.fetch_add(1, Ordering::AcqRel);
+        gui::register_controls_and_payloads(registrar, ctx);
+    }
+
+    fn client_player_logging_in(
+        &self,
+        host: &mut dyn mod_api::ClientHost,
+        _event: &mut mod_api::ClientPlayerLoggingInEvent,
+    ) {
+        gui::rebuild_registry(host);
+        gui::request_cheat_permission(host);
+    }
+
+    fn recipes_received(
+        &self,
+        host: &mut dyn mod_api::ClientHost,
+        _event: &mut mod_api::RecipesReceivedEvent<'_>,
+    ) {
+        gui::rebuild_registry(host);
+    }
+
+    fn client_resources_reloaded(
+        &self,
+        _host: &dyn mod_api::ClientReloadHost,
+        _event: &mut mod_api::ClientResourcesReloadedEvent,
+    ) {
+        gui::mark_needs_rebuild();
+    }
+
+    fn client_player_logging_out(
+        &self,
+        host: &mut dyn mod_api::ClientHost,
+        _event: &mut mod_api::ClientPlayerLoggingOutEvent,
+    ) {
+        gui::clear_runtime_state(host);
+    }
+
+    fn client_stopping(
+        &self,
+        host: &mut dyn mod_api::ClientHost,
+        _event: &mut mod_api::ClientStoppingEvent,
+    ) {
+        gui::clear_runtime_state(host);
+    }
+
+    fn screen_init_post(
+        &self,
+        host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::ScreenInitPostEvent<'_>,
+    ) {
+        gui::on_screen_init_post(host, event.screen, event.widgets);
+    }
+
+    fn screen_closing(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::ScreenClosingEvent<'_>,
+    ) {
+        gui::on_screen_closing(event.screen);
+    }
+
+    fn screen_exclusion_areas(
+        &self,
+        host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::ScreenExclusionAreasEvent<'_>,
+    ) {
+        gui::on_screen_exclusion_areas(host, event.screen, event.areas);
+    }
+
+    fn screen_render_inventory_mob_effects(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::ScreenRenderInventoryMobEffectsEvent<'_>,
+    ) -> mod_api::Flow {
+        gui::on_render_inventory_mob_effects(
+            event.screen,
+            event.available_space,
+            &mut event.compact,
+        );
+        mod_api::Flow::Continue
+    }
+
+    fn screen_render_foreground(
+        &self,
+        host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::ScreenRenderForegroundEvent<'_>,
+    ) {
+        gui::on_screen_render_foreground(host, event.draw, event.screen);
+    }
+
+    fn screen_render_post(
+        &self,
+        host: &dyn mod_api::ClientHost,
+        event: &mut mod_api::ScreenRenderPostEvent<'_>,
+    ) {
+        gui::on_screen_render_post(host, event.draw, event.screen);
+    }
+
+    fn screen_key_pressed_pre(
+        &self,
+        host: &mut dyn mod_api::ClientHost,
+        event: &mut mod_api::ScreenKeyPressedPreEvent<'_>,
+    ) -> mod_api::Flow {
+        let mut canceled = false;
+        gui::on_screen_key_pressed_pre(
+            host,
+            event.screen,
+            event.key,
+            event.modifiers,
+            &mut canceled,
+        );
+        if canceled {
+            mod_api::Flow::Cancel
+        } else {
+            mod_api::Flow::Continue
+        }
+    }
+
+    fn screen_mouse_button_pressed_pre(
+        &self,
+        host: &mut dyn mod_api::ClientHost,
+        event: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>,
+    ) -> mod_api::Flow {
+        let mut canceled = false;
+        gui::on_screen_mouse_button_pressed_pre(
+            host,
+            event.screen,
+            event.button,
+            event.modifiers,
+            &mut canceled,
+        );
+        if canceled {
+            mod_api::Flow::Cancel
+        } else {
+            mod_api::Flow::Continue
+        }
+    }
+
+    fn screen_mouse_scrolled_pre(
+        &self,
+        _host: &mut dyn mod_api::ClientHost,
+        event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>,
+    ) -> mod_api::Flow {
+        let mut canceled = false;
+        gui::on_screen_mouse_scrolled_pre(event.screen, event.scroll, &mut canceled);
+        if canceled {
+            mod_api::Flow::Cancel
+        } else {
+            mod_api::Flow::Continue
+        }
     }
 
     fn datapack_sync(
@@ -158,7 +305,41 @@ impl mod_api::Hooks for JeiMod {
     }
 }
 
+/// Embedded `sunrise-mod.toml` manifest for static built-in registration.
+pub const MANIFEST_TOML: &str = include_str!("../sunrise-mod.toml");
+
 /// Hook entry point registered in `sunrise_official::BUILTINS`.
 pub fn mod_hooks() -> Box<dyn mod_api::Hooks> {
     Box::new(JeiMod)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct DummyPlugin(&'static str);
+
+    impl JeiPlugin for DummyPlugin {
+        fn plugin_uid(&self) -> String {
+            self.0.to_owned()
+        }
+    }
+
+    #[test]
+    fn register_plugins_event_preserves_order_and_deduplicates_uid() {
+        let mut event = RegisterJeiPluginsEvent::new();
+        event.register(Arc::new(DummyPlugin("example:first")));
+        event.register(Arc::new(DummyPlugin("example:second")));
+        event.register(Arc::new(DummyPlugin("example:first")));
+        let uids: Vec<String> = event.plugins().iter().map(|p| p.plugin_uid()).collect();
+        assert_eq!(uids, vec!["example:second", "example:first"]);
+    }
+
+    #[test]
+    fn runtime_singleton_has_stable_address() {
+        let a = runtime().instance_addr();
+        let b = runtime().instance_addr();
+        assert_ne!(a, 0);
+        assert_eq!(a, b);
+    }
 }
