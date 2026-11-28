@@ -403,9 +403,14 @@ impl Launcher {
             || self.chooser.is_some()
             || self.worker.is_some()
             || self.launching
-            || self.login.pending()
+            || (self.login.pending() && self.login.visible)
         {
             return Ok(());
+        }
+        // A sign-in the player left (its panel closed, the code never entered) no longer keeps Play
+        // dead until the code expires: Play drops it and plays as the saved account.
+        if self.login.pending() {
+            self.login.close();
         }
         if !crate::ha_launcher::client::official_install::ready(&self.home)
             && matches!(

@@ -121,7 +121,7 @@ pub(super) struct NativeBuilds {
     compile_failed: bool,
     /// The last compile asked for GitHub's machines: Try again asks for them too.
     on_github: bool,
-    /// Native mods' switches so far: the Mods page shows the last one's result.
+    /// Native mods' switches and the page's refreshes so far: the Mods page shows the last one's.
     toggles: u64,
 }
 
@@ -1974,7 +1974,7 @@ impl Game<'_> {
                 row.native = Some(sunrise_client::mod_list::NativePage::default());
             }
         }
-        self.settings.mods.native_game = self.native_game();
+        self.refresh_native_game();
     }
 
     /// The Native mods row is gone: the Mods page's top says which game runs (`native_game`).
@@ -2000,8 +2000,43 @@ impl Game<'_> {
         native_game_for(&version, native_rows(mods), &mods.disabled, compiling)
     }
 
+    /// The Mods page's top worked out again on a thread: it reads, packs and hashes every native
+    /// mod (`request_digest`), which froze the game's thread a moment as the page opened. The
+    /// card's poll puts it in, after any switch's work (`SWITCHING`).
     fn refresh_native_game(&mut self) {
-        self.settings.mods.native_game = self.native_game();
+        let version = SERVICE_SUPPORTED
+            .then(crate::android::app_version)
+            .flatten()
+            .map(|(version, _)| version);
+        let Some(version) = version else {
+            self.settings.mods.native_game = None;
+            return;
+        };
+        let mods = &self.settings.mods;
+        let rows = native_rows(mods);
+        let disabled = mods.disabled.clone();
+        let card = &mut self.native_builds;
+        card.toggles += 1;
+        let turn = card.toggles;
+        let shared = card.shared.clone();
+        let spawned = std::thread::Builder::new()
+            .name("native mods page".into())
+            .spawn(move || {
+                let _one = SWITCHING.lock().unwrap_or_else(PoisonError::into_inner);
+                let compiling = shared
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .compiling;
+                let game = native_game_for(&version, rows, &disabled, compiling);
+                shared
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .toggled
+                    .push((turn, false, game));
+            });
+        if spawned.is_err() {
+            self.settings.mods.native_game = self.native_game();
+        }
     }
 
     /// Mod `i` was turned on or off on the Mods page. A native one changes the next start: with
