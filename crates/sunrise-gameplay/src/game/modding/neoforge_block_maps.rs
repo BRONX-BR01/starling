@@ -599,6 +599,7 @@ mod tests {
 
         let names = [
             "minecraft:air",
+            "minecraft:stone",
             "minecraft:andesite",
             "minecraft:polished_andesite",
             "minecraft:cobblestone",
@@ -675,7 +676,7 @@ mod tests {
                             }
                         }
                     }),
-                    // Layer 2: merge a shovel transform onto minecraft:andesite (keeps axe too).
+                    // Layer 2: merge shovel and hoe transforms onto minecraft:andesite (keeps axe too).
                     json!({
                         "values": {
                             "minecraft:andesite": {
@@ -684,6 +685,11 @@ mod tests {
                                         "minecraft:andesite",
                                         "minecraft:cobblestone",
                                         "minecraft:item.shovel.flatten"
+                                    ),
+                                    "minecraft:hoe": rule(
+                                        "minecraft:andesite",
+                                        "minecraft:cobblestone",
+                                        "minecraft:item.hoe.till"
                                     )
                                 }
                             }
@@ -703,10 +709,30 @@ mod tests {
                 layers(&[
                     json!({
                         "values": {
-                            "minecraft:shovel": [rule(
+                            // Overlaps base axe rule on stone (base must precede appender).
+                            "minecraft:axe": [rule(
+                                "minecraft:stone",
                                 "minecraft:quartz_block",
-                                "minecraft:chiseled_quartz_block",
-                                "minecraft:item.armor.equip_gold"
+                                "minecraft:item.axe.scrape"
+                            )],
+                            // First shovel layer handles quartz_block and overlaps layer 2 on andesite.
+                            "minecraft:shovel": [
+                                rule(
+                                    "minecraft:quartz_block",
+                                    "minecraft:chiseled_quartz_block",
+                                    "minecraft:item.armor.equip_gold"
+                                ),
+                                rule(
+                                    "minecraft:andesite",
+                                    "minecraft:polished_andesite",
+                                    "minecraft:item.shovel.flatten"
+                                )
+                            ],
+                            // Overlaps transformables hoe rule on andesite (appender must precede transformable).
+                            "minecraft:hoe": [rule(
+                                "minecraft:andesite",
+                                "minecraft:quartz_block",
+                                "minecraft:item.hoe.till"
                             )]
                         }
                     }),
@@ -727,6 +753,7 @@ mod tests {
             ..sunrise_world::loot::PackOverlay::default()
         };
         let blocks = [
+            "minecraft:stone",
             "minecraft:andesite",
             "minecraft:polished_andesite",
             "minecraft:cobblestone",
@@ -755,6 +782,33 @@ mod tests {
         let loaded =
             load_transform_maps(&overlay, &registries, &registry, None, &|_| None, &|_| true);
 
+        // Published neoforge:transformables rows directly reflect merge + partial removal + no-tag refusal.
+        let (_, _, transformable_rows) = loaded
+            .values
+            .iter()
+            .find(|(reg, id, _)| *reg == "minecraft:block" && *id == "neoforge:transformables")
+            .expect("published transformables map");
+        assert_eq!(
+            transformable_rows
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .collect::<Vec<_>>(),
+            vec!["minecraft:andesite"],
+            "disallowed #test:stones tag entry must not appear in published transformables"
+        );
+        let Tag::Compound(andesite_root) = &transformable_rows[0].1 else {
+            panic!("expected compound for minecraft:andesite transformables row");
+        };
+        let Some(Tag::Compound(andesite_transformers)) = andesite_root.get("transformers") else {
+            panic!("expected merged transformers compound on minecraft:andesite");
+        };
+        assert!(andesite_transformers.contains_key("minecraft:axe"));
+        assert!(andesite_transformers.contains_key("minecraft:hoe"));
+        assert!(
+            !andesite_transformers.contains_key("minecraft:shovel"),
+            "partial removal must delete minecraft:shovel from published transformables"
+        );
+
         struct SingleBlock(&'static str);
         impl Around for SingleBlock {
             fn state(&self, _offset: [i32; 3]) -> BlockState {
@@ -765,7 +819,28 @@ mod tests {
             }
         }
 
-        let transformers = Transformers::default().with_extra(loaded.extra_transformers);
+        let base_axe = json!([rule(
+            "minecraft:stone",
+            "minecraft:cobblestone",
+            "minecraft:item.axe.strip"
+        )]);
+        let transformers = Transformers::build([("minecraft:axe", &base_axe)], &registry)
+            .unwrap()
+            .with_extra(loaded.extra_transformers);
+
+        // Base transformer rule precedes appender on overlapping stone input.
+        let (_, t, state) = transformers
+            .apply(
+                &items,
+                &registry,
+                "minecraft:axe",
+                "up",
+                &SingleBlock("minecraft:stone"),
+            )
+            .expect("base axe rule applies");
+        assert_eq!(state.name, "minecraft:cobblestone");
+        assert_eq!(t.sound, "minecraft:item.axe.strip");
+
         // Axe on andesite -> polished_andesite (kept after shovel partial removal).
         let (_, t, state) = transformers
             .apply(
@@ -792,8 +867,7 @@ mod tests {
                 .is_none()
         );
 
-        // Shovel appenders concatenated both layers: quartz_block -> chiseled_quartz_block
-        // and andesite -> cobblestone.
+        // Shovel appender layer 1 applies to quartz_block and precedes layer 2 on andesite.
         let (_, t, state) = transformers
             .apply(
                 &items,
@@ -814,8 +888,20 @@ mod tests {
                 "up",
                 &SingleBlock("minecraft:andesite"),
             )
-            .expect("second shovel appender layer applies");
-        assert_eq!(state.name, "minecraft:cobblestone");
+            .expect("first shovel appender layer beats second on overlap");
+        assert_eq!(state.name, "minecraft:polished_andesite");
+
+        // Hoe appender precedes transformables on overlapping andesite input.
+        let (_, _, state) = transformers
+            .apply(
+                &items,
+                &registry,
+                "minecraft:hoe",
+                "up",
+                &SingleBlock("minecraft:andesite"),
+            )
+            .expect("hoe appender precedes transformable");
+        assert_eq!(state.name, "minecraft:quartz_block");
     }
 
     #[test]
