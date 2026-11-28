@@ -775,9 +775,8 @@ pub fn resolve_effective_mods(
     use std::collections::{BTreeSet, VecDeque};
 
     let runs_on_side = |declared: Side| match declared {
-        Side::Both => true,
+        Side::Both | Side::Server => true,
         Side::Client => installation_side == Side::Client,
-        Side::Server => installation_side == Side::Server,
         _ => false,
     };
     let on_by_choice = |m: &crate::Manifest| {
@@ -1796,5 +1795,17 @@ mod tests {
                 .map(Vec::as_slice),
             Some(["ds_addon".to_owned()].as_slice())
         );
+
+        // 6. side = "server" built-in runs on both Client (integrated server) and Server;
+        // side = "client" built-in runs only on Client.
+        let srv_builtin = manifest("sunrise_pregen", "builtin=true\nside='server'\n");
+        let client_side =
+            resolve_effective_mods(&[&base, &srv_builtin], &empty, &empty, Side::Client).unwrap();
+        assert!(client_side.enabled.contains("sunrise_base"));
+        assert!(client_side.enabled.contains("sunrise_pregen"));
+        let server_side =
+            resolve_effective_mods(&[&base, &srv_builtin], &empty, &empty, Side::Server).unwrap();
+        assert!(!server_side.enabled.contains("sunrise_base"));
+        assert!(server_side.enabled.contains("sunrise_pregen"));
     }
 }
