@@ -4345,6 +4345,17 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             game.common.inventory[0] = Some(ItemStack::new("minecraft:stone", 8));
             game.common.inventory[1] = None;
             game.common.level.recipe_book.open = [false; 4];
+            game.common.level.recipe_book.filtering = [false; 4];
+            game.common
+                .level
+                .recipe_book
+                .recipes
+                .insert("minecraft:oak_planks".into());
+            game.common
+                .level
+                .recipe_book
+                .recipes
+                .insert("minecraft:spruce_planks".into());
             game.set_screen(Screen::Inventory);
             game.observe_screen();
             let inv_toggle_id = {
@@ -4361,10 +4372,10 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
                     .id
             };
             assert!(game.screen_widgets().unwrap().press(inv_toggle_id));
-            let (inv_filter_id, inv_filter_rect) = {
+            let (inv_filter_id, inv_filter_rect, planks_slot_rect) = {
                 let widgets = game.screen_widgets().unwrap();
-                let filter = widgets
-                    .children()
+                let children = widgets.children();
+                let filter = children
                     .iter()
                     .find(|c| {
                         c.message
@@ -4372,8 +4383,54 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
                             .is_some_and(|m| format!("{m:?}").contains("toggleRecipes"))
                     })
                     .expect("open recipe book exposes craftable filter button");
-                (filter.id, filter.rect)
+                let slot = children
+                    .iter()
+                    .find(|c| {
+                        c.message.is_none()
+                            && (c.rect[2] - 25.0).abs() < 0.5
+                            && (c.rect[3] - 25.0).abs() < 0.5
+                    })
+                    .expect("open recipe book exposes grouped planks recipe slot");
+                (filter.id, filter.rect, slot.rect)
             };
+            // Vanilla RecipeBookPage.mouseClicked: while the alternatives overlay is open under
+            // active widget overrides, a physical click on an underlying book widget (filter)
+            // dismisses the overlay without toggling the underlying widget.
+            assert!(game.screen_widgets().unwrap().set_alpha(inv_filter_id, 0.9));
+            let _ = game.hud([640, 480]);
+            sunrise_client::widgets::end_frame(52_014);
+            move_mouse(
+                game,
+                win_id,
+                f64::from(planks_slot_rect[0] + planks_slot_rect[2] * 0.5),
+                f64::from(planks_slot_rect[1] + planks_slot_rect[3] * 0.5),
+            );
+            send_mouse_button(game, win_id, MouseButton::Right, true);
+            send_mouse_button(game, win_id, MouseButton::Right, false);
+            assert!(
+                game.recipe_book_overlay_open(),
+                "right-clicking a grouped recipe slot must open the alternatives overlay"
+            );
+            let _ = game.hud([640, 480]);
+            sunrise_client::widgets::end_frame(52_015);
+            let filtering_before_overlay_click = game.common.level.recipe_book.filtering[0];
+            move_mouse(
+                game,
+                win_id,
+                f64::from(inv_filter_rect[0] + inv_filter_rect[2] * 0.5),
+                f64::from(inv_filter_rect[1] + inv_filter_rect[3] * 0.5),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            send_mouse_button(game, win_id, MouseButton::Left, false);
+            assert!(
+                !game.recipe_book_overlay_open(),
+                "physical click on an underlying book widget must dismiss the alternatives overlay"
+            );
+            assert_eq!(
+                game.common.level.recipe_book.filtering[0], filtering_before_overlay_click,
+                "physical click while alternatives overlay is open must not toggle the underlying filter button"
+            );
+            assert!(game.screen_widgets().unwrap().set_alpha(inv_filter_id, 1.0));
             let inv_batch = sunrise_client::hud::HudBatch::new(
                 [640, 480],
                 game.client.settings.gui_scale_inputs(),
@@ -4459,6 +4516,7 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             game.common.inventory[0] = None;
             game.common.inventory[1] = None;
             game.common.level.recipe_book.open = [false; 4];
+            game.common.level.recipe_book.recipes.clear();
             game.close_container_client();
             game.client.remote = None;
             drop(_inv_pipe);
@@ -4485,20 +4543,19 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             game.observe_screen();
             let next_page_msg = ApiText::literal(">");
             let prev_page_msg = ApiText::literal("<");
-            let (next_page_id, prev_page_id) = {
+            let (next_page_id, next_page_rect, prev_page_id) = {
                 let widgets = game.screen_widgets().unwrap();
                 let children = widgets.children();
                 let next = children
                     .iter()
                     .find(|c| c.message.as_ref() == Some(&next_page_msg))
-                    .expect("multi-page Creative screen exposes '>' page button")
-                    .id;
+                    .expect("multi-page Creative screen exposes '>' page button");
                 let prev = children
                     .iter()
                     .find(|c| c.message.as_ref() == Some(&prev_page_msg))
                     .expect("multi-page Creative screen exposes '<' page button")
                     .id;
-                (next, prev)
+                (next.id, next.rect, prev)
             };
             assert!(game.screen_widgets().unwrap().press(next_page_id));
             assert_eq!(game.client.creative_screen.0.page, 1);
@@ -4554,6 +4611,55 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
                 Some(("minecraft:diamond", 4)),
                 "Creative slot 1 release must place carried stack normally after press(id)"
             );
+            // Declined physical right-click on a Creative page button under active widget
+            // overrides must arm skip_release so releasing over the arrow never throws from cursor.
+            assert!(game.screen_widgets().unwrap().set_alpha(next_page_id, 0.9));
+            let _ = game.hud([640, 480]);
+            sunrise_client::widgets::end_frame(52_016);
+            game.common.inventory[1] = None;
+            game.common.carried = Some(ItemStack::new("minecraft:diamond", 4));
+            game.client.inv_clicks = Default::default();
+            move_mouse(
+                game,
+                win_id,
+                f64::from(next_page_rect[0] + next_page_rect[2] * 0.5),
+                f64::from(next_page_rect[1] + next_page_rect[3] * 0.5),
+            );
+            send_mouse_button(game, win_id, MouseButton::Right, true);
+            send_mouse_button(game, win_id, MouseButton::Right, false);
+            assert_eq!(
+                game.client.creative_screen.0.page, 0,
+                "right-clicking Creative '>' page button must decline activation"
+            );
+            assert_eq!(
+                game.common
+                    .carried
+                    .as_ref()
+                    .map(|s| (s.item.as_ref(), s.count)),
+                Some(("minecraft:diamond", 4)),
+                "declined right-click/release on Creative page button must not throw carried item"
+            );
+            // Confirm skip_release was consumed on the right-release: next slot click places normally.
+            move_mouse(
+                game,
+                win_id,
+                f64::from(cr_ox + cr_s1x + 8.0),
+                f64::from(cr_oy + cr_s1y + 8.0),
+            );
+            assert_eq!(game.inventory_target(), (Some(1), false));
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            send_mouse_button(game, win_id, MouseButton::Left, false);
+            assert_eq!(
+                game.common.carried, None,
+                "slot 1 release after declined Creative page right-click must place carried stack"
+            );
+            assert_eq!(
+                game.common.inventory[1]
+                    .as_ref()
+                    .map(|s| (s.item.as_ref(), s.count)),
+                Some(("minecraft:diamond", 4)),
+                "slot 1 must receive the 4 diamonds after declined Creative page right-click"
+            );
             game.common.carried = None;
             game.common.inventory[0] = None;
             game.common.inventory[1] = None;
@@ -4564,6 +4670,70 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             game.close_container_client();
             game.set_screen(Screen::Playing);
             game.observe_screen();
+
+            // Programmatic press(slider_b) during a physical drag on Options slider A must not
+            // replace the physical drag owner.
+            game.open_options(false);
+            game.client
+                .chat_ui
+                .options
+                .show(sunrise_client::options_ui::Page::Sound);
+            game.observe_screen();
+            let (master_id, master_rect, music_id) = {
+                let widgets = game.screen_widgets().unwrap();
+                let children = widgets.children();
+                let master = children
+                    .iter()
+                    .find(|c| {
+                        c.message
+                            .as_ref()
+                            .is_some_and(|m| format!("{m:?}").contains("soundCategory.master"))
+                    })
+                    .expect("Options Sound exposes Master Volume slider");
+                let music = children
+                    .iter()
+                    .find(|c| {
+                        c.message
+                            .as_ref()
+                            .is_some_and(|m| format!("{m:?}").contains("soundCategory.music"))
+                    })
+                    .expect("Options Sound exposes Music Volume slider");
+                (master.id, master.rect, music.id)
+            };
+            assert!(game.screen_widgets().unwrap().set_alpha(master_id, 0.9));
+            let _ = game.hud_layers([640, 480]);
+            sunrise_client::widgets::end_frame(52_017);
+            game.client.settings.master_volume = 0.2;
+            game.client.settings.volumes[1] = 0.2;
+            move_mouse(
+                game,
+                win_id,
+                f64::from(master_rect[0] + 10.0),
+                f64::from(master_rect[1] + master_rect[3] * 0.5),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            let master_after_press = game.client.settings.master_volume;
+            assert!(game.screen_widgets().unwrap().press(music_id));
+            let music_after_press = game.client.settings.volumes[1];
+            assert!(
+                (music_after_press - 0.2).abs() > 0.05,
+                "programmatic press(music_id) must activate the Music slider"
+            );
+            move_mouse(
+                game,
+                win_id,
+                f64::from(master_rect[0] + master_rect[2] - 10.0),
+                f64::from(master_rect[1] + master_rect[3] * 0.5),
+            );
+            assert!(
+                game.client.settings.master_volume > master_after_press,
+                "physical drag must continue moving Options Master slider after press(music_id)"
+            );
+            assert_eq!(
+                game.client.settings.volumes[1], music_after_press,
+                "programmatic press(music_id) must not retarget the live physical drag to Music"
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, false);
 
             // Moving an engine slider over another engine button routes press, drag, and release
             // exclusively to the moved slider; the button underneath receives none.

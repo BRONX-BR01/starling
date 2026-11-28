@@ -144,12 +144,10 @@ impl ClientGame<'_> {
                 && local.0 < 93.0 + SHIFT
                 && local.1 >= 18.0 + 20.0 * row as f32
                 && local.1 < 38.0 + 20.0 * row as f32;
-            let tag =
-                crate::game::client_side::screen_widgets::InventoryNativeAction::MerchantTrade(
-                    row as u32,
-                )
-                .encode();
-            sunrise_client::widgets::with_native_action(tag, || {
+            crate::game::client_side::screen_widgets::InventoryNativeAction::MerchantTrade(
+                row as u32,
+            )
+            .with_tag(|| {
                 draw_trade_offer_button(
                     batch,
                     &self.client.gui.atlas,

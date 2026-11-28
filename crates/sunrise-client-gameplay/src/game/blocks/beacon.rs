@@ -515,20 +515,18 @@ impl crate::game::ClientGame<'_> {
                 if primary { "primary" } else { "secondary" },
                 EFFECTS[e].0
             );
-            let tag = InventoryNativeAction::Beacon(BeaconAction::Power {
+            InventoryNativeAction::Beacon(BeaconAction::Power {
                 primary,
                 effect: e as u16,
             })
-            .encode();
-            sunrise_client::widgets::with_native_action(tag, || {
+            .with_tag(|| {
                 button(batch, x, y, active, selected, &icon, &key, None);
             });
         }
         if let Some(p) = sel[0] {
             let (x, y) = upgrade_button();
             let icon = format!("mob_effect/{}", EFFECTS[p].0);
-            let tag = InventoryNativeAction::Beacon(BeaconAction::Upgrade).encode();
-            sunrise_client::widgets::with_native_action(tag, || {
+            InventoryNativeAction::Beacon(BeaconAction::Upgrade).with_tag(|| {
                 button(
                     batch,
                     x,
@@ -542,8 +540,7 @@ impl crate::game::ClientGame<'_> {
             });
         }
         let confirm_label = Text::translate("gui.done", &[]);
-        let confirm_tag = InventoryNativeAction::Beacon(BeaconAction::Confirm).encode();
-        sunrise_client::widgets::with_native_action(confirm_tag, || {
+        InventoryNativeAction::Beacon(BeaconAction::Confirm).with_tag(|| {
             button(
                 batch,
                 164.0,
@@ -556,8 +553,7 @@ impl crate::game::ClientGame<'_> {
             );
         });
         let cancel_label = Text::translate("gui.cancel", &[]);
-        let cancel_tag = InventoryNativeAction::Beacon(BeaconAction::Cancel).encode();
-        sunrise_client::widgets::with_native_action(cancel_tag, || {
+        InventoryNativeAction::Beacon(BeaconAction::Cancel).with_tag(|| {
             button(
                 batch,
                 190.0,

@@ -416,9 +416,8 @@ impl crate::game::ClientGame<'_> {
         right: bool,
         mapped_cursor: (f32, f32),
         original_rect: [f32; 4],
-        capture_drag: bool,
+        physical: bool,
     ) -> bool {
-        use crate::game::client_side::screen_widgets::RecipeBookAction;
         self.refresh_mod_book();
         let Some((open, filtering)) = self.mod_book_flags() else {
             return false;
@@ -426,6 +425,53 @@ impl crate::game::ClientGame<'_> {
         let Some(batch) = self.batch_for_size() else {
             return false;
         };
+        self.apply_mod_book_action(
+            &batch,
+            open,
+            filtering,
+            action,
+            super::RecipeBookClick {
+                right,
+                cursor: mapped_cursor,
+                rect: original_rect,
+                physical,
+            },
+        )
+    }
+
+    fn apply_mod_book_action(
+        &mut self,
+        batch: &HudBatch,
+        open: bool,
+        filtering: bool,
+        action: crate::game::client_side::screen_widgets::RecipeBookAction,
+        click: super::RecipeBookClick,
+    ) -> bool {
+        use crate::game::client_side::screen_widgets::RecipeBookAction;
+        let super::RecipeBookClick {
+            right,
+            cursor: mapped_cursor,
+            rect: original_rect,
+            physical,
+        } = click;
+        let capture_drag = physical && !right;
+        if physical
+            && open
+            && !self.common.spectator()
+            && let Some(overlay) = self.client.recipe_ui.0.custom.overlay.take()
+        {
+            let placeable = self
+                .native_screen_menu()
+                .is_some_and(|menu| mod_api::RecipeBookLayout::declaring_mod(menu).is_some());
+            if let RecipeBookAction::OverlayRecipe(overlay_idx) = action
+                && !right
+                && placeable
+                && let Some(&source) = overlay.sources.get(overlay_idx)
+            {
+                self.request_mod_book_recipe(overlay.recipe, source);
+            }
+            return true;
+        }
         if matches!(action, RecipeBookAction::Toggle) {
             if right {
                 return false;
@@ -445,7 +491,7 @@ impl crate::game::ClientGame<'_> {
         if !open || self.common.spectator() {
             return false;
         }
-        let (xo, yo) = self.book_origin(&batch);
+        let (xo, yo) = self.book_origin(batch);
         if right && !matches!(action, RecipeBookAction::Slot(_)) {
             return false;
         }
@@ -490,7 +536,6 @@ impl crate::game::ClientGame<'_> {
                 self.client.recipe_ui.0.custom.turn_categories(false)
             }
             RecipeBookAction::Tab(tab_idx) => {
-                let tab_idx = usize::from(tab_idx);
                 let ui = &mut self.client.recipe_ui.0.custom;
                 let Some(index) = ui.visible_tabs().get(tab_idx).copied() else {
                     return false;
@@ -509,7 +554,6 @@ impl crate::game::ClientGame<'_> {
                 true
             }
             RecipeBookAction::Slot(slot_idx) => {
-                let slot_idx = usize::from(slot_idx);
                 let swap_index = self.swap_index();
                 let placeable = self
                     .native_screen_menu()
@@ -551,7 +595,6 @@ impl crate::game::ClientGame<'_> {
                 true
             }
             RecipeBookAction::OverlayRecipe(overlay_idx) => {
-                let overlay_idx = usize::from(overlay_idx);
                 let Some(overlay) = self.client.recipe_ui.0.custom.overlay.take() else {
                     return false;
                 };
@@ -595,19 +638,23 @@ impl crate::game::ClientGame<'_> {
         filtering: bool,
         right: bool,
     ) -> bool {
+        use crate::game::client_side::screen_widgets::RecipeBookAction;
         let (bx, by) = self.mod_book_button(batch);
         let cursor = self.client.cursor;
+        let physical_click = |rect| super::RecipeBookClick {
+            right,
+            cursor,
+            rect,
+            physical: true,
+        };
         if inside(cursor, bx, by, 20.0, 18.0) {
-            if let Some(book) = self.native_screen_book().cloned() {
-                self.request_custom_book_settings(
-                    &book,
-                    mod_api::RecipeBookSettings {
-                        open: !open,
-                        filtering,
-                    },
-                );
-            }
-            return true;
+            return self.apply_mod_book_action(
+                batch,
+                open,
+                filtering,
+                RecipeBookAction::Toggle,
+                physical_click([bx, by, 20.0, 18.0]),
+            );
         }
         if !open {
             return false;
@@ -621,93 +668,106 @@ impl crate::game::ClientGame<'_> {
             return true;
         }
         if inside(cursor, xo + 110.0, yo + 12.0, 26.0, 16.0) {
-            if let Some(book) = self.native_screen_book().cloned() {
-                self.request_custom_book_settings(
-                    &book,
-                    mod_api::RecipeBookSettings {
-                        open,
-                        filtering: !filtering,
-                    },
-                );
-            }
-            return true;
+            return self.apply_mod_book_action(
+                batch,
+                open,
+                filtering,
+                RecipeBookAction::Filter,
+                physical_click([xo + 110.0, yo + 12.0, 26.0, 16.0]),
+            );
         }
         if let Some(search) = self.client.recipe_ui.0.search.as_mut() {
             search.x = xo + 25.0;
             search.y = yo + 13.0;
+            let rect = [search.x, search.y, search.width, search.height];
             if inside(cursor, xo + 8.0, yo + 13.0, 98.0, 14.0) {
-                self.client.recipe_ui.0.search_drag = true;
-                search.focused = true;
-                search.reset_blink();
-                if cursor.0 >= search.x {
-                    let index = search.index_at(&self.client.gui.atlas, cursor.0);
-                    search.set_cursor(index, false);
-                }
-                return true;
+                return self.apply_mod_book_action(
+                    batch,
+                    open,
+                    filtering,
+                    RecipeBookAction::Search,
+                    physical_click(rect),
+                );
             }
             search.focused = false;
         }
-        let swap_index = self.swap_index();
-        let placeable = self
-            .native_screen_menu()
-            .is_some_and(|menu| mod_api::RecipeBookLayout::declaring_mod(menu).is_some());
-        let ui = &mut self.client.recipe_ui.0.custom;
-        let Some(presentation) = &ui.presentation else {
-            return narrow;
+        let (pages, page, visible_tabs_len, visible_slots, cat_arrow_hit) = {
+            let ui = &self.client.recipe_ui.0.custom;
+            let Some(presentation) = &ui.presentation else {
+                return narrow;
+            };
+            let pages = presentation.recipes.len().div_ceil(20);
+            let visible_tabs_len = ui.visible_tabs().len();
+            let visible_slots = presentation
+                .recipes
+                .len()
+                .saturating_sub(ui.page * 20)
+                .min(20);
+            let cat_arrow_hit = tab_arrows(ui, xo, yo)
+                .find(|(_, [x, y, w, h], _, _)| inside(cursor, *x, *y, *w, *h))
+                .map(|(next, rect, _, _)| (next, rect));
+            (
+                pages,
+                ui.page,
+                visible_tabs_len,
+                visible_slots,
+                cat_arrow_hit,
+            )
         };
-        let pages = presentation.recipes.len().div_ceil(20);
-        if ui.page + 1 < pages && inside(cursor, xo + 93.0, yo + 137.0, 12.0, 17.0) {
-            return ui.turn_page(true);
+        if page + 1 < pages && inside(cursor, xo + 93.0, yo + 137.0, 12.0, 17.0) {
+            return self.apply_mod_book_action(
+                batch,
+                open,
+                filtering,
+                RecipeBookAction::PageForward,
+                physical_click([xo + 93.0, yo + 137.0, 12.0, 17.0]),
+            );
         }
-        if ui.page > 0 && inside(cursor, xo + 38.0, yo + 137.0, 12.0, 17.0) {
-            return ui.turn_page(false);
+        if page > 0 && inside(cursor, xo + 38.0, yo + 137.0, 12.0, 17.0) {
+            return self.apply_mod_book_action(
+                batch,
+                open,
+                filtering,
+                RecipeBookAction::PageBackward,
+                physical_click([xo + 38.0, yo + 137.0, 12.0, 17.0]),
+            );
         }
-        for (next, [x, y, w, h], _, _) in tab_arrows(ui, xo, yo) {
-            if inside(cursor, x, y, w, h) {
-                return ui.turn_categories(next);
+        if let Some((next, rect)) = cat_arrow_hit {
+            let action = if next {
+                RecipeBookAction::CategoryPageForward
+            } else {
+                RecipeBookAction::CategoryPageBackward
+            };
+            return self.apply_mod_book_action(
+                batch,
+                open,
+                filtering,
+                action,
+                physical_click(rect),
+            );
+        }
+        for n in 0..visible_tabs_len {
+            let rect = [xo - 30.0, yo + 3.0 + 27.0 * n as f32, 35.0, 27.0];
+            if inside(cursor, rect[0], rect[1], rect[2], rect[3]) {
+                return self.apply_mod_book_action(
+                    batch,
+                    open,
+                    filtering,
+                    RecipeBookAction::Tab(n),
+                    physical_click(rect),
+                );
             }
         }
-        for (n, index) in ui.visible_tabs().into_iter().enumerate() {
-            let id = &presentation.tab_ids[index];
-            if inside(cursor, xo - 30.0, yo + 3.0 + 27.0 * n as f32, 35.0, 27.0) {
-                ui.selected = (index != 0).then(|| id.clone());
-                ui.page = 0;
-                ui.presentation = None;
-                return true;
-            }
-        }
-        for (n, recipe) in presentation
-            .recipes
-            .iter()
-            .skip(ui.page * 20)
-            .take(20)
-            .enumerate()
-        {
+        for n in 0..visible_slots {
             let (x, y) = Self::button_pos(xo, yo, n);
             if inside(cursor, x, y, 25.0, 25.0) {
-                if !right && placeable {
-                    let id = recipe.recipe.clone();
-                    let source = recipe.sources[swap_index % recipe.sources.len()];
-                    self.request_mod_book_recipe(id, source);
-                    return true;
-                }
-                let (x, y) = screen::overlay_origin(
-                    x as i32,
-                    y as i32,
-                    recipe.overlay.len(),
-                    xo as i32,
-                    yo as i32,
+                return self.apply_mod_book_action(
+                    batch,
+                    open,
+                    filtering,
+                    RecipeBookAction::Slot(n),
+                    physical_click([x, y, 25.0, 25.0]),
                 );
-                ui.overlay = Some(placement::PlacementOverlay {
-                    view: OverlayView {
-                        x,
-                        y,
-                        recipes: recipe.overlay.clone(),
-                    },
-                    recipe: recipe.recipe.clone(),
-                    sources: recipe.sources.clone(),
-                });
-                return true;
             }
         }
         narrow

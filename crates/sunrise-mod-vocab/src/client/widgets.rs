@@ -979,7 +979,8 @@ pub trait ScreenWidgets {
     ) -> bool;
 
     /// Run the screen's own activation for `id` (`AbstractButton.onPress`), through the same path
-    /// a pointer click on its resolved rectangle takes.
+    /// a pointer click on its resolved rectangle takes, without beginning or replacing a live
+    /// physical pointer drag or arming container release-skip bookkeeping.
     ///
     /// Returns `false` when `id` is stale or when the widget is not `visible && active`.
     ///

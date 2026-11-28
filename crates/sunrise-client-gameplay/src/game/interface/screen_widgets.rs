@@ -54,9 +54,9 @@ pub(in crate::game) enum RecipeBookAction {
     PageBackward,
     CategoryPageForward,
     CategoryPageBackward,
-    Tab(u16),
-    Slot(u16),
-    OverlayRecipe(u16),
+    Tab(usize),
+    Slot(usize),
+    OverlayRecipe(usize),
 }
 
 /// Typed encoding for `Screen::Inventory` `native_action` tags across all four subsystems.
@@ -70,9 +70,19 @@ pub(in crate::game) enum InventoryNativeAction {
 }
 
 impl InventoryNativeAction {
-    pub(in crate::game) fn encode(self) -> u64 {
+    const TAG_SHIFT: u32 = 60;
+    const PAYLOAD_MASK: u64 = (1u64 << Self::TAG_SHIFT) - 1;
+
+    fn encode_index(kind: u64, idx: usize) -> Option<u64> {
+        let payload = u64::try_from(idx)
+            .ok()
+            .filter(|&v| v <= Self::PAYLOAD_MASK)?;
+        Some((kind << Self::TAG_SHIFT) | payload)
+    }
+
+    pub(in crate::game) fn encode(self) -> Option<u64> {
         match self {
-            Self::MerchantTrade(row) => (1 << 32) | u64::from(row),
+            Self::MerchantTrade(row) => Some((1 << Self::TAG_SHIFT) | u64::from(row)),
             Self::Beacon(action) => {
                 let payload: u32 = match action {
                     BeaconAction::Power { primary, effect } => {
@@ -82,33 +92,39 @@ impl InventoryNativeAction {
                     BeaconAction::Confirm => 3 << 16,
                     BeaconAction::Cancel => 4 << 16,
                 };
-                (2 << 32) | u64::from(payload)
+                Some((2 << Self::TAG_SHIFT) | u64::from(payload))
             }
-            Self::AnvilName => 3 << 32,
-            Self::RecipeBook(action) => {
-                let payload: u32 = match action {
-                    RecipeBookAction::Toggle => 0,
-                    RecipeBookAction::Search => 1,
-                    RecipeBookAction::Filter => 2,
-                    RecipeBookAction::PageForward => 3,
-                    RecipeBookAction::PageBackward => 4,
-                    RecipeBookAction::CategoryPageForward => 5,
-                    RecipeBookAction::CategoryPageBackward => 6,
-                    RecipeBookAction::Tab(idx) => (1 << 16) | u32::from(idx),
-                    RecipeBookAction::Slot(idx) => (2 << 16) | u32::from(idx),
-                    RecipeBookAction::OverlayRecipe(idx) => (3 << 16) | u32::from(idx),
-                };
-                (4 << 32) | u64::from(payload)
-            }
+            Self::AnvilName => Some(3 << Self::TAG_SHIFT),
+            Self::RecipeBook(action) => match action {
+                RecipeBookAction::Toggle => Some(4 << Self::TAG_SHIFT),
+                RecipeBookAction::Search => Some((4 << Self::TAG_SHIFT) | 1),
+                RecipeBookAction::Filter => Some((4 << Self::TAG_SHIFT) | 2),
+                RecipeBookAction::PageForward => Some((4 << Self::TAG_SHIFT) | 3),
+                RecipeBookAction::PageBackward => Some((4 << Self::TAG_SHIFT) | 4),
+                RecipeBookAction::CategoryPageForward => Some((4 << Self::TAG_SHIFT) | 5),
+                RecipeBookAction::CategoryPageBackward => Some((4 << Self::TAG_SHIFT) | 6),
+                RecipeBookAction::Tab(idx) => Self::encode_index(5, idx),
+                RecipeBookAction::Slot(idx) => Self::encode_index(6, idx),
+                RecipeBookAction::OverlayRecipe(idx) => Self::encode_index(7, idx),
+            },
+        }
+    }
+
+    #[cfg(feature = "client")]
+    pub(in crate::game) fn with_tag<R>(self, f: impl FnOnce() -> R) -> R {
+        match self.encode() {
+            Some(tag) => widgets::with_native_action(tag, f),
+            None => f(),
         }
     }
 
     pub(in crate::game) fn decode(tag: u64) -> Option<Self> {
-        let subsystem = tag >> 32;
-        let payload = (tag & 0xFFFF_FFFF) as u32;
-        match subsystem {
-            1 => Some(Self::MerchantTrade(payload)),
+        let kind = tag >> Self::TAG_SHIFT;
+        let payload = tag & Self::PAYLOAD_MASK;
+        match kind {
+            1 => u32::try_from(payload).ok().map(Self::MerchantTrade),
             2 => {
+                let payload = u32::try_from(payload).ok()?;
                 let subkind = payload >> 16;
                 let value = (payload & 0xFFFF) as u16;
                 let action = match subkind {
@@ -129,23 +145,27 @@ impl InventoryNativeAction {
             }
             3 => (payload == 0).then_some(Self::AnvilName),
             4 => {
-                let subkind = payload >> 16;
-                let value = (payload & 0xFFFF) as u16;
-                let action = match (subkind, value) {
-                    (0, 0) => RecipeBookAction::Toggle,
-                    (0, 1) => RecipeBookAction::Search,
-                    (0, 2) => RecipeBookAction::Filter,
-                    (0, 3) => RecipeBookAction::PageForward,
-                    (0, 4) => RecipeBookAction::PageBackward,
-                    (0, 5) => RecipeBookAction::CategoryPageForward,
-                    (0, 6) => RecipeBookAction::CategoryPageBackward,
-                    (1, idx) => RecipeBookAction::Tab(idx),
-                    (2, idx) => RecipeBookAction::Slot(idx),
-                    (3, idx) => RecipeBookAction::OverlayRecipe(idx),
+                let action = match payload {
+                    0 => RecipeBookAction::Toggle,
+                    1 => RecipeBookAction::Search,
+                    2 => RecipeBookAction::Filter,
+                    3 => RecipeBookAction::PageForward,
+                    4 => RecipeBookAction::PageBackward,
+                    5 => RecipeBookAction::CategoryPageForward,
+                    6 => RecipeBookAction::CategoryPageBackward,
                     _ => return None,
                 };
                 Some(Self::RecipeBook(action))
             }
+            5 => usize::try_from(payload)
+                .ok()
+                .map(|idx| Self::RecipeBook(RecipeBookAction::Tab(idx))),
+            6 => usize::try_from(payload)
+                .ok()
+                .map(|idx| Self::RecipeBook(RecipeBookAction::Slot(idx))),
+            7 => usize::try_from(payload)
+                .ok()
+                .map(|idx| Self::RecipeBook(RecipeBookAction::OverlayRecipe(idx))),
             _ => None,
         }
     }
@@ -1709,7 +1729,6 @@ impl crate::game::ClientGame<'_> {
         };
         let left = button == MouseButton::Left;
         let right = button == MouseButton::Right;
-        let capture_drag = physical && left;
         let handled = match action {
             InventoryNativeAction::MerchantTrade(row) => {
                 left && self.merchant_press_child(row as usize)
@@ -1725,7 +1744,7 @@ impl crate::game::ClientGame<'_> {
                         right,
                         mapped_cursor,
                         original_rect,
-                        capture_drag,
+                        physical,
                     )
             }
         };
@@ -1753,16 +1772,16 @@ impl crate::game::ClientGame<'_> {
 
     /// Dispatch a press directly to the selected engine child's native action bound on its
     /// reconciled widget record, without re-entering whole-screen coordinate hit-testing.
-    /// `physical` is true only for a live pointer press; programmatic `press(id)` passes `false`
-    /// so it never retargets an in-flight physical drag or arms `inv_clicks.skip_release()`.
+    /// Reads [`widgets::is_programmatic_widget_press`] so programmatic `press(id)` never retargets
+    /// an in-flight physical drag or arms `inv_clicks.skip_release()`.
     fn dispatch_selected_child_press(
         &mut self,
         tag: u64,
         button: MouseButton,
         mapped_cursor: (f32, f32),
         original_rect: [f32; 4],
-        physical: bool,
     ) -> Result<bool> {
+        let physical = !widgets::is_programmatic_widget_press();
         let left = button == MouseButton::Left;
         let capture_drag = physical && left;
         if self.client.command_prompt.0.is_some() {
@@ -1815,7 +1834,14 @@ impl crate::game::ClientGame<'_> {
                 let right = button == MouseButton::Right;
                 let handled = (left || right)
                     && self.creative_press_child(tag, right, mapped_cursor, original_rect);
-                Ok(self.finish_container_child_press(physical, handled))
+                // Creative page buttons (`tag` 1 | 2) sit outside the container panel: even when
+                // a physical right-click or boundary press declines activation, arm `skip_release`
+                // so the matching release over the button never throws a carried stack.
+                let arm_skip = handled || (matches!(tag, 1 | 2) && (left || right));
+                if arm_skip && physical {
+                    self.client.inv_clicks.skip_release();
+                }
+                Ok(handled)
             }
             super::Screen::Stats => Ok(left && self.stats_press_child(tag)),
             super::Screen::DebugOptions => {
@@ -2214,7 +2240,7 @@ impl crate::game::ClientGame<'_> {
                     self.client.cursor
                 };
                 let res = if let Some(tag) = native_action {
-                    self.dispatch_selected_child_press(tag, button, mapped_cursor, original, true)
+                    self.dispatch_selected_child_press(tag, button, mapped_cursor, original)
                 } else {
                     self.dispatch_selected_engine_target(&target, |game| {
                         game.route_screen_button(button, code, true, double_click)
@@ -4033,23 +4059,25 @@ impl ScreenWidgets for crate::game::ClientGame<'_> {
                     return false;
                 }
                 let center = (ox + ow * 0.5, oy + oh * 0.5);
-                let handled = if let Some(tag) = native_action {
-                    self.dispatch_selected_child_press(tag, MouseButton::Left, center, rect, false)
-                        .unwrap_or(false)
-                } else {
-                    let prev_cursor = self.client.cursor;
-                    self.client.cursor = center;
-                    let handled = widgets::with_selected_engine_widget(&key, || {
-                        self.with_redirecting_engine_click(|game| {
-                            game.with_screen_input_overrides(|game| {
-                                game.route_screen_button(MouseButton::Left, 0, true, false)
+                let handled = widgets::with_programmatic_widget_press(|| {
+                    if let Some(tag) = native_action {
+                        self.dispatch_selected_child_press(tag, MouseButton::Left, center, rect)
+                            .unwrap_or(false)
+                    } else {
+                        let prev_cursor = self.client.cursor;
+                        self.client.cursor = center;
+                        let handled = widgets::with_selected_engine_widget(&key, || {
+                            self.with_redirecting_engine_click(|game| {
+                                game.with_screen_input_overrides(|game| {
+                                    game.route_screen_button(MouseButton::Left, 0, true, false)
+                                })
                             })
                         })
-                    })
-                    .unwrap_or(false);
-                    self.client.cursor = prev_cursor;
-                    handled
-                };
+                        .unwrap_or(false);
+                        self.client.cursor = prev_cursor;
+                        handled
+                    }
+                });
                 self.settle_title_mode();
                 if self.client.screen_state.0.widgets.generation() == generation {
                     if handled {
@@ -4076,5 +4104,33 @@ impl ScreenWidgets for crate::game::ClientGame<'_> {
                 handled
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod inventory_native_action_tests {
+    use super::{InventoryNativeAction, RecipeBookAction};
+
+    #[test]
+    fn recipe_book_overlay_index_encodes_above_u16_without_overflow() {
+        for idx in [0usize, 65_535, 65_536, 70_000, 1_000_000] {
+            for action in [
+                RecipeBookAction::Tab(idx),
+                RecipeBookAction::Slot(idx),
+                RecipeBookAction::OverlayRecipe(idx),
+            ] {
+                let encoded = InventoryNativeAction::RecipeBook(action)
+                    .encode()
+                    .expect("valid index must encode");
+                assert_eq!(
+                    InventoryNativeAction::decode(encoded),
+                    Some(InventoryNativeAction::RecipeBook(action))
+                );
+            }
+        }
+        assert_eq!(
+            InventoryNativeAction::RecipeBook(RecipeBookAction::OverlayRecipe(usize::MAX)).encode(),
+            None
+        );
     }
 }

@@ -2495,7 +2495,9 @@ impl<S: Screen> Shell<S> {
                 let Some(position) = track else {
                     return Vec::new();
                 };
-                self.dragging = Some(row.id);
+                if !crate::widgets::is_programmatic_widget_press() {
+                    self.dragging = Some(row.id);
+                }
                 self.screen.slide(s, row.id, position);
                 self.did(&[DRAGGED]);
                 vec![DRAGGED]

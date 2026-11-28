@@ -25,8 +25,8 @@ pub use widgets_override::{
     with_widget_collector, with_widget_overrides,
 };
 pub use widgets_override::{
-    label_abgr_color, label_argb_color, scale_abgr_alpha, scale_argb_alpha, white_abgr_alpha,
-    without_engine_overrides,
+    is_programmatic_widget_press, label_abgr_color, label_argb_color, scale_abgr_alpha,
+    scale_argb_alpha, white_abgr_alpha, with_programmatic_widget_press, without_engine_overrides,
 };
 
 /// The mouse cursor a frame's widgets asked for (`CursorTypes`; the others
