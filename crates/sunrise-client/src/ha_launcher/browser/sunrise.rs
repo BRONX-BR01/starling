@@ -617,7 +617,7 @@ fn install_from(
         .ok_or_else(|| format!("{} isn't in Sunrise's registry.", project.title))?;
     // Starling: a native mod installs as the newest version the store built for this game, which
     // compiles against it; the newest of all may need a Sunrise this game isn't on yet.
-    let built = match p.kind {
+    let built = match &p.kind {
         index::Kind::NativeMod => crate::starling_store::built_here(),
         _ => Default::default(),
     };

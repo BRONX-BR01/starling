@@ -814,15 +814,33 @@ fn fetch_datapack_from(
     Ok((path, v.version.clone()))
 }
 
-/// A project's newest version for this game that wasn't taken down.
+/// Starling: the `.smod`s (by SHA-256) a store built native libraries of for the game this
+/// browser installs into, when the game says (`starling_store::built_here` on a phone). Unset,
+/// as on the desktop, it changes nothing.
+pub static BUILT: std::sync::OnceLock<fn() -> std::collections::BTreeSet<String>> =
+    std::sync::OnceLock::new();
+
+/// A project's newest version for this game that wasn't taken down. Starling: a native mod's
+/// newest version among those its store built for this game ([`BUILT`]), which compile against
+/// it, when there is one; else the newest.
 fn newest<'a>(index: &Index, p: &'a index::Project) -> Result<&'a index::Version, String> {
+    let built = match (&p.kind, BUILT.get()) {
+        (index::Kind::NativeMod, Some(built)) => built(),
+        _ => Default::default(),
+    };
     let mut taken_down = None;
+    let mut first = None;
     for v in p.versions.iter().filter(|v| v.game == GAME) {
         if let Some(r) = index.revoked(&p.id, &v.file.sha256) {
             taken_down.get_or_insert(r);
-        } else {
+        } else if built.is_empty() || built.contains(&v.file.sha256) {
             return Ok(v);
+        } else {
+            first.get_or_insert(v);
         }
+    }
+    if let Some(v) = first {
+        return Ok(v);
     }
     Err(match taken_down {
         Some(r) => format!("{} was taken down: {}", p.name, r.reason),

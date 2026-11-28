@@ -577,6 +577,9 @@ impl Game<'_> {
     /// The screen, on the shelf it was on.
     pub(super) fn open_catalog(&mut self) {
         starling_catalog::set_game_home(Self::game_dir());
+        // A native mod installs as the newest version the store built for this APK's build.
+        let _ = starling_catalog::browser::sunrise::BUILT
+            .set(sunrise_client::starling_store::built_here);
         let card = &mut self.catalog;
         card.shown = true;
         card.notice = None;
