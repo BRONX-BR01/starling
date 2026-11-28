@@ -98,6 +98,8 @@ struct Shared {
     status: String,
     /// When the service began compiling: the card counts from it, each frame.
     building_since: Option<Instant>,
+    /// The mods the last compile left out (`<mod>: <why>`): the others play without them.
+    left_out: Vec<String>,
 }
 
 #[derive(Default)]
@@ -785,46 +787,64 @@ fn compile_from_store(
         .into_iter()
         .filter(|b| b.build == own)
         .collect();
-    let list: Vec<store::Wanted> = wanted.iter().map(|(_, w)| w.clone()).collect();
-    let plan = store::plan(
-        &builds,
-        |b| {
-            let url = store::download(repo, &store::mods_tag(&b.build), store::INDEX);
-            let text = github_text(agent, &url).ok().flatten()?;
-            store::index(&text, &b.build).ok()
-        },
-        &list,
-        abi,
-        Some(own),
-    );
-    let (build, libraries) = match plan {
-        store::Plan::Ready { build, libraries } => (build, libraries),
-        store::Plan::Ask {
-            build,
-            mut have,
-            missing,
-        } => {
-            have.extend(build_in_store(
-                agent, server, &build, &missing, &wanted, shared, asked,
-            )?);
-            (build, have)
-        }
-        store::Plan::Fails { id, error } if error.contains(WHOLE_GAME) => {
-            log::warn!("Sunrise: {id} needs the whole-game Compile: {error}");
-            return Ok(FromStore::NotHere(format!(
-                "{id} can't be compiled on this Starling yet (it needs the whole-game Compile). \
-                 Turn it off on the Mods page to compile the others."
-            )));
-        }
-        store::Plan::Fails { id, error } => return Err(format!("{id}: {error}")),
-        store::Plan::NoBuild => {
-            return Ok(FromStore::NotHere(format!(
-                "The mod store has no libraries for this Starling ({}, {abi}) yet. Try again in \
-                 a while.",
-                &own[..own.len().min(10)]
-            )));
+    let mut list: Vec<store::Wanted> = wanted.iter().map(|(_, w)| w.clone()).collect();
+    // A mod that doesn't compile is left out and the others play: one failure used to keep every
+    // mod out of the game, the ones that compiled too (2026-11-28).
+    let mut left_out: Vec<String> = Vec::new();
+    let (build, libraries) = loop {
+        let plan = store::plan(
+            &builds,
+            |b| {
+                let url = store::download(repo, &store::mods_tag(&b.build), store::INDEX);
+                let text = github_text(agent, &url).ok().flatten()?;
+                store::index(&text, &b.build).ok()
+            },
+            &list,
+            abi,
+            Some(own),
+        );
+        match plan {
+            store::Plan::Ready { build, libraries } => break (build, libraries),
+            store::Plan::Ask {
+                build,
+                mut have,
+                missing,
+            } => {
+                let (built, failed) =
+                    build_in_store(agent, server, &build, &missing, &wanted, shared, asked)?;
+                have.extend(built);
+                left_out.extend(failed);
+                break (build, have);
+            }
+            store::Plan::Fails { id, error } => {
+                let why = if error.contains(WHOLE_GAME) {
+                    log::warn!("Sunrise: {id} needs the whole-game Compile: {error}");
+                    "it can't be compiled on this Starling yet (it needs the whole-game Compile)"
+                        .to_owned()
+                } else {
+                    error
+                };
+                left_out.push(format!("{id}: {why}"));
+                list.retain(|w| w.id != id);
+                if list.is_empty() {
+                    return Err(left_out.join("\n"));
+                }
+            }
+            store::Plan::NoBuild => {
+                return Ok(FromStore::NotHere(format!(
+                    "The mod store has no libraries for this Starling ({}, {abi}) yet. Try again \
+                     in a while.",
+                    &own[..own.len().min(10)]
+                )));
+            }
         }
     };
+    if libraries.is_empty() {
+        return Err(left_out.join("\n"));
+    }
+    if !left_out.is_empty() {
+        log::warn!("Sunrise: left out of this game, as they didn't compile: {left_out:?}");
+    }
     let cache = dir().join(STORE_LIBS);
     std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let tag = store::mods_tag(&build.build);
@@ -845,6 +865,10 @@ fn compile_from_store(
             .map_err(|e| e.to_string())?;
     }
     put_native_libs(&libraries, &wanted)?;
+    shared
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .left_out = left_out;
     let _ = std::fs::remove_file(dir().join("current"));
     let _ = std::fs::remove_file(dir().join("starts"));
     log::info!(
@@ -1072,7 +1096,8 @@ fn file_sha256(path: &std::path::Path) -> Option<String> {
 
 /// The mods `missing` built by the service for `build`: each asked once (all at once, so GitHub
 /// builds them side by side), then their answers waited for in the store, as Compile's are
-/// (`wait_on_github`).
+/// (`wait_on_github`). Those built, and those that failed (`<mod>: <why>`): one that fails
+/// doesn't keep the others out.
 #[allow(clippy::too_many_arguments)]
 fn build_in_store(
     agent: &ureq::Agent,
@@ -1082,11 +1107,12 @@ fn build_in_store(
     wanted: &[(PathBuf, store::Wanted)],
     shared: &Mutex<Shared>,
     asked: &mut u32,
-) -> Result<Vec<store::Library>, String> {
+) -> Result<(Vec<store::Library>, Vec<String>), String> {
     let abi = releases::process_abi();
     let repo = store::STORE_REPO;
     let tag = store::mods_tag(&build.build);
     let mut pending = Vec::new();
+    let mut failed = Vec::new();
     for w in missing {
         let path = wanted
             .iter()
@@ -1150,7 +1176,8 @@ fn build_in_store(
                     if looks == 0 && !settled {
                         stale.insert(job.clone(), at);
                     } else if settled || stale.get(&job) != Some(&at) {
-                        return Err(format!("{}: {error}", mods_label(&[w.id.clone()])));
+                        failed.push(format!("{}: {error}", mods_label(&[w.id.clone()])));
+                        continue;
                     }
                 }
                 Ok(None) => quiet = 0,
@@ -1170,17 +1197,19 @@ fn build_in_store(
         let mut wait = store::wait(looks);
         if service_asked.elapsed() >= store::ASK_SERVICE_EVERY {
             service_asked = Instant::now();
+            // A job the service says failed (or lost) leaves its mod out; the others go on.
+            let mut gone = Vec::new();
             for (w, job) in &pending {
                 *asked += 1;
                 let url = format!("{server}/v2/mod/{}/{job}", build.build);
                 match agent.get(&url).call() {
                     Ok(response) => {
-                        if let Ok(status) = response.into_json::<serde_json::Value>()
-                            && told(status, true, shared)
-                                .map_err(|e| format!("{}: {e}", w.id))?
-                                .is_some()
-                        {
-                            wait = Duration::ZERO;
+                        if let Ok(status) = response.into_json::<serde_json::Value>() {
+                            match told(status, true, shared) {
+                                Ok(Some(_)) => wait = Duration::ZERO,
+                                Ok(None) => {}
+                                Err(e) => gone.push((job.clone(), format!("{}: {e}", w.id))),
+                            }
                         }
                     }
                     Err(ureq::Error::Status(404, _)) => {
@@ -1189,11 +1218,18 @@ fn build_in_store(
                     Err(_) => {}
                 }
             }
+            for (job, why) in gone {
+                pending.retain(|(_, j)| *j != job);
+                failed.push(why);
+            }
+            if pending.is_empty() {
+                break;
+            }
         }
         std::thread::sleep(wait);
         looks += 1;
     }
-    Ok(built)
+    Ok((built, failed))
 }
 
 /// What the service says of a job on its way, on the card: Ok(Some) once done, Ok(None) while it
@@ -1848,7 +1884,7 @@ impl Game<'_> {
             self.draw_compiling(batch);
             return;
         }
-        let (builds, done, total) = {
+        let (builds, done, total, left_out) = {
             let shared = self
                 .native_builds
                 .shared
@@ -1858,7 +1894,7 @@ impl Game<'_> {
                 Some(Ok(b)) => b.clone(),
                 _ => Vec::new(),
             };
-            (builds, shared.done, shared.total)
+            (builds, shared.done, shared.total, shared.left_out.clone())
         };
         let label = |name: &str| {
             builds.iter().find(|b| b.name == name).map_or_else(
@@ -1928,15 +1964,27 @@ impl Game<'_> {
                 danger = came_from(name).map(|host| {
                     format!("This build came from {host}, not from Starling's server.")
                 });
+                let mut body = "It plays from the next start. If it closes before it shows, \
+                                Starling starts without it the time after."
+                    .to_owned();
+                if name == NATIVE_LIBS && !left_out.is_empty() {
+                    // Each mod's first line (a compiler's error goes on for many).
+                    let firsts: Vec<&str> = left_out
+                        .iter()
+                        .map(|l| l.lines().next().unwrap_or(l))
+                        .collect();
+                    body.push_str(&format!(
+                        " Left out, as they didn't compile (the others play without them): {}",
+                        firsts.join("; ")
+                    ));
+                }
                 (
                     if name.starts_with(COMPILED) || name == NATIVE_LIBS {
                         "Your native mods are ready".to_owned()
                     } else {
                         format!("{} is ready", label(name))
                     },
-                    "It plays from the next start. If it closes before it shows, Starling starts \
-                     without it the time after."
-                        .into(),
+                    body,
                 )
             }
             Stage::Failed(e) => {
