@@ -63,6 +63,11 @@ enum Step {
     Done,
     /// The last attempt failed, and why.
     Failed(String),
+    /// The prepared files are there and the game didn't load with the native mods on: their content
+    /// refused it (a recipe naming an item nothing registers, say, which Sunrise refuses the whole
+    /// load for). Not the files to set up again, which the start screen offered (2026-11-28).
+    #[cfg(target_os = "android")]
+    ModsFailed(String),
     /// The sign-in failed (an account without the game, say): playing offline is offered too.
     SignInFailed(String),
 }
@@ -101,6 +106,9 @@ enum Action {
     Pick,
     /// After a failure: the step that failed, again.
     Retry,
+    /// After the native mods stopped the load: the next start goes without them.
+    #[cfg(target_os = "android")]
+    WithoutNativeMods,
     /// While it waits: to the water, back from it, or to the game's settings.
     Fish,
     Back,
@@ -210,7 +218,10 @@ fn waiting(step: &Step) -> bool {
     )
 }
 
-fn step(setup: &Setup, failure: &str) -> Step {
+fn step(setup: &Setup, failure: &str, resources: bool) -> Step {
+    // Only Android opens native mods' own libraries (`ModsFailed`).
+    #[cfg(not(target_os = "android"))]
+    let _ = resources;
     #[cfg(target_os = "android")]
     if let Some(onboarding) = setup.onboarding.as_ref().filter(|setup| setup.visible) {
         return Step::StartupScreen {
@@ -220,6 +231,14 @@ fn step(setup: &Setup, failure: &str) -> Step {
     }
     if setup.starting {
         return Step::Done;
+    }
+    // The prepared files load, and native mods were opened with them: what failed is theirs.
+    #[cfg(target_os = "android")]
+    if resources
+        && preparer::stage() == Stage::Idle
+        && !sunrise_client::android::native_libs_opened().is_empty()
+    {
+        return Step::ModsFailed(failure.to_owned());
     }
     if setup.prepared && preparer::stage() == Stage::Idle {
         return Step::Failed(format!("The prepared game files did not load: {failure}"));
@@ -474,6 +493,15 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
             None,
         ),
         Step::Failed(e) | Step::SignInFailed(e) => ("Something went wrong", e.clone(), None),
+        #[cfg(target_os = "android")]
+        Step::ModsFailed(e) => (
+            "Your native mods stopped the game",
+            "The game files are fine. A native mod's content didn't load, and the game doesn't \
+             start with it. Start without your native mods, then turn that mod off or update it \
+             on the Mods page."
+                .into(),
+            Some(e.lines().take(4).collect::<Vec<_>>().join("\n")),
+        ),
     }
 }
 
@@ -535,6 +563,11 @@ fn buttons(step: &Step) -> Vec<(String, Action)> {
             literal("Try again", Action::Retry),
             (tr("setup.import"), Action::Pick),
         ],
+        #[cfg(target_os = "android")]
+        Step::ModsFailed(_) => vec![literal(
+            "Start without native mods",
+            Action::WithoutNativeMods,
+        )],
         Step::SignInFailed(_) => vec![
             literal("Try again", Action::Retry),
             (tr("back"), Action::AccountBack),
@@ -686,7 +719,8 @@ impl Loading {
                 return;
             }
         };
-        let step = step(&self.setup, failure);
+        let resources = self.vanilla_root.join("sunrise-resources.json").is_file();
+        let step = step(&self.setup, failure, resources);
         let (title, body, note) = texts(&step);
         let mut ui = Ui::new(atlas, batch, (-1.0, -1.0));
         let (w, h) = (ui.w, ui.h);
@@ -1129,6 +1163,14 @@ impl Loading {
                 if let State::Code { code, .. } = accounts::state() {
                     let _ = sunrise_client::platform::clipboard_set(&code);
                 }
+            }
+            #[cfg(target_os = "android")]
+            Action::WithoutNativeMods => {
+                crate::game::native_libs_set_aside(
+                    "Your native mods stopped the game from loading, so it started without them. \
+                     Turn off or update the mod named below, then Compile again.",
+                );
+                crate::android::restart_app_saying("Starting without your native mods…");
             }
             Action::Pick => {
                 if !sunrise_client::platform::pick_file() {
