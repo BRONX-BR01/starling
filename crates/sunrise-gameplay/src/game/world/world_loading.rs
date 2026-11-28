@@ -526,7 +526,8 @@ pub fn worldgen_overrides_in_world(
         base_conditions,
         resources,
         &enabled,
-    )?;
+    )
+    .map_err(|error| error.to_string())?;
     worldgen_overrides_of(&stack.data_packs(Vec::new()), &conditions)
 }
 

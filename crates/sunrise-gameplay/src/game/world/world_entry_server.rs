@@ -655,7 +655,11 @@ impl crate::game::ServerGame<'_> {
                 .map(|(_, definition)| definition.name.clone())
                 .collect(),
         );
-        for registry in fixed.chain([BIOME_REGISTRY]) {
+        for registry in REGISTRY_KINDS
+            .iter()
+            .map(|table| table.key)
+            .chain([BIOME_REGISTRY])
+        {
             bind_tags(registry, &mut view)?;
         }
         // Painting.create's candidates: the world's painting_variant registry (the
