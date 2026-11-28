@@ -402,6 +402,22 @@ impl SnapshotJournalCoordinator {
     }
 }
 
+/// Internal helper that projects a host's [`SnapshotJournalCoordinator`] without forcing
+/// higher-ranked `'static` bounds on generic snapshot state in test journals.
+#[doc(hidden)]
+pub trait SnapshotCoordinatorAccess<H> {
+    fn coordinator<'a>(&'a mut self, host: &'a mut H) -> &'a mut SnapshotJournalCoordinator;
+}
+
+impl<H, F> SnapshotCoordinatorAccess<H> for F
+where
+    F: FnMut(&mut H) -> &mut SnapshotJournalCoordinator,
+{
+    fn coordinator<'a>(&'a mut self, host: &'a mut H) -> &'a mut SnapshotJournalCoordinator {
+        self(host)
+    }
+}
+
 /// Drains queued [`SnapshotJournal::on_root_commit`] callbacks after a root frame has closed.
 /// Matches NeoForge's `TransactionManager.processRootCommitQueue`: nested root commits append to
 /// the active drain rather than draining reentrantly, and a panicking callback does not stop
@@ -409,23 +425,27 @@ impl SnapshotJournalCoordinator {
 #[doc(hidden)]
 pub fn drain_root_commits<H: ServerHost>(
     host: &mut H,
-    mut coordinator: impl FnMut(&mut H) -> &mut SnapshotJournalCoordinator,
+    mut coordinator: impl SnapshotCoordinatorAccess<H>,
 ) {
-    if !coordinator(host).begin_root_drain() {
+    if !coordinator.coordinator(host).begin_root_drain() {
         return;
     }
-    struct DrainGuard<'a, H, F: FnMut(&mut H) -> &mut SnapshotJournalCoordinator> {
+    struct DrainGuard<'a, H, F: SnapshotCoordinatorAccess<H>> {
         host: &'a mut H,
         coordinator: F,
     }
-    impl<H, F: FnMut(&mut H) -> &mut SnapshotJournalCoordinator> Drop for DrainGuard<'_, H, F> {
+    impl<H, F: SnapshotCoordinatorAccess<H>> Drop for DrainGuard<'_, H, F> {
         fn drop(&mut self) {
-            (self.coordinator)(self.host).end_root_drain();
+            self.coordinator.coordinator(self.host).end_root_drain();
         }
     }
     let mut guard = DrainGuard { host, coordinator };
     let mut first_panic: Option<Box<dyn Any + Send>> = None;
-    while let Some(entry) = (guard.coordinator)(guard.host).pop_next_root_commit() {
+    while let Some(entry) = guard
+        .coordinator
+        .coordinator(guard.host)
+        .pop_next_root_commit()
+    {
         let host_dyn: &mut dyn ServerHost = &mut *guard.host;
         if let Err(payload) = catch_unwind(AssertUnwindSafe(move || entry.on_root_commit(host_dyn)))
         {

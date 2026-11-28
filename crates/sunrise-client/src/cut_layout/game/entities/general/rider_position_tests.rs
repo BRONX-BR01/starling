@@ -135,7 +135,7 @@ fn cart_with_rider(game: &mut ServerGame<'_>) -> (u32, u32) {
 }
 
 fn tick(game: &mut ServerGame<'_>) {
-    game.server.tickets.0.update(None);
+    game.server.chunk_ticking.tickets.update(None);
     game.begin_ordered_ticks();
     game.tick_general().unwrap();
 }

@@ -342,7 +342,7 @@ fn a_burning_row_takes_fire_damage_through_its_part() {
         let id = spawn(game, "mymod:dummy", [1, 2, 3, 11]);
         assert!(game.update_entity_base(Target::General(id), |b| b.fire_ticks = 21));
         let tick = |game: &mut ServerGame<'_>| {
-            game.server.tickets.0.update(None);
+            game.server.chunk_ticking.tickets.update(None);
             game.begin_ordered_ticks();
             game.tick_general().unwrap();
         };

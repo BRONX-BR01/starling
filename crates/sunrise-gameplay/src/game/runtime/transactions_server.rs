@@ -119,9 +119,12 @@ impl crate::game::ServerGame<'_> {
             guard.game.world.block_entities.publish_retirement();
         }
         if commit && guard.game.common.transactions.is_empty() {
-            mod_api::__private::drain_root_commits(guard.game, |game| {
+            fn coordinator<'a>(
+                game: &'a mut crate::game::ServerGame<'_>,
+            ) -> &'a mut mod_api::__private::SnapshotJournalCoordinator {
                 &mut game.common.transactions.snapshot_journals
-            });
+            }
+            mod_api::__private::drain_root_commits(guard.game, coordinator);
         }
         Some(if commit {
             StorageSettlement::Committed(owned)

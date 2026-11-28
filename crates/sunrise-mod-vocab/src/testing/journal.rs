@@ -1,7 +1,8 @@
 //! The transaction journal fake: what a host keeps on each transaction it opens.
 use crate::item::transaction::{
-    InvalidTransactionContext, SnapshotEntry, SnapshotJournalCoordinator, SnapshotJournalFrame,
-    SnapshotJournalId, TransactionFrame, drain_root_commits, resume_settlement_panic,
+    InvalidTransactionContext, SnapshotCoordinatorAccess, SnapshotEntry,
+    SnapshotJournalCoordinator, SnapshotJournalFrame, SnapshotJournalId, TransactionFrame,
+    drain_root_commits, resume_settlement_panic,
 };
 use crate::{ServerHost, TransactionContext, TransactionScopeError, TransactionUnavailable};
 
@@ -173,7 +174,16 @@ impl<S> FakeJournal<S> {
         scope.commit = commit;
         drop(scope);
         if commit && journal(host).kept.is_empty() {
-            drain_root_commits(host, |host| &mut journal(host).snapshots);
+            struct Access<H, S>(fn(&mut H) -> &mut FakeJournal<S>);
+            impl<H, S> SnapshotCoordinatorAccess<H> for Access<H, S> {
+                fn coordinator<'a>(
+                    &'a mut self,
+                    host: &'a mut H,
+                ) -> &'a mut SnapshotJournalCoordinator {
+                    &mut (self.0)(host).snapshots
+                }
+            }
+            drain_root_commits(host, Access(journal));
         }
         Ok(commit)
     }
