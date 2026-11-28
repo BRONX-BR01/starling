@@ -808,6 +808,9 @@ pub struct MeshTables {
     /// full block (`Info::face` 1): a face looking at it never shows.
     full_faces: Vec<u8>,
     pub visibility: FaceVisibility,
+    /// What the connected-texture rules that list neighbours join, by state (the client's synced
+    /// block tags replace the resources' own: [`Self::with_tag_rules`]).
+    connect_masks: crate::connected::ConnectMasks,
     water_still: u16,
     water_flow: u16,
     water_overlay: u16,
@@ -950,12 +953,25 @@ fn world_tint(tint: Tint, tints: &mut Tints, [x, y, z]: [i32; 3]) -> Option<u32>
     })
 }
 impl MeshTables {
-    /// Returns a copy of these mesh tables with a rebuilt [`FaceVisibility`] (for example
-    /// after synced block tags update tag-based face rules).
-    pub fn with_visibility(&self, visibility: FaceVisibility) -> Self {
+    /// Returns a copy of these mesh tables with any tables rebuilt after synced block tags change.
+    pub fn with_tag_rules(
+        &self,
+        visibility: Option<FaceVisibility>,
+        masks: Option<crate::connected::ConnectMasks>,
+    ) -> Self {
         let mut tables = self.clone();
-        tables.visibility = visibility;
+        if let Some(visibility) = visibility {
+            tables.visibility = visibility;
+        }
+        if let Some(masks) = masks {
+            tables.connect_masks = masks;
+        }
         tables
+    }
+
+    /// The compiled neighbours of the connected-texture rules that list them.
+    pub fn connect_masks(&self) -> &crate::connected::ConnectMasks {
+        &self.connect_masks
     }
 
     pub fn new(
@@ -1137,6 +1153,7 @@ impl MeshTables {
                 .collect(),
             info,
             visibility,
+            connect_masks: render.connected.masks(),
             water_still,
             water_flow,
             water_overlay,
@@ -2807,7 +2824,8 @@ impl Mesher<'_> {
         } else {
             let ctm_face = CtmFace::from_direction_index(q.facing as u8)
                 .expect("a model quad faces one of the six directions");
-            connected.pick(
+            connected.pick_with(
+                &self.tables.connect_masks,
                 id,
                 face.layer as u16,
                 ctm_face,
