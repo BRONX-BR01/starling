@@ -216,8 +216,8 @@ impl Screen for ExtrasScreen {
             act(page, r, Act::Slide(position as f32));
         }
     }
-    /// With the wheel extra on, the wheel over an item changes it, without a click; the mod's rows
-    /// let the list scroll.
+    /// With the wheel extra on, the wheel over a built-in item changes it, without a click; a
+    /// registered row that steps does the same, and other rows let the list scroll.
     fn wheel_step(&mut self, s: &mut Settings, row: ExtraRow, back: bool) -> Option<Vec<Output>> {
         match row {
             ExtraRow::Item(item) => {
@@ -422,7 +422,7 @@ mod tests {
         crate::widgets::end_frame(1);
         let size = (batch.width, batch.height);
         let cols = Columns::of(size.0, size.1).with_note_lines(NOTE_LINES);
-        // The first extra's row: without the Zoom mod there is no Mods group over it.
+        // The first extra's row.
         let first = ExtraRow::Item(Item::OwnNameTag);
         let at = shell.point_at(&s, size, first);
         let [x, y, w, h] = crate::widgets::linked_step(cols.search(), true).unwrap();
