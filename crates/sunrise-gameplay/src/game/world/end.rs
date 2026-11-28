@@ -1133,7 +1133,7 @@ impl crate::game::ServerGame<'_> {
                         IdentityDetails {
                             known_uuid: pearl
                                 .uuid
-                                .or_else(|| self.common.persist.uuid_of(id.get())),
+                                .or_else(|| self.common.persist.uuids.get(&id.get()).copied()),
                             ..IdentityDetails::default()
                         },
                         Some(location),

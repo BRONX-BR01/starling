@@ -392,7 +392,7 @@ impl EntityMemory {
         let record = Self::retained_record(
             dimension,
             id,
-            self.uuid_of(id),
+            self.uuids.get(&id).copied(),
             object.membership_identity(),
             RetainedReason::RefusedAdmission,
         );
@@ -434,7 +434,7 @@ impl EntityMemory {
         let record = Self::retained_record(
             dimension,
             id,
-            self.uuid_of(id),
+            self.uuids.get(&id).copied(),
             identity,
             RetainedReason::RemovedVehicle,
         );

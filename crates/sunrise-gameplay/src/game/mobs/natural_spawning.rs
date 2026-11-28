@@ -1911,7 +1911,7 @@ impl<'a> crate::game::ServerGame<'a> {
                 self.common.persist.membership_journal(),
                 self.common.dim,
                 join,
-                self.common.persist.uuid_of(id),
+                self.common.persist.uuids.get(&id).copied(),
             )));
         true
     }

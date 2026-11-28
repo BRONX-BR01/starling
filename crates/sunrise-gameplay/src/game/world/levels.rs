@@ -244,7 +244,7 @@ impl Parked {
                 exceptional_location(source.key(), kind, join),
                 id,
                 IdentityDetails {
-                    known_uuid: self.persist.uuid_of(id.get()),
+                    known_uuid: self.persist.uuids.get(&id.get()).copied(),
                     subtype,
                 },
                 Some(exceptional_location(
@@ -1540,7 +1540,7 @@ impl crate::game::ServerGame<'_> {
                         exceptional_location(from.key(), Kind::Mob, mob.join),
                         id,
                         IdentityDetails {
-                            known_uuid: self.common.persist.uuid_of(id.get()),
+                            known_uuid: self.common.persist.uuids.get(&id.get()).copied(),
                             subtype: mob_membership_subtype(&mob),
                         },
                         Some(exceptional_location(
