@@ -181,14 +181,25 @@ fn a_blended_first_write_keeps_the_copy() {
     ));
 }
 
+/// The first program discards the left half (pixel columns 0 to 7 of 16): colortex2 keeps the
+/// copy and draws the copy model's values, as with the right-half quad.
 #[test]
 #[ignore = "daily"]
 fn a_discard_in_the_first_write_keeps_the_copy() {
-    keeps_the_copy(accumulating(
-        VERTEX,
-        "    if (gl_FragCoord.x < 0.0) discard;\n",
-        "",
-    ));
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(gpu) = Fixture::new() else { return };
+    let discarding = || accumulating(VERTEX, "    if (gl_FragCoord.x < 8.0) discard;\n", "");
+    let mut post = gpu.build(discarding());
+    assert_eq!(post.swaps & COLORTEX2, 0);
+    let expected = vec![row(48, 56), row(96, 112), row(144, 168)];
+    assert_eq!(frames(&gpu, &mut post, 3), expected);
+    // The discarded half shows the hazard: forced to start on B, frame 2 differs.
+    let mut forced = gpu.build(discarding());
+    forced.swaps |= COLORTEX2;
+    assert_eq!(
+        frames(&gpu, &mut forced, 2),
+        vec![row(48, 56), row(64, 112)]
+    );
 }
 
 #[test]
