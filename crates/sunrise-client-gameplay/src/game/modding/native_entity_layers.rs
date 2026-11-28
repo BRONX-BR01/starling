@@ -38,8 +38,33 @@ use sunrise_sim::mobs::{Mob, MobType, Species};
 /// The player's entity type: its renderers are the player models', so its layers go to those.
 const PLAYER: &str = "minecraft:player";
 
+/// The armour stand entity type: draws through `armor_stands_client` and runs layers there.
+const ARMOR_STAND: &str = "minecraft:armor_stand";
+
 /// The player models, each with a renderer of its own.
 const PLAYER_MODELS: [PlayerModel; 2] = [PlayerModel::Wide, PlayerModel::Slim];
+
+/// Stock layers drawn by `ArmorStandRenderer`, in vanilla registration order.
+const ARMOR_STAND_STOCK_LAYERS: [StockLayer; 16] = [
+    StockLayer::Armor(ArmorLayerSlot::Head, ArmorLayerPass::Base),
+    StockLayer::Armor(ArmorLayerSlot::Head, ArmorLayerPass::Glint),
+    StockLayer::Armor(ArmorLayerSlot::Head, ArmorLayerPass::Trim),
+    StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Base),
+    StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Glint),
+    StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Trim),
+    StockLayer::Armor(ArmorLayerSlot::Legs, ArmorLayerPass::Base),
+    StockLayer::Armor(ArmorLayerSlot::Legs, ArmorLayerPass::Glint),
+    StockLayer::Armor(ArmorLayerSlot::Legs, ArmorLayerPass::Trim),
+    StockLayer::Armor(ArmorLayerSlot::Feet, ArmorLayerPass::Base),
+    StockLayer::Armor(ArmorLayerSlot::Feet, ArmorLayerPass::Glint),
+    StockLayer::Armor(ArmorLayerSlot::Feet, ArmorLayerPass::Trim),
+    StockLayer::HeldItem(Hand::Main),
+    StockLayer::HeldItem(Hand::Off),
+    StockLayer::CustomHead,
+    StockLayer::Wings,
+];
+
+const ARMOR_STAND_STOCK_MASK: StockLayerMask = mask_of(&ARMOR_STAND_STOCK_LAYERS);
 
 /// Stock layers drawn by `AvatarRenderer` for both player models, in vanilla registration order.
 const PLAYER_STOCK_LAYERS: [StockLayer; 22] = [
@@ -392,9 +417,11 @@ pub(in crate::game) struct LayerTable {
     mobs: FxHashMap<usize, Layers>,
     wide: Option<Layers>,
     slim: Option<Layers>,
+    armor_stand: Option<Layers>,
     hidden_mobs: FxHashMap<usize, StockLayerMask>,
     hidden_wide: StockLayerMask,
     hidden_slim: StockLayerMask,
+    hidden_armor_stand: StockLayerMask,
     stock_mobs: FxHashMap<usize, StockLayerMask>,
 }
 
@@ -440,6 +467,11 @@ impl LayerTable {
                 (!mask.is_empty()).then_some((Arc::as_ptr(kind) as usize, mask))
             })
             .collect();
+        let hidden_armor_stand = registration
+            .hidden_entity
+            .get(ARMOR_STAND)
+            .copied()
+            .unwrap_or(StockLayerMask::EMPTY);
         let hidden_mobs = registration
             .hidden_entity
             .into_iter()
@@ -451,10 +483,15 @@ impl LayerTable {
                 Some((Arc::as_ptr(kind) as usize, mask))
             })
             .collect();
+        let mut armor_stand = None;
         let mobs = registration
             .entity
             .into_iter()
             .filter_map(|(id, layers)| {
+                if id == ARMOR_STAND {
+                    armor_stand = resolved(layers);
+                    return None;
+                }
                 let kind = mob_types.get(&id)?;
                 Some((Arc::as_ptr(kind) as usize, resolved(layers)?))
             })
@@ -463,9 +500,11 @@ impl LayerTable {
             mobs,
             wide: resolved(registration.wide),
             slim: resolved(registration.slim),
+            armor_stand,
             hidden_mobs,
             hidden_wide: registration.hidden_wide,
             hidden_slim: registration.hidden_slim,
+            hidden_armor_stand,
             stock_mobs,
         }
     }
@@ -474,9 +513,11 @@ impl LayerTable {
         self.mobs.is_empty()
             && self.wide.is_none()
             && self.slim.is_none()
+            && self.armor_stand.is_none()
             && self.hidden_mobs.is_empty()
             && self.hidden_wide.is_empty()
             && self.hidden_slim.is_empty()
+            && self.hidden_armor_stand.is_empty()
     }
 
     /// The added layers of `mob`: its player model's for a player, else its type's.
@@ -762,6 +803,81 @@ impl crate::game::ClientGame<'_> {
         self.entity_layers(mob).layers
     }
 
+    /// The layers and hidden stock-layer mask the last load resolved for `minecraft:armor_stand`.
+    pub(in crate::game) fn armor_stand_layers(&self) -> ResolvedEntityLayers {
+        if !ANY.load(Ordering::Relaxed) {
+            return ResolvedEntityLayers::default();
+        }
+        let table = TABLE.read().unwrap_or_else(PoisonError::into_inner);
+        table
+            .as_ref()
+            .map_or_else(ResolvedEntityLayers::default, |t| ResolvedEntityLayers {
+                layers: t
+                    .armor_stand
+                    .as_ref()
+                    .filter(|layers| layers.iter().any(RegisteredLayer::is_enabled))
+                    .cloned(),
+                hidden: t.hidden_armor_stand,
+                supported: ARMOR_STAND_STOCK_MASK,
+            })
+    }
+
+    /// Runs registered entity layers on `minecraft:armor_stand`, lending `model` and an
+    /// armour-stand [`StockLayerDraw`] that can redraw any hidden stock layer.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::game) fn run_armor_stand_layers(
+        &self,
+        entity: &mod_api::EntityRenderState,
+        block: [i32; 3],
+        pose: glam::Mat4,
+        partial: f32,
+        light: u32,
+        camera: DVec3,
+        layers: &Layers,
+        model: Option<&dyn FrameModel>,
+        mut draw_stock: impl FnMut(StockLayer, &mut Vec<Vertex>) -> Result<(), String>,
+        out: &mut Vec<Vertex>,
+    ) {
+        struct StandStock<'a, F> {
+            draw_stock: &'a mut F,
+            out: &'a mut Vec<Vertex>,
+        }
+        impl<F: FnMut(StockLayer, &mut Vec<Vertex>) -> Result<(), String>> StockLayerDraw
+            for StandStock<'_, F>
+        {
+            fn draw_stock_layer(&mut self, layer: StockLayer) -> Result<(), String> {
+                (self.draw_stock)(layer, self.out)
+            }
+        }
+        for layer in layers.iter() {
+            let mut stock_out = Vec::new();
+            let drew = self.guarded_entity_draw(
+                layer.owner.as_ref(),
+                "entity layer",
+                "EntityRenderLayer::submit",
+                partial,
+                ARMOR_STAND,
+                block,
+                pose,
+                light,
+                None,
+                camera,
+                None,
+                out,
+                |draw| {
+                    let mut stock = StandStock {
+                        draw_stock: &mut draw_stock,
+                        out: &mut stock_out,
+                    };
+                    layer.layer.submit(entity, model, draw, &mut stock)
+                },
+            );
+            if drew && !stock_out.is_empty() {
+                out.extend_from_slice(&stock_out);
+            }
+        }
+    }
+
     /// Asks the mods for their layers and stock-layer hides on the renderers this load built
     /// (`rows` its entity types, `mod_renderers` the registered renderers) and resolves them.
     pub(in crate::game::client_side) fn resolve_entity_layers(
@@ -770,11 +886,12 @@ impl crate::game::ClientGame<'_> {
         mod_renderers: &BTreeMap<String, RegisteredEntityRenderer>,
     ) {
         let mob_types = self.common.res.mob_types();
-        let routed = |id: &str| mob_types.contains_key(id);
-        let stock_by_entity: BTreeMap<String, Vec<StockLayer>> = mob_types
+        let routed = |id: &str| mob_types.contains_key(id) || id == ARMOR_STAND;
+        let mut stock_by_entity: BTreeMap<String, Vec<StockLayer>> = mob_types
             .iter()
             .map(|(id, kind)| (id.clone(), stock_layers_for_mob(kind, self)))
             .collect();
+        stock_by_entity.insert(ARMOR_STAND.into(), ARMOR_STAND_STOCK_LAYERS.to_vec());
         let mut registration =
             LayerRegistration::new(rows, mod_renderers, &routed, &stock_by_entity);
         crate::game::client_side::native_hooks_client::register_entity_layers::native_register_entity_layers(
@@ -980,5 +1097,34 @@ mod tests {
                 }
             },
         );
+    }
+
+    #[test]
+    fn armor_stand_accepts_layers_and_hides_and_resolves_into_table() {
+        let rows = EntityTypeRows::parse(br#"{"minecraft:armor_stand":{"attributes":{}}}"#);
+        let renderers = BTreeMap::new();
+        let stock = BTreeMap::from([(ARMOR_STAND.into(), ARMOR_STAND_STOCK_LAYERS.to_vec())]);
+        let routed = |id: &str| id == ARMOR_STAND;
+        let mut registration = LayerRegistration::new(&rows, &renderers, &routed, &stock);
+        let target = LayerTarget::Entity(ARMOR_STAND.into());
+        assert_eq!(registration.stock_layers(&target), &ARMOR_STAND_STOCK_LAYERS);
+        let layer: Arc<dyn EntityRenderLayer> = Arc::new(NoDraw);
+        registration.add(target.clone(), layer.clone()).unwrap();
+        registration
+            .hide(
+                target,
+                StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Base),
+            )
+            .unwrap();
+        let owners = Mutex::default();
+        let table = LayerTable::resolve(registration, &HashMap::new(), &owners);
+        assert!(!table.is_empty());
+        assert!(table.hidden_armor_stand.contains(StockLayer::Armor(
+            ArmorLayerSlot::Chest,
+            ArmorLayerPass::Base
+        )));
+        let stand_layers = table.armor_stand.expect("armor_stand layers resolved");
+        assert_eq!(stand_layers.len(), 1);
+        assert!(Arc::ptr_eq(&stand_layers[0].layer, &layer));
     }
 }
