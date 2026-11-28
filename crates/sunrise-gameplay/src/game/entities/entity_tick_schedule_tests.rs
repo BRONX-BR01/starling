@@ -1291,14 +1291,33 @@ fn measure_mob_cuts(
     result.unwrap()
 }
 
+#[inline(always)]
+fn measure_mob_no_cut_controls() {
+    for mobs in [250, 1000, 2000] {
+        for stands in [0, 1000] {
+            let mut samples = [0.0; 5];
+            for sample in &mut samples {
+                *sample = measure_mob_cuts(mobs, stands, 0, false).0;
+            }
+            samples.sort_by(f64::total_cmp);
+            println!(
+                "no cuts M={mobs} S={stands} median us/tick={:.2} samples={samples:.2?}",
+                samples[2]
+            );
+        }
+    }
+}
+
 #[test]
 #[ignore = "daily"]
+#[inline(always)]
 fn measure_mob_projection_cuts() {
     if std::env::var_os("SUNRISE_MEASURE_MOB_CUTS").is_none() {
         return;
     }
     run_with_game_stack(|| {
         mod_platform::testing::with_mods(Arc::from([]), || {
+            measure_mob_no_cut_controls();
             for (mobs, cuts) in [
                 (250, &[100][..]),
                 (1000, &[100, 500]),
