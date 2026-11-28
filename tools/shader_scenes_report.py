@@ -29,8 +29,8 @@ SAME, DIFFERENT, INVALID, SETUP_FAILED = 0, 1, 2, 3
 
 # PNG -----------------------------------------------------------------------------------------------------------
 
-# Every way a picture can be damaged is a PictureError naming it (tools/png_exact.py, shared with the frame-identity
-# harness).
+# Every way a picture can be damaged is a PictureError naming it (tools/png_exact.py, whose rows and writer are the
+# frame-identity harness's).
 PictureError = png_exact.PngError
 
 
@@ -60,6 +60,7 @@ def read_png(path, size):
 def write_png(path, width, height, rgb):
     """An 8-bit RGB PNG of `rgb` (rows top to bottom)."""
     stride = width * 3
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     png_exact.write_png(path, width, height, [rgb[y * stride:(y + 1) * stride] for y in range(height)])
 
 

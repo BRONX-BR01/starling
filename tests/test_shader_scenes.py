@@ -1124,6 +1124,19 @@ class ReportTests(unittest.TestCase):
                                                                           "Permission denied)"])
             self.assertTrue(self.rows(report)["b"]["equal"])
 
+    def test_the_exact_reader_takes_the_frame_identity_formats(self):
+        from tools import png_exact
+        # A 16-bit RGB picture (the game's HDR PNG) and an 8-bit grey one, each 2x1.
+        for depth, colour, row in ((16, 2, bytes(range(12))), (8, 0, b"\x07\x09")):
+            with self.subTest(depth=depth, colour=colour), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "p.png"
+                header = struct.pack(">IIBBBBB", 2, 1, depth, colour, 0, 0, 0)
+                path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                                 + chunk(b"IDAT", zlib.compress(b"\0" + row)) + chunk(b"IEND", b""))
+                width, height, bpp, raw, kind = png_exact.decode(path)
+                self.assertEqual((width, height, bpp, kind), (2, 1, len(row) // 2, (depth, colour)))
+                self.assertEqual(png_exact.unfilter(width, height, bpp, raw), [bytearray(row)])
+
     def test_bytes_after_iend_or_after_the_compressed_stream_are_refused(self):
         rows = [bytes(12), bytes(12)]
         whole = png(4, 2, rows)

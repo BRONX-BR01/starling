@@ -64,15 +64,17 @@ import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import lab, png_exact
+from tools import lab
 
 RUN = lab.LOCAL / 'frame-identity'
 BASE_SRC = RUN / 'base-src'
@@ -142,11 +144,64 @@ def lavapipe():
 
 # 🤖 Agent: PNG, with the standard library only.
 
-# Read checked and written by tools/png_exact.py, which the scene suite's report shares: 8- and 16-bit grey, RGB and
-# RGBA (the game's HDR PNGs among them).
-read_png = png_exact.decode
-unfilter = png_exact.unfilter
-write_png = png_exact.write_png
+def read_png(path):
+    """Width, height, bytes per pixel, filtered stream, and (depth, colour type)."""
+    data = Path(path).read_bytes()
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError(f'{path}: not a PNG')
+    at, idat, header = 8, [], None
+    while at < len(data):
+        length, kind = struct.unpack('>I4s', data[at:at + 8])
+        body = data[at + 8:at + 8 + length]
+        if kind == b'IHDR':
+            header = struct.unpack('>IIBBBBB', body)
+        elif kind == b'IDAT':
+            idat.append(body)
+        at += 12 + length
+    width, height, depth, colour, _, _, interlace = header
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}[colour]
+    if interlace or depth not in (8, 16):
+        raise ValueError(f'{path}: {depth}-bit, interlace {interlace} is not what the game writes')
+    return width, height, channels * depth // 8, zlib.decompress(b''.join(idat)), (depth, colour)
+
+
+def unfilter(width, height, bpp, raw):
+    """The pixel rows of a decompressed PNG stream."""
+    stride = width * bpp
+    rows, previous = [], bytearray(stride)
+    for y in range(height):
+        kind = raw[y * (stride + 1)]
+        row = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        if kind == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 255
+        elif kind == 2:
+            for i in range(stride):
+                row[i] = (row[i] + previous[i]) & 255
+        elif kind == 3:
+            for i in range(stride):
+                left = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((left + previous[i]) >> 1)) & 255
+        elif kind == 4:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = previous[i]
+                c = previous[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                row[i] = (row[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(row)
+        previous = row
+    return rows
+
+
+def write_png(path, width, height, rows, colour=2):
+    """An 8-bit PNG of `rows` (bytes): RGB, width * 3 each, or with colour type 6 RGBA, width * 4."""
+    def chunk(kind, body):
+        return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
+    stream = b''.join(b'\0' + bytes(r) for r in rows)
+    Path(path).write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, colour, 0, 0, 0))
+                           + chunk(b'IDAT', zlib.compress(stream, 6)) + chunk(b'IEND', b''))
 
 
 def compare(base_path, head_path, diff_path):

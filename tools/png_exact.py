@@ -1,14 +1,20 @@
-"""PNG read and written exactly, with the standard library only: the pictures the game writes, for the tools that
-compare them pixel for pixel (tools/test_frame_identity_parity.py, tools/shader_scenes_report.py).
+"""PNG read exactly, with the standard library only: the pictures the game writes, for the scene suite's report
+(tools/shader_scenes_report.py), which compares them pixel for pixel.
 
 `decode` takes a whole, non-interlaced PNG of 8 or 16 bits per channel (grey, grey and alpha, RGB or RGBA: the
 game's 8-bit screenshots and its 16-bit HDR ones) and refuses every way a file can be damaged, naming it: a chunk
 running past the file, a bad CRC, an IHDR that is not the first chunk, short, repeated or of a method PNG doesn't
 define, a missing IEND or bytes after it, and a compressed stream that is invalid, cut short, followed by more
-bytes, or longer or shorter than the rows. `unfilter` gives the pixel rows; `write_png` writes 8-bit pictures."""
+bytes, or longer or shorter than the rows; it takes every format the frame-identity harness reads, its 16-bit HDR
+pictures among them. The pixel rows (`unfilter`) and the 8-bit writer (`write_png`) are that harness's own
+(tools/test_frame_identity_parity.py), shared by both tools."""
 import struct
+import sys
 import zlib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.test_frame_identity_parity import unfilter, write_png  # noqa: E402,F401
 
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # PNG's colour types and the channels each holds (PNG 1.2, 4.1.1): grey, RGB, grey and alpha, RGBA.
@@ -86,44 +92,3 @@ def decode(path, size=None):
         if raw[y * stride] > 4:
             raise PngError(f"{path}: unknown filter type {raw[y * stride]}")
     return width, height, bpp, raw, (depth, colour)
-
-
-def unfilter(width, height, bpp, raw):
-    """The pixel rows (bytearrays) of a decompressed, filtered PNG stream (PNG 1.2, 6: None, Sub, Up, Average,
-    Paeth, on bytes)."""
-    stride = width * bpp
-    rows, previous = [], bytearray(stride)
-    for y in range(height):
-        kind = raw[y * (stride + 1)]
-        row = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
-        if kind == 1:
-            for i in range(bpp, stride):
-                row[i] = (row[i] + row[i - bpp]) & 255
-        elif kind == 2:
-            for i in range(stride):
-                row[i] = (row[i] + previous[i]) & 255
-        elif kind == 3:
-            for i in range(stride):
-                left = row[i - bpp] if i >= bpp else 0
-                row[i] = (row[i] + ((left + previous[i]) >> 1)) & 255
-        elif kind == 4:
-            for i in range(stride):
-                a = row[i - bpp] if i >= bpp else 0
-                b = previous[i]
-                c = previous[i - bpp] if i >= bpp else 0
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                row[i] = (row[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        rows.append(row)
-        previous = row
-    return rows
-
-
-def write_png(path, width, height, rows, colour=2):
-    """An 8-bit PNG of `rows` (bytes each, unfiltered): RGB, width * 3 each, or with colour type 6 RGBA, width * 4."""
-    def chunk(kind, body):
-        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
-    stream = b"".join(b"\0" + bytes(r) for r in rows)
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_bytes(SIGNATURE + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, colour, 0, 0, 0))
-                           + chunk(b"IDAT", zlib.compress(stream, 6)) + chunk(b"IEND", b""))
