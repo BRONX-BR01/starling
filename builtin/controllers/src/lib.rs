@@ -1497,8 +1497,7 @@ mod asset_and_config_tests {
     use std::path::Path;
 
     fn pkg_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../sunrise-official/sunrise-native-mods/sunrise_controllers")
+        Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
     }
 
     #[test]

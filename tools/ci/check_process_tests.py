@@ -98,7 +98,19 @@ def offenders(root=ROOT):
     """(path, function, how, packages) for every un-ignored test of the game workspace that starts a process."""
     listed = spawn_names()
     folders = {}
-    for member in tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["members"]:
+    table = tomllib.loads((root / "Cargo.toml").read_text())
+    excluded = set(table["workspace"].get("exclude", ()))
+    members = []
+    for entry in table["workspace"]["members"]:
+        if any(ch in entry for ch in "*?["):
+            for match in sorted(root.glob(entry)):
+                if match.is_dir() and (match / "Cargo.toml").is_file():
+                    rel = match.relative_to(root).as_posix()
+                    if rel not in excluded:
+                        members.append(rel)
+        elif entry not in excluded:
+            members.append(entry)
+    for member in members:
         folders[member] = SHARED.get(member, (tomllib.loads((root / member / "Cargo.toml").read_text())["package"]["name"],))
     tracked = subprocess.run(["git", "ls-files", "-z", "--", "*.rs"], cwd=root, capture_output=True,
                              text=True, check=True).stdout.split("\0")

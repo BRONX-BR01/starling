@@ -8,7 +8,7 @@ members = [
     "crates/sunrise-mod-host",
     "crates/sunrise-game",
     "crates/sunrise-official",
-    "crates/sunrise-controllers",
+    "builtin/*",
     "crates/sunrise-heartbeat",
 
     "crates/sunrise-core",

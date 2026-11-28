@@ -86,7 +86,7 @@ INPUTS = ROOT / "crates/sunrise-mod-package/src/sdk/inputs.json"
 # The game libraries outside the API closure, in the runtime archive.
 GAME_LIBRARIES = ("sunrise_mod_host", "sunrise_official")
 # Statically linked built-in mod packages shipped beside the executable in the runtime slice.
-BUILTIN_MODS_SRC = "crates/sunrise-official/sunrise-native-mods"
+BUILTIN_MODS_SRC = "builtin"
 BUILTIN_MODS_DIR = "sunrise-native-mods"
 # The lowest of the libraries the prebuilt game is split into: every other one links it.
 SDK_BASE = "sunrise-core"

@@ -1563,8 +1563,8 @@ class BuiltInModsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, linux_package():
             root = Path(directory)
             staged, out, app = root / "staged", root / "out", root / "app"
-            source_root = staged / "crates/sunrise-official/sunrise-native-mods"
-            probe = source_root / "sunrise_probe"
+            source_root = staged / "builtin"
+            probe = source_root / "probe"
             (probe / "assets/sunrise_probe/lang").mkdir(parents=True)
             (probe / "sunrise-mod.toml").write_text(
                 'id = "sunrise_probe"\nname = "Probe"\nversion = "0.1.0"\nside = "client"\nbuiltin = true\n'
