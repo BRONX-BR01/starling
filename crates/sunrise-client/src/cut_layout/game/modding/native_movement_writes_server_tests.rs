@@ -398,7 +398,7 @@ fn server_player_in_place_move_corrects_survival_and_lets_creative_win() {
     let add_guest = |game: &mut sunrise_gameplay::game::ServerGame<'_>,
                      conn: u32,
                      name: &str,
-                     game_mode: u8| {
+                     game_mode: i32| {
         let (tx, rx) = mpsc::channel();
         let entity_id = game.take_entity_id() as i32;
         let mut guest = Guest::new(

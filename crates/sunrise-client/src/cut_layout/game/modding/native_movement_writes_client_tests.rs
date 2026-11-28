@@ -5,10 +5,13 @@ use mod_api::{ClientHost, MoveCause, MoveWriteError};
 use sunrise_core::{geometry::Vec3, random::RandomSource};
 use sunrise_gameplay_common::game::{
     boats_common::Boat, native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _,
-    tnt_common::PrimedTnt,
+    player_identity::PlayerIdentityGameExt1 as _, tnt_common::PrimedTnt,
 };
-use sunrise_items::items::ItemStack;
-use sunrise_sim::entities::ItemEntity;
+use sunrise_protocol::{
+    entity_data::{Value, serializer},
+    item::Stack,
+    packets::play::{self, Clientbound as C},
+};
 
 /// A client of a server whose local player is loaded, in the air over an empty chunk.
 fn loaded_client(game: &mut sunrise_client_gameplay::game::ClientGame<'_>) {
@@ -51,19 +54,25 @@ fn client_move_by_enforces_can_simulate_movement_and_other_writes_accept_remote_
         let boat = game.entity(52).unwrap();
 
         game.spawn_entity(53, "minecraft:item", [8.5, 64.0, 0.5], [0.0; 3]);
-        game.client
+        let stone = game
+            .client
             .remote
-            .as_mut()
+            .as_ref()
             .unwrap()
-            .pending_items
-            .remove(&53);
-        game.dropped.push(ItemEntity::new(
-            53,
-            ItemStack::new("minecraft:stone", 1),
-            Vec3::new(8.5, 64.0, 0.5),
-            Vec3::ZERO,
-            0.0,
-        ));
+            .builtin
+            .get("minecraft:item")
+            .unwrap()
+            .id("minecraft:stone")
+            .unwrap();
+        game.handle_packet(C::SetEntityData(play::SetEntityData {
+            id: 53,
+            values: vec![(
+                8,
+                serializer::ITEM_STACK,
+                Value::Item(Some(Stack::new(stone, 1))),
+            )],
+        }))
+        .unwrap();
         let item = game.entity(53).unwrap();
 
         game.spawn_entity(54, "minecraft:tnt", [10.5, 64.0, 0.5], [0.0; 3]);
