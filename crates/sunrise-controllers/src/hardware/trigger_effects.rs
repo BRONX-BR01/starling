@@ -24,16 +24,16 @@ pub(crate) fn effect(
             let c = charge.clamp(0.0, 1.0);
             let (start, lo, hi) = match intensity {
                 TriggerIntensity::Off => return TRIGGER_OFF,
-                TriggerIntensity::Weak => (2, 2.0, 4.0),
-                TriggerIntensity::Medium => (1, 4.0, 7.0),
-                TriggerIntensity::Strong => (0, 6.0, 8.0),
+                TriggerIntensity::Weak => (2, 1.0, 4.0),
+                TriggerIntensity::Medium => (2, 2.0, 7.0),
+                TriggerIntensity::Strong => (1, 3.0, 8.0),
             };
             trigger::feedback(start, (lo + (hi - lo) * c).round() as u8)
         }
         TriggerFeel::Click => {
             let strength = match intensity {
                 TriggerIntensity::Off => return TRIGGER_OFF,
-                TriggerIntensity::Weak => 5,
+                TriggerIntensity::Weak => 6,
                 TriggerIntensity::Medium | TriggerIntensity::Strong => 8,
             };
             trigger::weapon(catch_start, press, strength)
@@ -41,32 +41,31 @@ pub(crate) fn effect(
         TriggerFeel::Boost => {
             let strength = match intensity {
                 TriggerIntensity::Off => return TRIGGER_OFF,
-                TriggerIntensity::Weak => 4,
-                TriggerIntensity::Medium => 6,
-                TriggerIntensity::Strong => 8,
+                TriggerIntensity::Weak => 3,
+                TriggerIntensity::Medium => 5,
+                TriggerIntensity::Strong => 6,
             };
             trigger::weapon(catch_start, press, strength)
         }
         TriggerFeel::Brace => match intensity {
             TriggerIntensity::Off => TRIGGER_OFF,
-            TriggerIntensity::Weak => trigger::feedback(2, 3),
-            TriggerIntensity::Medium => trigger::feedback(1, 5),
-            TriggerIntensity::Strong => trigger::feedback(0, 7),
+            TriggerIntensity::Weak => trigger::feedback(2, 2),
+            TriggerIntensity::Medium => trigger::feedback(2, 3),
+            TriggerIntensity::Strong => trigger::feedback(2, 5),
         },
         TriggerFeel::Locked => match intensity {
             TriggerIntensity::Off => TRIGGER_OFF,
             TriggerIntensity::Weak => trigger::feedback(1, 6),
-            TriggerIntensity::Medium => trigger::feedback(1, 8),
-            TriggerIntensity::Strong => trigger::feedback(0, 8),
+            TriggerIntensity::Medium | TriggerIntensity::Strong => trigger::feedback(1, 8),
         },
         TriggerFeel::Texture(hardness) if hardness > 0.0 => {
-            let (start, lo, hi, scale) = match intensity {
+            let base = (1.0 + 1.6 * hardness.sqrt()).round().clamp(1.0, 5.0);
+            let amplitude = match intensity {
                 TriggerIntensity::Off => return TRIGGER_OFF,
-                TriggerIntensity::Weak => (1, 2.0, 4.0, 1.2),
-                TriggerIntensity::Medium => (1, 3.0, 7.0, 2.0),
-                TriggerIntensity::Strong => (0, 4.0, 8.0, 2.4),
+                TriggerIntensity::Weak => (base - 1.0).clamp(1.0, 3.0),
+                TriggerIntensity::Medium => base,
+                TriggerIntensity::Strong => (base + 1.0).clamp(2.0, 6.0),
             };
-            let amplitude = (lo - 1.0 + scale * hardness.sqrt()).round().clamp(lo, hi);
             // Sand and dirt a fine 40 Hz grit; stone 30; wood, deepslate and ores 20;
             // obsidian a 10 Hz chisel.
             let hertz = match hardness {
@@ -75,7 +74,7 @@ pub(crate) fn effect(
                 h if h < 5.0 => 20,
                 _ => 10,
             };
-            trigger::vibration(start, amplitude as u8, hertz)
+            trigger::vibration(1, amplitude as u8, hertz)
         }
         TriggerFeel::Texture(_) => TRIGGER_OFF,
     }
@@ -113,14 +112,14 @@ mod tests {
         assert_eq!(s.adaptive_triggers, TriggerIntensity::Medium);
         // Use is LT, attack RT by default (Medium intensity).
         let [left, right] = effects(&s, TriggerFeel::Draw(1.0), TriggerFeel::Texture(1.5));
-        assert_eq!(left, trigger::feedback(1, 7));
-        assert_eq!(right, trigger::vibration(1, 4, 30));
+        assert_eq!(left, trigger::feedback(2, 7));
+        assert_eq!(right, trigger::vibration(1, 3, 30));
         assert_eq!(
             effects(&s, TriggerFeel::Draw(0.0), TriggerFeel::Free),
-            [trigger::feedback(1, 4), TRIGGER_OFF]
+            [trigger::feedback(2, 2), TRIGGER_OFF]
         );
         // The catch gives way in the zone where the default threshold (0.4) presses: weapon
-        // 0x25, zones 2 and 4, strength 8 (stored 7) or 6 (stored 5) at Medium.
+        // 0x25, zones 2 and 4, strength 8 (stored 7) or 5 (stored 4) at Medium.
         let catch = |strength| [0x25, 0x14, 0x00, strength, 0, 0, 0, 0, 0, 0, 0];
         assert_eq!(
             effect(TriggerFeel::Click, 0.4, TriggerIntensity::Medium),
@@ -128,7 +127,7 @@ mod tests {
         );
         assert_eq!(
             effect(TriggerFeel::Boost, 0.4, TriggerIntensity::Medium),
-            catch(5)
+            catch(4)
         );
         // A deeper threshold moves it: zones 5 and 7.
         assert_eq!(
@@ -141,16 +140,16 @@ mod tests {
         );
         assert_eq!(
             effect(TriggerFeel::Brace, 0.4, TriggerIntensity::Medium),
-            trigger::feedback(1, 5)
+            trigger::feedback(2, 3)
         );
         assert_eq!(
             effect(TriggerFeel::Locked, 0.4, TriggerIntensity::Medium),
             trigger::feedback(1, 8)
         );
-        // Strong pushes to full-travel max resistance; Weak softens it.
+        // Strong is a moderate step up; Weak softens it.
         assert_eq!(
             effect(TriggerFeel::Draw(1.0), 0.4, TriggerIntensity::Strong),
-            trigger::feedback(0, 8)
+            trigger::feedback(1, 8)
         );
         assert_eq!(
             effect(TriggerFeel::Draw(1.0), 0.4, TriggerIntensity::Weak),
@@ -158,20 +157,28 @@ mod tests {
         );
         assert_eq!(
             effect(TriggerFeel::Brace, 0.4, TriggerIntensity::Strong),
-            trigger::feedback(0, 7)
+            trigger::feedback(2, 5)
         );
         // Harder blocks buzz harder and slower; instant-break blocks don't.
         assert_eq!(
             effect(TriggerFeel::Texture(0.5), 0.4, TriggerIntensity::Medium),
-            trigger::vibration(1, 3, 40)
+            trigger::vibration(1, 2, 40)
         );
         assert_eq!(
             effect(TriggerFeel::Texture(3.0), 0.4, TriggerIntensity::Medium),
-            trigger::vibration(1, 5, 20)
+            trigger::vibration(1, 4, 20)
         );
         assert_eq!(
             effect(TriggerFeel::Texture(50.0), 0.4, TriggerIntensity::Medium),
-            trigger::vibration(1, 7, 10)
+            trigger::vibration(1, 5, 10)
+        );
+        assert_eq!(
+            effect(TriggerFeel::Texture(50.0), 0.4, TriggerIntensity::Strong),
+            trigger::vibration(1, 6, 10)
+        );
+        assert_eq!(
+            effect(TriggerFeel::Texture(50.0), 0.4, TriggerIntensity::Weak),
+            trigger::vibration(1, 3, 10)
         );
         assert_eq!(
             effect(TriggerFeel::Texture(0.0), 0.4, TriggerIntensity::Medium),
