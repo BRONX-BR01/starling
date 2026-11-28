@@ -436,6 +436,8 @@ impl crate::game::ClientGame<'_> {
                     remote.client_data_maps = Default::default();
                     remote.client_data_maps_received = false;
                     remote.biome_keys = None;
+                    remote.client_base_transformers = None;
+                    remote.client_effective_transformers = None;
                     remote.datapack_vanilla_values = None;
                     remote.has_logical_player = false;
                     remote.viewed.clear();
@@ -489,6 +491,8 @@ impl crate::game::ClientGame<'_> {
                     r.datapacks = Default::default();
                     r.client_data_maps = Default::default();
                     r.client_data_maps_received = false;
+                    r.client_base_transformers = None;
+                    r.client_effective_transformers = None;
                     r.datapack_vanilla_values = None;
                     r.clear_attachments();
                     r.players.clear();

@@ -76,6 +76,14 @@ impl SideOps for crate::game::client_side::ClientState {
             &game.common.res.stations().professions
         }
     }
+    fn side_transformers<'__side_g>(
+        game: &'__side_g Self::Game<'_>,
+    ) -> Option<&'__side_g sunrise_sim::block_transform::Transformers> {
+        game.client
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.client_effective_transformers.as_deref())
+    }
     fn side_acting_player_uuid(game: &Self::Game<'_>) -> Option<u128> {
         game.client_acting_player_uuid()
     }

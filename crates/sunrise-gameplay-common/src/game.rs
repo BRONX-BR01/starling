@@ -3205,8 +3205,8 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             pos,
         };
         let fallback;
-        let transformers = match <Self::State as Side>::world_tables(self.side_state()) {
-            Some(tables) => &*tables.transformers,
+        let transformers = match self.side_transformers() {
+            Some(transformers) => transformers,
             None => {
                 fallback = self.res.transformers();
                 &*fallback

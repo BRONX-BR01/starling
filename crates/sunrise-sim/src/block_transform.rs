@@ -48,7 +48,7 @@ pub struct Transform {
     pub damage: u32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Transformers {
     transformers: HashMap<String, Vec<Transform>>,
     extra: HashMap<String, Vec<Transform>>,
@@ -630,6 +630,137 @@ pub fn append_generated_axe_transforms(
             axe.push(t);
         }
     }
+}
+
+fn tag_to_json_value(tag: &sunrise_core::nbt::Tag) -> Value {
+    use sunrise_core::nbt::Tag;
+    match tag {
+        Tag::End => Value::Null,
+        Tag::Byte(v) => Value::from(*v),
+        Tag::Short(v) => Value::from(*v),
+        Tag::Int(v) => Value::from(*v),
+        Tag::Long(v) => Value::from(*v),
+        Tag::Float(bits) => serde_json::Number::from_f64(f64::from(f32::from_bits(*bits)))
+            .map_or(Value::Null, Value::Number),
+        Tag::Double(bits) => {
+            serde_json::Number::from_f64(f64::from_bits(*bits)).map_or(Value::Null, Value::Number)
+        }
+        Tag::ByteArray(a) => Value::Array(a.iter().map(|v| Value::from(*v)).collect()),
+        Tag::String(s) => Value::String(s.clone()),
+        Tag::List(items) => Value::Array(items.iter().map(tag_to_json_value).collect()),
+        Tag::Compound(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), tag_to_json_value(v)))
+                .collect(),
+        ),
+        Tag::IntArray(a) => Value::Array(a.iter().map(|v| Value::from(*v)).collect()),
+        Tag::LongArray(a) => Value::Array(a.iter().map(|v| Value::from(*v)).collect()),
+    }
+}
+
+/// Decode one canonical synced `BlockTransformData` NBT compound through the same
+/// [`parse_transform`] implementation used on the server.
+pub fn parse_transform_tag(
+    tag: &sunrise_core::nbt::Tag,
+    registry: &BlockRegistry,
+) -> std::result::Result<Transform, String> {
+    let mut value = tag_to_json_value(tag);
+    if let Some(obj) = value.as_object_mut() {
+        for key in ["update_from_neighbors", "consume_on_use"] {
+            if let Some(n) = obj.get(key).and_then(Value::as_i64) {
+                obj.insert(key.to_owned(), Value::Bool(n != 0));
+            }
+        }
+    }
+    parse_transform(&value, registry, &|_| None, &|_| true)
+}
+
+/// Build client-side effective extra transformers from synced built-in data-map rows in
+/// NeoForge's `DataMapHooks` order: appenders -> generated oxidizables/waxables -> transformables.
+pub fn build_extra_from_synced_maps(
+    appenders: Option<&[(String, sunrise_core::nbt::Tag)]>,
+    oxidizables: Option<&[(String, sunrise_core::nbt::Tag)]>,
+    waxables: Option<&[(String, sunrise_core::nbt::Tag)]>,
+    transformables: Option<&[(String, sunrise_core::nbt::Tag)]>,
+    registry: &BlockRegistry,
+    rank: impl Fn(&str) -> u32,
+) -> std::result::Result<HashMap<String, Vec<Transform>>, String> {
+    use sunrise_core::nbt::Tag;
+    let mut extra: HashMap<String, Vec<Transform>> = HashMap::new();
+
+    if let Some(rows) = appenders {
+        for (transformer_id, tag) in rows {
+            let Tag::List(items) = tag else {
+                return Err(format!(
+                    "neoforge:block_transform_appenders ({transformer_id}): expected list"
+                ));
+            };
+            let entry = extra.entry(transformer_id.clone()).or_default();
+            for item in items {
+                entry.push(parse_transform_tag(item, registry)?);
+            }
+        }
+    }
+
+    let extract_generated = |rows: Option<&[(String, Tag)]>,
+                             field: &str|
+     -> Vec<(String, String)> {
+        let mut out: Vec<(u32, String, String)> = rows
+            .into_iter()
+            .flatten()
+            .filter_map(|(block, tag)| {
+                let Tag::Compound(map) = tag else {
+                    return None;
+                };
+                let generate = !matches!(map.get("generate_block_transform"), Some(Tag::Byte(0)));
+                if !generate {
+                    return None;
+                }
+                let Tag::String(target) = map.get(field)? else {
+                    return None;
+                };
+                Some((rank(block), target.clone(), block.clone()))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+        out.into_iter().map(|(_, from, to)| (from, to)).collect()
+    };
+    let ox_pairs = extract_generated(oxidizables, "next_oxidation_stage");
+    let wax_pairs = extract_generated(waxables, "waxed");
+    append_generated_axe_transforms(&mut extra, &ox_pairs, &wax_pairs, registry);
+
+    if let Some(rows) = transformables {
+        for (block_id, tag) in rows {
+            let Tag::Compound(map) = tag else {
+                return Err(format!(
+                    "neoforge:transformables ({block_id}): expected compound"
+                ));
+            };
+            if let (Some(Tag::String(transformer_id)), Some(data)) =
+                (map.get("transformer"), map.get("transform_data"))
+            {
+                let parsed = parse_transform_tag(data, registry)?;
+                extra
+                    .entry(transformer_id.clone())
+                    .or_default()
+                    .push(parsed);
+            } else if let Some(Tag::Compound(transformers)) = map.get("transformers") {
+                for (transformer_id, data) in transformers {
+                    let parsed = parse_transform_tag(data, registry)?;
+                    extra
+                        .entry(transformer_id.clone())
+                        .or_default()
+                        .push(parsed);
+                }
+            } else {
+                return Err(format!(
+                    "neoforge:transformables ({block_id}): expected transformer/transform_data or transformers"
+                ));
+            }
+        }
+    }
+
+    Ok(extra)
 }
 
 impl Provider {

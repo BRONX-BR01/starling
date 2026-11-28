@@ -53,7 +53,7 @@ impl ClientGame<'_> {
     /// entry the server sent without data (a known pack's) is the resource root's own file.
     /// Renderer-only pot patterns apply to both integrated and remote sessions; the integrated
     /// server shares the gameplay tables its server thread installed.
-    fn install_remote_registry_snapshots(&self) {
+    fn install_remote_registry_snapshots(&mut self) {
         use sunrise_sim::mobs::sulfur_cube;
         let Some(remote) = self.client.remote.as_ref() else {
             return;
@@ -115,15 +115,23 @@ impl ClientGame<'_> {
             return;
         }
         let transformers = entries("minecraft:block_transformer");
-        match sunrise_sim::block_transform::Transformers::build(
+        let built = match sunrise_sim::block_transform::Transformers::build(
             transformers.iter().map(|(id, value)| (id.as_str(), value)),
             self.common.pack.assets.registry,
         ) {
-            Ok(built) => self.common.res.set_transformers(Arc::new(built)),
+            Ok(built) => Arc::new(built),
             Err(error) => {
                 log::error!("Sunrise: the server's block transformers: {error}");
-                self.common.res.set_transformers(Arc::default());
+                Arc::default()
             }
+        };
+        if let Some(remote) = &mut self.client.remote {
+            remote.client_base_transformers = Some(built.clone());
+            remote.client_effective_transformers = Some(built.clone());
+        }
+        self.common.res.set_transformers(built);
+        if let Err(error) = self.rebuild_client_transformers() {
+            log::error!("Sunrise: remote data-map block transformers: {error}");
         }
         let archetypes = entries("minecraft:sulfur_cube_archetype");
         let tags = self

@@ -66,6 +66,12 @@ impl SideOps for crate::game::server_side::ServerState {
             &game.common.res.stations().professions
         }
     }
+    fn side_transformers<'__side_g>(
+        game: &'__side_g Self::Game<'_>,
+    ) -> Option<&'__side_g sunrise_sim::block_transform::Transformers> {
+        game.server_world_tables()
+            .map(|tables| &*tables.transformers)
+    }
     fn side_acting_player_uuid(game: &Self::Game<'_>) -> Option<u128> {
         game.server_acting_player_uuid()
     }

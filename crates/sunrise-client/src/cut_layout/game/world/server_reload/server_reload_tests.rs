@@ -1507,26 +1507,110 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
                     ("minecraft:item".to_owned(), DataMapsUpdateCause::ClientSync),
                 ]
             );
-            let reads = reads.lock().unwrap();
-            assert_eq!(
-                reads[2],
-                [
-                    Ok(Some(10)),
-                    Ok(Some(5)),
-                    Ok(None),
-                    Err(DataMapError::UnknownType),
-                    Err(DataMapError::UnknownType),
-                ]
-            );
-            assert_eq!(
-                reads[3],
-                [
-                    Ok(Some(25)),
-                    Ok(None),
-                    Ok(None),
-                    Err(DataMapError::UnknownType),
-                    Err(DataMapError::UnknownType),
-                ]
+            {
+                let reads = reads.lock().unwrap();
+                assert_eq!(
+                    reads[2],
+                    [
+                        Ok(Some(10)),
+                        Ok(Some(5)),
+                        Ok(None),
+                        Err(DataMapError::UnknownType),
+                        Err(DataMapError::UnknownType),
+                    ]
+                );
+                assert_eq!(
+                    reads[3],
+                    [
+                        Ok(Some(25)),
+                        Ok(None),
+                        Ok(None),
+                        Err(DataMapError::UnknownType),
+                        Err(DataMapError::UnknownType),
+                    ]
+                );
+            }
+
+            // Remote prediction: synced neoforge:block_transform_appenders installs a client-owned
+            // effective Transformers generation used by `block_transform`, and a reload clearing it
+            // removes the prediction.
+            let registry = client.pack.assets.registry;
+            client
+                .world
+                .chunks
+                .insert((0, 0), Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)));
+            let andesite = registry.default_state("minecraft:andesite").unwrap();
+            let cobblestone = registry.default_state("minecraft:cobblestone").unwrap();
+            client.world.set(2, 64, 2, andesite).unwrap();
+            let shovel = sunrise_items::items::ItemStack::new("minecraft:iron_shovel", 1);
+            let hit = sunrise_gameplay_common::game::Hit {
+                pos: [2, 64, 2],
+                face: [0, 1, 0],
+                point: [2.5, 65.0, 2.5],
+                inside: false,
+            };
+            assert!(client.block_transform(&shovel, &hit, false).is_none());
+
+            let appender_transform = sunrise_sim::block_transform::parse_transform(
+                &serde_json::json!({
+                    "block_state_provider": {
+                        "type": "minecraft:rule_based",
+                        "rules": [{
+                            "if_true": {
+                                "type": "minecraft:matching_blocks",
+                                "blocks": "minecraft:andesite"
+                            },
+                            "then": { "id": "minecraft:cobblestone" }
+                        }]
+                    },
+                    "sound": "minecraft:item.shovel.flatten"
+                }),
+                registry,
+                &|_| None,
+                &|_| true,
+            )
+            .unwrap();
+            let appender_sync = sunrise_sim::data_map_net::encode_sync_payload(
+                "minecraft:block_transformer",
+                &[(
+                    "neoforge:block_transform_appenders".to_owned(),
+                    vec![(
+                        "minecraft:shovel".to_owned(),
+                        Tag::List(vec![appender_transform.to_tag()]),
+                    )],
+                )],
+            )
+            .unwrap();
+            client
+                .apply_packet(sunrise_protocol::packets::play::Clientbound::CustomPayload(
+                    sunrise_protocol::packets::configuration::CustomPayload {
+                        channel: sunrise_sim::data_map_net::SYNC_CHANNEL.into(),
+                        data: appender_sync,
+                    },
+                ))
+                .unwrap();
+            let predicted = client
+                .block_transform(&shovel, &hit, false)
+                .expect("synced appender must apply on remote client prediction");
+            assert_eq!(predicted.0, cobblestone);
+
+            // Reload sync removing the appender clears the client prediction.
+            let cleared_sync = sunrise_sim::data_map_net::encode_sync_payload(
+                "minecraft:block_transformer",
+                &[("neoforge:block_transform_appenders".to_owned(), vec![])],
+            )
+            .unwrap();
+            client
+                .apply_packet(sunrise_protocol::packets::play::Clientbound::CustomPayload(
+                    sunrise_protocol::packets::configuration::CustomPayload {
+                        channel: sunrise_sim::data_map_net::SYNC_CHANNEL.into(),
+                        data: cleared_sync,
+                    },
+                ))
+                .unwrap();
+            assert!(
+                client.block_transform(&shovel, &hit, false).is_none(),
+                "reloaded empty appender must clear client transform prediction"
             );
         });
     });

@@ -761,12 +761,97 @@ impl crate::game::ClientGame<'_> {
             }
         }
         if let Some(remote) = &mut self.client.remote {
+            let needs_transforms =
+                registry == "minecraft:block" || registry == "minecraft:block_transformer";
+            let next_effective = if needs_transforms {
+                let candidate_entries = |reg: &str, map_id: &str| {
+                    if reg == registry {
+                        maps.get(map_id).map(Vec::as_slice)
+                    } else {
+                        remote.client_data_maps.entries(reg, map_id).ok()
+                    }
+                };
+                let block_table = &self.common.res.behaviours().table;
+                let extra = sunrise_sim::block_transform::build_extra_from_synced_maps(
+                    candidate_entries(
+                        "minecraft:block_transformer",
+                        "neoforge:block_transform_appenders",
+                    ),
+                    candidate_entries("minecraft:block", "neoforge:oxidizables"),
+                    candidate_entries("minecraft:block", "neoforge:waxables"),
+                    candidate_entries("minecraft:block", "neoforge:transformables"),
+                    self.common.pack.assets.registry,
+                    |name| {
+                        block_table
+                            .block_by_name(name)
+                            .map_or(u32::MAX, |id| u32::from(id.0))
+                    },
+                )
+                .map_err(|error| {
+                    DetailedPacketError(format!(
+                        "Failed to handle registry data map sync for {registry}: {error}"
+                    ))
+                })?;
+                let base = remote
+                    .client_base_transformers
+                    .clone()
+                    .unwrap_or_else(|| self.common.res.transformers());
+                Some(Arc::new((**base).clone().with_extra(extra)))
+            } else {
+                None
+            };
             remote
                 .client_data_maps
                 .replace_registry(registry.clone(), maps);
             remote.client_data_maps_received = true;
+            if let Some(effective) = next_effective {
+                remote.client_effective_transformers = Some(effective);
+            }
         }
         self.native_data_maps_updated(&registry, mod_api::DataMapsUpdateCause::ClientSync);
+        Ok(())
+    }
+
+    /// Rebuild `remote.client_effective_transformers` from `client_base_transformers` and
+    /// any already-received synced transform / oxidizable / waxable data-map rows.
+    pub(in crate::game::client_side) fn rebuild_client_transformers(&mut self) -> Result<()> {
+        let Some(remote) = &mut self.client.remote else {
+            return Ok(());
+        };
+        let block_table = &self.common.res.behaviours().table;
+        let extra = sunrise_sim::block_transform::build_extra_from_synced_maps(
+            remote
+                .client_data_maps
+                .entries(
+                    "minecraft:block_transformer",
+                    "neoforge:block_transform_appenders",
+                )
+                .ok(),
+            remote
+                .client_data_maps
+                .entries("minecraft:block", "neoforge:oxidizables")
+                .ok(),
+            remote
+                .client_data_maps
+                .entries("minecraft:block", "neoforge:waxables")
+                .ok(),
+            remote
+                .client_data_maps
+                .entries("minecraft:block", "neoforge:transformables")
+                .ok(),
+            self.common.pack.assets.registry,
+            |name| {
+                block_table
+                    .block_by_name(name)
+                    .map_or(u32::MAX, |id| u32::from(id.0))
+            },
+        )
+        .map_err(|error| DetailedPacketError(error))?;
+        let base = remote
+            .client_base_transformers
+            .clone()
+            .unwrap_or_else(|| self.common.res.transformers());
+        remote.client_effective_transformers = Some(Arc::new((**base).clone().with_extra(extra)));
         Ok(())
     }
     /// One vanilla active cache: `(2 * (max(2, client_view_distance) + 3) + 1)^2` columns
