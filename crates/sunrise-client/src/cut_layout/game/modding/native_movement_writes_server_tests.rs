@@ -338,7 +338,7 @@ fn server_player_movement_writes_match_vanilla_packets_for_self_and_trackers() {
 fn server_player_in_place_move_corrects_survival_and_lets_creative_win() {
     let mut resources = None;
     let mut test_game = server_game(&mut resources);
-    let game: &mut sunrise_gameplay::game::ServerGame<'_> = &mut test_game;
+    let game = test_game.game_mut();
     game.build_registries();
     game.set_allow_commands(true);
     let stone = game

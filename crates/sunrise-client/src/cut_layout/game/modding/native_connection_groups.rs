@@ -1158,7 +1158,7 @@ mod tests {
                 .unwrap()
                 .0;
             let presented = mod_api::Appearance::new(
-                game.block_state_id("minecraft:stone").unwrap(),
+                <dyn mod_api::Host>::block_state_id(game, "minecraft:stone").unwrap(),
                 0b10_0010,
             );
             let pos = [1, 64, 2];
