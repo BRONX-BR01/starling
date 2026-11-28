@@ -4549,7 +4549,7 @@ pub(crate) mod tests {
         g.menu = Some(Menu {
             window: 1,
             active_chest: Some(generation),
-            block_openers: None,
+            block_openers: Some(Arc::new([Some((k, generation)), None])),
             kind: 2,
             pos: Some(k),
             slots: Slots::Ender,
