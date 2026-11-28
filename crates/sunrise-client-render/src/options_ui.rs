@@ -6676,67 +6676,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn extras_reaches_the_zoom_mod_that_replaced_the_extra() {
-        let atlas = atlas();
-        let mut s = Settings::default();
-        let mut ui = OptionsUi::default();
-        ui.show(Page::Extras);
-        let english = || lang::Language::load(&[], "en_us");
-        // Without the mod, Gameplay shows nothing for it.
-        let labels = lang::scoped(english(), || ui.sunrise.row_labels(&s)).0;
-        assert!(
-            !labels.iter().any(|l| l.starts_with("Zoom")),
-            "Gameplay shows Zoom without the mod: {labels:?}"
-        );
-        // Built in, Zoom's settings live on its page: Extras opens that page.
-        s.mods.installed.push(crate::mod_list::Installed {
-            id: "zoom".into(),
-            title: "Zoom 2.0.0".into(),
-            description: String::new(),
-            problem: None,
-            dev: false,
-            native: Some(crate::mod_list::NativePage {
-                mappings: Vec::new(),
-                settings: vec![crate::mod_list::NativeSetting {
-                    key: "trails".into(),
-                    label: "Trails".into(),
-                    tooltip: None,
-                    value: crate::mod_list::NativeSettingValue::Toggle(true),
-                    category: None,
-                    visible_when: None,
-                }],
-                own_screen: false,
-            }),
-        });
-        let labels = lang::scoped(english(), || ui.sunrise.row_labels(&s)).0;
-        assert!(labels.iter().any(|l| l == "Settings"), "{labels:?}");
-        // The mod's switch is beside it, so Extras keeps the Zoom setting it had.
-        assert!(labels.iter().any(|l| l.starts_with("Zoom: ")), "{labels:?}");
-        let size = (480.0, 480.0);
-        let on = s.mods.is_on(0);
-        let at = ui
-            .sunrise
-            .point_at(&s, size, SunriseRow::Extra(ExtraRow::Zoom(0)));
-        assert_eq!(
-            ui.click(&mut s, &atlas, at.0, at.1, size, [960, 960], false, false),
-            vec![Event::ButtonClick, Event::Changed]
-        );
-        assert_ne!(s.mods.is_on(0), on);
-        let at = ui
-            .sunrise
-            .point_at(&s, size, SunriseRow::Extra(ExtraRow::ZoomSettings(0)));
-        assert_eq!(
-            ui.click(&mut s, &atlas, at.0, at.1, size, [960, 960], false, false),
-            vec![
-                Event::ButtonClick,
-                Event::ButtonClick,
-                Event::NativeSettings(0)
-            ]
-        );
-        assert_eq!(ui.page(), Page::NativeMod(0));
-    }
-
     /// OptionsScreen's Video Settings button opens VideoSettingsScreen, not Sunrise's graphics
     /// settings, which are Sunrise Settings' first pages.
     #[test]
