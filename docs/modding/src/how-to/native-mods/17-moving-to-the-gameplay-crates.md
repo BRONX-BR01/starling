@@ -299,6 +299,12 @@ Shared methods in `SideGame<'g>` extension-trait default bodies have no replacem
 
 Look up any individual target in [`docs/modding/migration/gameplay-crates-targets.tsv`](https://github.com/sunrise-org/sunrise/blob/main/docs/modding/migration/gameplay-crates-targets.tsv) to see its `status` and `note`.
 
+### Mob projection in later builds
+
+Remove mixins targeting `sunrise_gameplay_common::game::creatures::seen` when the target is absent from the pinned build's function index. The split map records where it moved at the time of the split. Later builds reuse mob projections across entity turns and omit this replacement point so moddable builds can take the same path.
+
+Use `entity_tick_pre` or `entity_tick_post` with the hook's `Host` to read live entity state, or `entity_size` to change dimensions when the game recalculates them. Mods that supplied a complete substitute projection have no direct equivalent. See the [entity hook guide](../entities/entity-hooks.md).
+
 ### New replacement points on `CommonGame`
 
 The split also adds 424 new physical replacement slots (423 selectable, including 372 inherent methods on `CommonGame<'_>` and 9 forwarding or lowering adapters). Which of these newly exposed points remain replaceable is subject to change. Prefer a typed `mod_api` hook or a gameplay-side caller over targeting a newly exposed `CommonGame` helper or adapter.

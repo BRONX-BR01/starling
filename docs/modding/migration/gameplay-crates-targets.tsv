@@ -700,7 +700,7 @@ sunrise_client::game::creatures::projectile_targets::extents	sunrise_gameplay_co
 sunrise_client::game::creatures::projectile_targets::is_pickable_projectile	sunrise_gameplay_common::game::creatures::projectile_targets::is_pickable_projectile	moved	
 sunrise_client::game::creatures::projectile_targets::knot_bounds	sunrise_gameplay_common::game::creatures::projectile_targets::knot_bounds	moved	
 sunrise_client::game::creatures::projectile_targets::projectile_skips_no_physics	sunrise_gameplay_common::game::creatures::projectile_targets::projectile_skips_no_physics	moved	
-sunrise_client::game::creatures::seen	sunrise_gameplay_common::game::creatures::seen	moved	
+sunrise_client::game::creatures::seen	sunrise_gameplay_common::game::creatures::seen	moved	removed in later builds that reuse mob projections
 sunrise_client::game::creatures::thrown_item_axes	sunrise_gameplay_common::game::creatures::thrown_item_axes	moved	
 sunrise_client::game::creatures::thrown_item_quad	sunrise_gameplay_common::game::creatures::thrown_item_quad	moved	
 sunrise_client::game::creatures::to_loot	sunrise_gameplay_common::game::creatures::to_loot	moved	

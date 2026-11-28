@@ -3,7 +3,7 @@ use crate::game::server_side::tick_schedule::{drain_stand_cut, stand_cut_before_
 use std::collections::hash_map::Entry;
 use sunrise_gameplay_common::game::{
     combat_common::PlayerCredit,
-    creatures::{borrowed_tick::MobRefresh, with_unreplaced_seen},
+    creatures::borrowed_tick::MobRefresh,
     entity_memory::OffLevel,
     native_ticks,
 };
@@ -427,8 +427,7 @@ impl crate::game::ServerGame<'_> {
                 villager_slots.push(i as u32);
             }
         }
-        let allow_recording =
-            !self.server.ordered.armor_stands.is_empty() && with_unreplaced_seen(|| ()).is_some();
+        let allow_recording = !self.server.ordered.armor_stands.is_empty();
         #[cfg(any(test, feature = "test-support"))]
         let allow_recording = allow_recording && !FORCE_LEGACY_MOB_REFRESH.get();
         let mut recording = false;
