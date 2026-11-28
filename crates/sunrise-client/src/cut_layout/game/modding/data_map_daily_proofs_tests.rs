@@ -437,7 +437,12 @@ fn large_snapshot_above_one_mib_syncs_and_replaces_on_joined_client() {
         |pack, server, client, client_syncs| {
             // Build a >1 MiB synced snapshot (~200 items x 6 KiB = ~1.2 MiB) and deliver it
             // through real `/reload` -> TCP -> joined client receive path -> typed mod API.
-            let mut item_ids: Vec<String> = server.items().items.keys().cloned().collect();
+            let mut item_ids: Vec<String> = server
+                .items()
+                .items
+                .keys()
+                .map(ToString::to_string)
+                .collect();
             item_ids.sort();
             item_ids.truncate(200);
             assert!(
