@@ -1053,21 +1053,39 @@ fn native_libs_follow() {
     }
     let abi = releases::process_abi();
     let cache = dir().join(STORE_LIBS);
-    let mut libraries = Vec::new();
-    for (_, w) in &wanted {
-        let job = store::job_of(&w.source, abi);
-        let row = std::fs::read_to_string(cache.join(format!("{job}.json")))
+    let cached = |job: &str| {
+        std::fs::read_to_string(cache.join(format!("{job}.json")))
             .ok()
-            .and_then(|text| serde_json::from_str::<store::Library>(&text).ok());
-        match row {
-            Some(library)
-                if file_sha256(&cache.join(&library.file)).as_deref()
-                    == Some(library.sha256.as_str()) =>
-            {
-                libraries.push(library)
-            }
-            // One the phone doesn't have: Compile fetches it.
-            _ => {}
+            .and_then(|text| serde_json::from_str::<store::Library>(&text).ok())
+            .filter(|library| {
+                file_sha256(&cache.join(&library.file)).as_deref() == Some(library.sha256.as_str())
+            })
+    };
+    // Two or more mods with mixins play from one library of them all (compile_from_store): the
+    // one of these very mods, never a library of one of them alone beside it.
+    let mixins: Vec<&(PathBuf, store::Wanted)> = wanted
+        .iter()
+        .filter(|(path, _)| has_mixin_rows(path))
+        .collect();
+    let together = mixins.len() >= 2;
+    let mut libraries = Vec::new();
+    if together {
+        let digests: Option<Vec<String>> =
+            mixins.iter().map(|(path, _)| file_sha256(path)).collect();
+        if let Some(library) = digests
+            .map(|digests| store::job_of(&store::set_source(&digests), abi))
+            .and_then(|job| cached(&job))
+        {
+            libraries.push(library);
+        }
+    }
+    for (_, w) in &wanted {
+        if together && mixins.iter().any(|(_, m)| m.id == w.id) {
+            continue;
+        }
+        // One the phone doesn't have: Compile fetches it.
+        if let Some(library) = cached(&store::job_of(&w.source, abi)) {
+            libraries.push(library);
         }
     }
     if let Err(e) = put_native_libs(&libraries, &wanted) {
@@ -1148,6 +1166,44 @@ pub(crate) fn native_libs_refused(refusals: &[String], code: i32) -> ! {
     }
     // SAFETY: nothing of the process is used after this; the files above are written and closed.
     unsafe { _exit(code) }
+}
+
+/// The native mods whose packages hold a file a failed load names (`data/<namespace>/….json`, as a
+/// refused recipe's line says it), by id: those to turn off so the others play.
+pub(crate) fn native_mods_failing(failure: &str) -> Vec<String> {
+    let named: BTreeSet<&str> = failure
+        .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+        .filter(|word| {
+            word.starts_with("data/")
+                && word.ends_with(".json")
+                && std::path::Path::new(word)
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+        })
+        .collect();
+    let mut ids: Vec<String> = std::fs::read_dir(native_libs().join(PACKAGES))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|package| named.iter().any(|file| package.path().join(file).is_file()))
+        .filter_map(|package| package.file_name().to_str().map(str::to_owned))
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// The native mods `ids` turned off, as the Mods page's switch turns them, with `notice` for the
+/// Mods page at the next start: that start makes the libraries again without them
+/// (`native_libs_at_start`), and the others play.
+pub(crate) fn turn_off_native_mods(ids: &[String], notice: &str) {
+    let folder = std::env::current_dir().unwrap_or_default();
+    let mut list = sunrise_client::mod_list::ModList::load(&folder);
+    list.disabled.extend(ids.iter().cloned());
+    if let Err(e) = list.save(&folder) {
+        log::warn!("Sunrise: could not turn off {ids:?}: {e}");
+    }
+    let _ = std::fs::create_dir_all(dir());
+    let _ = std::fs::write(dir().join("notice"), notice);
 }
 
 /// [`NATIVE_LIBS`] set aside (`native-libs.refused`, which Compile makes again) and `notice` for the

@@ -66,8 +66,13 @@ enum Step {
     /// The prepared files are there and the game didn't load with the native mods on: their content
     /// refused it (a recipe naming an item nothing registers, say, which Sunrise refuses the whole
     /// load for). Not the files to set up again, which the start screen offered (2026-11-28).
+    /// The native mods whose packages hold what failed (`game::native_mods_failing`): turning them
+    /// off lets the others play. Empty when none can be told: then the start goes without them all.
     #[cfg(target_os = "android")]
-    ModsFailed(String),
+    ModsFailed {
+        failure: String,
+        mods: Vec<String>,
+    },
     /// The sign-in failed (an account without the game, say): playing offline is offered too.
     SignInFailed(String),
 }
@@ -109,6 +114,10 @@ enum Action {
     /// After the native mods stopped the load: the next start goes without them.
     #[cfg(target_os = "android")]
     WithoutNativeMods,
+    /// After the native mods stopped the load: the ones whose files failed are turned off, and the
+    /// next start plays the others.
+    #[cfg(target_os = "android")]
+    TurnOffFailing,
     /// While it waits: to the water, back from it, or to the game's settings.
     Fish,
     Back,
@@ -238,7 +247,10 @@ fn step(setup: &Setup, failure: &str, resources: bool) -> Step {
         && preparer::stage() == Stage::Idle
         && !sunrise_client::android::native_libs_opened().is_empty()
     {
-        return Step::ModsFailed(failure.to_owned());
+        return Step::ModsFailed {
+            failure: failure.to_owned(),
+            mods: crate::game::native_mods_failing(failure),
+        };
     }
     if setup.prepared && preparer::stage() == Stage::Idle {
         return Step::Failed(format!("The prepared game files did not load: {failure}"));
@@ -494,13 +506,21 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
         ),
         Step::Failed(e) | Step::SignInFailed(e) => ("Something went wrong", e.clone(), None),
         #[cfg(target_os = "android")]
-        Step::ModsFailed(e) => (
+        Step::ModsFailed { failure, mods } => (
             "Your native mods stopped the game",
-            "The game files are fine. A native mod's content didn't load, and the game doesn't \
-             start with it. Start without your native mods, then turn that mod off or update it \
-             on the Mods page."
-                .into(),
-            Some(e.lines().take(4).collect::<Vec<_>>().join("\n")),
+            if mods.is_empty() {
+                "The game files are fine. A native mod's content didn't load, and the game doesn't \
+                 start with it. Start without your native mods, then turn that mod off or update \
+                 it on the Mods page."
+                    .into()
+            } else {
+                format!(
+                    "The game files are fine. Content of {} didn't load, and the game doesn't start \
+                     with it. Turn it off and play with your other mods, or update it later.",
+                    mods.join(", ")
+                )
+            },
+            Some(failure.lines().take(4).collect::<Vec<_>>().join("\n")),
         ),
     }
 }
@@ -564,7 +584,15 @@ fn buttons(step: &Step) -> Vec<(String, Action)> {
             (tr("setup.import"), Action::Pick),
         ],
         #[cfg(target_os = "android")]
-        Step::ModsFailed(_) => vec![literal(
+        Step::ModsFailed { mods, .. } if !mods.is_empty() => vec![
+            (
+                format!("Turn off {} and play", mods.join(", ")),
+                Action::TurnOffFailing,
+            ),
+            literal("Start without native mods", Action::WithoutNativeMods),
+        ],
+        #[cfg(target_os = "android")]
+        Step::ModsFailed { .. } => vec![literal(
             "Start without native mods",
             Action::WithoutNativeMods,
         )],
@@ -1163,6 +1191,19 @@ impl Loading {
                 if let State::Code { code, .. } = accounts::state() {
                     let _ = sunrise_client::platform::clipboard_set(&code);
                 }
+            }
+            #[cfg(target_os = "android")]
+            Action::TurnOffFailing => {
+                let mods = crate::game::native_mods_failing(self.failure.as_deref().unwrap_or(""));
+                crate::game::turn_off_native_mods(
+                    &mods,
+                    &format!(
+                        "{} stopped the game from loading, so it is off now and your other mods \
+                         play. Update it, or turn it on again once it is fixed.",
+                        mods.join(", ")
+                    ),
+                );
+                crate::android::restart_app_saying("Starting with your other mods…");
             }
             #[cfg(target_os = "android")]
             Action::WithoutNativeMods => {

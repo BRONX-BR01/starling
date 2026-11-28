@@ -1436,7 +1436,9 @@ mod native_builds;
 #[cfg(target_os = "android")]
 pub(crate) use native_builds::native_libs_at_start;
 #[cfg(target_os = "android")]
-pub(crate) use native_builds::{native_libs_refused, native_libs_set_aside};
+pub(crate) use native_builds::{
+    native_libs_refused, native_libs_set_aside, native_mods_failing, turn_off_native_mods,
+};
 #[path = "game/modding/native_hotbar_slot.rs"]
 mod native_hotbar_slot;
 #[cfg(test)]
