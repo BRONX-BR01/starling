@@ -846,7 +846,7 @@ impl Transformers {
     /// `DataMapHooks.appendDatamapTransformers`: evaluate `id`'s base transforms
     /// followed by any data-map appended transforms (`neoforge:block_transform_appenders`
     /// then `neoforge:transformables`).
-    pub fn apply_with_extra<'a>(
+    fn apply_with_extra<'a>(
         &'a self,
         extra: Option<&'a [Transform]>,
         items: &Items,

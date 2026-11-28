@@ -25,9 +25,10 @@ pub const KNOWN_REPLY_CHANNEL: &str = "sunrise:data_map_known_reply";
 /// (`RegistryDataMapSyncPayload`).
 pub const SYNC_CHANNEL: &str = "sunrise:data_map_sync";
 
-/// Built-in synced NeoForge data maps (`NeoForgeDataMaps.java`, all `.synced(..., false)` /
-/// `Optional`).
-pub const BUILTIN_SYNCED_MAPS: &[(&str, &str)] = &[
+/// Built-in synced block and block-transformer NeoForge data maps (`NeoForgeDataMaps.java`,
+/// all `.synced(..., false)` / `Optional`). Mob, biome, profession, game-event, and item
+/// built-in synced maps come from [`crate::neoforge_mob_maps::MAPS`].
+const BUILTIN_BLOCK_SYNCED_MAPS: &[(&str, &str)] = &[
     ("minecraft:block", "neoforge:flammable"),
     ("minecraft:block", "neoforge:oxidizables"),
     ("minecraft:block", "neoforge:waxables"),
@@ -36,17 +37,15 @@ pub const BUILTIN_SYNCED_MAPS: &[(&str, &str)] = &[
         "minecraft:block_transformer",
         "neoforge:block_transform_appenders",
     ),
-    (
-        "minecraft:entity_type",
-        "neoforge:acceptable_villager_distances",
-    ),
-    ("minecraft:entity_type", "neoforge:monster_room_mobs"),
-    ("minecraft:entity_type", "neoforge:parrot_imitations"),
-    ("minecraft:worldgen/biome", "neoforge:villager_types"),
-    ("minecraft:villager_profession", "neoforge:raid_hero_gifts"),
-    ("minecraft:game_event", "neoforge:vibration_frequencies"),
-    ("minecraft:item", "neoforge:villager_compostables"),
 ];
+
+/// Whether `(registry, map_id)` is one of NeoForge's built-in synced data maps.
+pub fn is_builtin_synced_map(registry: &str, map_id: &str) -> bool {
+    BUILTIN_BLOCK_SYNCED_MAPS.contains(&(registry, map_id))
+        || crate::neoforge_mob_maps::MAPS
+            .iter()
+            .any(|map| map.registry == registry && map.id == map_id)
+}
 
 /// Vanilla string length limit (`FriendlyByteBuf.DEFAULT_MAX_STRING_LENGTH`).
 const MAX_STRING_LEN: usize = 32767;
@@ -166,9 +165,15 @@ pub fn served() -> Option<Arc<SyncedDataMapsSnapshot>> {
 }
 
 fn installed_synced_entries() -> Vec<KnownEntry> {
-    let mut entries: Vec<KnownEntry> = BUILTIN_SYNCED_MAPS
+    let mut entries: Vec<KnownEntry> = BUILTIN_BLOCK_SYNCED_MAPS
         .iter()
-        .map(|&(registry, map_id)| KnownEntry {
+        .copied()
+        .chain(
+            crate::neoforge_mob_maps::MAPS
+                .iter()
+                .map(|map| (map.registry, map.id)),
+        )
+        .map(|(registry, map_id)| KnownEntry {
             registry: registry.to_owned(),
             map_id: map_id.to_owned(),
             mandatory: false,
