@@ -341,16 +341,15 @@ fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_nei
         })
         .unwrap();
 
-        // 6. A `minecraft:rotated` provider with no fixed direction draws from the level random
-        //    before its nested rule misses; the draw must remain consumed on the level random so
-        //    the next action's draw differs from the pre-miss state.
+        // 6. A `minecraft:rotated` provider with no fixed direction draws once (`next_int_bound(6)`)
+        //    from the level random before its nested rule misses; that exact draw must remain
+        //    consumed on the level random with no extra or discarded draws.
         use sunrise_core::random::RandomSource as _;
         game.world
             .set(6, 64, 0, state("minecraft:cobblestone"))
             .unwrap();
-        let before_state = game.world.random.state();
-        let mut baseline = game.world.random.clone();
-        let draw_without_miss = baseline.next_long();
+        let mut expected = game.world.random.clone();
+        expected.next_int_bound(6).unwrap();
         game.as_guest(12, |game| {
             let held = game.common.inventory[0].clone().unwrap();
             assert!(
@@ -361,15 +360,10 @@ fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_nei
             );
         })
         .unwrap();
-        assert_ne!(
+        assert_eq!(
             game.world.random.state(),
-            before_state,
-            "level random must advance even when a rotated provider misses"
-        );
-        assert_ne!(
-            game.world.random.next_long(),
-            draw_without_miss,
-            "next draw after a rotated provider miss must differ from the unconsumed baseline"
+            expected.state(),
+            "level random must advance by exactly the rotation draw on a rotated provider miss"
         );
     });
 }
