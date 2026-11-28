@@ -183,7 +183,7 @@ impl FieldSender {
     /// Queues `field` without waiting: a full channel drops it and counts it for its side; a `Stop` alone waits for room.
     pub fn send(&self, field: Field) -> bool {
         if let Field::Stop(_) = field {
-            return self.tx.send(Item::Field(field)).is_ok();
+            return self.send_required(field).is_ok();
         }
         match self.tx.try_send(Item::Field(field)) {
             Ok(()) => true,
@@ -195,6 +195,25 @@ impl FieldSender {
             }
             Err(TrySendError::Full(Item::Raw(_)) | TrySendError::Disconnected(_)) => false,
         }
+    }
+
+    /// Offers a string definition without waiting, returning it for the producer to retry at stop.
+    pub fn try_send_string(&self, entry: v1::StringEntry) -> Result<(), v1::StringEntry> {
+        match self.tx.try_send(Item::Field(Field::String(entry))) {
+            Ok(()) => Ok(()),
+            Err(
+                TrySendError::Full(Item::Field(Field::String(entry)))
+                | TrySendError::Disconnected(Item::Field(Field::String(entry))),
+            ) => Err(entry),
+            Err(_) => unreachable!(),
+        }
+    }
+
+    /// Waits for room in the bounded channel while finalizing a capture.
+    pub fn send_required(&self, field: Field) -> io::Result<()> {
+        self.tx
+            .send(Item::Field(field))
+            .map_err(|_| io::ErrorKind::BrokenPipe.into())
     }
 
     /// Queues bytes that are whole top-level fields, never dropping them: a full channel hands them back.
@@ -215,7 +234,7 @@ impl FieldSender {
 /// A `CaptureWriter` on its own thread, fed through a channel of `CHANNEL_CAPACITY` fields.
 pub struct WriterThread<W> {
     sender: FieldSender,
-    handle: JoinHandle<io::Result<W>>,
+    handle: JoinHandle<io::Result<(W, bool)>>,
 }
 
 impl<W: Write + Send + 'static> WriterThread<W> {
@@ -246,6 +265,11 @@ impl<W: Write + Send + 'static> WriterThread<W> {
 
     /// Writes what is queued and closes the stream; waits until every other `FieldSender` is dropped.
     pub fn finish(self) -> io::Result<W> {
+        self.finish_with_sample_status().map(|(out, _)| out)
+    }
+
+    /// Finishes the stream and reports whether any local side declared its sample table missing.
+    pub fn finish_with_sample_status(self) -> io::Result<(W, bool)> {
         drop(self.sender);
         self.handle
             .join()
@@ -253,8 +277,9 @@ impl<W: Write + Send + 'static> WriterThread<W> {
     }
 }
 
-fn run<W: Write>(out: W, rx: Receiver<Item>, dropped: &Dropped) -> io::Result<W> {
+fn run<W: Write>(out: W, rx: Receiver<Item>, dropped: &Dropped) -> io::Result<(W, bool)> {
     let mut writer = CaptureWriter::new(out)?;
+    let mut samples_missing = false;
     for item in rx {
         let field = match item {
             Item::Raw(fields) => {
@@ -273,7 +298,9 @@ fn run<W: Write>(out: W, rx: Receiver<Item>, dropped: &Dropped) -> io::Result<W>
             }
             field => field,
         };
+        samples_missing |= matches!(&field, Field::Warning(warning)
+            if warning.code() == v1::WarningCode::SampleTableUnavailable);
         writer.write(field)?;
     }
-    writer.finish()
+    Ok((writer.finish()?, samples_missing))
 }

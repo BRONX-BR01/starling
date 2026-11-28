@@ -13,7 +13,7 @@ use sunrise_level::spans::Span;
 use sunrise_perf_format::files;
 use sunrise_perf_format::v1::{
     BenchResult, GpuMode, Kind, Mark, MemorySnapshot, Options, Overhead, Side, Start, Stop,
-    StopReason, ThreadSelection, Trigger, Unit, Warning, WarningCode,
+    StopReason, StringEntry, ThreadSelection, Trigger, Unit, Warning, WarningCode,
 };
 use sunrise_perf_format::{
     CounterReporter, Field, FieldSender, Gauges, HealthRecorder, Interner, SlowRecord, SlowRing,
@@ -154,6 +154,7 @@ pub struct CaptureEnd {
 pub struct Saved {
     pub path: PathBuf,
     pub deleted: Vec<PathBuf>,
+    pub samples_missing: bool,
 }
 
 /// Where a running capture is, for `profile status`.
@@ -190,6 +191,7 @@ struct Session {
     origin: f64,
     cursor: u64,
     strings: Interner,
+    pending_strings: Vec<StringEntry>,
     counters: CounterReporter,
     sampling: Option<Sampling>,
     block_names: Vec<String>,
@@ -446,6 +448,7 @@ impl ServerPerf {
             origin,
             cursor: pushed + u64::from(partial),
             strings: Interner::default(),
+            pending_strings: Vec::new(),
             counters: CounterReporter::new(self.role.side),
             sampling,
             block_names: options.block_names,
@@ -518,16 +521,22 @@ impl ServerPerf {
         session.pump(&self.health, t);
         let stop_t = t - session.origin;
         let overhead = session.close(stop_t, end);
+        let had_sampler = session.sampling.is_some();
         let stopped = session.sampling.take().and_then(Sampling::stop);
+        let samples_missing = had_sampler && stopped.is_none();
         // The file's owner waits for the sides that joined it, so it never finishes on the caller's thread.
-        let ending = if stopped.is_none() && session.writer.is_none() {
-            Ending::Done(session.finish(None, stop_t, reason, overhead))
+        let ending = if stopped.is_none()
+            && session.writer.is_none()
+            && session.pending_strings.is_empty()
+            && !samples_missing
+        {
+            Ending::Done(session.finish(None, stop_t, reason, overhead, false))
         } else {
             let worker = thread::Builder::new()
                 .name("sunrise-perf-finish".into())
                 .spawn(move || {
                     profiler_thread();
-                    session.finish(stopped, stop_t, reason, overhead)
+                    session.finish(stopped, stop_t, reason, overhead, samples_missing)
                 });
             match worker {
                 Ok(handle) => Ending::Running(handle),
@@ -660,7 +669,9 @@ fn overhead(spans: &SpanRecorder, end: &CaptureEnd) -> Overhead {
 impl Session {
     fn entries(&mut self) {
         for entry in self.strings.take_new(self.side) {
-            self.tx.send(Field::String(entry));
+            if let Err(entry) = self.tx.try_send_string(entry) {
+                self.pending_strings.push(entry);
+            }
         }
     }
 
@@ -807,11 +818,20 @@ impl Session {
         stop_t: f64,
         reason: StopReason,
         mut overhead: Overhead,
+        samples_missing: bool,
     ) -> std::io::Result<Saved> {
-        if let Some(stopped) = stopped {
-            let done = stopped.finish(self.side, self.unit, &self.block_names, &mut self.strings);
-            self.entries();
-            self.tx.send(Field::Samples(done.samples));
+        let done = stopped.map(|stopped| {
+            stopped.finish(self.side, self.unit, &self.block_names, &mut self.strings)
+        });
+        for entry in self
+            .pending_strings
+            .drain(..)
+            .chain(self.strings.take_new(self.side))
+        {
+            self.tx.send_required(Field::String(entry))?;
+        }
+        if let Some(done) = done {
+            self.tx.send_required(Field::Samples(done.samples))?;
             overhead = Overhead {
                 spans_ms_per_tick: overhead.spans_ms_per_tick,
                 spans_share: overhead.spans_share,
@@ -822,12 +842,20 @@ impl Session {
                 ..done.overhead
             };
         }
-        self.tx.send(Field::Stop(Stop {
+        if samples_missing {
+            self.tx.send_required(Field::Warning(Warning {
+                side: self.side as i32,
+                t: stop_t,
+                code: WarningCode::SampleTableUnavailable as i32,
+                args: Vec::new(),
+            }))?;
+        }
+        self.tx.send_required(Field::Stop(Stop {
             side: self.side as i32,
             t: stop_t,
             reason: reason as i32,
             overhead: Some(overhead),
-        }));
+        }))?;
         let Session {
             writer,
             tx,
@@ -840,14 +868,19 @@ impl Session {
             return Ok(Saved {
                 path,
                 deleted: Vec::new(),
+                samples_missing,
             });
         };
-        writer.finish()?;
+        let (_, samples_missing) = writer.finish_with_sample_status()?;
         let deleted = match dir {
             Some(dir) => files::retain(&dir, &path, files::KEEP_FILES, files::KEEP_BYTES)?,
             None => Vec::new(),
         };
-        Ok(Saved { path, deleted })
+        Ok(Saved {
+            path,
+            deleted,
+            samples_missing,
+        })
     }
 }
 

@@ -701,6 +701,7 @@
   "sunrise.perf.shared": "Shared: %s %s",
   "sunrise.perf.start_button": "[Start]",
   "sunrise.perf.start_hover": "Start profiling.",
+  "sunrise.perf.samples_missing": "The capture was saved with a missing sample table because the sampler failed to finish.",
   "sunrise.perf.started": "Profiling the client and server. %s",
   "sunrise.perf.started.client": "Profiling the client. %s",
   "sunrise.perf.started.server": "Profiling the server. %s",

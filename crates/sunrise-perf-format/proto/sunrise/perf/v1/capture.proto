@@ -352,6 +352,7 @@ message Mark {
 
 enum WarningCode {
   WARNING_CODE_UNSPECIFIED = 0;
+  WARNING_CODE_SAMPLE_TABLE_UNAVAILABLE = 8;
   // The connected server does not run Sunrise, so only the client side was captured.
   WARNING_CODE_SERVER_NOT_SUNRISE = 1;
   // The server refused the request: operator level 4 is required.

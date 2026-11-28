@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc::Sender};
 use std::time::Instant;
 use sunrise_gameplay_common::game::profile_capture_common::{
-    Live, Phase, Target, reply_text, shown,
+    Live, Phase, Target, reply_text, shown, stopped_reply,
 };
 use sunrise_level::spans;
 use sunrise_perf_format::{
@@ -360,13 +360,16 @@ fn server_saved(side: &mut ServerSide, saved: io::Result<server_perf::Saved>) ->
             log::info!("Sunrise: {}", files::saved_line(&saved.path));
             let removed: Vec<String> = saved.deleted.iter().map(|p| shown(p)).collect();
             if let Some(reply) = reply {
-                let _ = reply.send(reply_text(&Stopped {
-                    ok: true,
-                    sides: vec![ProfileSide::Server],
-                    path: shown(&saved.path),
-                    open_at: side.viewer.take().and_then(|lookup| lookup()),
-                    removed: removed.clone(),
-                }));
+                let _ = reply.send(stopped_reply(
+                    Stopped {
+                        ok: true,
+                        sides: vec![ProfileSide::Server],
+                        path: shown(&saved.path),
+                        open_at: side.viewer.take().and_then(|lookup| lookup()),
+                        removed: removed.clone(),
+                    },
+                    saved.samples_missing,
+                ));
             }
             Some(Done::Saved {
                 path: shown(&saved.path),

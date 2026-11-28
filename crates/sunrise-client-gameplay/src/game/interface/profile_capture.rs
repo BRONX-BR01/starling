@@ -23,7 +23,7 @@ use sunrise_gameplay_common::game::integrated_link::NO_ANSWER;
 use sunrise_gameplay_common::game::memory_common::{MEMORY_EVERY_S, PendingMemory};
 use sunrise_gameplay_common::game::owner_link::OwnerRequest;
 use sunrise_gameplay_common::game::profile_capture_common::{
-    ENV_DIR, Live, Target, reply_text, reports_dir, shown,
+    ENV_DIR, Live, Target, reply_text, reports_dir, shown, stopped_reply,
 };
 use sunrise_level::spans::{self, Span};
 use sunrise_perf_format::{
@@ -179,6 +179,7 @@ pub(in crate::game) struct Profile {
     pub(in crate::game) server_reply: Option<Sender<String>>,
     /// Whether the server's capture belongs to a window capture, whose stop ends it.
     pub(in crate::game) server_joined: bool,
+    pub(in crate::game) remote_samples_missing: bool,
     /// The window capture's file, held open for the server's part until it has all arrived.
     pub(in crate::game) server_sink: Option<super::perf_link::Sink>,
     /// The server's file while it arrives.
@@ -210,6 +211,7 @@ impl Profile {
             server_link: Link::default(),
             server_reply: None,
             server_joined: false,
+            remote_samples_missing: false,
             server_sink: None,
             incoming: None,
         }
@@ -343,6 +345,8 @@ pub(in crate::game) struct ChatAnswer {
     pub(in crate::game) error: Option<String>,
     pub(in crate::game) path: Option<String>,
     pub(in crate::game) removed: Option<Vec<String>>,
+    #[serde(default)]
+    pub(in crate::game) samples_missing: bool,
 }
 
 /// The words after `/profiler` when `command`, without its slash, is that command.
@@ -595,6 +599,7 @@ impl ClientGame<'_> {
             start,
             Vec::new(),
         )?;
+        self.client.profile.remote_samples_missing = false;
         self.client.profile.started_by = trigger;
         self.client.profile.gpu = options.gpu;
         self.client.profile.trace_file = options.file.as_ref().map(|f| f.display().to_string());
@@ -1033,8 +1038,14 @@ impl ClientGame<'_> {
             Ok(ChatAnswer {
                 removed: Some(_),
                 path: Some(path),
+                samples_missing,
                 ..
-            }) => self.profiler_saved(&path),
+            }) => {
+                self.profiler_saved(&path);
+                if samples_missing {
+                    self.notify(lines::samples_missing());
+                }
+            }
             _ => self.notify(lines::started(Some(ProfileSide::Server))),
         }
     }
@@ -1194,8 +1205,11 @@ impl ClientGame<'_> {
         self.client.profile.trace_file = None;
         let reply = self.client.profile.reply.take();
         let in_chat = self.client.profile.started_by == Trigger::Command && reply.is_none();
+        let remote_samples_missing =
+            std::mem::take(&mut self.client.profile.remote_samples_missing);
         match saved {
             Ok(saved) => {
+                let samples_missing = saved.samples_missing || remote_samples_missing;
                 for path in &saved.deleted {
                     log::info!("Sunrise: removed the oldest capture {}", path.display());
                 }
@@ -1203,23 +1217,29 @@ impl ClientGame<'_> {
                 self.client.profile.last_capture =
                     Some(sunrise_level::logging::game_home().join(shown(&saved.path)));
                 if let Some(reply) = reply {
-                    let _ = reply.send(reply_text(&Stopped {
-                        ok: true,
-                        sides: [
-                            self.client.profile.served().then_some(ProfileSide::Server),
-                            Some(ProfileSide::Client),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .collect(),
-                        path: shown(&saved.path),
-                        open_at: sunrise_client::client_perf::request::viewer(),
-                        removed: saved.deleted.iter().map(|p| shown(p)).collect(),
-                    }));
+                    let _ = reply.send(stopped_reply(
+                        Stopped {
+                            ok: true,
+                            sides: [
+                                self.client.profile.served().then_some(ProfileSide::Server),
+                                Some(ProfileSide::Client),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .collect(),
+                            path: shown(&saved.path),
+                            open_at: sunrise_client::client_perf::request::viewer(),
+                            removed: saved.deleted.iter().map(|p| shown(p)).collect(),
+                        },
+                        samples_missing,
+                    ));
                 }
                 if in_chat {
                     self.profiler_done(Working::Saving);
                     self.profiler_saved(&shown(&saved.path));
+                    if samples_missing {
+                        self.notify(lines::samples_missing());
+                    }
                 }
             }
             Err(e) => {

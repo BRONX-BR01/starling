@@ -121,6 +121,10 @@ fn link(url: &str) -> Text {
     )
 }
 
+pub fn samples_missing() -> Notice {
+    say(tr("sunrise.perf.samples_missing", &[]))
+}
+
 pub fn started(side: Option<ProfileSide>) -> Notice {
     let key = match side {
         None => "sunrise.perf.started",
