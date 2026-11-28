@@ -1123,13 +1123,9 @@ impl Clone for StagedMobParts {
 pub struct Mob {
     /// Entity-owned registration metadata; content clones are detached.
     pub attachment_lifetime: sunrise_mod_runtime::attachments::AttachmentLifetime,
-    /// When it joined its list ([`crate::join_seq`]); set by the list, not by the spawn site.
-    pub join: crate::join_seq::JoinSeq,
-    pub id: u32,
+    pub core: crate::entity_core::EntityCore,
     pub kind: Arc<MobType>,
-    pub position: Vec3,
     pub previous: Vec3,
-    pub velocity: Vec3,
     /// Entity.yRot (movement facing).
     pub yaw: f32,
     pub previous_yaw: f32,
@@ -2489,9 +2485,9 @@ impl Mob {
             in_water: self.fluids.in_water,
             playing_dead: axolotl::is_playing_dead(self),
             last_damage: self.last_damage.map(|(d, _)| d),
-            id: m.id,
+            id: m.core.id,
             species,
-            position: m.position,
+            position: m.core.position,
             bounds,
             hitbox: m.hitbox_from_bounds(bounds),
             eye_y: m.eye_y(),
@@ -2519,8 +2515,8 @@ impl Mob {
             job: villager.then_some(m.extra.home).flatten(),
             bed: villager.then_some(m.extra.bed).flatten(),
             yaw: m.yaw,
-            velocity: m.velocity,
-            known_speed: m.position.subtract(m.previous),
+            velocity: m.core.velocity,
+            known_speed: m.core.position.subtract(m.previous),
             leash: m.extra.leash,
             caravan: caravan::head_of(m),
             school: (m.extra.leader, m.extra.followers),
@@ -3566,12 +3562,9 @@ impl Mob {
     ) -> Self {
         let mut mob = Self {
             attachment_lifetime: Default::default(),
-            join: Default::default(),
-            id,
+            core: crate::entity_core::EntityCore::new(id, position, Vec3::ZERO),
             health: kind.max_health,
-            position,
             previous: position,
-            velocity: Vec3::ZERO,
             yaw,
             previous_yaw: yaw,
             body_yaw: yaw,
@@ -5521,13 +5514,13 @@ mod elytra_tests {
 }
 impl crate::join_seq::Joined for Mob {
     fn join_seq(&self) -> crate::join_seq::JoinSeq {
-        self.join
+        self.core.join
     }
     fn set_join_seq(&mut self, seq: crate::join_seq::JoinSeq) {
-        self.join = seq;
+        self.core.join = seq;
     }
     fn pending_mod_part_id(&self) -> Option<u32> {
-        (!self.removed && self.has_pending_mod_parts()).then_some(self.id)
+        (!self.removed && self.has_pending_mod_parts()).then_some(self.core.id)
     }
 }
 sunrise_mod_runtime::impl_attachment_lifetime!(Mob);

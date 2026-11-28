@@ -16,7 +16,7 @@ fn identity<'a>(
         }};
     }
     match target {
-        Target::Mob(id) => fields!(game.entities.mobs, id),
+        Target::Mob(id) => fields!(game.entities.mobs, id, core),
         Target::Item(id) => fields!(game.entities.dropped, id, core),
         Target::Stand(id) => fields!(game.entities.armor_stands, id, core),
         Target::Frame(id) => fields!(game.entities.item_frames, id),

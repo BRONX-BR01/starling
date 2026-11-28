@@ -38,14 +38,14 @@ mod attachment_membership_tests {
         with_game(|game| {
             game.reset_entity_residency();
             macro_rules! summon {
-                ($name:literal, $($field:tt).+) => {{
+                ($name:literal, $($field:tt).+ $(; $core:ident)?) => {{
                     game.summon_with_nbt(concat!("minecraft:", $name), [0.5, 70.0, 0.5], "{}").unwrap();
                     game.lan_assign_ids();
-                    let id = game$(.$field)+.last().unwrap().id;
+                    let id = game$(.$field)+.last().unwrap().$($core .)?id;
                     assert_membership(game, id);
                 }};
             }
-            summon!("pig", entities.mobs);
+            summon!("pig", entities.mobs; core);
             summon!("item_frame", entities.item_frames);
             summon!("painting", entities.paintings);
             for name in ["marker", "leash_knot"] {

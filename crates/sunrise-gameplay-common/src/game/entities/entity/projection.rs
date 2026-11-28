@@ -118,12 +118,12 @@ pub fn knot_bounds(fence: [i32; 3]) -> Aabb {
     )
 }
 
-macro_rules! impl_vanilla_typed_projection {
-    ($ty:ty $(, $core:ident)? { $($extra:item)* }) => {
+macro_rules! impl_vanilla_typed_core_projection {
+    ($ty:ty { $($extra:item)* }) => {
         impl EntityProjection for $ty {
             #[inline(always)]
             fn projected_id(&self) -> u32 {
-                self.$($core .)?id
+                self.core.id
             }
             #[inline(always)]
             fn projected_kind(&self) -> Cow<'_, str> {
@@ -131,11 +131,11 @@ macro_rules! impl_vanilla_typed_projection {
             }
             #[inline(always)]
             fn projected_position(&self) -> Vec3 {
-                self.$($core .)?position
+                self.core.position
             }
             #[inline(always)]
             fn projected_velocity(&self) -> Option<Vec3> {
-                Some(self.$($core .)?velocity)
+                Some(self.core.velocity)
             }
             #[inline(always)]
             fn projected_rotation(&self) -> Option<[f32; 2]> {
@@ -154,13 +154,7 @@ macro_rules! impl_vanilla_typed_projection {
     };
 }
 
-macro_rules! impl_vanilla_typed_core_projection {
-    ($ty:ty { $($extra:item)* }) => {
-        impl_vanilla_typed_projection!($ty, core { $($extra)* });
-    };
-}
-
-impl_vanilla_typed_projection!(Mob {
+impl_vanilla_typed_core_projection!(Mob {
     #[inline(always)]
     fn projected_body_fire_ticks(&self) -> Option<i32> {
         Some(self.fire_ticks)

@@ -125,11 +125,11 @@ trait Rideable {
 
 impl Rideable for Mob {
     fn id(&self) -> u32 {
-        self.id
+        self.core.id
     }
     fn arrive(&mut self, at: Vec3, yaw: f32, _motion: Vec3) {
         sunrise_sim::mobs::living::teleports::snap_to(self, at);
-        self.velocity = Vec3::ZERO;
+        self.core.velocity = Vec3::ZERO;
         self.yaw = yaw;
         self.previous_yaw = yaw;
         self.fall_distance = 0.0;
