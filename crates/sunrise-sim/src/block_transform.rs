@@ -625,39 +625,15 @@ pub fn append_generated_axe_transforms(
     }
 }
 
-fn tag_to_json_value(tag: &sunrise_core::nbt::Tag) -> Value {
-    use sunrise_core::nbt::Tag;
-    match tag {
-        Tag::End => Value::Null,
-        Tag::Byte(v) => Value::from(*v),
-        Tag::Short(v) => Value::from(*v),
-        Tag::Int(v) => Value::from(*v),
-        Tag::Long(v) => Value::from(*v),
-        Tag::Float(bits) => serde_json::Number::from_f64(f64::from(f32::from_bits(*bits)))
-            .map_or(Value::Null, Value::Number),
-        Tag::Double(bits) => {
-            serde_json::Number::from_f64(f64::from_bits(*bits)).map_or(Value::Null, Value::Number)
-        }
-        Tag::ByteArray(a) => Value::Array(a.iter().map(|v| Value::from(*v)).collect()),
-        Tag::String(s) => Value::String(s.to_string_lossy()),
-        Tag::List(items) => Value::Array(items.iter().map(tag_to_json_value).collect()),
-        Tag::Compound(map) => Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.to_string_lossy(), tag_to_json_value(v)))
-                .collect(),
-        ),
-        Tag::IntArray(a) => Value::Array(a.iter().map(|v| Value::from(*v)).collect()),
-        Tag::LongArray(a) => Value::Array(a.iter().map(|v| Value::from(*v)).collect()),
-    }
-}
-
 /// Decode one canonical synced `BlockTransformData` NBT compound through the same
 /// [`parse_transform`] implementation used on the server.
 pub fn parse_transform_tag(
     tag: &sunrise_core::nbt::Tag,
     registry: &BlockRegistry,
 ) -> std::result::Result<Transform, String> {
-    let mut value = tag_to_json_value(tag);
+    let mut value = sunrise_core::json_nbt::JsonTag::for_projection(tag)
+        .map_err(|error| error.to_string())?
+        .to_json();
     if let Some(obj) = value.as_object_mut() {
         for key in ["update_from_neighbors", "consume_on_use"] {
             if let Some(n) = obj.get(key).and_then(Value::as_i64) {
@@ -697,29 +673,29 @@ pub fn build_extra_from_synced_maps(
 
     let extract_generated = |rows: Option<&[(String, Tag)]>,
                              field: &str|
-     -> Vec<(String, String)> {
-        let mut out: Vec<(u32, String, String)> = rows
-            .into_iter()
-            .flatten()
-            .filter_map(|(block, tag)| {
-                if !matches!(tag, Tag::Compound(_)) {
-                    return None;
-                }
-                let generate = !matches!(tag.get("generate_block_transform"), Some(Tag::Byte(0)));
-                if !generate {
-                    return None;
-                }
-                let Tag::String(target) = tag.get(field)? else {
-                    return None;
-                };
-                Some((rank(block), target.to_string_lossy(), block.clone()))
-            })
-            .collect();
+     -> std::result::Result<Vec<(String, String)>, String> {
+        let mut out: Vec<(u32, String, String)> = Vec::new();
+        for (block, tag) in rows.into_iter().flatten() {
+            if !matches!(tag, Tag::Compound(_)) {
+                continue;
+            }
+            let generate = !matches!(tag.get("generate_block_transform"), Some(Tag::Byte(0)));
+            if !generate {
+                continue;
+            }
+            let Some(Tag::String(target)) = tag.get(field) else {
+                continue;
+            };
+            let target = target
+                .to_string()
+                .map_err(|_| format!("invalid UTF-16 block id in {field} for {block}"))?;
+            out.push((rank(block), target, block.clone()));
+        }
         out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
-        out.into_iter().map(|(_, from, to)| (from, to)).collect()
+        Ok(out.into_iter().map(|(_, from, to)| (from, to)).collect())
     };
-    let ox_pairs = extract_generated(oxidizables, "next_oxidation_stage");
-    let wax_pairs = extract_generated(waxables, "waxed");
+    let ox_pairs = extract_generated(oxidizables, "next_oxidation_stage")?;
+    let wax_pairs = extract_generated(waxables, "waxed")?;
     append_generated_axe_transforms(&mut extra, &ox_pairs, &wax_pairs, registry);
 
     if let Some(rows) = transformables {
@@ -732,18 +708,20 @@ pub fn build_extra_from_synced_maps(
             if let (Some(Tag::String(transformer_id)), Some(data)) =
                 (tag.get("transformer"), tag.get("transform_data"))
             {
+                let transformer_id = transformer_id.to_string().map_err(|_| {
+                    format!("neoforge:transformables ({block_id}): invalid UTF-16 transformer id")
+                })?;
                 let parsed = parse_transform_tag(data, registry)?;
-                extra
-                    .entry(transformer_id.to_string_lossy())
-                    .or_default()
-                    .push(parsed);
+                extra.entry(transformer_id).or_default().push(parsed);
             } else if let Some(Tag::Compound(transformers)) = tag.get("transformers") {
                 for (transformer_id, data) in transformers {
+                    let transformer_id = transformer_id.to_string().map_err(|_| {
+                        format!(
+                            "neoforge:transformables ({block_id}): invalid UTF-16 transformer id"
+                        )
+                    })?;
                     let parsed = parse_transform_tag(data, registry)?;
-                    extra
-                        .entry(transformer_id.to_string_lossy())
-                        .or_default()
-                        .push(parsed);
+                    extra.entry(transformer_id).or_default().push(parsed);
                 }
             } else {
                 return Err(format!(
@@ -1020,5 +998,103 @@ mod tests {
                 "expected offset range refusal"
             );
         }
+    }
+
+    #[test]
+    fn synced_maps_refuse_unpaired_surrogates_and_non_finite_numbers() {
+        use sunrise_core::nbt::JavaString;
+        let registry = registry();
+        let bad_utf16 = JavaString(vec![0xd800]);
+        let valid_transform = parse_transform(
+            &hammer("test:hammer_drops")[0],
+            &registry,
+            &|_| None,
+            &|_| true,
+        )
+        .unwrap()
+        .to_tag();
+
+        // Unpaired surrogate inside transform payload is refused by JsonTag::for_projection.
+        let surrogate_payload = Tag::compound([
+            (
+                "block_state_provider",
+                Tag::compound([("id", Tag::String("minecraft:dirt".into()))]),
+            ),
+            ("sound", Tag::String(bad_utf16.clone())),
+        ]);
+        let err = parse_transform_tag(&surrogate_payload, &registry)
+            .err()
+            .unwrap();
+        assert!(
+            err.contains("UTF-16"),
+            "expected UTF-16 refusal, got: {err}"
+        );
+
+        // Non-finite float/double inside transform payload is refused by JsonTag::for_projection.
+        for non_finite in [
+            Tag::Float(f32::NAN.to_bits()),
+            Tag::Double(f64::INFINITY.to_bits()),
+        ] {
+            let nan_payload = Tag::compound([
+                (
+                    "block_state_provider",
+                    Tag::compound([("id", Tag::String("minecraft:dirt".into()))]),
+                ),
+                ("item_damage_per_use", non_finite),
+            ]);
+            let err = parse_transform_tag(&nan_payload, &registry).err().unwrap();
+            assert!(
+                err.contains("non-finite"),
+                "expected non-finite refusal, got: {err}"
+            );
+        }
+
+        // Unpaired surrogate in oxidizables target and transformables transformer id is refused.
+        let bad_ox = vec![(
+            "minecraft:stone".to_owned(),
+            Tag::compound([("next_oxidation_stage", Tag::String(bad_utf16.clone()))]),
+        )];
+        assert!(
+            build_extra_from_synced_maps(None, Some(&bad_ox), None, None, &registry, |_| 0)
+                .is_err()
+        );
+
+        let bad_single_transformable = vec![(
+            "minecraft:stone".to_owned(),
+            Tag::compound([
+                ("transformer", Tag::String(bad_utf16.clone())),
+                ("transform_data", valid_transform.clone()),
+            ]),
+        )];
+        assert!(
+            build_extra_from_synced_maps(
+                None,
+                None,
+                None,
+                Some(&bad_single_transformable),
+                &registry,
+                |_| 0
+            )
+            .is_err()
+        );
+
+        let bad_map_transformable = vec![(
+            "minecraft:stone".to_owned(),
+            Tag::compound([(
+                "transformers",
+                Tag::Compound([(bad_utf16, valid_transform)].into()),
+            )]),
+        )];
+        assert!(
+            build_extra_from_synced_maps(
+                None,
+                None,
+                None,
+                Some(&bad_map_transformable),
+                &registry,
+                |_| 0
+            )
+            .is_err()
+        );
     }
 }

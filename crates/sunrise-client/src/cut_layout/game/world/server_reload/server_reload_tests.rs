@@ -1531,6 +1531,91 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
                 err.contains("minecraft:item") && err.contains("probe:not_synced"),
                 "expected unknown map error naming registry and map, got: {err}"
             );
+
+            // Synced transform rows with an unpaired UTF-16 surrogate or a NaN must fail via
+            // DetailedPacketError before publishing anything or firing ClientSync.
+            let bad_surrogate_transform = sunrise_sim::data_map_net::encode_sync_payload(
+                "minecraft:block",
+                &[(
+                    "neoforge:transformables".to_owned(),
+                    vec![(
+                        "minecraft:stone".to_owned(),
+                        Tag::compound([
+                            ("transformer", Tag::String("minecraft:axe".into())),
+                            (
+                                "transform_data",
+                                Tag::compound([
+                                    (
+                                        "block_state_provider",
+                                        Tag::compound([(
+                                            "id",
+                                            Tag::String("minecraft:dirt".into()),
+                                        )]),
+                                    ),
+                                    (
+                                        "sound",
+                                        Tag::String(sunrise_core::nbt::JavaString(vec![0xd800])),
+                                    ),
+                                ]),
+                            ),
+                        ]),
+                    )],
+                )],
+            )
+            .unwrap();
+            let err = client
+                .apply_packet(sunrise_protocol::packets::play::Clientbound::CustomPayload(
+                    sunrise_protocol::packets::configuration::CustomPayload {
+                        channel: sunrise_sim::data_map_net::SYNC_CHANNEL.into(),
+                        data: bad_surrogate_transform,
+                    },
+                ))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("minecraft:block") && err.contains("UTF-16"),
+                "expected DetailedPacketError refusing unpaired UTF-16 surrogate, got: {err}"
+            );
+
+            let bad_nan_transform = sunrise_sim::data_map_net::encode_sync_payload(
+                "minecraft:block",
+                &[(
+                    "neoforge:transformables".to_owned(),
+                    vec![(
+                        "minecraft:stone".to_owned(),
+                        Tag::compound([
+                            ("transformer", Tag::String("minecraft:axe".into())),
+                            (
+                                "transform_data",
+                                Tag::compound([
+                                    (
+                                        "block_state_provider",
+                                        Tag::compound([(
+                                            "id",
+                                            Tag::String("minecraft:dirt".into()),
+                                        )]),
+                                    ),
+                                    ("item_damage_per_use", Tag::Float(f32::NAN.to_bits())),
+                                ]),
+                            ),
+                        ]),
+                    )],
+                )],
+            )
+            .unwrap();
+            let err = client
+                .apply_packet(sunrise_protocol::packets::play::Clientbound::CustomPayload(
+                    sunrise_protocol::packets::configuration::CustomPayload {
+                        channel: sunrise_sim::data_map_net::SYNC_CHANNEL.into(),
+                        data: bad_nan_transform,
+                    },
+                ))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("minecraft:block") && err.contains("non-finite"),
+                "expected DetailedPacketError refusing NaN, got: {err}"
+            );
             assert_eq!(coal.data(client, &FUEL), Ok(Some(25)));
 
             assert_eq!(
