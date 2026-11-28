@@ -447,25 +447,10 @@ impl ClientGame<'_> {
         mut step: impl FnMut(u32, Vec3) -> Vec3,
         mut turn: impl FnMut(u32, f32) -> f32,
         mut lerp_cart: impl FnMut(&mut super::minecarts::Minecart) -> bool,
-        driven_boat: Option<u32>,
-        round: &mut sunrise_gameplay_common::game::native_ticks::TickRound,
-        visited: &mut sunrise_level::fast_hash::FxHashSet<u32>,
     ) {
-        let told = round.told_listening();
         let improved = self.minecart_improvements();
         let mut cart = 0;
         while cart < self.common.carts.len() {
-            let (id, cart_kind_id) = (
-                self.common.carts[cart].id,
-                self.common.carts[cart].kind.id(),
-            );
-            if told {
-                visited.insert(id);
-                if !self.client_tick_pre_one(round, id, cart_kind_id) {
-                    cart += 1;
-                    continue;
-                }
-            }
             let (id, from, to, kind, fuse, fuel) = self.common.carts.update(cart, |c| {
                 let from = c.position;
                 c.previous = c.position;
@@ -512,31 +497,16 @@ impl ClientGame<'_> {
             if from != to {
                 self.entity_section_step(id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
             }
-            if told {
-                self.native_tick_post_one(round, id, cart_kind_id);
-            }
             cart += 1;
         }
-        // The boat the player drives moves in `tick_driven_vehicle`, not where the server says.
+        // The boat the player drives moves here, not where the server says.
+        let driven = self.common.riding.filter(|&id| self.controls_boat(id));
         let mut boat = 0;
         while boat < self.common.boats.len() {
-            let id = self.common.boats[boat].id;
-            if Some(id) == driven_boat {
-                if told {
-                    visited.insert(id);
-                }
-                boat += 1;
-                continue;
-            }
-            let kind = told.then(|| self.common.boats[boat].shared_type_name());
-            if let Some(kind) = &kind {
-                visited.insert(id);
-                if !self.client_tick_pre_one(round, id, kind) {
-                    boat += 1;
-                    continue;
-                }
-            }
             let (id, from, to) = self.common.boats.update(boat, |b| {
+                if Some(b.id) == driven {
+                    return (b.id, b.position, b.position);
+                }
                 let from = b.position;
                 b.previous = b.position;
                 b.previous_yaw = b.yaw;
@@ -549,17 +519,10 @@ impl ClientGame<'_> {
             if from != to {
                 self.entity_section_step(id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
             }
-            if let Some(kind) = &kind {
-                self.native_tick_post_one(round, id, kind);
-            }
             boat += 1;
         }
         let mut stand = 0;
         while stand < self.common.armor_stands.len() {
-            if round.canceled(self.common.armor_stands[stand].id) {
-                stand += 1;
-                continue;
-            }
             let (id, from, to) = {
                 let a = &mut self.common.armor_stands[stand];
                 let from = a.position;
@@ -573,36 +536,13 @@ impl ClientGame<'_> {
         }
         // `Entity.tickCount` on the client: a painting's and an item frame's lived ticks, which
         // their renderers read as the age.
-        for i in 0..self.common.paintings.len() {
-            let id = self.common.paintings[i].id;
-            if told {
-                visited.insert(id);
-                if !self.client_tick_pre_one(round, id, "minecraft:painting") {
-                    continue;
-                }
-            }
-            self.common.paintings[i].ticks = self.common.paintings[i].ticks.saturating_add(1);
-            if told {
-                self.native_tick_post_one(round, id, "minecraft:painting");
-            }
+        for painting in &mut self.common.paintings {
+            painting.ticks = painting.ticks.saturating_add(1);
         }
-        for i in 0..self.common.item_frames.len() {
-            let (id, kind) = (
-                self.common.item_frames[i].id,
-                self.common.item_frames[i].kind(),
-            );
-            if told {
-                visited.insert(id);
-                if !self.client_tick_pre_one(round, id, kind) {
-                    continue;
-                }
-            }
-            self.common.item_frames[i].ticks = self.common.item_frames[i].ticks.saturating_add(1);
-            if told {
-                self.native_tick_post_one(round, id, kind);
-            }
+        for frame in &mut self.common.item_frames {
+            frame.ticks = frame.ticks.saturating_add(1);
         }
-        self.tick_remote_boat_bubbles(round);
+        self.tick_remote_boat_bubbles();
     }
 
     /// The boats, minecarts, armor stands, item frames and paintings in the
@@ -718,8 +658,6 @@ use sunrise_gameplay_common::game::cart_rails::CartRailsGameExt1 as _;
 use sunrise_gameplay_common::game::entity_sections::EntitySectionsGameExt1 as _;
 
 use sunrise_gameplay_common::game::minecarts::MinecartRailGameExt as _;
-
-use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;
 
 #[cfg(feature = "client")]
 #[cfg(test)]
@@ -843,16 +781,7 @@ mod tests {
             // Capture what the level is asked for, ahead of the camera-distance limiter.
             game.client.particles.0.requested = Some(Vec::new());
             let mut smoke = || {
-                let mut round = game.native_tick_round();
-                let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-                game.tick_remote_objects(
-                    |_, p| p,
-                    |_, yaw| yaw,
-                    |_| false,
-                    None,
-                    &mut round,
-                    &mut visited,
-                );
+                game.tick_remote_objects(|_, p| p, |_, yaw| yaw, |_| false);
                 let asked = game
                     .client
                     .particles

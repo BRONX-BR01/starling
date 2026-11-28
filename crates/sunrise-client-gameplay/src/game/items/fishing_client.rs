@@ -270,109 +270,46 @@ impl crate::game::ClientGame<'_> {
     /// server's last update, then its own movement between the tracker's
     /// updates (every five ticks), floating in water and riding what it
     /// hooked, as the server's does.
-    pub(in crate::game::client_side) fn tick_remote_hooks(
-        &mut self,
-        round: &mut sunrise_gameplay_common::game::native_ticks::TickRound,
-        visited: &mut sunrise_level::fast_hash::FxHashSet<u32>,
-    ) {
+    pub(in crate::game::client_side) fn tick_remote_hooks(&mut self) {
         if self.client.remote.is_none() {
             return;
         }
-        let told = round.told_listening();
-        if let Some(id) = self.common.hook.as_ref().map(|h| h.id) {
-            if told {
-                visited.insert(id);
-            }
-            let ticks = !told || self.client_tick_pre_one(round, id, "minecraft:fishing_bobber");
-            if ticks {
-                if let Some(mut h) = self.common.hook.extract() {
-                    let owner = self.common.player.as_ref().map(|p| p.position);
-                    self.step_remote_hook_body(
-                        h.id,
-                        owner,
-                        true,
-                        &mut h.previous,
-                        &mut h.position,
-                        &mut h.velocity,
-                        &mut h.state,
-                        &mut h.ground,
-                        &mut h.lerp,
-                        &mut h.random,
-                    );
-                    self.common.hook.put_back(h);
-                }
-                if told {
-                    self.native_tick_post_one(round, id, "minecraft:fishing_bobber");
-                }
-            }
+        if let Some(mut h) = self.common.hook.extract() {
+            h.previous = h.position;
+            h.position = h.lerp.step(h.position);
+            let before = h.position;
+            let owner = self.common.player.as_ref().map(|p| p.position);
+            (h.position, h.velocity, h.state, h.ground) = self.client_hook_step(
+                h.id,
+                owner,
+                true,
+                (h.position, h.velocity, h.state, h.ground),
+                &mut h.random,
+            );
+            h.lerp.moved(h.position.subtract(before));
+            self.common.hook.put_back(h);
         }
-        if !told {
-            let mut hooks = std::mem::take(&mut self.client.remote_hooks);
-            for h in &mut hooks {
-                self.tick_one_remote_hook(h);
-            }
-            self.client.remote_hooks = hooks;
-            return;
+        let mut hooks = std::mem::take(&mut self.client.remote_hooks);
+        for h in &mut hooks {
+            h.previous = h.position;
+            h.position = h.lerp.step(h.position);
+            let before = h.position;
+            let owner = self
+                .common
+                .mobs
+                .iter()
+                .find(|m| m.id == h.owner)
+                .map(|m| m.position);
+            (h.position, h.velocity, h.state, h.ground) = self.client_hook_step(
+                h.id,
+                owner,
+                false,
+                (h.position, h.velocity, h.state, h.ground),
+                &mut h.random,
+            );
+            h.lerp.moved(h.position.subtract(before));
         }
-        let ids: Vec<u32> = self.client.remote_hooks.iter().map(|h| h.id).collect();
-        for id in ids {
-            visited.insert(id);
-            if !self.client_tick_pre_one(round, id, "minecraft:fishing_bobber") {
-                continue;
-            }
-            if let Some(i) = self.client.remote_hooks.iter().position(|h| h.id == id) {
-                let mut hooks = std::mem::take(&mut self.client.remote_hooks);
-                self.tick_one_remote_hook(&mut hooks[i]);
-                self.client.remote_hooks = hooks;
-            }
-            self.native_tick_post_one(round, id, "minecraft:fishing_bobber");
-        }
-    }
-    fn tick_one_remote_hook(&mut self, h: &mut RemoteHook) {
-        let owner = self
-            .common
-            .mobs
-            .iter()
-            .find(|m| m.id == h.owner)
-            .map(|m| m.position);
-        self.step_remote_hook_body(
-            h.id,
-            owner,
-            false,
-            &mut h.previous,
-            &mut h.position,
-            &mut h.velocity,
-            &mut h.state,
-            &mut h.ground,
-            &mut h.lerp,
-            &mut h.random,
-        );
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn step_remote_hook_body(
-        &mut self,
-        id: u32,
-        owner: Option<Vec3>,
-        is_own: bool,
-        previous: &mut Vec3,
-        position: &mut Vec3,
-        velocity: &mut Vec3,
-        state: &mut State,
-        ground: &mut sunrise_world::ground_support::GroundState,
-        lerp: &mut HookLerp,
-        random: &mut LegacyRandom,
-    ) {
-        *previous = *position;
-        *position = lerp.step(*position);
-        let before = *position;
-        (*position, *velocity, *state, *ground) = self.client_hook_step(
-            id,
-            owner,
-            is_own,
-            (*position, *velocity, *state, *ground),
-            random,
-        );
-        lerp.moved(position.subtract(before));
+        self.client.remote_hooks = hooks;
     }
     /// FishingHookRenderer: each line, 16 black `lines` segments sagging
     /// from a quarter block above the hook to the rod in its owner's hand,
@@ -587,5 +524,3 @@ pub(in crate::game) fn near_plane_hand(
 use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
-
-use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;

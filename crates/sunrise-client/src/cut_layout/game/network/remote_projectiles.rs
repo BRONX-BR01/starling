@@ -163,11 +163,7 @@ pub(crate) mod entity_tick_tests {
                 for (id, z) in [(71, 3.5), (72, 5.5)] {
                     add_arrow(game, id, [3.5, 80.0, z]);
                 }
-                let mut round = sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
-                    sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
-                );
-                let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-                game.tick_remote_projectiles(|_, at| at, &mut round, &mut visited);
+                game.tick_remote_projectiles(|_, at| at);
                 positions.extend(
                     game.creatures
                         .projectiles
@@ -220,11 +216,7 @@ pub(crate) mod entity_tick_tests {
                     .unwrap();
                 let _server = sunrise_client_gameplay::game::client_side::native_client_session::tests::logged_client(game);
                 add_arrow(game, 71, [3.5, 80.0, 3.5]);
-                let mut round = sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
-                    sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
-                );
-                let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-                game.tick_remote_projectiles(|_, at| at, &mut round, &mut visited);
+                game.tick_remote_projectiles(|_, at| at);
                 let arrow = game.creatures.projectiles.iter().find(|p| p.id == 71);
                 let p = arrow.unwrap().position;
                 after = [p.x, p.y, p.z];
@@ -306,12 +298,7 @@ pub(crate) mod entity_tick_tests {
                     add_arrow(game, 71, [3.5, 80.0, 3.5]);
                     add_entity(game, "minecraft:trident", 72, [3.5, 80.0, 5.5]);
                     sunrise_client_gameplay::game::ClientGame::reset_remote_projectile_handbacks();
-                    let mut round =
-                        sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
-                            sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
-                        );
-                    let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-                    game.tick_remote_projectiles(|_, at| at, &mut round, &mut visited);
+                    game.tick_remote_projectiles(|_, at| at);
                     handbacks =
                         sunrise_client_gameplay::game::ClientGame::remote_projectile_handbacks();
                     arrow_x = game.creatures.projectiles[0].position.x;

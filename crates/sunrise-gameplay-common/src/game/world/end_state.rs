@@ -216,23 +216,10 @@ impl EndState {
     /// motion; only the server steers it.
     pub fn step_remote_eyes(&mut self) {
         for e in &mut self.eyes {
-            Self::step_remote_eye_one(e);
+            e.previous = e.position;
+            e.life += 1;
+            e.position += e.velocity;
         }
-    }
-    /// Entity ids of the remote eyes of ender currently in flight.
-    pub fn remote_eye_ids(&self) -> Vec<u32> {
-        self.eyes.iter().map(|e| e.id).collect()
-    }
-    /// One client tick of a single eye of ender by id.
-    pub fn step_remote_eye(&mut self, id: u32) {
-        if let Some(e) = self.eyes.iter_mut().find(|e| e.id == id) {
-            Self::step_remote_eye_one(e);
-        }
-    }
-    fn step_remote_eye_one(e: &mut EyeOfEnder) {
-        e.previous = e.position;
-        e.life += 1;
-        e.position += e.velocity;
     }
     /// A server's move: an eye has no interpolation handler, so
     /// `moveOrInterpolateTo` puts it there at once. False when `id` isn't one.

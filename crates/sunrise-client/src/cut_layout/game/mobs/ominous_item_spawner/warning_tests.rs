@@ -261,11 +261,7 @@ fn residency_command_positions_and_client_spawner_clock() {
         assert_eq!(game.breath_clouds[0].at, [-32.0, 90.0, -48.0]);
         #[cfg(feature = "client")]
         with_spawner_client(game, |client| {
-            let mut round = sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
-                sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
-            );
-            let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-            client.tick_remote_ominous_item_spawners(&mut round, &mut visited);
+            client.tick_remote_ominous_item_spawners();
             assert_eq!(client.ominous_spawners[0].tick_count, 1);
         });
     });

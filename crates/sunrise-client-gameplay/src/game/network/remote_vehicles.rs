@@ -451,81 +451,6 @@ impl crate::game::ClientGame<'_> {
     /// Tick the local player's vehicle before the player tick:
     /// false when it rides nothing.
     pub fn remote_ride(&mut self, keys: Keys) -> bool {
-        self.remote_ride_inner(keys, true)
-    }
-
-    /// Tick the vehicle this client drives (mount or boat) before the local player's own
-    /// `EntityTickEvent.Pre`, bracketing the vehicle with `entity_tick_pre` / `.post`
-    /// (`ClientLevel.tickNonPassenger` runs the vehicle's full turn before `tickPassenger`).
-    pub fn tick_driven_vehicle(&mut self) {
-        let Some(id) = self.common.riding else {
-            return;
-        };
-        if let Some(i) = self.common.mobs.iter().position(|m| m.id == id) {
-            if self.drives(&self.common.mobs[i]) {
-                self.tick_driven_mount_told(i);
-            }
-            return;
-        }
-        if let Some(i) = self.common.boats.iter().position(|b| b.id == id)
-            && self.controls_boat(id)
-        {
-            self.tick_driven_boat_told(i);
-        }
-    }
-
-    fn tick_driven_mount_told(&mut self, i: usize) {
-        let mut round = self.native_tick_round();
-        let told = round.told_listening();
-        let id = self.common.mobs[i].id;
-        let kind = told.then(|| self.common.mobs[i].kind.clone());
-        if let Some(kind) = &kind
-            && !self.client_tick_pre_one(&mut round, id, &kind.id)
-        {
-            return;
-        }
-        if let Some(i) = self.common.mobs.iter().position(|m| m.id == id) {
-            self.tick_driven_mount_body(i);
-        }
-        if let Some(kind) = &kind {
-            self.native_tick_post_one(&round, id, &kind.id);
-        }
-    }
-
-    fn tick_driven_boat_told(&mut self, i: usize) {
-        let mut round = self.native_tick_round();
-        let told = round.told_listening();
-        let id = self.common.boats[i].id;
-        let kind = told.then(|| self.common.boats[i].shared_type_name());
-        if let Some(kind) = &kind
-            && !self.client_tick_pre_one(&mut round, id, kind)
-        {
-            return;
-        }
-        if let Some(i) = self.common.boats.iter().position(|b| b.id == id) {
-            let mut b = self.common.boats[i].clone();
-            // A boat taken over while it eased toward the server's position keeps
-            // easing (the handler stays the entity's), and reports where it goes.
-            if let Some((to, rotation, steps)) = self
-                .client
-                .remote
-                .as_mut()
-                .and_then(|r| r.take_object_lerp(id))
-            {
-                let rotation = rotation.unwrap_or((b.yaw, b.pitch));
-                b.go_on_easing(Vec3::new(to[0], to[1], to[2]), rotation, steps);
-            }
-            b = self.tick_boat(b, true);
-            self.common.store_boat_back(i, b);
-        }
-        if let Some(kind) = &kind {
-            self.native_tick_post_one(&round, id, kind);
-        }
-    }
-
-    /// Rider tick against the vehicle; when `tick_vehicle` is false, `tick_driven_vehicle`
-    /// already ran the driven mount or boat's own turn before the local player's Pre.
-    pub fn remote_ride_inner(&mut self, keys: Keys, tick_vehicle: bool) -> bool {
         let Some(id) = self.common.riding else {
             return false;
         };
@@ -536,12 +461,7 @@ impl crate::game::ClientGame<'_> {
             // LocalPlayer.aiStep: the jump bar charges while jump is held.
             let jump = self.common.charge_mount_jump(i, keys);
             if self.drives(&self.common.mobs[i]) {
-                if tick_vehicle {
-                    self.tick_driven_mount_told(i);
-                }
-                if let Some(i) = self.common.mobs.iter().position(|m| m.id == id) {
-                    self.latch_mount_input(i, keys, jump);
-                }
+                self.drive_mount(i, keys, jump);
             }
             // Another animal moves on the server with the rider's input
             // (PlayerInput); the rider sits where `positionRider` puts it.
@@ -609,29 +529,29 @@ impl crate::game::ClientGame<'_> {
             // It steers with the input `LocalPlayer.rideTick` latched on the
             // previous tick, so the paddle packet describes the motion the
             // server is sent; this tick's keys are latched after it ticked.
+            let mut b = self.common.boats[i].clone();
             if self.controls_boat(id) {
-                if tick_vehicle {
-                    self.tick_driven_boat_told(i);
+                // A boat taken over while it eased toward the server's position keeps
+                // easing (the handler stays the entity's), and reports where it goes.
+                if let Some((to, rotation, steps)) = self
+                    .client
+                    .remote
+                    .as_mut()
+                    .and_then(|r| r.take_object_lerp(id))
+                {
+                    let rotation = rotation.unwrap_or((b.yaw, b.pitch));
+                    b.go_on_easing(Vec3::new(to[0], to[1], to[2]), rotation, steps);
                 }
-                if let Some(i) = self.common.boats.iter().position(|b| b.id == id) {
-                    self.common.boats.update(i, |b| {
-                        b.input = [keys.left, keys.right, keys.forward, keys.backward];
-                    });
-                }
+                b = self.tick_boat(b, true);
+                b.input = [keys.left, keys.right, keys.forward, keys.backward];
             }
-            if let Some(i) = self.common.boats.iter().position(|b| b.id == id) {
-                // positionRider turns and clamps the rider's yaw without changing yRotO.
-                self.common.yaw += self.common.boats[i].delta_rotation;
-                self.common.yaw = sunrise_level::camera_math::clamp_boat_rotation(
-                    self.common.yaw,
-                    self.common.boats[i].yaw,
-                )
-                .0;
-                // In front of a mob that shares the boat.
-                Some(self.player_boat_seat(i))
-            } else {
-                None
-            }
+            // positionRider turns and clamps the rider's yaw without changing yRotO.
+            self.common.yaw += b.delta_rotation;
+            self.common.yaw =
+                sunrise_level::camera_math::clamp_boat_rotation(self.common.yaw, b.yaw).0;
+            self.common.store_boat_back(i, b);
+            // In front of a mob that shares the boat.
+            Some(self.player_boat_seat(i))
         } else if self.common.carts.iter().any(|c| c.id == id) {
             // Minecart.positionRider runs on the client after the cart tick.
             // The offset belongs to the cart, so switching vehicles cannot
@@ -890,14 +810,8 @@ impl crate::game::ClientGame<'_> {
     /// above a column may splash; the boat the player drives is lifted or
     /// dragged by a column it is inside) and `tickBubbleColumn`'s wobble from
     /// the synched bubble time, followed by the oars on boats this client does not drive.
-    pub(in crate::game) fn tick_remote_boat_bubbles(
-        &mut self,
-        round: &sunrise_gameplay_common::game::native_ticks::TickRound,
-    ) {
+    pub(in crate::game) fn tick_remote_boat_bubbles(&mut self) {
         for i in 0..self.common.boats.len() {
-            if round.canceled(self.common.boats[i].id) {
-                continue;
-            }
             let driven = self.controls_vehicle(self.common.boats[i].id);
             if !driven {
                 // `AbstractBoat.tick`: the non-authoritative copy carries no
@@ -985,7 +899,7 @@ impl crate::game::ClientGame<'_> {
     /// aiStep read the keys, send a released jump (`sendRidingJump`) and run
     /// `onPlayerJump`, for the mount's next tick. Moving on this tick's keys
     /// put every ridden move a tick ahead of the server's view of the input.
-    fn tick_driven_mount_body(&mut self, i: usize) {
+    pub fn drive_mount(&mut self, i: usize, keys: Keys, jump: f32) {
         let old_pose = self.interpolate_driven_mount(i);
         let steer = self.steers_mount(&self.common.mobs[i]);
         let (yaw, pitch) = (self.common.yaw, self.common.pitch);
@@ -1039,14 +953,6 @@ impl crate::game::ClientGame<'_> {
             mob.previous_head_pitch = pitch;
         }
         self.common.mobs.insert(i, mob);
-        // #4821: footstep, gallop, breathe, splash and landing sounds from mob.tick
-        let _ = self.handle_mob_events(events);
-    }
-
-    fn latch_mount_input(&mut self, i: usize, keys: Keys, jump: f32) {
-        let steer = self.steers_mount(&self.common.mobs[i]);
-        let (yaw, pitch) = (self.common.yaw, self.common.pitch);
-        let sprint = self.common.player.as_ref().is_some_and(|p| p.sprinting);
         // LocalPlayer.aiStep, after the vehicle's tick.
         if jump > 0.0
             && let Some(id) = self.client.remote.as_ref().map(|r| r.entity_id)
@@ -1075,6 +981,8 @@ impl crate::game::ClientGame<'_> {
             sneak: keys.shift,
             client: false,
         });
+        // #4821: footstep, gallop, breathe, splash and landing sounds from mob.tick
+        let _ = self.handle_mob_events(events);
     }
 
     /// The level a mount this client predicts is hurt in, with the client's hooks (`hooks`)
@@ -1165,5 +1073,3 @@ use sunrise_gameplay_common::game::minecarts::MinecartRailGameExt as _;
 use sunrise_gameplay_common::game::boats_common::BoatStatusGameExt as _;
 
 use sunrise_gameplay_common::game::native_hooks::can_start_swimming::SprintGameExt as _;
-
-use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;

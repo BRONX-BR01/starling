@@ -14,58 +14,41 @@ pub(in crate::game) fn player_teleport(
 }
 
 #[cfg(feature = "client")]
-fn tick_one_remote_item(
-    game: &mut crate::game::ClientGame<'_>,
-    item: &mut sunrise_sim::entities::ItemEntity,
-    entered: &mut Vec<sunrise_sim::entities::ItemSplash>,
-) -> bool {
-    let (_, discarded) =
-        game.tick_item_with_block_contacts(item, None, &[], true, None, &mut |splash| {
-            entered.push(splash)
-        });
-    if discarded {
-        return false;
-    }
-    let from = item.previous;
-    let to = item.position;
-    game.entity_section_step_visible(item.id, [from.x, from.y, from.z], [to.x, to.y, to.z])
-}
-
-#[cfg(feature = "client")]
 pub(in crate::game) fn tick_items(
     game: &mut crate::game::ClientGame<'_>,
     entered: &mut Vec<sunrise_sim::entities::ItemSplash>,
-    round: &mut sunrise_gameplay_common::game::native_ticks::TickRound,
-    visited: &mut sunrise_level::fast_hash::FxHashSet<u32>,
 ) {
-    if !round.told_listening() {
-        let mut items = game.dropped.lift();
-        let mut i = 0;
-        while i < items.len() {
-            if tick_one_remote_item(game, &mut items[i], entered) {
-                i += 1;
-            } else {
+    let mut items = game.dropped.lift();
+    let mut i = 0;
+    while i < items.len() {
+        let (_, discarded) = game.tick_item_with_block_contacts(
+            &mut items[i],
+            None,
+            &[],
+            true,
+            None,
+            &mut |splash| entered.push(splash),
+        );
+        let from = items[i].previous;
+        let to = items[i].position;
+        if !discarded {
+            let live = game.entity_section_step_visible(
+                items[i].id,
+                [from.x, from.y, from.z],
+                [to.x, to.y, to.z],
+            );
+            if !live {
                 items.remove(i);
+                continue;
             }
         }
-        game.put_back_dropped(items);
-        return;
-    }
-    let ids: Vec<u32> = game.common.dropped.iter().map(|d| d.id).collect();
-    for id in ids {
-        visited.insert(id);
-        if !game.client_tick_pre_one(round, id, sunrise_gameplay_common::game::native_ticks::ITEM) {
-            continue;
-        }
-        let mut items = game.dropped.lift();
-        if let Some(i) = items.iter().position(|d| d.id == id)
-            && !tick_one_remote_item(game, &mut items[i], entered)
-        {
+        if discarded {
             items.remove(i);
+        } else {
+            i += 1;
         }
-        game.put_back_dropped(items);
-        game.native_tick_post_one(round, id, sunrise_gameplay_common::game::native_ticks::ITEM);
     }
+    game.put_back_dropped(items);
 }
 
 #[cfg(feature = "client")]
@@ -144,7 +127,5 @@ impl ClientGame<'_> {
 use sunrise_gameplay_common::game::entity_common::EntityCommonGameExt1 as _;
 
 use sunrise_gameplay_common::game::entity_sections::EntitySectionsGameExt1 as _;
-
-use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;
 
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;

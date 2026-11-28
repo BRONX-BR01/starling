@@ -52,7 +52,7 @@ pub(crate) fn reset_player(game: &mut sunrise_client_gameplay::game::ClientGame<
 pub(crate) use crate::game::client_side::remote_client::movement_input_tests::connect;
 
 pub(crate) fn tick(game: &mut sunrise_client_gameplay::game::ClientGame<'_>) {
-    if let Some(input) = game.tick_local_player(Vec::new(), 7, None, true).unwrap() {
+    if let Some(input) = game.tick_local_player(Vec::new(), 7, None).unwrap() {
         game.remote_send_state(input);
     }
 }

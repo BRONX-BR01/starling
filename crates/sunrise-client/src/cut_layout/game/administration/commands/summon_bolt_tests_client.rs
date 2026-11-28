@@ -96,11 +96,7 @@ fn silent_bolt_suppresses_sound_and_posts_strike_event_on_first_tick() {
         game.spawn_remote_bolt(1, [4.5, 210.0, 4.5]);
         game.bolts.update(0, |b| b.silent = true);
         game.client.audio.0.capture = Some(Vec::new());
-        let mut round = sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
-            sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
-        );
-        let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-        game.client_tick_bolts(&mut round, &mut visited);
+        game.client_tick_bolts();
         assert!(
             game.client
                 .audio
@@ -119,11 +115,7 @@ fn silent_bolt_suppresses_sound_and_posts_strike_event_on_first_tick() {
         game.bolts.clear();
         game.spawn_remote_bolt(2, [8.5, 210.0, 4.5]);
         game.client.audio.0.capture = Some(Vec::new());
-        let mut round = sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
-            sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
-        );
-        let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-        game.client_tick_bolts(&mut round, &mut visited);
+        game.client_tick_bolts();
         let sounds = game.client.audio.0.capture.take().unwrap();
         assert!(
             sounds

@@ -64,11 +64,6 @@ fn minecart_loops_gate_both_gains_on_live_interpolated_rails() {
                     (2.5, false, [0; 2]),
                     (3.5, true, exact_gain),
                 ] {
-                    let mut round =
-                        sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
-                            sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
-                        );
-                    let mut visited = sunrise_level::fast_hash::FxHashSet::default();
                     game.tick_remote_objects(
                         |_, at| at,
                         |_, yaw| yaw,
@@ -76,9 +71,6 @@ fn minecart_loops_gate_both_gains_on_live_interpolated_rails() {
                             cart.position = position(x);
                             true
                         },
-                        None,
-                        &mut round,
-                        &mut visited,
                     );
                     let inputs = ctx(game);
                     assert!(inputs.carts[0].new_behavior);

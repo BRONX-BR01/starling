@@ -140,11 +140,7 @@ mod tests {
             assert_eq!(game.falling[0].start_pos, BlockPos::new(8, 90, -4));
             for age in 1..=3 {
                 let previous = game.falling[0].position;
-                let mut round = sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
-                    sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
-                );
-                let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-                game.tick_remote_projectiles(|_, at| at, &mut round, &mut visited);
+                game.tick_remote_projectiles(|_, at| at);
                 assert_eq!(game.falling[0].age, age);
                 assert_eq!(game.falling[0].previous, previous);
                 assert!(game.falling[0].position.y < previous.y);

@@ -551,9 +551,6 @@ mod plugin_seat_tests {
         use sunrise_items::items::ItemStack;
         use sunrise_sim::{mobs::Mob, sprint::Keys};
         sunrise_client_gameplay::game::native_entity_refs::tests::with_client_game(|game| {
-            let (client, _server) = sunrise_protocol::connection::Pipe::pair();
-            game.connect_local(client, "MountRider").unwrap();
-            game.client.remote.as_mut().unwrap().first_passenger = true;
             let kind = game.res.mob_types().get("minecraft:horse").unwrap().clone();
             let mut horse_mob = Mob::new(7, kind, Vec3::new(8.5, 100.0, 8.5), 0.0);
             horse_mob.set_saddle(Some(ItemStack::new("minecraft:saddle", 1)));
@@ -561,16 +558,16 @@ mod plugin_seat_tests {
             game.mobs.push(horse_mob);
             game.riding = Some(horse);
             for shift in [true, false] {
-                // Exercise the real production sequence: driven vehicle tick before rider latch.
-                game.tick_driven_vehicle();
-                assert!(game.remote_ride_inner(
+                let i = game.mobs.iter().position(|m| m.id == horse).unwrap();
+                // Exercise client prediction itself, not the server input assignment.
+                game.drive_mount(
+                    i,
                     Keys {
                         shift,
                         ..Keys::default()
                     },
-                    false,
-                ));
-                let i = game.mobs.iter().position(|m| m.id == horse).unwrap();
+                    0.0,
+                );
                 let input = game.mobs[i]
                     .rider
                     .expect("prediction stores next tick's input");

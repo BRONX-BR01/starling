@@ -68,39 +68,20 @@ impl ClientGame<'_> {
         }
     }
     /// `OminousItemSpawner.tick` on a client: advances tickCount and emits particles every 5 ticks.
-    pub fn tick_remote_ominous_item_spawners(
-        &mut self,
-        round: &mut sunrise_gameplay_common::game::native_ticks::TickRound,
-        visited: &mut sunrise_level::fast_hash::FxHashSet<u32>,
-    ) {
-        let emit_particles = self.common.world.game_time % 5 == 0;
-        if !round.told_listening() {
-            for i in 0..self.common.ominous_spawners.len() {
-                self.tick_remote_ominous_spawner_at(i, emit_particles);
+    pub fn tick_remote_ominous_item_spawners(&mut self) {
+        let at: Vec<[f64; 3]> = self
+            .common
+            .ominous_spawners
+            .iter()
+            .map(|s| s.position)
+            .collect();
+        self.common
+            .ominous_spawners
+            .for_each_mut(|s| s.tick_count += 1);
+        if self.common.world.game_time % 5 == 0 {
+            for position in at {
+                self.ominous_spawner_particles(position);
             }
-            return;
-        }
-        let ids: Vec<u32> = self.common.ominous_spawners.iter().map(|s| s.id).collect();
-        for id in ids {
-            visited.insert(id);
-            if !self.client_tick_pre_one(round, id, "minecraft:ominous_item_spawner") {
-                continue;
-            }
-            if let Some(i) = self.common.ominous_spawners.iter().position(|s| s.id == id) {
-                self.tick_remote_ominous_spawner_at(i, emit_particles);
-            }
-            self.native_tick_post_one(round, id, "minecraft:ominous_item_spawner");
-        }
-    }
-    fn tick_remote_ominous_spawner_at(&mut self, i: usize, emit_particles: bool) {
-        let position = self.common.ominous_spawners.update(i, |s| {
-            s.tick_count += 1;
-            s.position
-        });
-        if emit_particles {
-            self.ominous_spawner_particles(position);
         }
     }
 }
-
-use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;

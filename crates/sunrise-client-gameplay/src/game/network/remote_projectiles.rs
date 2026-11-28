@@ -361,69 +361,39 @@ impl crate::game::ClientGame<'_> {
         {
             return;
         }
-        let mut round = self.native_tick_round();
-        if !round.told_listening() {
-            let mut rockets = self.common.rockets.lift();
-            #[cfg(test)]
-            nested_spawn_tests::after_lift(self, nested_spawn_tests::Point::OwnRocket);
-            for r in rockets.iter_mut().filter(|r| r.attached_to == Some(me)) {
-                self.tick_own_rocket_one(r);
-            }
-            self.common
-                .rockets
-                .restore(rockets, sunrise_sim::join_seq::RestoreOrder::SurvivorsFirst);
-            return;
+        let mut rockets = self.common.rockets.lift();
+        #[cfg(test)]
+        nested_spawn_tests::after_lift(self, nested_spawn_tests::Point::OwnRocket);
+        for r in rockets.iter_mut().filter(|r| r.attached_to == Some(me)) {
+            self.follow_own_player(r);
+            self.pick_section_move(r.id, r.position.components());
+            self.rocket_spark(r);
         }
-        let ids: Vec<u32> = self
-            .common
+        self.common
             .rockets
-            .iter()
-            .filter(|r| r.attached_to == Some(me))
-            .map(|r| r.id)
-            .collect();
-        for id in ids {
-            if !self.client_tick_pre_one(&mut round, id, "minecraft:firework_rocket") {
-                continue;
-            }
-            let mut rockets = self.common.rockets.lift();
-            #[cfg(test)]
-            nested_spawn_tests::after_lift(self, nested_spawn_tests::Point::OwnRocket);
-            if let Some(r) = rockets.iter_mut().find(|r| r.id == id) {
-                self.tick_own_rocket_one(r);
-            }
-            self.common
-                .rockets
-                .restore(rockets, sunrise_sim::join_seq::RestoreOrder::SurvivorsFirst);
-            self.native_tick_post_one(&round, id, "minecraft:firework_rocket");
-        }
+            .restore(rockets, sunrise_sim::join_seq::RestoreOrder::SurvivorsFirst);
     }
 
-    fn tick_own_rocket_one(&mut self, r: &mut super::fireworks::Rocket) {
-        let side_server = self.game_side_client();
-        r.remote_step(
-            self.common
-                .body_motion(&client_game_side!(self, side_server)),
+    /// One tick of interpolation, as `tick_remote_objects`.
+    pub fn tick_remote_projectiles(&mut self, mut step: impl FnMut(u32, Vec3) -> Vec3) {
+        self.tick_remote_fangs();
+        // PrimedTnt.tick runs on a client too: it falls, bounces and burns its
+        // fuse down (the swell and flash follow it) between the server's
+        // updates (every 10 ticks), and a client discards it when the fuse
+        // runs out; only the server explodes it.
+        let (world, collision, assets, facts, fluids, border, blocks) = (
+            &self.common.world,
+            self.common.collision,
+            &self.common.pack.assets,
+            self.common.res.facts(),
+            &self.common.res.motion().fluids,
+            Some(self.common.border.geometry()),
+            Some(&self.common.res.motion().blocks),
         );
-        self.follow_own_player(r);
-        self.pick_section_move(r.id, r.position.components());
-        self.rocket_spark(r);
-    }
-
-    fn tick_remote_tnt_at(&mut self, i: usize, smoke: &ParticleOptions) -> bool {
-        let (kept, pos) = {
-            let (world, collision, assets, facts, fluids, border, blocks) = (
-                &self.common.world,
-                self.common.collision,
-                &self.common.pack.assets,
-                self.common.res.facts(),
-                &self.common.res.motion().fluids,
-                Some(self.common.border.geometry()),
-                Some(&self.common.res.motion().blocks),
-            );
-            let side_server = self.game_side_client();
-            let side = client_game_side!(self, side_server);
-            let sections = self.client.client_pick.sections.get_mut();
-            let t = &mut self.common.tnts[i];
+        let side_server = self.game_side_client();
+        let side = client_game_side!(self, side_server);
+        let sections = self.client.client_pick.sections.get_mut();
+        self.common.tnts.retain_mut(|t| {
             // A fluid lookup that fails leaves it where its move put it.
             let _ = t.tick_among(
                 world,
@@ -443,117 +413,37 @@ impl crate::game::ClientGame<'_> {
             } else {
                 sections.remove(t.id);
             }
-            (kept, t.position)
-        };
+            kept
+        });
         // PrimedTnt.tick: while the fuse is still lit, a client adds one SMOKE
         // particle at (x, y + 0.5, z). The server's Level.addParticle never
         // reaches this window.
-        if kept {
+        let smoking: Vec<Vec3> = self.common.tnts.iter().map(|t| t.position).collect();
+        let smoke = ParticleOptions::simple(ParticleType::Smoke);
+        for p in smoking {
             self.client
                 .particles
                 .0
-                .add(smoke, [pos.x, pos.y + 0.5, pos.z], [0.0; 3]);
-        }
-        kept
-    }
-
-    fn tick_remote_falling_one(&mut self, f: &mut FallingBlock) {
-        let _ = self.client_fall_step(f);
-        self.pick_section_move(f.id, f.position.components());
-    }
-
-    fn tick_remote_rocket_one(&mut self, r: &mut super::fireworks::Rocket) {
-        let side_server = self.game_side_client();
-        r.remote_step(
-            self.common
-                .body_motion(&client_game_side!(self, side_server)),
-        );
-        if let Some(target) = r.attached_to
-            && let Some(m) = self.common.mobs.iter().find(|m| m.id == target)
-        {
-            // Another player's motion is not known here: its step.
-            r.velocity = Vec3::new(
-                m.position.x - r.previous.x,
-                m.position.y - r.previous.y,
-                m.position.z - r.previous.z,
-            );
-            r.position = m.position;
-        }
-        self.pick_section_move(r.id, r.position.components());
-        self.rocket_spark(r);
-    }
-
-    /// One tick of interpolation, as `tick_remote_objects`.
-    pub fn tick_remote_projectiles(
-        &mut self,
-        mut step: impl FnMut(u32, Vec3) -> Vec3,
-        round: &mut TickRound,
-        visited: &mut sunrise_level::fast_hash::FxHashSet<u32>,
-    ) {
-        let told = round.told_listening();
-        self.tick_remote_fangs(round, visited);
-        // PrimedTnt.tick runs on a client too: it falls, bounces and burns its
-        // fuse down (the swell and flash follow it) between the server's
-        // updates (every 10 ticks), and a client discards it when the fuse
-        // runs out; only the server explodes it.
-        let smoke = ParticleOptions::simple(ParticleType::Smoke);
-        if !told {
-            let mut i = 0;
-            while i < self.common.tnts.len() {
-                if self.tick_remote_tnt_at(i, &smoke) {
-                    i += 1;
-                } else {
-                    self.common.tnts.remove(i);
-                }
-            }
-        } else {
-            let ids: Vec<u32> = self.common.tnts.iter().map(|t| t.id).collect();
-            for id in ids {
-                visited.insert(id);
-                if !self.client_tick_pre_one(round, id, "minecraft:tnt") {
-                    continue;
-                }
-                if let Some(i) = self.common.tnts.iter().position(|t| t.id == id)
-                    && !self.tick_remote_tnt_at(i, &smoke)
-                {
-                    self.common.tnts.remove(i);
-                }
-                self.native_tick_post_one(round, id, "minecraft:tnt");
-            }
+                .add(&smoke, [p.x, p.y + 0.5, p.z], [0.0; 3]);
         }
         // Clients simulate motion and drag; only the server places/removes the landing block.
-        if !told {
-            let mut falling = self.common.falling.lift();
-            #[cfg(test)]
-            nested_spawn_tests::after_lift(self, nested_spawn_tests::Point::Falling);
-            falling.for_each_mut(|f| self.tick_remote_falling_one(f));
-            self.common
-                .falling
-                .restore(falling, sunrise_sim::join_seq::RestoreOrder::SurvivorsFirst);
-        } else {
-            let ids: Vec<u32> = self.common.falling.iter().map(|f| f.id).collect();
-            for id in ids {
-                visited.insert(id);
-                if !self.client_tick_pre_one(round, id, "minecraft:falling_block") {
-                    continue;
-                }
-                let mut falling = self.common.falling.lift();
-                #[cfg(test)]
-                nested_spawn_tests::after_lift(self, nested_spawn_tests::Point::Falling);
-                if let Some(i) = falling.iter().position(|f| f.id == id) {
-                    falling.update(i, |f| self.tick_remote_falling_one(f));
-                }
-                self.common
-                    .falling
-                    .restore(falling, sunrise_sim::join_seq::RestoreOrder::SurvivorsFirst);
-                self.native_tick_post_one(round, id, "minecraft:falling_block");
-            }
-        }
+        let mut falling = self.common.falling.lift();
+        #[cfg(test)]
+        nested_spawn_tests::after_lift(self, nested_spawn_tests::Point::Falling);
+        falling.for_each_mut(|f| {
+            let _ = self.client_fall_step(f);
+            self.pick_section_move(f.id, f.position.components());
+        });
+        self.common
+            .falling
+            .restore(falling, sunrise_sim::join_seq::RestoreOrder::SurvivorsFirst);
         // Projectiles tick on the client too and fly on between the tracker's
         // updates (10 to 20 ticks apart); a block stops them there, and only
         // the server decides what they hit. EntityTickEvent.Pre and .Post bracket each remote
         // projectile and trident individually when subscribed; when unsubscribed, the fast loop
         // runs with zero hand-backs.
+        let mut round = self.native_tick_round();
+        let told = round.told_listening();
         let mut projectiles = self.common.creatures.projectiles.lift();
         #[cfg(test)]
         nested_spawn_tests::after_lift(self, nested_spawn_tests::Point::Projectile);
@@ -566,31 +456,42 @@ impl crate::game::ClientGame<'_> {
         nested_spawn_tests::after_lift(self, nested_spawn_tests::Point::Trident);
         let mut arrow_events = Vec::new();
         if told {
-            visited.extend(projectiles.iter().map(|p| p.id));
-            visited.extend(tridents.iter().map(|t| t.id));
-            (projectiles, tridents) =
-                self.tick_remote_projectiles_told(projectiles, tridents, round, &mut arrow_events);
+            (projectiles, tridents) = self.tick_remote_projectiles_told(
+                projectiles,
+                tridents,
+                &mut round,
+                &mut arrow_events,
+            );
         } else {
-            let rain = self.arrow_rain();
-            let arrow_scene = self.client_arrow_scene(&rain);
-            let side = self.client_mob_side();
-            let w = self.client_mob_world_base(&[], &side);
-            let world = super::creatures::ProjWorld {
-                w: &w,
-                targets: &[],
-                border: Some(self.common.border.bounds()),
-            };
-            projectiles.for_each_mut(|p| {
-                remote_projectile_step(p, &arrow_scene, &world, &mut arrow_events);
-                self.pick_section_move(p.id, p.position.components());
-            });
-            for t in &mut tridents {
-                crate::game::client_side::trident_client::remote_tick(
-                    t,
-                    &world,
-                    self.remote_eye(t.owner),
-                );
-                self.pick_section_move(t.id, t.position.components());
+            // Their visits, counted once the loop hands the game back: no hook runs between.
+            let mut visited = Vec::new();
+            {
+                let rain = self.arrow_rain();
+                let arrow_scene = self.client_arrow_scene(&rain);
+                let side = self.client_mob_side();
+                let w = self.client_mob_world_base(&[], &side);
+                let world = super::creatures::ProjWorld {
+                    w: &w,
+                    targets: &[],
+                    border: Some(self.common.border.bounds()),
+                };
+                projectiles.for_each_mut(|p| {
+                    visited.push(p.id);
+                    remote_projectile_step(p, &arrow_scene, &world, &mut arrow_events);
+                    self.pick_section_move(p.id, p.position.components());
+                });
+                for t in &mut tridents {
+                    visited.push(t.id);
+                    crate::game::client_side::trident_client::remote_tick(
+                        t,
+                        &world,
+                        self.remote_eye(t.owner),
+                    );
+                    self.pick_section_move(t.id, t.position.components());
+                }
+            }
+            for id in visited {
+                self.count_client_tick(id);
             }
         }
         self.common.creatures.projectiles.restore(
@@ -620,81 +521,47 @@ impl crate::game::ClientGame<'_> {
         // FireworkRocketEntity.tick: a rocket attached to another entity
         // follows it, and every rocket leaves its spark trail on a client. One
         // boosting this client's own player ticks after it (`tick_own_rockets`).
-        let own_me = self
-            .remote_player_id()
-            .filter(|_| self.common.clock.runs_normally() && self.common.player.is_some());
-        if !told {
-            let mut rockets = self.common.rockets.lift();
-            #[cfg(test)]
-            nested_spawn_tests::after_lift(self, nested_spawn_tests::Point::RemoteRocket);
-            for r in &mut rockets {
-                if own_me.is_some() && r.attached_to == own_me {
+        let me = self.remote_player_id();
+        let mut rockets = self.common.rockets.lift();
+        #[cfg(test)]
+        nested_spawn_tests::after_lift(self, nested_spawn_tests::Point::RemoteRocket);
+        for r in &mut rockets {
+            let side_server = self.game_side_client();
+            r.remote_step(
+                self.common
+                    .body_motion(&client_game_side!(self, side_server)),
+            );
+            if let Some(target) = r.attached_to {
+                if me == Some(target) {
                     self.pick_section_move(r.id, r.position.components());
                     continue;
                 }
-                self.tick_remote_rocket_one(r);
+                if let Some(m) = self.common.mobs.iter().find(|m| m.id == target) {
+                    // Another player's motion is not known here: its step.
+                    r.velocity = Vec3::new(
+                        m.position.x - r.previous.x,
+                        m.position.y - r.previous.y,
+                        m.position.z - r.previous.z,
+                    );
+                    r.position = m.position;
+                }
             }
-            self.common
-                .rockets
-                .restore(rockets, sunrise_sim::join_seq::RestoreOrder::SurvivorsFirst);
-        } else {
-            let ids: Vec<(u32, Option<u32>)> = self
-                .common
-                .rockets
-                .iter()
-                .map(|r| (r.id, r.attached_to))
-                .collect();
-            for (id, attached_to) in ids {
-                visited.insert(id);
-                if own_me.is_some() && attached_to == own_me {
-                    continue;
-                }
-                if !self.client_tick_pre_one(round, id, "minecraft:firework_rocket") {
-                    continue;
-                }
-                let mut rockets = self.common.rockets.lift();
-                #[cfg(test)]
-                nested_spawn_tests::after_lift(self, nested_spawn_tests::Point::RemoteRocket);
-                if let Some(r) = rockets.iter_mut().find(|r| r.id == id) {
-                    self.tick_remote_rocket_one(r);
-                }
-                self.common
-                    .rockets
-                    .restore(rockets, sunrise_sim::join_seq::RestoreOrder::SurvivorsFirst);
-                self.native_tick_post_one(round, id, "minecraft:firework_rocket");
-            }
+            self.pick_section_move(r.id, r.position.components());
+            self.rocket_spark(r);
         }
-        for i in 0..self.common.crystals.len() {
-            let id = self.common.crystals[i].id;
-            if told {
-                visited.insert(id);
-                if !self.client_tick_pre_one(round, id, "minecraft:end_crystal") {
-                    continue;
-                }
-            }
-            let c = &mut self.common.crystals[i];
+        self.common
+            .rockets
+            .restore(rockets, sunrise_sim::join_seq::RestoreOrder::SurvivorsFirst);
+        for c in &mut self.common.crystals {
             // ClientLevel.tickNonPassenger's setOldPosAndRot, then the interpolation step.
             c.previous = c.position;
             c.time += 1;
             c.position = step(c.id, c.position);
-            if told {
-                self.native_tick_post_one(round, id, "minecraft:end_crystal");
-            }
         }
-        self.step_remote_thrown(round, visited);
-        self.tick_remote_hooks(round, visited);
-        if !told {
-            self.common.end.step_remote_eyes();
-        } else {
-            for id in self.common.end.remote_eye_ids() {
-                visited.insert(id);
-                if self.client_tick_pre_one(round, id, "minecraft:eye_of_ender") {
-                    self.common.end.step_remote_eye(id);
-                    self.native_tick_post_one(round, id, "minecraft:eye_of_ender");
-                }
-            }
-        }
-        self.tick_remote_clouds(round, visited);
+        self.step_remote_thrown();
+        self.tick_remote_hooks();
+        self.common.end.step_remote_eyes();
+        self.tick_remote_clouds();
     }
 
     pub(in crate::game) fn remove_remote_projectile(&mut self, id: u32) {
@@ -764,7 +631,10 @@ impl crate::game::ClientGame<'_> {
                 let changed;
                 (projectiles, tridents, changed) =
                     self.remote_projectiles_told(projectiles, tridents, |game| {
-                        ticks = game.client_tick_pre_one(round, id, kind);
+                        told_visit(game, id, |game| {
+                            ticks = game.native_tick_pre_one(round, id, kind);
+                            ticks
+                        });
                     });
                 if changed.0 {
                     places = Some(places_of(projectiles.iter().map(|p| p.id)));
@@ -815,7 +685,10 @@ impl crate::game::ClientGame<'_> {
                 let changed;
                 (projectiles, tridents, changed) =
                     self.remote_projectiles_told(projectiles, tridents, |game| {
-                        ticks = game.client_tick_pre_one(round, id, TRIDENT);
+                        told_visit(game, id, |game| {
+                            ticks = game.native_tick_pre_one(round, id, TRIDENT);
+                            ticks
+                        });
                     });
                 if changed.1 {
                     places = Some(places_of(tridents.iter().map(|t| t.id)));
@@ -1192,45 +1065,23 @@ impl crate::game::ClientGame<'_> {
         }
     }
     /// `AreaEffectCloud.clientTick` for each cloud a server tracks.
-    pub(in crate::game::client_side) fn tick_remote_clouds(
-        &mut self,
-        round: &mut TickRound,
-        visited: &mut sunrise_level::fast_hash::FxHashSet<u32>,
-    ) {
-        if !round.told_listening() {
-            for i in 0..self.client.remote_clouds.len() {
-                self.tick_remote_cloud_at(i);
-            }
-            return;
-        }
-        let ids: Vec<u32> = self.client.remote_clouds.iter().map(|c| c.id).collect();
-        for id in ids {
-            visited.insert(id);
-            if !self.client_tick_pre_one(round, id, "minecraft:area_effect_cloud") {
-                continue;
-            }
-            if let Some(i) = self.client.remote_clouds.iter().position(|c| c.id == id) {
-                self.tick_remote_cloud_at(i);
-            }
-            self.native_tick_post_one(round, id, "minecraft:area_effect_cloud");
-        }
-    }
-    fn tick_remote_cloud_at(&mut self, i: usize) {
+    pub(in crate::game::client_side) fn tick_remote_clouds(&mut self) {
         let level = ParticleLevel::new(
             &self.common.world,
             self.common.res.facts(),
             self.common.collision,
         );
-        let c = &mut self.client.remote_clouds[i];
-        cloud_client_tick(
-            &mut self.client.particles.0,
-            &level,
-            c.at,
-            c.radius,
-            c.waiting,
-            &c.particle,
-            &mut c.random,
-        );
+        for c in &mut self.client.remote_clouds {
+            cloud_client_tick(
+                &mut self.client.particles.0,
+                &level,
+                c.at,
+                c.radius,
+                c.waiting,
+                &c.particle,
+                &mut c.random,
+            );
+        }
     }
 }
 
@@ -1438,6 +1289,23 @@ pub(in crate::game) mod tests {
     }
 }
 
+/// The visit of one entity told alone: a passenger counts before its Pre (`tickPassenger`), a
+/// root once `pre` let it through (`tickNonPassenger`).
+#[cfg(feature = "client")]
+pub(in crate::game::client_side) fn told_visit(
+    game: &mut crate::game::ClientGame<'_>,
+    id: u32,
+    pre: impl FnOnce(&mut crate::game::ClientGame<'_>) -> bool,
+) {
+    let passenger = game.client_passenger(id);
+    if passenger {
+        game.count_client_tick(id);
+    }
+    if pre(game) && !passenger {
+        game.count_client_tick(id);
+    }
+}
+
 use sunrise_gameplay_common::game::creatures::ModGameExt1 as _;
 
 use sunrise_gameplay_common::game::fireworks::FireworksGameExt1 as _;
@@ -1521,9 +1389,7 @@ pub(in crate::game) mod nested_spawn_tests {
                 f.position = Vec3::new(4.5, 64.25, 4.5);
                 f.velocity = Vec3::new(0.0, -0.96, 0.0);
             });
-            let mut round = game.native_tick_round();
-            let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-            game.tick_remote_projectiles(|_, p| p, &mut round, &mut visited);
+            game.tick_remote_projectiles(|_, p| p);
             let f = &game.falling[0];
             assert_eq!(f.position.y.to_bits(), 64.0_f64.to_bits());
             assert_eq!(f.velocity.y.to_bits(), 0.7878808308504466_f64.to_bits());
@@ -1619,9 +1485,7 @@ pub(in crate::game) mod nested_spawn_tests {
                 }
                 let mut expected = identities(game, case.point, true);
                 with_spawn(case.point, case.spawn, || {
-                    let mut round = game.native_tick_round();
-                    let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-                    game.tick_remote_projectiles(|_, at| at, &mut round, &mut visited)
+                    game.tick_remote_projectiles(|_, at| at)
                 });
                 assert_eq!(
                     (case.position)(game),
@@ -1636,9 +1500,7 @@ pub(in crate::game) mod nested_spawn_tests {
                     "{:?} whole-list identity/order",
                     case.point
                 );
-                let mut round = game.native_tick_round();
-                let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-                game.tick_remote_projectiles(|_, at| at, &mut round, &mut visited);
+                game.tick_remote_projectiles(|_, at| at);
                 assert!(
                     (case.position)(game).x > AT.x,
                     "{:?} missed the next pass",

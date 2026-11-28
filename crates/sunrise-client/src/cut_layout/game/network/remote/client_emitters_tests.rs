@@ -174,11 +174,7 @@ fn hit_emitters_use_cloud_radius_and_the_live_thrown_potion() {
                     })
                 };
                 deliver(game, radius(1.25));
-                let mut round = sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
-                    sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
-                );
-                let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-                game.step_remote_thrown(&mut round, &mut visited);
+                game.step_remote_thrown();
                 // Read the independently ticked projectile, not its packet position
                 // or the resolver under test. Gravity moves it even at zero motion.
                 let position = |game: &sunrise_client_gameplay::game::ClientGame<'_>| {
@@ -199,11 +195,7 @@ fn hit_emitters_use_cloud_radius_and_the_live_thrown_potion() {
                 );
 
                 deliver(game, radius(2.0));
-                let mut round = sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
-                    sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
-                );
-                let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-                game.step_remote_thrown(&mut round, &mut visited);
+                game.step_remote_thrown();
                 let second = position(game);
                 assert_ne!(first, second);
                 game.tick_particle_engine();
@@ -217,11 +209,7 @@ fn hit_emitters_use_cloud_radius_and_the_live_thrown_potion() {
                 );
 
                 deliver(game, radius(2.75));
-                let mut round = sunrise_gameplay_common::game::native_ticks::TickRound::with_told(
-                    sunrise_gameplay_common::game::native_ticks::Told::from_subscriptions(),
-                );
-                let mut visited = sunrise_level::fast_hash::FxHashSet::default();
-                game.step_remote_thrown(&mut round, &mut visited);
+                game.step_remote_thrown();
                 let last = position(game);
                 assert_ne!(second, last);
                 deliver(

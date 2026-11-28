@@ -124,58 +124,25 @@ impl ClientGame<'_> {
     }
     /// `EvokerFangs.tick`: clients only advance animation, never damage or discard.
     /// At life 14, twelve `crit` particles (`ATTACK_TRIGGER_TICKS`).
-    pub(in crate::game::client_side) fn tick_remote_fangs(
-        &mut self,
-        round: &mut sunrise_gameplay_common::game::native_ticks::TickRound,
-        visited: &mut sunrise_level::fast_hash::FxHashSet<u32>,
-    ) {
-        if !round.told_listening() {
-            let mut bursts = Vec::new();
-            self.common.fangs.list.for_each_mut(|f| {
-                if let Some(crits) = step_remote_fang(f) {
+    pub(in crate::game::client_side) fn tick_remote_fangs(&mut self) {
+        let mut bursts = Vec::new();
+        self.common.fangs.list.for_each_mut(|f| {
+            if f.started {
+                f.life -= 1;
+                if f.life == 14 {
+                    let mut crits = Vec::with_capacity(12);
+                    for _ in 0..12 {
+                        crits.push(fang_crit(&mut f.random, f.pos));
+                    }
                     bursts.push(crits);
                 }
-            });
-            for crits in bursts {
-                self.emit_fang_crits(crits);
             }
-            return;
-        }
-        let ids: Vec<u32> = self.common.fangs.list.iter().map(|f| f.id).collect();
-        for id in ids {
-            visited.insert(id);
-            if !self.client_tick_pre_one(round, id, "minecraft:evoker_fangs") {
-                continue;
-            }
-            let crits = self
-                .common
-                .fangs
-                .list
-                .iter()
-                .position(|f| f.id == id)
-                .and_then(|i| self.common.fangs.list.update(i, step_remote_fang));
-            if let Some(crits) = crits {
-                self.emit_fang_crits(crits);
-            }
-            self.native_tick_post_one(round, id, "minecraft:evoker_fangs");
-        }
-    }
-    fn emit_fang_crits(&mut self, crits: [([f64; 3], [f64; 3]); 12]) {
+        });
         let crit = ParticleOptions::simple(ParticleType::Crit);
-        for (at, velocity) in crits {
-            self.client.particles.0.add(&crit, at, velocity);
+        for crits in bursts {
+            for (at, velocity) in crits {
+                self.client.particles.0.add(&crit, at, velocity);
+            }
         }
     }
 }
-
-fn step_remote_fang(
-    f: &mut sunrise_gameplay_common::game::fangs_common::Fangs,
-) -> Option<[([f64; 3], [f64; 3]); 12]> {
-    if !f.started {
-        return None;
-    }
-    f.life -= 1;
-    (f.life == 14).then(|| std::array::from_fn(|_| fang_crit(&mut f.random, f.pos)))
-}
-
-use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;

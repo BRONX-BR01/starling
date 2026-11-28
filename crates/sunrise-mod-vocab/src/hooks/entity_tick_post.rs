@@ -9,13 +9,12 @@ pub trait Hooks {
     /// (removing the `entity_tick_listened` opt-in poll hook, the `entity_tick_each` /
     /// `entity_tick_each_entity` registrar flags, and family batching) and carries one entity
     /// (`entity`, `kind`). Version 5 adds the server's frames, paintings, armor stands and thrown
-    /// tridents. Version 6 adds, on a client, every entity it ticks and the local player, as
-    /// `entity_tick_pre` does.
+    /// tridents.
     #[hook(
         target = "sunrise_gameplay_common::game::native_hooks::base::GameHooks::native_entity_tick_post",
         dispatch = "flat",
         side = "both",
-        version = 6,
+        version = 5,
         contract = "listen",
         neoforge = "EntityTickEvent.Post",
         cancellable = false
