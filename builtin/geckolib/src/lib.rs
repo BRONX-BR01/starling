@@ -39,12 +39,10 @@ pub use model::{DefaultedGeoModel, GeoModel};
 
 use std::sync::OnceLock;
 
+/// Embedded `sunrise-mod.toml` manifest, single source of truth for id, version, side, and flags.
+pub const MANIFEST_TOML: &str = include_str!("../sunrise-mod.toml");
 /// Mod ID matching `builtin/geckolib/sunrise-mod.toml`.
 pub const MOD_ID: &str = "geckolib";
-/// Mod version matching `builtin/geckolib/sunrise-mod.toml`.
-pub const MOD_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Mod side matching `builtin/geckolib/sunrise-mod.toml`.
-pub const MOD_SIDE: mod_api::Side = mod_api::Side::Both;
 
 /// Process-wide GeckoLib runtime shared by the built-in mod and any dependent native mod.
 pub struct GeckoLibRuntime {

@@ -161,7 +161,11 @@ fn content_keys() {
         .filter(|key| {
             !matches!(
                 *key,
-                "manifest.native" | "manifest.builtin" | "manifest.runtime" | "manifest.internals"
+                "manifest.native"
+                    | "manifest.builtin"
+                    | "manifest.default_enabled"
+                    | "manifest.runtime"
+                    | "manifest.internals"
             )
         })
         .collect();

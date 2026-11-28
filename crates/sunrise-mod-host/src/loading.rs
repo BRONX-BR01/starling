@@ -39,26 +39,39 @@ fn runs_on_side(declared: Side, installation: Side) -> bool {
 /// refused unconditionally.
 fn select_active_builtins(
     builtins: &[BuiltInMod],
+    enabled_explicit: &BTreeSet<String>,
     disabled: &BTreeSet<String>,
     required_enabled: &BTreeSet<String>,
     installation: Side,
 ) -> Result<(Vec<mod_api::ModEntry>, Vec<BuiltMod>), String> {
+    let mut parsed = Vec::with_capacity(builtins.len());
     let mut seen = HashSet::with_capacity(builtins.len());
     for builtin in builtins {
-        if !seen.insert(builtin.id) {
-            return Err(format!("duplicate built-in mod id {}", builtin.id));
+        let manifest = builtin.parse_manifest()?;
+        if !seen.insert(manifest.id.clone()) {
+            return Err(format!("duplicate built-in mod id {}", manifest.id));
         }
+        parsed.push((builtin, manifest));
     }
     let mut entries = Vec::new();
     let mut metas = Vec::new();
-    for builtin in builtins {
-        if (disabled.contains(builtin.id) && !required_enabled.contains(builtin.id))
-            || !runs_on_side(builtin.side, installation)
+    for (builtin, manifest) in parsed {
+        let on_by_choice = if disabled.contains(&manifest.id) {
+            false
+        } else if manifest.default_enabled {
+            true
+        } else {
+            enabled_explicit.contains(&manifest.id)
+        };
+        if (!on_by_choice && !required_enabled.contains(&manifest.id))
+            || !runs_on_side(manifest.side, installation)
         {
             continue;
         }
-        metas.push(builtin.built_mod());
-        entries.push(mod_api::ModEntry::new(builtin.id, (builtin.hooks)()));
+        let meta = BuiltInMod::built_mod_from(&manifest);
+        let id = meta.id;
+        metas.push(meta);
+        entries.push(mod_api::ModEntry::new(id, (builtin.hooks)()));
     }
     Ok((entries, metas))
 }
@@ -75,13 +88,12 @@ fn resolve_required_builtins(
     installation: Side,
 ) -> Result<BTreeSet<String>, String> {
     let mut manifests = Vec::new();
+    for builtin in builtins {
+        manifests.push(builtin.parse_manifest()?);
+    }
     if let Some(dir) = exe.and_then(Path::parent) {
         let native_dir = dir.join(mod_list::NATIVE_DIR);
-        for id in built
-            .iter()
-            .map(|b| b.id)
-            .chain(builtins.iter().map(|b| b.id))
-        {
+        for id in built.iter().map(|b| b.id) {
             let path = native_dir.join(id).join("sunrise-mod.toml");
             if let Ok(text) = std::fs::read_to_string(&path)
                 && let Ok(manifest) = Manifest::parse(&text)
@@ -101,6 +113,7 @@ fn resolve_required_builtins(
     let refs: Vec<&Manifest> = manifests.iter().collect();
     let effective = sunrise_mod_package::dependencies::resolve_effective_mods(
         &refs,
+        &settings.enabled,
         &settings.disabled,
         installation,
     )
@@ -175,6 +188,7 @@ pub fn main_with(
     };
     let (builtin_entries, builtin_built) = match select_active_builtins(
         builtins,
+        &startup_settings.enabled,
         &startup_settings.disabled,
         &required_enabled,
         startup.launch().installation_side(),
@@ -362,51 +376,64 @@ mod tests {
         }
         let builtins = [
             BuiltInMod {
-                id: "sunrise_on",
-                version: "0.1.0",
-                side: Side::Client,
+                manifest_toml: "id='sunrise_on'\nname='On'\nversion='0.1.0'\nside='client'\nbuiltin=true\n",
                 hooks: active_hooks,
             },
             BuiltInMod {
-                id: "sunrise_off",
-                version: "0.1.0",
-                side: Side::Client,
+                manifest_toml: "id='sunrise_off'\nname='Off'\nversion='0.1.0'\nside='client'\nbuiltin=true\n",
                 hooks: never_called,
             },
             BuiltInMod {
-                id: "sunrise_server_only",
-                version: "0.1.0",
-                side: Side::Server,
+                manifest_toml: "id='sunrise_server_only'\nname='Server'\nversion='0.1.0'\nside='server'\nbuiltin=true\n",
+                hooks: never_called,
+            },
+            BuiltInMod {
+                manifest_toml: "id='distantsunrises'\nname='DS'\nversion='0.1.0'\nside='client'\nbuiltin=true\ndefault_enabled=false\n",
                 hooks: never_called,
             },
         ];
         let disabled = BTreeSet::from(["sunrise_off".to_owned()]);
         let empty = BTreeSet::new();
         let (entries, metas) =
-            select_active_builtins(&builtins, &disabled, &empty, Side::Client).unwrap();
+            select_active_builtins(&builtins, &empty, &disabled, &empty, Side::Client).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].fields().id, "sunrise_on");
         assert_eq!(metas.len(), 1);
         assert_eq!(metas[0].id, "sunrise_on");
         assert!(metas[0].builtin);
 
-        // When a disabled built-in is required by an enabled dependent, it loads anyway.
+        // Explicit `mod.distantsunrises:true` turns on a `default_enabled = false` built-in.
+        let ds_builtin = [BuiltInMod {
+            manifest_toml: "id='distantsunrises'\nname='DS'\nversion='0.1.0'\nside='client'\nbuiltin=true\ndefault_enabled=false\n",
+            hooks: active_hooks,
+        }];
+        let explicit = BTreeSet::from(["distantsunrises".to_owned()]);
+        let (exp_entries, _) =
+            select_active_builtins(&ds_builtin, &explicit, &empty, &empty, Side::Client).unwrap();
+        assert_eq!(exp_entries.len(), 1);
+        assert_eq!(exp_entries[0].fields().id, "distantsunrises");
+
+        // When a disabled or default-off built-in is required by an enabled dependent, it loads anyway.
         let required_builtin = [BuiltInMod {
-            id: "sunrise_off",
-            version: "0.1.0",
-            side: Side::Client,
+            manifest_toml: "id='sunrise_off'\nname='Off'\nversion='0.1.0'\nside='client'\nbuiltin=true\n",
             hooks: active_hooks,
         }];
         let required = BTreeSet::from(["sunrise_off".to_owned()]);
-        let (req_entries, req_metas) =
-            select_active_builtins(&required_builtin, &disabled, &required, Side::Client).unwrap();
+        let (req_entries, req_metas) = select_active_builtins(
+            &required_builtin,
+            &empty,
+            &disabled,
+            &required,
+            Side::Client,
+        )
+        .unwrap();
         assert_eq!(req_entries.len(), 1);
         assert_eq!(req_metas[0].id, "sunrise_off");
 
         // Duplicate built-in ids are refused even if one would be filtered out.
         let dup = [builtins[0], builtins[0]];
         assert!(
-            select_active_builtins(&dup, &disabled, &empty, Side::Client)
+            select_active_builtins(&dup, &empty, &disabled, &empty, Side::Client)
                 .is_err_and(|err| err.contains("duplicate built-in"))
         );
     }

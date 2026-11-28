@@ -761,8 +761,14 @@ pub struct EffectiveMods {
 }
 
 /// Resolve the effective set of loaded mods for build planning, game startup, and the launcher.
+///
+/// `enabled_explicit` holds ids with an explicit `mod.<id>:true` line in `sunrise-mods.txt`, and
+/// `disabled` holds ids with `mod.<id>:false`. A manifest with `default_enabled = false` starts
+/// off when absent from both sets, turns on when in `enabled_explicit`, and is also turned on
+/// automatically when required (directly or transitively) by an enabled mod.
 pub fn resolve_effective_mods(
     available: &[&crate::Manifest],
+    enabled_explicit: &std::collections::BTreeSet<String>,
     disabled: &std::collections::BTreeSet<String>,
     installation_side: Side,
 ) -> Result<EffectiveMods, Error> {
@@ -773,6 +779,15 @@ pub fn resolve_effective_mods(
         Side::Client => installation_side == Side::Client,
         Side::Server => installation_side == Side::Server,
         _ => false,
+    };
+    let on_by_choice = |m: &crate::Manifest| {
+        if disabled.contains(&m.id) {
+            false
+        } else if m.default_enabled {
+            true
+        } else {
+            enabled_explicit.contains(&m.id)
+        }
     };
 
     let mut by_id: HashMap<&str, &crate::Manifest> = HashMap::with_capacity(available.len());
@@ -785,7 +800,7 @@ pub fn resolve_effective_mods(
     let mut enabled: BTreeSet<String> = BTreeSet::new();
     let mut queue: VecDeque<&crate::Manifest> = VecDeque::new();
     for manifest in available {
-        if runs_on_side(manifest.side) && !disabled.contains(&manifest.id) {
+        if runs_on_side(manifest.side) && on_by_choice(manifest) {
             enabled.insert(manifest.id.clone());
             queue.push_back(*manifest);
         }
@@ -813,7 +828,8 @@ pub fn resolve_effective_mods(
                     note,
                 });
             }
-            if disabled.contains(target_id) && !target.builtin {
+            let target_off_by_choice = !on_by_choice(target);
+            if target_off_by_choice && !target.builtin {
                 return Err(Error::Missing {
                     owner: owner.id.clone(),
                     target: target_id.clone(),
@@ -829,7 +845,7 @@ pub fn resolve_effective_mods(
                     note,
                 });
             }
-            if target.builtin && disabled.contains(target_id) {
+            if target.builtin && target_off_by_choice {
                 required_builtins
                     .entry(target_id.clone())
                     .or_default()
@@ -1702,13 +1718,14 @@ mod tests {
         );
         let all = [&consumer, &mid, &base, &opt_builtin];
 
+        let empty = BTreeSet::new();
         // 1. Off-but-required built-in loads transitively; optional stays off.
         let disabled = BTreeSet::from([
             "sunrise_mid".to_owned(),
             "sunrise_base".to_owned(),
             "sunrise_opt".to_owned(),
         ]);
-        let eff = resolve_effective_mods(&all, &disabled, Side::Client).unwrap();
+        let eff = resolve_effective_mods(&all, &empty, &disabled, Side::Client).unwrap();
         assert!(eff.enabled.contains("consumer"));
         assert!(eff.enabled.contains("sunrise_mid"));
         assert!(eff.enabled.contains("sunrise_base"));
@@ -1726,13 +1743,14 @@ mod tests {
         // 2. Disabling the last dependent returns the built-ins to the player's saved off choice.
         let mut disabled_all = disabled.clone();
         disabled_all.insert("consumer".to_owned());
-        let eff_off = resolve_effective_mods(&all, &disabled_all, Side::Client).unwrap();
+        let eff_off = resolve_effective_mods(&all, &empty, &disabled_all, Side::Client).unwrap();
         assert!(!eff_off.enabled.contains("sunrise_mid"));
         assert!(!eff_off.enabled.contains("sunrise_base"));
         assert!(eff_off.required_builtins.is_empty());
 
         // 3. Missing required mod is refused naming owner and target.
-        let missing = resolve_effective_mods(&[&consumer], &disabled, Side::Client).unwrap_err();
+        let missing =
+            resolve_effective_mods(&[&consumer], &empty, &disabled, Side::Client).unwrap_err();
         assert!(
             matches!(&missing, Error::Missing { owner, target, .. } if owner == "consumer" && target == "sunrise_mid"),
             "{missing}"
@@ -1744,11 +1762,39 @@ mod tests {
         )
         .unwrap();
         let incompat =
-            resolve_effective_mods(&[&consumer, &wrong_ver], &disabled, Side::Client).unwrap_err();
+            resolve_effective_mods(&[&consumer, &wrong_ver], &empty, &disabled, Side::Client)
+                .unwrap_err();
         assert!(
             matches!(&incompat, Error::Version { owner, target, version, requirement, .. }
                 if owner == "consumer" && target == "sunrise_mid" && version == "2.0.0" && requirement == "^1"),
             "{incompat}"
+        );
+
+        // 5. default_enabled = false: absent line -> off; explicit true -> on; required -> on.
+        let ds = manifest(
+            "distantsunrises",
+            "builtin=true\ndefault_enabled=false\nside='client'\n",
+        );
+        let ds_user = manifest("ds_addon", "[dependencies]\ndistantsunrises='^1'\n");
+        let off_by_default = resolve_effective_mods(&[&ds], &empty, &empty, Side::Client).unwrap();
+        assert!(!off_by_default.enabled.contains("distantsunrises"));
+        assert!(off_by_default.required_builtins.is_empty());
+
+        let explicit_on = BTreeSet::from(["distantsunrises".to_owned()]);
+        let on_by_explicit =
+            resolve_effective_mods(&[&ds], &explicit_on, &empty, Side::Client).unwrap();
+        assert!(on_by_explicit.enabled.contains("distantsunrises"));
+        assert!(on_by_explicit.required_builtins.is_empty());
+
+        let on_by_dep =
+            resolve_effective_mods(&[&ds, &ds_user], &empty, &empty, Side::Client).unwrap();
+        assert!(on_by_dep.enabled.contains("distantsunrises"));
+        assert_eq!(
+            on_by_dep
+                .required_builtins
+                .get("distantsunrises")
+                .map(Vec::as_slice),
+            Some(["ds_addon".to_owned()].as_slice())
         );
     }
 }

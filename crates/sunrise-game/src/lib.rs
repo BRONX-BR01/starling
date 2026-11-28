@@ -25,9 +25,7 @@ pub const GAME_IDENTITY: [u8; sunrise_mod_package::game_identity::MARK.len()] =
 
 /// Built-in mods that run on both client and dedicated server.
 pub const COMMON_BUILTINS: &[BuiltInMod] = &[BuiltInMod {
-    id: geckolib::MOD_ID,
-    version: geckolib::MOD_VERSION,
-    side: geckolib::MOD_SIDE,
+    manifest_toml: geckolib::MANIFEST_TOML,
     hooks: geckolib::mod_hooks,
 }];
 
