@@ -1016,7 +1016,7 @@ impl crate::game::ServerGame<'_> {
         let block_id = |block: &str| table.block_by_name(block).map(|id| u32::from(id.0));
         let block_maps =
             crate::game::server_side::neoforge_block_maps::load(&overlay, &registries, block_id);
-        let named_providers: HashMap<&str, &serde_json::Value> = packed_registry_definitions
+        let named_providers: HashMap<String, &serde_json::Value> = packed_registry_definitions
             .validated("minecraft:worldgen/block_state_provider")
             .into_iter()
             .collect();

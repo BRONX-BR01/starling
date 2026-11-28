@@ -115,6 +115,7 @@ impl ClientGame<'_> {
             return;
         }
         let transformers = entries("minecraft:block_transformer");
+        let archetypes = entries("minecraft:sulfur_cube_archetype");
         let built = match sunrise_sim::block_transform::Transformers::build(
             transformers.iter().map(|(id, value)| (id.as_str(), value)),
             self.common.pack.assets.registry,
@@ -133,7 +134,6 @@ impl ClientGame<'_> {
         if let Err(error) = self.rebuild_client_transformers() {
             log::error!("Sunrise: remote data-map block transformers: {error}");
         }
-        let archetypes = entries("minecraft:sulfur_cube_archetype");
         let tags = self
             .common
             .server_items

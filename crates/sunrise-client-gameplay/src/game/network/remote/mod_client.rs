@@ -796,7 +796,7 @@ impl crate::game::ClientGame<'_> {
                     .client_base_transformers
                     .clone()
                     .unwrap_or_else(|| self.common.res.transformers());
-                Some(Arc::new((**base).clone().with_extra(extra)))
+                Some(Arc::new((*base).clone().with_extra(extra)))
             } else {
                 None
             };
@@ -851,7 +851,7 @@ impl crate::game::ClientGame<'_> {
             .client_base_transformers
             .clone()
             .unwrap_or_else(|| self.common.res.transformers());
-        remote.client_effective_transformers = Some(Arc::new((**base).clone().with_extra(extra)));
+        remote.client_effective_transformers = Some(Arc::new((*base).clone().with_extra(extra)));
         Ok(())
     }
     /// One vanilla active cache: `(2 * (max(2, client_view_distance) + 3) + 1)^2` columns

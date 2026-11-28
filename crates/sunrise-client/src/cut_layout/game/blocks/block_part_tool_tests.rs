@@ -160,7 +160,7 @@ fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_nei
         let registry = game.pack.assets.registry;
         let state = |name: &str| registry.default_state(name).unwrap();
 
-        let mut items = (**game.common.res.items()).clone();
+        let mut items = game.common.res.items().clone();
         items
             .items
             .get_mut("minecraft:stick")
