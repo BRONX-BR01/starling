@@ -57,7 +57,7 @@ use mod_api::{
     ScreenClosingEvent, ScreenInitPostEvent, ScreenKeyPressedPreEvent,
     ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenMouseDraggedPreEvent, ScreenMouseMovedPreEvent, ScreenMouseScrolledPreEvent,
-    ScreenOpening, ScreenOpeningEvent, ScreenRenderPostEvent, Side,
+    ScreenOpening, ScreenOpeningEvent, ScreenRenderPostEvent,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -65,12 +65,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-/// Built-in mod identifier (matches `sunrise-mod.toml` `[mod] id`).
+/// Built-in mod identifier (matches `id` in `sunrise-mod.toml`).
 pub const MOD_ID: &str = "sunrise_controllers";
-/// Built-in mod version (matches `sunrise-mod.toml` `[mod] version`).
-pub const MOD_VERSION: &str = "0.1.0";
-/// Built-in mod side (client-only).
-pub const MOD_SIDE: Side = Side::Client;
+/// Embedded `sunrise-mod.toml` — the single source of truth for `id`, `version`, `side`, and
+/// `default_enabled` passed to `sunrise_game::BuiltInMod`.
+pub const MANIFEST_TOML: &str = include_str!("../sunrise-mod.toml");
 
 /// Active while `sunrise_controllers` itself is injecting synthetic input into `ClientHost`,
 /// so input hooks never yield to our own synthetic events and never need to touch `RUNTIME`.

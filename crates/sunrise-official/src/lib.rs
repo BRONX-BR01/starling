@@ -138,9 +138,7 @@ static LANG: &lang::Files = &[("en_us", include_str!("../assets/lang/en_us.json"
 
 /// Statically linked built-in mods shipped with the official client build.
 pub const BUILTINS: &[sunrise_game::BuiltInMod] = &[sunrise_game::BuiltInMod {
-    id: sunrise_controllers::MOD_ID,
-    version: sunrise_controllers::MOD_VERSION,
-    side: sunrise_controllers::MOD_SIDE,
+    manifest_toml: sunrise_controllers::MANIFEST_TOML,
     hooks: sunrise_controllers::mod_hooks,
 }];
 

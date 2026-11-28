@@ -177,6 +177,9 @@ pub struct Manifest {
     /// Statically linked built-in mod shipped with the game binary; carries no `[native]` source.
     #[serde(default)]
     pub builtin: bool,
+    /// Whether this mod starts enabled when `sunrise-mods.txt` has no `mod.<id>` line (default `true`).
+    #[serde(default = "default_enabled_true")]
+    pub default_enabled: bool,
     /// The data files of the package's `runtime/` folder, each with its SHA-512. Not pack data.
     #[serde(default)]
     pub runtime: Option<RuntimeTable>,
@@ -187,6 +190,10 @@ pub struct Manifest {
     /// separate from the complete manifest's byte limit.
     #[serde(default)]
     pub properties: std::collections::BTreeMap<String, Property>,
+}
+
+fn default_enabled_true() -> bool {
+    true
 }
 
 /// One `[properties]` value: a string, integer, float or boolean.

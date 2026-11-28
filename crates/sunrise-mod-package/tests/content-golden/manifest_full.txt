@@ -203,6 +203,7 @@ Manifest {
     ],
     native: None,
     builtin: false,
+    default_enabled: true,
     runtime: None,
     internals: [],
     properties: {
