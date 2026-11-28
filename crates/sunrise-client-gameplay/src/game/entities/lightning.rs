@@ -7,7 +7,6 @@
 use crate::game::ClientGame;
 use sunrise_core::random::RandomSource;
 use sunrise_gameplay_common::game::lightning_common::Bolt;
-use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;
 
 #[cfg(feature = "client")]
 impl ClientGame<'_> {

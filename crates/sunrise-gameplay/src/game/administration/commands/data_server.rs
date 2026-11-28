@@ -652,9 +652,7 @@ impl crate::game::ServerGame<'_> {
                             .expect("potion_cloud_from_nbt always reads potion contents");
                         if let Some(old) = old_potion {
                             if !has_contents {
-                                potion.effects = old.effects;
-                                potion.hidden = old.hidden;
-                                potion.ambient = old.ambient;
+                                potion.contents = old.contents;
                                 potion.color = old.color;
                             }
                             if !has_particle {
