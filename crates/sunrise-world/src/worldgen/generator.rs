@@ -2337,12 +2337,8 @@ where
         self.noise_column(x, z, &mut visit);
         let (height, state) = top?;
         // A superflat surface is its top layer, with its one biome.
-        if self.flat.is_some() {
-            let biome = self
-                .source
-                .possible_biomes()
-                .into_iter()
-                .find_map(|name| self.data.biome_id(name))?;
+        if let Some(flat) = &self.flat {
+            let biome = flat.biome?;
             return Some(SurfaceSample {
                 height,
                 state,
@@ -3018,46 +3014,162 @@ mod tests {
         let known = |id: &str| id != "minecraft:gone";
         let mut ov = WorldgenOverrides::default();
         ov.add_tag(
-            "biome_tags",
+            "block_tags",
             "minecraft:hill",
             "file/p",
             r#"{"values":["minecraft:b"]}"#.into(),
         );
         ov.add_tag(
-            "biome_tags",
+            "block_tags",
             "p:broken",
             "file/p",
             r#"{"values":["minecraft:gone"]}"#.into(),
         );
         let mut dropped = Vec::new();
-        let tags = build_tags(&raw, &ov, "biome_tags", &mut dropped, known).unwrap();
+        let tags = build_tags(
+            TagDefinitions::default(),
+            &raw,
+            &ov,
+            "block_tags",
+            &mut dropped,
+            known,
+        )
+        .unwrap();
         assert_eq!(tags["minecraft:hill"], ["minecraft:a", "minecraft:b"]);
         assert!(!tags.contains_key("p:broken"));
         assert_eq!(dropped.len(), 1, "{dropped:?}");
         assert!(dropped[0].contains("p:broken"));
-        // Without packs the prepared tags must all resolve.
-        let broken = BTreeMap::from([(
-            "p:broken".to_owned(),
-            r#"{"values":["minecraft:gone"]}"#.to_owned(),
-        )]);
-        let none = WorldgenOverrides::default();
-        assert!(build_tags(&broken, &none, "biome_tags", &mut dropped, known).is_err());
     }
+
+    #[test]
+    fn prepared_fluid_tags_with_missing_entries_still_fail() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        fs::write(
+            dir.join("fluid_tags.json"),
+            r#"{"test:broken":"{\"values\":[\"test:missing_fluid\"]}"}"#,
+        )
+        .unwrap();
+        let mut warnings = Vec::new();
+        let loaded = data::load_fluid_tags(dir, &WorldgenOverrides::default(), &mut warnings);
+        let error = loaded.expect_err("prepared fluid tags must still resolve");
+        assert!(error.to_string().contains("test:broken"), "{error}");
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn prepared_worldgen_omits_unresolved_block_tags() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().join("worldgen");
+        fs::create_dir(&dir).unwrap();
+        let (registry, flags) = BlockRegistry::from_facts_json_bytes(
+            br#"{"states":[
+                ["minecraft:air",true,false,"x","minecraft:air"],
+                ["minecraft:stone",false,false,"x","minecraft:stone"],
+                ["minecraft:grass_block",false,false,"x","minecraft:grass_block"],
+                ["minecraft:mycelium",false,false,"x","minecraft:mycelium"],
+                ["minecraft:dirt",false,false,"x","minecraft:dirt"]
+            ],"defaults":{"minecraft:air":0,"minecraft:stone":1,"minecraft:grass_block":2,
+                "minecraft:mycelium":3,"minecraft:dirt":4}}"#,
+        )
+        .unwrap();
+        let registry = Box::leak(Box::new(registry));
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        fs::write(
+            dir.join("block_flags.json"),
+            serde_json::to_vec(&flags).unwrap(),
+        )
+        .unwrap();
+        for bundle in [
+            "biomes",
+            "biome_tags",
+            "conditions",
+            "noises",
+            "densities",
+            "rules",
+            "settings",
+            "world_presets",
+            "features",
+            "placed_features",
+        ] {
+            fs::write(dir.join(format!("{bundle}.json")), "{}").unwrap();
+        }
+        let healthy = "minecraft:blocks_motion_in_heightmap";
+        let broken = [
+            "minecraft:blocks_motion_in_heightmap_no_leaves",
+            "minecraft:uncarvable",
+        ];
+        let mut tags = BTreeMap::from([(healthy, r#"{"values":["minecraft:stone"]}"#)]);
+        for tag in broken {
+            tags.insert(
+                tag,
+                r#"{"values":["minecraft:stone","test:missing_block"]}"#,
+            );
+        }
+        fs::write(
+            dir.join("block_tags.json"),
+            serde_json::to_vec(&tags).unwrap(),
+        )
+        .unwrap();
+
+        let data = GeneratorData::load(&dir, registry)
+            .expect("a broken prepared block tag must not stop worldgen loading");
+        assert_eq!(data.block_tags[healthy], ["minecraft:stone"]);
+        for tag in broken {
+            assert!(!data.block_tags.contains_key(tag), "{tag} must be omitted");
+            assert!(
+                data.warnings()
+                    .iter()
+                    .any(|warning| warning.contains(tag) && warning.contains("test:missing_block")),
+                "missing diagnostic for {tag}: {:?}",
+                data.warnings()
+            );
+        }
+        let state = data.block_states().heightmap_state(stone);
+        assert!(state.blocks_motion_in_heightmap());
+        assert!(!state.blocks_motion_in_heightmap_no_leaves());
+    }
+
+    #[test]
+    fn worldgen_block_tag_bundle_binds_more_than_8192_definitions() {
+        let mut raw: BTreeMap<_, _> = (0..8192)
+            .map(|i| {
+                (
+                    format!("test:block_{i}"),
+                    r#"{"values":["minecraft:stone"]}"#.to_owned(),
+                )
+            })
+            .collect();
+        raw.insert(
+            "test:terminal".to_owned(),
+            r##"{"values":["#test:block_0"]}"##.to_owned(),
+        );
+        let mut dropped = Vec::new();
+        let tags = build_tags(
+            TagDefinitions::default(),
+            &raw,
+            &WorldgenOverrides::default(),
+            "block_tags",
+            &mut dropped,
+            |id| id == "minecraft:stone",
+        )
+        .expect("valid worldgen block tags bind without a definition count limit");
+        assert_eq!(tags.len(), 8193);
+        assert_eq!(tags["test:terminal"], ["minecraft:stone"]);
+        assert!(dropped.is_empty(), "{dropped:?}");
+    }
+
     #[test]
     fn invalid_biome_identifier_refuses_worldgen_data() {
-        let dir = std::env::temp_dir().join(format!(
-            "sunrise-invalid-worldgen-biome-{}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
         fs::write(dir.join("biomes.json"), r#"{"test:Bad_Biome":"{}"}"#).unwrap();
         fs::write(dir.join("biome_tags.json"), "{}").unwrap();
         let (registry, _) = BlockRegistry::from_facts_json_bytes(
             br#"{"states":[["minecraft:air",true,false,"x","minecraft:air"]],"defaults":{"minecraft:air":0}}"#,
         )
         .unwrap();
-        let loaded = GeneratorData::load(&dir, Box::leak(Box::new(registry)));
-        fs::remove_dir_all(dir).unwrap();
+        let loaded = GeneratorData::load(dir, Box::leak(Box::new(registry)));
         assert!(matches!(
             loaded,
             Err(GeneratorError::Decode(DecodeError::InvalidIdentifier(id)))

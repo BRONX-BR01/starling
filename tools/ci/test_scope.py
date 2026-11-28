@@ -49,6 +49,8 @@ MOD_API_GEN = [
 READERS = {
     "cargo-sunrise-mod": [
         "Cargo.lock", "crates/sunrise-attestation/tests/fixtures", "crates/sunrise-mod-api",
+        # The cold-discovery test copies the generator's inputs into a scratch tree.
+        "crates/sunrise-mod-api-gen/internals.txt", "crates/sunrise-mod-api-gen/source-layout",
         "crates/sunrise-mod-package/src/sdk/fixture.tar.xz",
         # The page checks read the package crate's screenshot fixtures.
         "crates/sunrise-mod-package/tests/fixtures",
@@ -68,24 +70,31 @@ READERS = {
     # Shares sunrise-client's sources, so its unit tests run the same reads.
     "sunrise-client-lib": SUNRISE_CLIENT,
     "sunrise-gameplay-common": [
+        "crates/sunrise-core/src/prepared_test_root.rs",
         "crates/sunrise-gameplay/src", "crates/sunrise-mod-vocab/src/hooks", "crates/sunrise-world/src",
         "docs/api/launch-reference.md", "docs/modding/examples/src/worldgen.rs",
     ],
     # The parked-level import test reads the hub's JVM kit cases.
     "sunrise-gameplay": [
-        "crates/sunrise-mod-vocab/src/hooks", "crates/sunrise-sim/src/lan/hub/chunk_send_cases.json", "tests/fixtures",
+        "crates/sunrise-core/src/prepared_test_root.rs", "crates/sunrise-mod-vocab/src/hooks",
+        "crates/sunrise-sim/src/lan/hub/chunk_send_cases.json", "tests/fixtures",
     ],
-    "sunrise-client-gameplay": ["crates/sunrise-mod-vocab/src/hooks"],
+    # Its prepared-data dailies include the shared prepared-root boundary.
+    "sunrise-client-gameplay": [
+        "crates/sunrise-core/src/prepared_test_root.rs", "crates/sunrise-mod-vocab/src/hooks",
+    ],
     "sunrise-parity-fixtures": [*SUNRISE_CLIENT, "crates/sunrise-gameplay-common/src/game/parity_fixtures.rs"],
     "sunrise-sim": [
         "crates/sunrise-client/tests/fixtures/advancement-icons/data",
         "crates/sunrise-client/tests/fixtures/dialog_codec_cases.json",
+        "crates/sunrise-core/src/prepared_test_root.rs",
         "docs/parity/random-chance-seeded.jsonl",
     ],
     # lang.rs embeds the bundled language files.
     "sunrise-game-data": ["crates/sunrise-client/assets/sunrise/lang"],
     "sunrise-client-render": [
         "crates/sunrise-client/assets/sunrise/lang", "crates/sunrise-client/assets/sunrise/textures/gui",
+        "crates/sunrise-core/src/prepared_test_root.rs",
         # Its WGSL validation compiles the shader pack crate's shaders too.
         "crates/sunrise-render-shaderpack/src",
         "tools/light_storage_scenario.txt", "tools/light_storage_witness.txt",
@@ -104,6 +113,8 @@ READERS = {
         "crates/sunrise-mod-surface/tests/fixtures/occultism-0.9.0-alpha.1/uses.json",
         "crates/sunrise-mod-vocab/changes",
         "crates/sunrise-mod-vocab/extension-tags",
+        # The generator's build test lays out the vocabulary-state file in a scratch tree.
+        "tools/layering",
     ],
     "sunrise-mod-api-gen-tests": MOD_API_GEN,
     # content_keys' source guard searches these crates' sources for the files that define declaration types.
@@ -123,6 +134,8 @@ READERS = {
     "sunrise-release-sign": [
         "tests/install_ps1_signature.ps1", "tools/ci/sign_native_build.sh", "tools/ci/sign_release.sh",
     ],
+    # The HDR extension's fixture pack, read and translated as the game loads it.
+    "sunrise-shaders": ["tools/fixtures/shaderpacks/hdr_extension"],
     "sunrise-server": [
         "crates/sunrise-theme/fonts", "crates/sunrise-theme/icons", "docs/api/server-reference.md",
     ],

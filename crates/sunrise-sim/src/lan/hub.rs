@@ -2945,6 +2945,7 @@ impl Hub {
             &crate::fast_hash::FxHashMap<u32, sunrise_mod_runtime::attachments::Attachments>,
         >,
     ) {
+        let prepare_span = crate::spans::guard("lan_track_prepare");
         let mut all: Vec<EntityState> = Vec::with_capacity(ctx.entities.len() + self.guests.len());
         let modified_particles =
             mod_api::__private::listened(mod_api::HookId::EffectParticleModification);
@@ -3027,11 +3028,13 @@ impl Hub {
             self.sync_attachments.then_some(&attachment_lookup);
         level.range_percent = Some(self.entity_range_percent);
         let (types, sync) = (&mut self.entity_types, &self.sync);
+        drop(prepare_span);
         level.tick(&entities, &self.riding, &mut viewers, attachments, |kind| {
             entity_type(types, sync, kind)
         });
         drop(viewers);
         drop(player_attachments);
+        let send_span = crate::spans::guard("lan_track_send");
         // While a mod listens, a player's output that started or stopped tracking waits for the
         // game to tell the mods at each pairing's packet (`tracking_pass`).
         let hold = tracking_pass::tracking_listened();
@@ -3059,6 +3062,7 @@ impl Hub {
         }
         self.entity_out = outs;
         self.send_view_entities(views);
+        drop(send_span);
         self.entities.insert(self.config.dimension.clone(), level);
     }
 
@@ -3857,7 +3861,7 @@ fn equipment_source(g: &Guest, index: usize) -> Option<&ItemStack> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     mod carried_check_tests;
     mod cave_air_tests;
     mod collision_exclusion_tests;
@@ -4749,8 +4753,10 @@ mod tests {
         assert!(Arc::ptr_eq(&registry, &hub.rule_registry));
     }
 
-    /// [`hub_with_a_guest`] over a sync the test built.
-    fn hub_with_sync(sync: SyncData) -> (Hub, std::sync::mpsc::Receiver<crate::lan::Out>) {
+    /// A hub with one placed guest, no network listener, and the test's registries.
+    pub(in crate::lan) fn hub_with_sync(
+        sync: SyncData,
+    ) -> (Hub, std::sync::mpsc::Receiver<crate::lan::Out>) {
         hub_with_net(
             sync,
             crate::lan::NetConfig {
@@ -6097,8 +6103,7 @@ mod tests {
         let assets = crate::assets::Assets::load(&root).unwrap();
         let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
         let mut body =
-            crate::motion::PlayerMotion::new(&resources, sunrise_core::geometry::Vec3::ZERO)
-                .unwrap();
+            crate::motion::PlayerMotion::new(&resources, sunrise_core::geometry::Vec3::ZERO);
         body.ticks_frozen = 140;
         let (mut hub, rx) = hub_with_a_guest();
         {
@@ -6594,7 +6599,7 @@ mod tests {
     fn send_chunks(hub: &mut Hub, world: &mut World) {
         let mut next_entity = 100;
         let border = crate::worldborder::WorldBorder::default();
-        let mut ctx = TickCtx {
+        let ctx = TickCtx {
             sea_level: 63,
             world,
             entities: &[],
@@ -6619,7 +6624,7 @@ mod tests {
                 let value = 0;
                 hub.guests.update(0, |g| g.unacknowledged = value);
             }
-            hub.update_chunks(&mut ctx);
+            hub.update_chunks(&ctx);
         }
     }
 
@@ -6741,7 +6746,7 @@ mod tests {
     ) {
         let mut next_entity = 100;
         let border = crate::worldborder::WorldBorder::default();
-        let mut ctx = TickCtx {
+        let ctx = TickCtx {
             sea_level: 63,
             world,
             entities: &[],
@@ -6760,7 +6765,7 @@ mod tests {
             streaming: None,
             ticking,
         };
-        hub.update_chunks(&mut ctx);
+        hub.update_chunks(&ctx);
     }
 
     /// The ticket levels `rebuild_chunk_tickets` gives a level whose players stand at `players`

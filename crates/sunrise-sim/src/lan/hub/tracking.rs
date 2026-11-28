@@ -599,9 +599,10 @@ impl Hub {
     /// batches are chosen first, the columns in them encoded once each, their new sections and
     /// their light on the warm-up threads too (`ChunkEncoder::warm`, `bodies_with`), then sent:
     /// nothing changes the level in between, and each player's packets keep their order.
-    pub(super) fn update_chunks(&mut self, ctx: &mut TickCtx) {
+    pub(super) fn update_chunks(&mut self, ctx: &TickCtx) {
+        let mut laps = crate::spans::laps();
         let (streaming, ticking) = (ctx.streaming, ctx.ticking.as_ref());
-        self.poll_ready(ctx.world, streaming, ticking);
+        self.poll_ready(&*ctx.world, streaming, ticking);
         let world = &*ctx.world;
         let watching = self.chunk_watches.recording();
         let mut batches = Vec::new();
@@ -616,6 +617,7 @@ impl Hub {
             }
         }
         if batches.is_empty() {
+            laps.lap("lan_chunks_select");
             return;
         }
         // Each column once, however many players it goes to, with the
@@ -631,7 +633,9 @@ impl Hub {
                 (i, taken, bodies)
             })
             .collect();
+        laps.lap("lan_chunks_select");
         self.encoder.warm(&columns.chunks);
+        laps.lap("lan_chunks_warm");
         let encoded_results = self.encoder.bodies_with(&columns.chunks, world, &|x, z| {
             ctx.streaming.and_then(|s| s.proto_sections(x, z))
         });
@@ -651,6 +655,7 @@ impl Hub {
                 }
             })
             .collect();
+        laps.lap("lan_chunks_encode");
         let uses = &mut columns.uses;
         let chunks = &columns.chunks;
         for (i, taken, batch) in batches {
@@ -735,6 +740,7 @@ impl Hub {
                 }
             });
         }
+        laps.lap("lan_chunks_send");
     }
 
     /// ChunkMap.move's view change (`applyChunkTrackingView`): the new centre, then the chunks that

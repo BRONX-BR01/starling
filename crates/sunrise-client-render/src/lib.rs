@@ -42,6 +42,7 @@ pub use sunrise_level::containers;
 pub mod controller_ui;
 pub mod core_shader;
 pub use sunrise_level::crash;
+pub mod custom_lightmap;
 pub mod custom_sky;
 pub mod datapack;
 pub mod dynamic_light;
@@ -208,6 +209,9 @@ pub mod render_views;
 
 #[cfg(test)]
 mod glsl_spirv_dump_tests;
+#[cfg(test)]
+#[path = "../../sunrise-core/src/prepared_test_root.rs"]
+pub(crate) mod prepared_test_root;
 #[cfg(test)]
 use sunrise_level::test_log;
 #[cfg(test)]

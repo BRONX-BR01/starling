@@ -25,6 +25,7 @@ pub mod initial_spawn;
 pub mod lan;
 pub mod mob_level;
 pub mod mob_looting;
+pub mod rng_count;
 pub mod teleport_transition;
 pub mod tick_profile;
 pub mod trident;
@@ -33,5 +34,8 @@ pub mod wandering_trader;
 
 extern crate self as sunrise_gameplay;
 pub mod game;
+#[cfg(test)]
+#[path = "../../sunrise-core/src/prepared_test_root.rs"]
+pub(crate) mod prepared_test_root;
 #[cfg(test)]
 mod test_game_dir;
