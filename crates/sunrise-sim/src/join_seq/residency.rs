@@ -146,6 +146,26 @@ pub struct Event {
     pub change: Change,
 }
 
+/// A structural operation that affects membership without publishing a directory event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MembershipChange {
+    /// Publish a pending or exceptional owner, or refresh an exact address's metadata.
+    Install(table::MembershipRecord),
+    /// Retire only this exact address, including its generation and source.
+    Remove(table::MembershipAddress),
+    /// Open a loan for this exact address.
+    Extract(table::MembershipAddress),
+    /// Close a loan for this exact address.
+    PutBack(table::MembershipAddress),
+}
+
+/// The ordered membership input, including the existing directory events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MembershipOp {
+    Legacy(Event),
+    Membership(MembershipChange),
+}
+
 /// A level's saved UUID changed independently of its entity's residency.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SavedUuidUpdate {
@@ -155,14 +175,47 @@ pub(super) struct SavedUuidUpdate {
 }
 
 #[derive(Debug, Default)]
-struct Batches {
+pub(super) struct Batches {
     structural: Vec<Event>,
-    saved_uuids: Vec<SavedUuidUpdate>,
+    structural_ordinals: Vec<u64>,
+    membership: Vec<(u64, MembershipChange)>,
+    pub(super) saved_uuids: Vec<SavedUuidUpdate>,
+    next_ordinal: u64,
 }
 
 impl Batches {
     fn is_empty(&self) -> bool {
-        self.structural.is_empty() && self.saved_uuids.is_empty()
+        self.structural.is_empty() && self.membership.is_empty() && self.saved_uuids.is_empty()
+    }
+
+    fn next_ordinal(&mut self) -> u64 {
+        let ordinal = self.next_ordinal;
+        self.next_ordinal += 1;
+        ordinal
+    }
+
+    pub(super) fn membership_ops(&self) -> impl Iterator<Item = MembershipOp> + '_ {
+        let mut legacy = self
+            .structural_ordinals
+            .iter()
+            .zip(&self.structural)
+            .peekable();
+        let mut membership = self.membership.iter().peekable();
+        std::iter::from_fn(move || match (legacy.peek(), membership.peek()) {
+            (Some((legacy_at, _)), Some((member_at, _))) if **legacy_at > *member_at => membership
+                .next()
+                .map(|&(_, change)| MembershipOp::Membership(change)),
+            (Some(_), _) => legacy.next().map(|(_, &event)| MembershipOp::Legacy(event)),
+            (None, _) => membership
+                .next()
+                .map(|&(_, change)| MembershipOp::Membership(change)),
+        })
+    }
+
+    pub(super) fn clear_structural(&mut self) {
+        self.structural.clear();
+        self.structural_ordinals.clear();
+        self.membership.clear();
     }
 }
 
@@ -203,12 +256,35 @@ impl Journal {
             events.structural.len() < 1_000_000,
             "entity journal was not drained"
         );
+        let ordinal = events.next_ordinal();
         events.structural.push(event);
+        events.structural_ordinals.push(ordinal);
         #[cfg(any(test, feature = "test-residency-observer"))]
         if let Some(observer) = self.0.observer.get() {
             observer.push(event);
         }
         self.0.ready.store(true, Ordering::Release);
+    }
+
+    /// Record a membership-only operation without forwarding it to structural observers.
+    pub fn push_membership(&self, change: MembershipChange) {
+        let mut events = self.0.events.lock().unwrap();
+        if self.0.retired.load(Ordering::Relaxed) {
+            return;
+        }
+        let ordinal = events.next_ordinal();
+        events.membership.push((ordinal, change));
+        self.0.ready.store(true, Ordering::Release);
+    }
+
+    /// Replace scratch with the ordered structural inputs, leaving every queue untouched.
+    pub fn copy_membership_ops_into(&self, scratch: &mut Vec<MembershipOp>) {
+        scratch.clear();
+        if !self.0.ready.load(Ordering::Acquire) {
+            return;
+        }
+        let events = self.0.events.lock().unwrap();
+        scratch.extend(events.membership_ops());
     }
 
     /// Record a write in the level's persisted UUID store.
@@ -231,32 +307,32 @@ impl Journal {
         self.0.ready.store(true, Ordering::Release);
     }
 
-    /// Exchange the pending structural batch with an empty reusable scratch buffer.
-    /// Consumers run after releasing the lock and can safely produce events.
-    /// An idle drain takes no mutex and performs no allocation.
+    /// Exchange only the legacy structural batch with empty reusable scratch without locking when idle.
     pub fn drain_into(&self, scratch: &mut Vec<Event>) {
-        self.drain_batches(scratch, None);
-    }
-
-    pub(super) fn drain_batches(
-        &self,
-        scratch: &mut Vec<Event>,
-        saved_uuids: Option<&mut Vec<SavedUuidUpdate>>,
-    ) {
         assert!(scratch.is_empty(), "previous entity batch was not consumed");
         if !self.0.ready.load(Ordering::Acquire) {
             return;
         }
         let mut events = self.0.events.lock().unwrap();
         std::mem::swap(&mut events.structural, scratch);
-        if let Some(saved_uuids) = saved_uuids {
-            assert!(
-                saved_uuids.is_empty(),
-                "previous UUID batch was not consumed"
-            );
-            std::mem::swap(&mut events.saved_uuids, saved_uuids);
-        }
+        events.structural_ordinals.clear();
         self.0.ready.store(!events.is_empty(), Ordering::Release);
+    }
+
+    pub(super) fn drain_batches(&self, scratch: &mut Batches) {
+        assert!(scratch.is_empty(), "previous entity batch was not consumed");
+        if !self.0.ready.load(Ordering::Acquire) {
+            return;
+        }
+        let mut events = self.0.events.lock().unwrap();
+        std::mem::swap(&mut events.structural, &mut scratch.structural);
+        std::mem::swap(
+            &mut events.structural_ordinals,
+            &mut scratch.structural_ordinals,
+        );
+        std::mem::swap(&mut events.membership, &mut scratch.membership);
+        std::mem::swap(&mut events.saved_uuids, &mut scratch.saved_uuids);
+        self.0.ready.store(false, Ordering::Release);
     }
 
     /// Retire this epoch and all of its producer clones, discarding its queue.
@@ -277,10 +353,18 @@ impl Journal {
     /// This is a queue clear, not a table/epoch reset barrier.
     pub fn clear(&self) {
         let mut events = self.0.events.lock().unwrap();
-        events.structural.clear();
+        events.clear_structural();
         events.saved_uuids.clear();
         self.0.ready.store(false, Ordering::Release);
     }
+}
+
+/// Zero-ID transitions for bound containers before their legacy Spawned event.
+pub(super) enum PendingIdChange {
+    Install,
+    Remove,
+    Extract,
+    PutBack,
 }
 
 /// Storage-local identity accessor and journal sink, never a Game reference.
@@ -343,6 +427,24 @@ impl<T> Binding<T> {
             && self.known_uuid.is_some() == other.known_uuid.is_some()
             && self.subtype.is_some() == other.subtype.is_some()
             && self.journal.same_epoch(&other.journal)
+    }
+    /// Emit a zero-ID lifecycle operation without a legacy structural event.
+    pub(super) fn pending_membership(&self, join: JoinSeq, change: PendingIdChange) {
+        let address = table::MembershipAddress::pending(table::Location {
+            owner: self.owner,
+            join,
+            source: self.source,
+        });
+        self.journal.push_membership(match change {
+            PendingIdChange::Install => MembershipChange::Install(table::MembershipRecord::bound(
+                address.location,
+                None,
+                IdentityDetails::default(),
+            )),
+            PendingIdChange::Remove => MembershipChange::Remove(address),
+            PendingIdChange::Extract => MembershipChange::Extract(address),
+            PendingIdChange::PutBack => MembershipChange::PutBack(address),
+        });
     }
     pub(super) fn marker(&self, change: Change) {
         self.journal.push(Event {
