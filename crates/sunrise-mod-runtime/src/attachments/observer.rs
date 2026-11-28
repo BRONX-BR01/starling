@@ -68,7 +68,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::attachments::{AttachmentCodec, AttachmentError, AttachmentType};
+    use crate::attachments::{AttachmentCodec, AttachmentError, AttachmentType, CodecContext};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use sunrise_core::nbt::Tag;
 

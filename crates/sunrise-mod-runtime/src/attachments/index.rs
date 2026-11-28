@@ -446,7 +446,7 @@ mod tests {
     }
     use super::*;
     use crate::attachments::{
-        AttachmentCodec, AttachmentError, AttachmentType, Attachments, Holder,
+        AttachmentCodec, AttachmentError, AttachmentType, Attachments, CodecContext, Holder,
     };
     use sunrise_core::nbt::Tag;
 

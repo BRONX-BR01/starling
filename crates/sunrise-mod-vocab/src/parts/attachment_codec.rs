@@ -1,5 +1,4 @@
 //! Attachment persistence and sync codecs and their read-only registry lookup context.
-use crate::BlockMetadata as _;
 use crate::{
     AttachmentError, BlockEntityTypeKey, BlockKey, BlockMetadata, BlockState, Compound,
     DatapackEntry, DatapackReadError, EffectKey, EnchantmentKey, EntityTypeKey, FluidKey,

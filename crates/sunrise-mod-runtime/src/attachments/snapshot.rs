@@ -104,7 +104,7 @@ impl PartialEq for SyncedAttachmentSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::attachments::{AttachmentCodec, AttachmentSync, Holder};
+    use crate::attachments::{AttachmentCodec, AttachmentSync, AttachmentSyncCodec, Holder};
     use sunrise_core::nbt::{Compound, Tag};
 
     static FUEL: AttachmentType<i32> = AttachmentType {

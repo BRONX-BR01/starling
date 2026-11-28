@@ -31,7 +31,7 @@ impl ChunkDiskJob {
         if !crate::listened(hook) {
             return None;
         }
-        let holder = Holder::Chunk(context.chunk);
+        let holder = Holder::Chunk(context.pos);
         let captured =
             store.to_nbt_for_save(codec_context.as_ref(), |owner, namespace, name, error| {
                 crate::parts::report_attachment_save_error(holder, owner, namespace, name, error);
