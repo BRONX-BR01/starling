@@ -440,6 +440,54 @@ impl HintToast {
     }
 }
 
+/// `MovementTutorialStepInstance.onInput(ClientInput)`: whether post-`MovementInputUpdate`
+/// movement `keyPresses` satisfy the movement tutorial step.
+pub(in crate::game::client_side) fn movement_keys_advance_tutorial(
+    keys: &sunrise_sim::sprint::Keys,
+) -> bool {
+    keys.forward || keys.backward || keys.left || keys.right || keys.jump
+}
+
 use sunrise_gameplay_common::game::integrated_common::IntegratedCommonGameExt1 as _;
 
 use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
+
+#[cfg(test)]
+mod tutorial_input_tests {
+    use super::movement_keys_advance_tutorial;
+    use sunrise_sim::sprint::Keys;
+
+    #[test]
+    fn movement_tutorial_accepts_post_hook_key_presses_only() {
+        assert!(!movement_keys_advance_tutorial(&Keys::default()));
+        assert!(!movement_keys_advance_tutorial(&Keys {
+            shift: true,
+            sprint: true,
+            ..Keys::default()
+        }));
+        for keys in [
+            Keys {
+                forward: true,
+                ..Keys::default()
+            },
+            Keys {
+                backward: true,
+                ..Keys::default()
+            },
+            Keys {
+                left: true,
+                ..Keys::default()
+            },
+            Keys {
+                right: true,
+                ..Keys::default()
+            },
+            Keys {
+                jump: true,
+                ..Keys::default()
+            },
+        ] {
+            assert!(movement_keys_advance_tutorial(&keys));
+        }
+    }
+}

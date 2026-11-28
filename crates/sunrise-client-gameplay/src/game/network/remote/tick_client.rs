@@ -229,6 +229,12 @@ impl crate::game::ClientGame<'_> {
             keys.analog = None;
         }
         let mut packet_keys = self.update_movement_input(keys);
+        // LocalPlayer.aiStep -> Tutorial.onInput(this.input): runs after input.tick() and
+        // MovementInputUpdateEvent so mod-injected key_presses advance the movement tutorial.
+        if playing && crate::game::interface::tutorial::movement_keys_advance_tutorial(&packet_keys)
+        {
+            self.client.tutorial.input();
+        }
         // LocalPlayer.applyInput and aiStep: watching through another
         // entity, the player does not move itself; its keys still reach the
         // server, whose sneak check lets go of the camera.

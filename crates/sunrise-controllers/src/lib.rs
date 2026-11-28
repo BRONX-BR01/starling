@@ -1047,19 +1047,7 @@ impl mod_api::Hooks for Controllers {
         let Some([x, z]) = rt.pad_move(host, &settings) else {
             return;
         };
-        if event.input.move_vector == [0.0, 0.0] {
-            event.input.move_vector = [x, z];
-        }
-        if x > 0.0 {
-            event.input.key_presses.left = true;
-        } else if x < 0.0 {
-            event.input.key_presses.right = true;
-        }
-        if z > 0.0 {
-            event.input.key_presses.forward = true;
-        } else if z < 0.0 {
-            event.input.key_presses.backward = true;
-        }
+        apply_pad_move(event.input, [x, z]);
     }
 
     fn gui_layer_pre(&self, _host: &dyn ClientHost, event: &mut GuiLayerPreEvent<'_>) -> Flow {
@@ -1479,6 +1467,25 @@ impl mod_api::Hooks for Controllers {
     }
 }
 
+/// Applies an analog stick `[x, z]` vector to `MovementInput`, deriving the directional
+/// `key_presses` booleans so vanilla systems reading `keyPresses` (such as
+/// `MovementTutorialStepInstance.onInput`) see controller movement.
+fn apply_pad_move(input: &mut mod_api::MovementInput, [x, z]: [f32; 2]) {
+    if input.move_vector == [0.0, 0.0] {
+        input.move_vector = [x, z];
+    }
+    if x > 0.0 {
+        input.key_presses.left = true;
+    } else if x < 0.0 {
+        input.key_presses.right = true;
+    }
+    if z > 0.0 {
+        input.key_presses.forward = true;
+    } else if z < 0.0 {
+        input.key_presses.backward = true;
+    }
+}
+
 /// Entry point passed to `sunrise_game::BuiltInMod { hooks: sunrise_controllers::mod_hooks, .. }`.
 pub fn mod_hooks() -> Box<dyn mod_api::Hooks> {
     hooks()
@@ -1570,5 +1577,29 @@ mod asset_and_config_tests {
         let kept = PadSettings::load_or_migrate(&cfg);
         assert!(kept.invert_y);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn pad_move_sets_analog_vector_and_key_presses() {
+        let mut input = mod_api::MovementInput {
+            move_vector: [0.0, 0.0],
+            key_presses: mod_api::MovementKeys::default(),
+        };
+        apply_pad_move(&mut input, [0.6, 0.8]);
+        assert_eq!(input.move_vector, [0.6, 0.8]);
+        assert!(input.key_presses.left);
+        assert!(input.key_presses.forward);
+        assert!(!input.key_presses.right);
+        assert!(!input.key_presses.backward);
+
+        let mut back_right = mod_api::MovementInput {
+            move_vector: [0.0, 0.0],
+            key_presses: mod_api::MovementKeys::default(),
+        };
+        apply_pad_move(&mut back_right, [-0.5, -0.7]);
+        assert!(back_right.key_presses.right);
+        assert!(back_right.key_presses.backward);
+        assert!(!back_right.key_presses.left);
+        assert!(!back_right.key_presses.forward);
     }
 }
