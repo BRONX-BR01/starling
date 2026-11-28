@@ -1529,7 +1529,7 @@ mod tests {
         struct ReentrantA {
             value: Mutex<i32>,
             b: Arc<CounterStore>,
-            root_cb: Arc<RootCommitJournal<Box<dyn Fn(&mut dyn ServerHost)>>>,
+            root_cb: Arc<RootCommitJournal<Box<dyn Fn(&mut dyn ServerHost) + Send + Sync>>>,
             events: Arc<Mutex<Vec<String>>>,
         }
 
@@ -1567,7 +1567,7 @@ mod tests {
             }
         }
 
-        let boxed_cb: Arc<RootCommitJournal<Box<dyn Fn(&mut dyn ServerHost)>>> = {
+        let boxed_cb: Arc<RootCommitJournal<Box<dyn Fn(&mut dyn ServerHost) + Send + Sync>>> = {
             let hits = Arc::clone(&root_cb_hits);
             let events = Arc::clone(&events);
             RootCommitJournal::new(Box::new(move |host: &mut dyn ServerHost| {
