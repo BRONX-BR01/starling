@@ -202,6 +202,7 @@ Manifest {
         },
     ],
     native: None,
+    builtin: false,
     runtime: None,
     internals: [],
     properties: {

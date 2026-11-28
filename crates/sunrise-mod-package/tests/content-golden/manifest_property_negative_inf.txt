@@ -27,6 +27,7 @@ Manifest {
     load_before: [],
     jar: [],
     native: None,
+    builtin: false,
     runtime: None,
     internals: [],
     properties: {
