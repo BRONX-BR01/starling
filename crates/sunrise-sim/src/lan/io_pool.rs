@@ -348,6 +348,12 @@ impl Outbox {
         {
             q.test_published += packets.len();
         }
+        #[cfg(feature = "net-trace")]
+        if let Some(clock) = self.capture_clock.get() {
+            let tick = clock.load(Ordering::Relaxed);
+            let new_len = q.trace.len() + packets.len();
+            q.trace.resize(new_len, tick);
+        }
         if q.bodies.is_empty() {
             q.bodies = packets;
         } else {
