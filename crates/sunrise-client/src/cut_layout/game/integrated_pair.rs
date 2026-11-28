@@ -44,6 +44,11 @@ pub(super) fn with_integrated_pair_at(
             let mut saved = server.level.clone();
             saved.position = Some(position);
             saved.dimension = server.dim.id().to_owned();
+            // `ServerGame::new` leaves `level` at `Level::default()` (0 health/food/saturation),
+            // which would kill the owner on login's `AcceptTeleportation` (`guest_accepted_move`).
+            saved.health = 20.0;
+            saved.food = 20;
+            saved.saturation = 5.0;
             saved.player_extra = Some(saved.player_tag(server.res.items()));
             server
                 .server

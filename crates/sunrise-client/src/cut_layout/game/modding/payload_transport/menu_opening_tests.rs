@@ -110,17 +110,20 @@ fn open(pair: &mut IntegratedPair<'_, '_, '_>, conn: u32) -> MenuRef {
 fn wait_for_edit(
     pair: &mut IntegratedPair<'_, '_, '_>,
     witness: &Witness,
+    case: &'static str,
     accepted: bool,
     name: &'static str,
 ) {
     until(pair, |_| !witness.resolved.lock().unwrap().is_empty());
     assert_eq!(
         std::mem::take(&mut *witness.resolved.lock().unwrap()),
-        [accepted]
+        [accepted],
+        "{case}: unexpected edit resolution",
     );
     assert_eq!(
         pair.call(|server| server.world.block_names.get(&POS).cloned()),
-        Some(Tag::String(name.into()))
+        Some(Tag::String(name.into())),
+        "{case}: unexpected block entity name",
     );
 }
 
@@ -217,7 +220,7 @@ fn typed_menu_edits_resolve_only_the_current_valid_opening() {
                 );
             };
             send(pair.client, opening, "current");
-            wait_for_edit(pair, &witness, true, "current");
+            wait_for_edit(pair, &witness, "current", true, "current");
 
             // Both operations are journaled in one client transaction, payload first.
             pair.client.storage_scope(|game, _| {
@@ -225,10 +228,10 @@ fn typed_menu_edits_resolve_only_the_current_valid_opening() {
                 assert!(menu.close(game));
                 ((), true)
             });
-            wait_for_edit(pair, &witness, true, "before close");
+            wait_for_edit(pair, &witness, "before close", true, "before close");
             // Same transport, after closing: the host must now see the inventory only.
             send(pair.client, opening, "after close");
-            wait_for_edit(pair, &witness, false, "before close");
+            wait_for_edit(pair, &witness, "after close", false, "before close");
             assert_eq!(menu.opening(pair.client), None);
             pair.call(move |server| {
                 let hub = &mut server.server.lan.as_mut().unwrap().hub;
@@ -249,7 +252,7 @@ fn typed_menu_edits_resolve_only_the_current_valid_opening() {
                 assert_eq!(menu.container_id(server), Some(window));
             });
             send(pair.client, opening, "reused window");
-            wait_for_edit(pair, &witness, false, "before close");
+            wait_for_edit(pair, &witness, "reused window", false, "before close");
 
             // A spectator is refused even with the current opening.
             let mode = pair.call(move |server| {
@@ -263,7 +266,7 @@ fn typed_menu_edits_resolve_only_the_current_valid_opening() {
                     .unwrap()
             });
             send(pair.client, reopened, "spectator");
-            wait_for_edit(pair, &witness, false, "before close");
+            wait_for_edit(pair, &witness, "spectator", false, "before close");
 
             // Replace the backing in the same server turn as the validity assertion,
             // so a periodic invalid-menu close cannot make the assertion pass by itself.
@@ -290,7 +293,7 @@ fn typed_menu_edits_resolve_only_the_current_valid_opening() {
                 assert_eq!(player.container_menu(server), Some(menu));
             });
             send(pair.client, reopened, "replaced block");
-            wait_for_edit(pair, &witness, false, "before close");
+            wait_for_edit(pair, &witness, "replaced block", false, "before close");
         });
     });
 }

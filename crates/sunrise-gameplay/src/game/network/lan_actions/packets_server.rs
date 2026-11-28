@@ -547,9 +547,9 @@ impl crate::game::ServerGame<'_> {
             }
             packet => (packet, None),
         };
-        // A dead player acts no more, but the death screen still respawns and chats: its
-        // commands run as anyone's (ServerGamePacketListenerImpl.handleChatCommand doesn't
-        // look at the player's health).
+        // A dead player acts no more, but the death screen still respawns and chats, and
+        // `ServerGamePacketListenerImpl.handleContainerClose` closes without checking
+        // `isDeadOrDying` (`handleChatCommand` likewise doesn't look at health).
         if host.hub.guests[gi].dead
             && !matches!(
                 packet,
@@ -557,6 +557,7 @@ impl crate::game::ServerGame<'_> {
                     | S::ChatCommand(_)
                     | S::ChatCommandSigned(_)
                     | S::CustomClickAction(_)
+                    | S::ContainerClose(_)
             )
         {
             if let Some(receipt) = receipt {
