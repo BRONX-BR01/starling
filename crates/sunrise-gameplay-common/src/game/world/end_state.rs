@@ -1,3 +1,4 @@
+use crate::game::entity_memory::ExceptionalMembership;
 use std::{collections::HashMap, sync::Arc};
 use sunrise_core::{
     geometry::Vec3,
@@ -21,7 +22,7 @@ pub enum GatewayJob {
 
 /// An entity travelling through an End gateway: the entity and the job that
 /// finds where it lands (`TheEndGatewayBlockEntity.getPortalPosition`).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct GatewayArrival {
     /// The entity, as it waits for the exit's chunks.
     pub traveller: Arriving,
@@ -29,6 +30,19 @@ pub struct GatewayArrival {
     pub job: GatewayJob,
     /// The spot to load before the job is resolved.
     pub target: Vec3,
+    pub membership: ExceptionalMembership,
+}
+
+impl Clone for GatewayArrival {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        Self {
+            traveller: self.traveller.clone(),
+            job: self.job,
+            target: self.target,
+            membership: ExceptionalMembership::default(),
+        }
+    }
 }
 
 /// What waits at a gateway's exit.
@@ -358,6 +372,7 @@ mod tests {
             gateways: [(9, traveller)].into_iter().collect(),
             arrivals: vec![GatewayArrival {
                 traveller: Arriving::Live(77),
+                membership: Default::default(),
                 job: GatewayJob::Known {
                     exit: [1, 2, 3],
                     exact: true,

@@ -1,8 +1,90 @@
-use crate::game::{boats_common::Boat, commands_common::Target, minecarts::Minecart};
-use std::collections::{HashMap, HashSet};
+use crate::game::{
+    boats_common::Boat,
+    commands_common::Target,
+    minecarts::{CartKind, Minecart},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    num::NonZeroU32,
+};
 use sunrise_core::{geometry::Vec3, nbt::Tag};
 use sunrise_gameplay_common::entity_uuids::EntityUuids;
-use sunrise_sim::mobs::Mob;
+use sunrise_sim::{
+    join_seq::{
+        JoinSeq,
+        residency::{
+            EntitySubtype, IdentityDetails, Journal, Kind, MembershipChange, Owner, Source,
+            table::{Location, MembershipRecord, RetainedReason},
+        },
+    },
+    mobs::{Mob, Species},
+};
+
+#[derive(Debug, Default)]
+pub struct ExceptionalMembership(Option<(Journal, MembershipRecord)>);
+
+impl ExceptionalMembership {
+    #[inline(always)]
+    pub fn publish(journal: Option<&Journal>, record: Option<MembershipRecord>) -> Self {
+        let Some((journal, record)) = journal.zip(record) else {
+            return Self::default();
+        };
+        journal.push_membership(MembershipChange::Install(record));
+        Self(Some((journal.clone(), record)))
+    }
+
+    #[inline(always)]
+    pub fn rebind(&mut self, journal: &Journal) {
+        if let Some((previous, record)) = &self.0
+            && !previous.same_epoch(journal)
+        {
+            *self = Self::publish(Some(journal), Some(*record));
+        }
+    }
+}
+
+impl Drop for ExceptionalMembership {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if let Some((journal, record)) = &self.0 {
+            journal.push_membership(MembershipChange::Remove(record.address()));
+        }
+    }
+}
+
+#[inline(always)]
+pub fn mob_membership_subtype(mob: &Mob) -> EntitySubtype {
+    if matches!(mob.species(), Species::Villager | Species::WanderingTrader) {
+        EntitySubtype::Merchant
+    } else {
+        EntitySubtype::Ordinary
+    }
+}
+
+#[inline(always)]
+fn cart_membership_subtype(cart: &Minecart) -> EntitySubtype {
+    match cart.kind {
+        CartKind::Chest => EntitySubtype::ChestCart,
+        CartKind::Furnace => EntitySubtype::FurnaceCart,
+        CartKind::Hopper => EntitySubtype::HopperCart,
+        CartKind::Tnt => EntitySubtype::TntCart,
+        CartKind::CommandBlock => EntitySubtype::CommandCart,
+        _ => EntitySubtype::Ordinary,
+    }
+}
+
+#[inline(always)]
+pub fn exceptional_location(
+    dimension: mod_api::DimensionKey,
+    kind: Kind,
+    join: JoinSeq,
+) -> Location {
+    Location {
+        owner: Owner { dimension, kind },
+        join,
+        source: Source::Ordinary,
+    }
+}
 
 /// An entity object retained by passenger links but refused level residency.
 /// Queries and tracking never visit this store; internal topology and saving do.
@@ -21,6 +103,19 @@ pub enum RemovedVehicle {
 }
 
 impl RemovedVehicle {
+    #[inline(always)]
+    pub fn membership_identity(&self, mob: Option<&Mob>) -> (Kind, JoinSeq, EntitySubtype) {
+        match self {
+            Self::Mob { .. } => (
+                Kind::Mob,
+                mob.map_or(JoinSeq::UNJOINED, |mob| mob.join),
+                mob.map_or(EntitySubtype::Ordinary, mob_membership_subtype),
+            ),
+            Self::Boat(boat) => (Kind::Boat, boat.join, EntitySubtype::Ordinary),
+            Self::Cart(cart) => (Kind::Cart, cart.join, cart_membership_subtype(cart)),
+        }
+    }
+
     pub fn position(&self) -> Vec3 {
         match self {
             Self::Mob { position, .. } => *position,
@@ -51,6 +146,15 @@ impl RemovedVehicle {
 }
 
 impl OffLevel {
+    #[inline(always)]
+    pub fn membership_identity(&self) -> (Kind, JoinSeq, EntitySubtype) {
+        match self {
+            Self::Mob(mob) => (Kind::Mob, mob.join, mob_membership_subtype(mob)),
+            Self::Boat(boat) => (Kind::Boat, boat.join, EntitySubtype::Ordinary),
+            Self::Cart(cart) => (Kind::Cart, cart.join, cart_membership_subtype(cart)),
+        }
+    }
+
     pub fn as_mob(&self) -> Option<&Mob> {
         match self {
             Self::Mob(mob) => Some(mob),
@@ -162,6 +266,156 @@ pub struct EntityMemory {
     pub attachment_encode_error: Option<sunrise_mod_runtime::attachments::AttachmentEncodeError>,
     pub dragon_death_canceled: Option<HashSet<[i32; 4]>>,
     pub entity_metadata_on_disk: bool,
+    membership_journal: Option<Journal>,
+    refused_membership: HashMap<u32, ExceptionalMembership>,
+    removed_vehicle_membership: HashMap<u32, ExceptionalMembership>,
+    // Transfer lifetimes cross the existing passenger extraction return alongside the bodies.
+    pub passenger_transfers: HashMap<u32, ExceptionalMembership>,
+}
+
+impl EntityMemory {
+    #[inline(always)]
+    pub fn bind_exceptional_membership(
+        &mut self,
+        journal: &Journal,
+        dimension: mod_api::DimensionKey,
+    ) {
+        if self
+            .membership_journal
+            .as_ref()
+            .is_some_and(|old| old.same_epoch(journal))
+        {
+            return;
+        }
+        self.membership_journal = Some(journal.clone());
+        self.refused_membership
+            .retain(|id, _| self.off_level.contains_key(id));
+        self.removed_vehicle_membership
+            .retain(|id, _| self.removed_vehicles.contains_key(id));
+        for (&id, object) in &self.off_level {
+            let record = Self::retained_record(
+                dimension,
+                id,
+                self.uuid_of(id),
+                object.membership_identity(),
+                RetainedReason::RefusedAdmission,
+            );
+            self.refused_membership
+                .insert(id, ExceptionalMembership::publish(Some(journal), record));
+        }
+        for (&id, object) in &self.removed_vehicles {
+            if let Some(lifetime) = self.removed_vehicle_membership.get_mut(&id) {
+                lifetime.rebind(journal);
+            } else {
+                let record = Self::retained_record(
+                    dimension,
+                    id,
+                    self.uuid_of(id),
+                    object.membership_identity(None),
+                    RetainedReason::RemovedVehicle,
+                );
+                self.removed_vehicle_membership
+                    .insert(id, ExceptionalMembership::publish(Some(journal), record));
+            }
+        }
+        for lifetime in self.passenger_transfers.values_mut() {
+            lifetime.rebind(journal);
+        }
+    }
+
+    #[inline(always)]
+    pub fn membership_journal(&self) -> Option<&Journal> {
+        self.membership_journal.as_ref()
+    }
+
+    #[inline(always)]
+    fn retained_record(
+        dimension: mod_api::DimensionKey,
+        id: u32,
+        known_uuid: Option<[i32; 4]>,
+        (kind, join, subtype): (Kind, JoinSeq, EntitySubtype),
+        reason: RetainedReason,
+    ) -> Option<MembershipRecord> {
+        Some(MembershipRecord::retained(
+            exceptional_location(dimension, kind, join),
+            NonZeroU32::new(id)?,
+            IdentityDetails {
+                known_uuid,
+                subtype,
+            },
+            reason,
+        ))
+    }
+
+    #[inline(always)]
+    pub fn insert_refused_object(
+        &mut self,
+        dimension: mod_api::DimensionKey,
+        id: u32,
+        object: OffLevel,
+    ) {
+        let record = Self::retained_record(
+            dimension,
+            id,
+            self.uuid_of(id),
+            object.membership_identity(),
+            RetainedReason::RefusedAdmission,
+        );
+        self.off_level.insert(id, object);
+        self.refused_membership.remove(&id);
+        if let Some(journal) = &self.membership_journal {
+            self.refused_membership
+                .insert(id, ExceptionalMembership::publish(Some(journal), record));
+        }
+    }
+
+    #[inline(always)]
+    pub fn take_refused_object(&mut self, id: u32) -> Option<OffLevel> {
+        let object = self.off_level.remove(&id);
+        self.refused_membership.remove(&id);
+        object
+    }
+
+    #[inline(always)]
+    pub fn retain_off_level_payloads(&mut self, mut keep: impl FnMut(&u32, &OffLevel) -> bool) {
+        let membership = &mut self.refused_membership;
+        self.off_level.retain(|id, object| {
+            let keep = keep(id, object);
+            if !keep {
+                membership.remove(id);
+            }
+            keep
+        });
+    }
+
+    #[inline(always)]
+    pub fn insert_removed_vehicle(
+        &mut self,
+        dimension: mod_api::DimensionKey,
+        id: u32,
+        vehicle: RemovedVehicle,
+        identity: (Kind, JoinSeq, EntitySubtype),
+    ) {
+        let record = Self::retained_record(
+            dimension,
+            id,
+            self.uuid_of(id),
+            identity,
+            RetainedReason::RemovedVehicle,
+        );
+        self.removed_vehicles.insert(id, vehicle);
+        self.removed_vehicle_membership.remove(&id);
+        if let Some(journal) = &self.membership_journal {
+            self.removed_vehicle_membership
+                .insert(id, ExceptionalMembership::publish(Some(journal), record));
+        }
+    }
+
+    #[inline(always)]
+    pub fn remove_retained_vehicle(&mut self, id: u32) {
+        self.removed_vehicles.remove(&id);
+        self.removed_vehicle_membership.remove(&id);
+    }
 }
 
 impl EntityMemory {

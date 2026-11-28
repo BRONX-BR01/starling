@@ -37,7 +37,17 @@ impl ServerGame<'_> {
             || self.common.general_passengers(id).next().is_some()
         {
             vehicle.retire_attachment_registration();
-            self.common.persist.removed_vehicles.insert(id, vehicle);
+            use sunrise_gameplay_common::game::entity_memory::RemovedVehicle;
+            let mob = matches!(vehicle, RemovedVehicle::Mob { .. })
+                .then(|| self.common.mob_object(id))
+                .flatten();
+            let identity = vehicle.membership_identity(mob);
+            self.common.persist.insert_removed_vehicle(
+                self.common.dim.key(),
+                id,
+                vehicle,
+                identity,
+            );
             self.score_destroyed_entities();
         }
     }
