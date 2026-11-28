@@ -60,11 +60,6 @@ pub type AttachedItems = AttachedStacks<ItemResource>;
 // no wire: an alias of AttachedStacks, a mod-side handler.
 pub type AttachedFluids = AttachedStacks<FluidResource>;
 
-enum StackWriteError {
-    Read,
-    Write(AttachmentError),
-}
-
 impl<R: StackedResource> AttachedStacks<R> {
     /// `size` indices of `attachment` on `holder`, each holding up to `capacity` of what `valid`
     /// accepts. Only occupied indices take space. Persistence codecs run at save snapshot time,
@@ -118,28 +113,26 @@ impl<R: StackedResource> AttachedStacks<R> {
             .flatten()
     }
     /// Update just this index, preserving entries outside this view's logical size.
-    fn write(
-        &self,
-        host: &mut dyn ServerHost,
-        index: usize,
-        now: Option<(R, u32)>,
-    ) -> Result<(), StackWriteError> {
-        let checked = self.attachment.live().map_err(StackWriteError::Write)?;
-        let mut list = checked
-            .get_existing(host.attachments(), self.holder, |list| list.cloned())
-            .map_err(|_| StackWriteError::Read)?
-            .unwrap_or_default();
+    /// Returns `false` if the attachment could not be read or written.
+    fn write(&self, host: &mut dyn ServerHost, index: usize, now: Option<(R, u32)>) -> bool {
+        let Ok(checked) = self.attachment.live() else {
+            return false;
+        };
+        let Ok(list) = checked.get_existing(host.attachments(), self.holder, |list| list.cloned())
+        else {
+            return false;
+        };
+        let mut list = list.unwrap_or_default();
         if let Some(held) = now.filter(|(_, amount)| *amount > 0) {
             list.insert(index, held);
         } else {
             list.remove(&index);
         }
         if list.is_empty() {
-            checked.remove(host.attachments(), self.holder).map(|_| ())
+            checked.remove(host.attachments(), self.holder).is_ok()
         } else {
-            checked.set(host.attachments(), self.holder, list)
+            checked.set(host.attachments(), self.holder, list).is_ok()
         }
-        .map_err(StackWriteError::Write)
     }
 
     /// A refusal to write the attachment can rule out the rest of this handler's indices.
@@ -163,10 +156,11 @@ impl<R: StackedResource> AttachedStacks<R> {
         if went == 0 {
             return ControlFlow::Continue(0);
         }
-        match self.write(host, index, Some((resource.clone(), have + went))) {
-            Ok(()) => ControlFlow::Continue(went),
+        if self.write(host, index, Some((resource.clone(), have + went))) {
+            ControlFlow::Continue(went)
+        } else {
             // A failed read, type mismatch, or unavailable holder affects the whole attachment.
-            Err(_) => ControlFlow::Break(()),
+            ControlFlow::Break(())
         }
     }
 }
@@ -274,7 +268,7 @@ impl<R: StackedResource> ResourceHandler<R> for AttachedStacks<R> {
         };
         Ok(match amount.min(have) {
             0 => 0,
-            came if self.write(host, index, Some((held, have - came))).is_ok() => came,
+            came if self.write(host, index, Some((held, have - came))) => came,
             _ => 0,
         })
     }

@@ -256,7 +256,9 @@ impl SaveDir {
         if !mod_api::__private::listened(mod_api::HookId::ChunkDataSave) {
             return None;
         }
-        let runtime = self.disk.get()?;
+        // Without a chunk-disk hook runtime on this save, fall back to `SaveDir::save`'s direct
+        // `encode_saved` path (which still encodes live persistence codecs without a scoped worker).
+        self.disk.get()?;
         let codec_ctx = self.codec_context();
         Some((|| {
             let edits: Vec<_> = chunks
