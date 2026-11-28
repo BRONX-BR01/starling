@@ -61,6 +61,8 @@ enum MobEdit {
     Invisible(u32),
     Discard(u32),
     Baby(u32),
+    Move(u32),
+    Transfer(u32),
 }
 
 #[derive(Default)]
@@ -158,6 +160,13 @@ impl Hooks for Listen {
                     .entity(id)
                     .is_some_and(|entity| entity.set_invisible(host, true)),
                 MobEdit::Discard(id) => host.entity(id).is_some_and(|entity| entity.discard(host)),
+                MobEdit::Move(id) => host.entity(id).is_some_and(|entity| {
+                    entity.move_by(host, [8.0, 0.0, 0.0], mod_api::MoveCause::SelfMovement)
+                        == Some([8.0, 0.0, 0.0])
+                }),
+                MobEdit::Transfer(id) => host.entity(id).is_some_and(|entity| {
+                    entity.teleport_to_level(host, "minecraft:the_nether", [2.5, 100.0, 2.5], None)
+                }),
                 MobEdit::Baby(id) => host
                     .entity(id)
                     .and_then(|entity| host.mob(entity))
@@ -900,7 +909,7 @@ fn ordered_projection_outcome(
     witness: &Witness,
     field_backed: bool,
     legacy: bool,
-) -> ProjectionOutcome {
+) -> (ProjectionOutcome, u64) {
     projection_items(game, field_backed);
     assert!(game.as_console(|g| g.run_command("setblock 2 99 2 minecraft:stone")));
     let shulker = id(summon(game, "minecraft:shulker", 2.5, 2.5, QUIET_MOB));
@@ -919,16 +928,20 @@ fn ordered_projection_outcome(
         mobs.push(pig);
     }
     reseed_entities(game);
+    let before = game.entities.mobs.stamp();
     let counts = refresh_counts(legacy, || game.tick_world(true).unwrap());
-    if field_backed && !legacy {
-        assert_eq!(refresh_count(counts, MobRefresh::Baseline), 1);
-        assert!(refresh_count(counts, MobRefresh::Reused) >= 2, "{counts:?}");
+    let expected_counts = if field_backed && !legacy {
+        [1, 0, 2, 0]
     } else {
-        assert_eq!(refresh_count(counts, MobRefresh::Baseline), 0);
-        assert_eq!(refresh_count(counts, MobRefresh::Reused), 0);
-        assert_eq!(refresh_count(counts, MobRefresh::Repaired), 0);
-        assert!(refresh_count(counts, MobRefresh::Full) >= 3, "{counts:?}");
-    }
+        [0, 3, 0, 0]
+    };
+    assert_eq!(counts, expected_counts, "clean-cut refresh classes");
+    let writes = game
+        .entities
+        .mobs
+        .stamp()
+        .writes_since(before)
+        .expect("same resident mob list");
     assert_eq!(events(witness), turns(&expected));
     assert_eq!(
         game.entities
@@ -944,7 +957,7 @@ fn ordered_projection_outcome(
             .iter()
             .all(|stand| stand.tick_count == 1)
     );
-    ProjectionOutcome::read(game)
+    (ProjectionOutcome::read(game), writes)
 }
 
 #[test]
@@ -962,10 +975,14 @@ fn clean_mob_cuts_match_legacy_refreshes() {
             });
             let legacy = legacy.unwrap();
             with_level(|game| {
-                ordered_projection_outcome(game, &witness, true, false).assert_same(&legacy)
+                let (active, writes) = ordered_projection_outcome(game, &witness, true, false);
+                active.assert_same(&legacy.0);
+                assert_eq!(writes, legacy.1, "mob list writes across clean stand cuts");
             });
             with_level(|game| {
-                ordered_projection_outcome(game, &witness, false, false).assert_same(&legacy)
+                ordered_projection_outcome(game, &witness, false, false)
+                    .0
+                    .assert_same(&legacy.0)
             });
         });
     });
@@ -1077,10 +1094,16 @@ fn mob_cuts_keep_callback_edits_removals_and_births() {
 }
 
 fn refresh_counts(legacy: bool, run: impl FnOnce()) -> [usize; 4] {
+    struct RestoreLegacyMode(bool);
+    impl Drop for RestoreLegacyMode {
+        fn drop(&mut self) {
+            FORCE_LEGACY_MOB_REFRESH.set(self.0);
+        }
+    }
+
     let before = BORROWED_MOB_REFRESHES.get();
-    let previous = FORCE_LEGACY_MOB_REFRESH.replace(legacy);
+    let _restore = RestoreLegacyMode(FORCE_LEGACY_MOB_REFRESH.replace(legacy));
     run();
-    FORCE_LEGACY_MOB_REFRESH.set(previous);
     let after = BORROWED_MOB_REFRESHES.get();
     std::array::from_fn(|i| after[i] - before[i])
 }
@@ -1232,7 +1255,7 @@ fn measure_mob_cuts(
     cuts: usize,
     legacy: bool,
 ) -> (f64, ProjectionOutcome) {
-    const WARMUP: usize = 20;
+    const WARMUP: usize = 200;
     const TICKS: usize = 200;
     let mut result = None;
     with_level(|game| {
@@ -1252,11 +1275,11 @@ fn measure_mob_cuts(
         game.sync_tick_chunks();
         assert!(game.entity_ticking_area()(62, 62));
         direct_bench_bodies(game, mobs, stands, cuts);
-        let previous = FORCE_LEGACY_MOB_REFRESH.replace(legacy);
-        for _ in 0..WARMUP {
-            game.tick_world(true).unwrap();
-        }
-        FORCE_LEGACY_MOB_REFRESH.set(previous);
+        refresh_counts(legacy, || {
+            for _ in 0..WARMUP {
+                game.tick_world(true).unwrap();
+            }
+        });
 
         let before = BORROWED_MOB_YIELDS.get();
         let mut elapsed = 0.0;
@@ -1348,6 +1371,219 @@ fn measure_mob_projection_cuts() {
                     }
                 }
             }
+        });
+    });
+}
+
+fn seed_shulker_cut(game: &mut ServerGame<'_>) {
+    projection_items(game, true);
+    assert!(game.as_console(|g| g.run_command("setblock 2 99 2 minecraft:stone")));
+    summon(game, "minecraft:shulker", 2.5, 2.5, QUIET_MOB);
+    summon(game, "minecraft:armor_stand", 2.5, 7.5, QUIET_STAND);
+}
+
+#[test]
+#[ignore = "daily"]
+fn mob_projection_repairs_a_move_across_grid_columns() {
+    with_schedule(|game, witness| {
+        seed_shulker_cut(game);
+        let moved = id(summon(game, "minecraft:pig", 3.5, 11.5, QUIET_MOB));
+        game.entities.mobs[1].no_physics = true;
+        let cut = id(summon(game, "minecraft:armor_stand", 7.5, 7.5, QUIET_STAND));
+        summon(game, "minecraft:pig", 14.5, 2.5, QUIET_MOB);
+        witness
+            .lock()
+            .unwrap()
+            .mob_edits
+            .push((cut, MobEdit::Move(moved)));
+        let counts = refresh_counts(false, || game.tick_world(true).unwrap());
+        assert!(
+            events(witness).contains(&Event::Edited(true)),
+            "cross-column move"
+        );
+        let mob = game
+            .entities
+            .mobs
+            .iter()
+            .find(|mob| mob.id == moved)
+            .unwrap();
+        assert_eq!(mob.position.x, 11.5, "cross-column destination");
+        assert_eq!(counts, [1, 0, 0, 1], "cross-column repair");
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn mob_projection_reuse_shrinks_grid_reach_after_a_mob_turn() {
+    with_schedule(|game, _| {
+        seed_shulker_cut(game);
+        let fish = id(summon(game, "minecraft:pufferfish", 7.5, 11.5, QUIET_MOB));
+        summon(game, "minecraft:armor_stand", 7.5, 7.5, QUIET_STAND);
+        summon(game, "minecraft:pig", 14.5, 2.5, QUIET_MOB);
+        for mob in &mut game.entities.mobs {
+            if mob.id == fish {
+                Arc::make_mut(&mut mob.kind).width = 2.0;
+                mob.extra.size = 2;
+                mob.extra.counter2 = 61;
+            }
+        }
+        let before = game
+            .entities
+            .mobs
+            .iter()
+            .find(|mob| mob.id == fish)
+            .unwrap()
+            .bounds()
+            .size()
+            .x;
+        let counts = refresh_counts(false, || game.tick_world(true).unwrap());
+        let fish = game
+            .entities
+            .mobs
+            .iter()
+            .find(|mob| mob.id == fish)
+            .unwrap();
+        assert_eq!(fish.extra.size, 1, "pufferfish deflated");
+        assert!(fish.bounds().size().x < before, "the widest mob shrank");
+        assert_eq!(counts, [1, 0, 1, 0], "shrink before reuse");
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn mob_projection_keeps_the_riders_grant_to_the_next_owner() {
+    run_with_game_stack(|| {
+        mod_platform::testing::with_mods(Arc::from([]), || {
+            with_level(|game| {
+                seed_shulker_cut(game);
+                let rider = id(summon(
+                    game,
+                    "minecraft:zombie",
+                    6.5,
+                    11.5,
+                    "{NoGravity:1b,PersistenceRequired:1b,IsBaby:1b}",
+                ));
+                summon(game, "minecraft:armor_stand", 7.5, 7.5, QUIET_STAND);
+                let owner = id(summon(
+                    game,
+                    "minecraft:chicken",
+                    7.5,
+                    11.5,
+                    "{NoGravity:1b,PersistenceRequired:1b,IsChickenJockey:1b}",
+                ));
+                assert!(game.try_mount_mob(rider, owner));
+                let counts = refresh_counts(false, || game.tick_world(true).unwrap());
+                assert_eq!(
+                    counts,
+                    [1, 0, 0, 1],
+                    "repair the earlier rider grant to the next owner"
+                );
+            });
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn mob_projection_rebuilds_after_visiting_a_departed_row() {
+    with_schedule(|game, witness| {
+        seed_shulker_cut(game);
+        summon(game, "minecraft:pig", 5.5, 2.5, QUIET_MOB);
+        let transfer = id(summon(game, "minecraft:armor_stand", 5.5, 7.5, QUIET_STAND));
+        let departing = id(summon(game, "minecraft:cow", 8.5, 11.5, QUIET_MOB));
+        summon(game, "minecraft:armor_stand", 8.5, 7.5, QUIET_STAND);
+        summon(game, "minecraft:pig", 14.5, 2.5, QUIET_MOB);
+        witness
+            .lock()
+            .unwrap()
+            .mob_edits
+            .push((transfer, MobEdit::Transfer(departing)));
+
+        let counts = refresh_counts(false, || game.tick_world(true).unwrap());
+        let tape = events(witness);
+        assert!(tape.contains(&Event::Edited(true)), "cross-level departure");
+        assert!(
+            !tape.contains(&Event::Pre(departing)),
+            "unvisited departing row"
+        );
+        assert!(
+            game.entities.mobs.iter().all(|mob| mob.id != departing),
+            "departed from the source list"
+        );
+        assert_eq!(
+            counts,
+            [1, 2, 0, 0],
+            "visited tombstone must inhibit reuse on the next cut"
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn mob_projection_keeps_a_split_parent_until_owning_removal() {
+    #[derive(Clone, Default)]
+    struct ObserveSplit(Arc<Mutex<Vec<u32>>>);
+
+    #[mod_api::__subscriptions]
+    impl Hooks for ObserveSplit {
+        fn mob_split(
+            &self,
+            host: &mut dyn mod_api::ServerHost,
+            event: &mut mod_api::MobSplitEvent<'_>,
+        ) -> Flow {
+            let position = host
+                .entity(event.parent)
+                .and_then(|entity| entity.position(host));
+            assert_eq!(
+                position,
+                Some([5.5, 100.0, 11.5]),
+                "split parent stays resident through the retain"
+            );
+            self.0.lock().unwrap().push(event.parent);
+            Flow::Cancel
+        }
+    }
+
+    run_with_game_stack(|| {
+        let witness = ObserveSplit::default();
+        let entry = mod_api::ModEntry::new("schedule_split", Box::new(witness.clone()));
+        mod_platform::testing::with_mods(Arc::from([entry]), || {
+            with_level(|game| {
+                seed_shulker_cut(game);
+                let parent = id(summon(
+                    game,
+                    "minecraft:slime",
+                    5.5,
+                    11.5,
+                    "{Size:2,NoAI:1b,NoGravity:1b,PersistenceRequired:1b}",
+                ));
+                game.entities.mobs[1].health = 0.0;
+                game.entities.mobs[1].death_time = 19;
+                game.server.died.insert(parent);
+                summon(game, "minecraft:armor_stand", 7.5, 7.5, QUIET_STAND);
+                let tail = id(summon(game, "minecraft:pig", 14.5, 2.5, QUIET_MOB));
+
+                game.tick_world(true).unwrap();
+                assert_eq!(
+                    *witness.0.lock().unwrap(),
+                    [parent],
+                    "split dispatches once before the final removal"
+                );
+                assert_eq!(
+                    game.entities.mobs.len(),
+                    2,
+                    "the parent leaves and no children join"
+                );
+                assert_eq!(game.entities.mobs[1].id, tail);
+                assert_eq!(
+                    game.entities.mobs[1].age, 1,
+                    "the mob pass resumes after special removal"
+                );
+                assert_eq!(
+                    game.entities.armor_stands[1].tick_count, 1,
+                    "the later stand still runs"
+                );
+            });
         });
     });
 }
