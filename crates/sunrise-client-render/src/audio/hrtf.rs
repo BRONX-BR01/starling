@@ -452,11 +452,12 @@ pub(super) fn data_set(rate: u32) -> Result<Arc<HrtfSet>, String> {
     Ok(set)
 }
 
-/// Listener space (`x` right, `y` up, `z` back) from the listener's position, *at* and *up*
-/// vectors, all as floats: `at` and `up` normalized, `up` not made orthogonal.
+/// Listener space (`x` right, `y` up, `z` back). The *at* and *up* vectors are normalized
+/// as floats, with `up` not made orthogonal. The position also keeps its double precision
+/// for sources whose distance overflows in float.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Listener {
-    position: [f32; 3],
+    position: [f64; 3],
     right: [f32; 3],
     up: [f32; 3],
     at: [f32; 3],
@@ -496,7 +497,7 @@ pub(super) enum Place {
 }
 
 impl Listener {
-    pub(super) fn new(position: [f32; 3], at: [f32; 3], up: [f32; 3]) -> Self {
+    pub(super) fn new(position: [f64; 3], at: [f32; 3], up: [f32; 3]) -> Self {
         let (mut n, mut v) = (at, up);
         normalize(&mut n);
         normalize(&mut v);
@@ -514,18 +515,45 @@ impl Listener {
         }
     }
 
-    /// Where a mono source at `source` is heard; a relative source's position already is in
-    /// listener space.
-    pub(super) fn place(&self, source: [f32; 3], relative: bool) -> Place {
+    /// Where a mono source at `source` is heard, or `None` for unreadable geometry.
+    /// A relative source's position already is in listener space.
+    pub(super) fn place(&self, source: [f32; 3], relative: bool) -> Option<Place> {
         let mut d = if relative {
             source
         } else {
-            let p = self.position;
+            let p = self.position.map(|v| v as f32);
             let d = [source[0] - p[0], source[1] - p[1], source[2] - p[2]];
             [dot(self.right, d), dot(self.up, d), -dot(self.at, d)]
         };
-        let distance = normalize(&mut d);
-        if distance > f32::EPSILON {
+        let mut distance = normalize(&mut d);
+        if !distance.is_finite() {
+            // As with the plain stereo pan, project and normalize readable large coordinates
+            // before narrowing. Ordinary positions retain the HRTF's float arithmetic.
+            use glam::DVec3;
+            let wide = |v: [f32; 3]| DVec3::from_array(v.map(f64::from));
+            let source = wide(source);
+            let direction = if relative {
+                source
+            } else {
+                let offset = source - DVec3::from_array(self.position);
+                DVec3::new(
+                    wide(self.right).dot(offset),
+                    wide(self.up).dot(offset),
+                    -wide(self.at).dot(offset),
+                )
+            };
+            let length = direction.length();
+            if !length.is_finite() {
+                return None;
+            }
+            distance = length as f32;
+            if length > f64::from(f32::EPSILON).sqrt() {
+                d = (direction / length).to_array().map(|v| v as f32);
+            } else {
+                distance = 0.0;
+            }
+        }
+        Some(if distance > f32::EPSILON {
             Place::Mono {
                 elevation: d[1].clamp(-1.0, 1.0).asin(),
                 azimuth: d[0].atan2(-d[2]),
@@ -538,7 +566,7 @@ impl Listener {
                 azimuth: 0.0f32.atan2(1.0),
                 distance: f32::INFINITY,
             }
-        }
+        })
     }
 }
 

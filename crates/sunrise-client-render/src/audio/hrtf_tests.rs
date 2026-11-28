@@ -180,22 +180,39 @@ fn a_sound_at_the_listener_plays_from_straight_ahead() {
     let l = Listener::new([5.0, 64.0, -3.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]);
     assert_eq!(
         l.place([5.0, 64.0, -3.0], false),
-        Place::Mono {
+        Some(Place::Mono {
             elevation: 0.0,
             azimuth: 0.0,
             distance: f32::INFINITY
-        }
+        })
     );
     assert_eq!(l.place([0.0; 3], true), l.place([5.0, 64.0, -3.0], false));
     // Ahead of a listener facing -z, and to its right (+x).
-    let Place::Mono { azimuth, .. } = l.place([5.0, 64.0, -4.0], false) else {
+    let Some(Place::Mono { azimuth, .. }) = l.place([5.0, 64.0, -4.0], false) else {
         unreachable!()
     };
     assert_eq!(azimuth, 0.0);
-    let Place::Mono { azimuth, .. } = l.place([6.0, 64.0, -3.0], false) else {
+    let Some(Place::Mono { azimuth, .. }) = l.place([6.0, 64.0, -3.0], false) else {
         unreachable!()
     };
     assert_eq!(azimuth, std::f32::consts::FRAC_PI_2);
+}
+
+#[test]
+fn a_readable_extreme_position_keeps_its_hrtf_direction() {
+    let listener = Listener::new(
+        [-f64::from(f32::MAX), 0.0, 0.0],
+        [0.0, 0.0, -1.0],
+        [0.0, 1.0, 0.0],
+    );
+    assert_eq!(
+        listener.place([f32::MAX, 0.0, 0.0], false),
+        Some(Place::Mono {
+            elevation: 0.0,
+            azimuth: std::f32::consts::FRAC_PI_2,
+            distance: f32::INFINITY,
+        })
+    );
 }
 
 /// At 44.1 kHz the set is converted once: IR size `round(64 * 44100 / 48000)` = 59, applied as

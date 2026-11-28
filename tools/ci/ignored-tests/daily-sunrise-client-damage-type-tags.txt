@@ -1,0 +1,2 @@
+sunrise-client cut_layout::game::native_tags::native_damage_tag_tests::a_hit_listener_reads_its_damage_type_tags_as_bound lib daily child-process
+sunrise-client cut_layout::game::client_side::remote_tags::tests::a_client_reads_the_damage_type_tags_its_server_sent lib daily child-process
