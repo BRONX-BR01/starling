@@ -458,18 +458,13 @@ impl crate::game::ClientGame<'_> {
         if physical
             && open
             && !self.common.spectator()
-            && let Some(overlay) = self.client.recipe_ui.0.custom.overlay.take()
+            && self.client.recipe_ui.0.custom.overlay.is_some()
         {
-            let placeable = self
-                .native_screen_menu()
-                .is_some_and(|menu| mod_api::RecipeBookLayout::declaring_mod(menu).is_some());
-            if let RecipeBookAction::OverlayRecipe(overlay_idx) = action
-                && !right
-                && placeable
-                && let Some(&source) = overlay.sources.get(overlay_idx)
-            {
-                self.request_mod_book_recipe(overlay.recipe, source);
-            }
+            let idx = match action {
+                RecipeBookAction::OverlayRecipe(idx) => Some(idx),
+                _ => None,
+            };
+            let _ = self.consume_mod_book_overlay_entry(idx, right);
             return true;
         }
         if matches!(action, RecipeBookAction::Toggle) {
@@ -595,20 +590,7 @@ impl crate::game::ClientGame<'_> {
                 true
             }
             RecipeBookAction::OverlayRecipe(overlay_idx) => {
-                let Some(overlay) = self.client.recipe_ui.0.custom.overlay.take() else {
-                    return false;
-                };
-                let placeable = self
-                    .native_screen_menu()
-                    .is_some_and(|menu| mod_api::RecipeBookLayout::declaring_mod(menu).is_some());
-                if !right
-                    && placeable
-                    && let Some(&source) = overlay.sources.get(overlay_idx)
-                {
-                    self.request_mod_book_recipe(overlay.recipe, source);
-                    return true;
-                }
-                false
+                self.consume_mod_book_overlay_entry(Some(overlay_idx), right)
             }
         }
     }

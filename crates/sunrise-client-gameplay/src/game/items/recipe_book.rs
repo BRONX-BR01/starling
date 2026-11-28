@@ -926,6 +926,30 @@ impl crate::game::ClientGame<'_> {
         )
     }
 
+    fn consume_recipe_book_overlay(
+        &mut self,
+        book_type: BookType,
+        batch: &HudBatch,
+        overlay_idx: Option<usize>,
+        right: bool,
+    ) -> bool {
+        let Some(overlay) = self.client.recipe_ui.0.overlay.take() else {
+            return false;
+        };
+        if !right
+            && let Some(idx) = overlay_idx
+            && let Some(&(entry, _)) = overlay.entries.get(idx)
+        {
+            let shift = self.shift_down();
+            if self.try_place(entry, shift) {
+                self.remember_click(entry);
+                self.close_narrow_book(book_type, batch);
+            }
+            return true;
+        }
+        false
+    }
+
     fn apply_recipe_book_action(
         &mut self,
         book_type: BookType,
@@ -947,18 +971,13 @@ impl crate::game::ClientGame<'_> {
         if physical
             && self.book_open(book_type)
             && !self.common.spectator()
-            && let Some(overlay) = self.client.recipe_ui.0.overlay.take()
+            && self.client.recipe_ui.0.overlay.is_some()
         {
-            if let RecipeBookAction::OverlayRecipe(overlay_idx) = action
-                && !right
-                && let Some(&(entry, _)) = overlay.entries.get(overlay_idx)
-            {
-                let shift = self.shift_down();
-                if self.try_place(entry, shift) {
-                    self.remember_click(entry);
-                    self.close_narrow_book(book_type, batch);
-                }
-            }
+            let idx = match action {
+                RecipeBookAction::OverlayRecipe(idx) => Some(idx),
+                _ => None,
+            };
+            let _ = self.consume_recipe_book_overlay(book_type, batch, idx, right);
             return true;
         }
         if matches!(action, RecipeBookAction::Toggle) {
@@ -1075,18 +1094,7 @@ impl crate::game::ClientGame<'_> {
                 true
             }
             RecipeBookAction::OverlayRecipe(overlay_idx) => {
-                let Some(overlay) = self.client.recipe_ui.0.overlay.take() else {
-                    return false;
-                };
-                if !right && let Some(&(entry, _)) = overlay.entries.get(overlay_idx) {
-                    let shift = self.shift_down();
-                    if self.try_place(entry, shift) {
-                        self.remember_click(entry);
-                        self.close_narrow_book(book_type, batch);
-                    }
-                    return true;
-                }
-                false
+                self.consume_recipe_book_overlay(book_type, batch, Some(overlay_idx), right)
             }
         }
     }
@@ -1187,15 +1195,7 @@ impl crate::game::ClientGame<'_> {
                     })
                 })
                 .flatten();
-            if let Some(n) = hit {
-                return self.apply_recipe_book_action(
-                    book_type,
-                    &batch,
-                    RecipeBookAction::OverlayRecipe(n),
-                    physical_click([0.0; 4]),
-                );
-            }
-            self.client.recipe_ui.0.overlay = None;
+            let _ = self.consume_recipe_book_overlay(book_type, &batch, hit, right);
             return true;
         }
         let pages = self.client.recipe_ui.0.view.buttons.len().div_ceil(20);
