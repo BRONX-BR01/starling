@@ -977,7 +977,7 @@ mod tests {
             get((20.0, 165.0), Some(4), true, false).unwrap().2,
             ui::WidgetTooltipPositioner::Menu
         );
-        // Keyboard/controller navigation puts a hidden pointer in the field's center.
+        // Virtual pointer navigation can leave a hidden pointer inside the field's rect.
         assert_eq!(
             get((56.0, 170.0), Some(4), true, true).unwrap().2,
             ui::WidgetTooltipPositioner::BelowOrAbove

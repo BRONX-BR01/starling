@@ -47,19 +47,6 @@ pub enum Cursor {
 thread_local! {
     /// `GuiGraphicsExtractor.requestCursor`: the last request since [`take_cursor`].
     static CURSOR: Cell<Cursor> = const { Cell::new(Cursor::Arrow) };
-    /// Active keyboard/controller focus rectangle and `Minecraft.getLastInputType().isKeyboard()`
-    /// for widget tooltip positioning (`WidgetTooltipHolder.createTooltipPositioner`).
-    static TOOLTIP_FOCUS: Cell<(Option<[f32; 4]>, bool)> = const { Cell::new((None, false)) };
-}
-
-/// Publish the frame's focused widget rectangle and whether the last input was keyboard.
-pub fn set_tooltip_focus(focused: Option<[f32; 4]>, keyboard_input: bool) {
-    TOOLTIP_FOCUS.set((focused, keyboard_input));
-}
-
-/// Current frame's `(focused_rect, last_input_is_keyboard)`.
-pub fn tooltip_focus() -> (Option<[f32; 4]>, bool) {
-    TOOLTIP_FOCUS.get()
 }
 
 /// `GuiGraphicsExtractor.requestCursor`: the last request of a frame wins.

@@ -331,7 +331,7 @@ impl OptionsUi {
         if list {
             self.narrate_list(widgets, list_key, (top, bottom), w, cursor);
         }
-        let mut tooltip: Option<(Vec<Text>, [f32; 4], ui::WidgetTooltipPositioner)> = None;
+        let mut tooltip: Option<(Vec<Text>, [f32; 4], ui::WidgetTooltipPositioner, bool)> = None;
         for (wd_idx, wd) in widgets.iter().enumerate() {
             if !visible(wd) {
                 continue;
@@ -364,6 +364,7 @@ impl OptionsUi {
             if let Some(positioner) =
                 ui::widget_tooltip_display(pointer_over, is_focused, self.focus_from_keyboard)
                 && !tip_overridden
+                && (is_focused || tooltip.as_ref().is_none_or(|t| !t.3))
                 && let Some(tip) = tooltip_text(s, wd)
             {
                 let lines = match &wd.kind {
@@ -377,7 +378,7 @@ impl OptionsUi {
                         .collect::<Vec<_>>(),
                     _ => atlas.font.split(&tip, 170.0),
                 };
-                tooltip = Some((lines, [wd.x, wd.y, wd.w, wd.h], positioner));
+                tooltip = Some((lines, [wd.x, wd.y, wd.w, wd.h], positioner, is_focused));
             }
             match &wd.kind {
                 WKind::Button { label, active, act } => {
@@ -544,6 +545,6 @@ impl OptionsUi {
                 self.settings_search = search;
             }
         }
-        FrameDraw::Tooltip(tooltip)
+        FrameDraw::Tooltip(tooltip.map(|(lines, rect, pos, _)| (lines, rect, pos)))
     }
 }

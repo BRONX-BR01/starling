@@ -462,7 +462,7 @@ impl Title {
                     n.hint = Some(
                         Text::translate(
                             "selectWorld.targetFolder",
-                            &[Text::literal(self.target_folder(name))],
+                            &[Text::literal(&self.create_result_folder)],
                         )
                         .plain(),
                     );
@@ -535,92 +535,77 @@ impl Title {
     }
     /// The hovered or keyboard-focused widget's tooltip (`WidgetTooltipHolder`), wrapped to
     /// Tooltip's 170 pixels.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn create_tooltip(
         &self,
         atlas: &HudAtlas,
         batch: &mut HudBatch,
         cursor: (f32, f32),
-        name: &str,
         creative: bool,
+        focus: u8,
         o: &WorldOptions,
+        tooltip_focus: super::TooltipFocus,
     ) {
         let (w, h) = (batch.width.ceil(), batch.height.ceil());
         let (gx, gy) = grid(w, h, o.tab);
-        let (focused_rect, keyboard_input) = crate::widgets::tooltip_focus();
-        let show =
-            |x: f32, y: f32, width: f32| -> Option<([f32; 4], ui::WidgetTooltipPositioner)> {
-                let rect = [x, y, width, 20.0];
-                let hovered = ui::hovered(cursor, x, y, width, 20.0);
-                let focused = focused_rect.is_some_and(|f| {
-                    (f[0] - rect[0]).abs() < 0.5
-                        && (f[1] - rect[1]).abs() < 0.5
-                        && (f[2] - rect[2]).abs() < 0.5
-                        && (f[3] - rect[3]).abs() < 0.5
-                });
-                ui::widget_tooltip_display(hovered, focused, keyboard_input).map(|pos| (rect, pos))
+        let mut tip: Option<(Text, [f32; 4], ui::WidgetTooltipPositioner, bool)> = None;
+        let mut consider = |rect: [f32; 4], focused: bool, build: &dyn Fn() -> Text| {
+            let hovered = ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
+            let Some(positioner) =
+                ui::widget_tooltip_display(hovered, focused, tooltip_focus.keyboard_input)
+            else {
+                return;
             };
-        let tip = match o.tab {
-            0 => show(gx + 1.0, gy + 13.0, 208.0)
-                .map(|(r, p)| {
-                    (
-                        Text::translate(
-                            "selectWorld.targetFolder",
-                            &[Text::literal(self.target_folder(name)).italic()],
-                        ),
-                        r,
-                        p,
-                    )
-                })
-                .or_else(|| {
-                    show(gx, gy + 41.0, 210.0).map(|(r, p)| {
-                        (
-                            Text::translate(
-                                &format!("{}.info", game_mode(creative, o.hardcore)),
-                                &[],
-                            ),
-                            r,
-                            p,
-                        )
-                    })
-                })
-                .or_else(|| {
-                    show(gx, gy + 69.0, 210.0).map(|(r, p)| {
-                        (
-                            Text::translate(
-                                &format!(
-                                    "options.difficulty.{}.info",
-                                    DIFFICULTIES[o.difficulty()]
-                                ),
-                                &[],
-                            ),
-                            r,
-                            p,
-                        )
-                    })
-                })
-                .or_else(|| {
-                    show(gx, gy + 97.0, 210.0).map(|(r, p)| {
-                        (Text::translate("selectWorld.allowCommands.info", &[]), r, p)
-                    })
-                }),
-            // WorldTab: the Amplified preset's help text on the type button.
-            1 => (o.custom_preset.is_none() && o.world_type == crate::save::WorldPreset::Amplified)
-                .then(|| show(gx, gy, 150.0))
-                .flatten()
-                .map(|(r, p)| {
-                    (
-                        Text::translate("generator.minecraft.amplified.info", &[]),
-                        r,
-                        p,
-                    )
-                })
-                .or_else(|| {
-                    show(gx + 266.0, gy + 73.0, 44.0)
-                        .map(|(r, p)| (Text::translate("selectWorld.mapFeatures.info", &[]), r, p))
-                }),
-            _ => None,
+            // Vanilla `WidgetTooltipHolder.refreshTooltipForNextRenderPass` passes `isFocused`
+            // as `replaceExisting`, so a focused widget's tooltip beats any hovered-only widget.
+            if focused || tip.as_ref().is_none_or(|t| !t.3) {
+                tip = Some((build(), rect, positioner, focused));
+            }
         };
-        if let Some((text, rect, positioner)) = tip {
+        let btn_focused = |id: u8| {
+            self.focused_button == Some(id)
+                || tooltip_focus.nav == Some(super::NavFocus::Button(id))
+        };
+        match o.tab {
+            0 => {
+                let name_focused =
+                    focus == 0 || tooltip_focus.nav == Some(super::NavFocus::CreateField(0));
+                consider([gx + 1.0, gy + 13.0, 208.0, 20.0], name_focused, &|| {
+                    Text::translate(
+                        "selectWorld.targetFolder",
+                        &[Text::literal(&self.create_result_folder).italic()],
+                    )
+                });
+                consider([gx, gy + 41.0, 210.0, 20.0], btn_focused(20), &|| {
+                    Text::translate(&format!("{}.info", game_mode(creative, o.hardcore)), &[])
+                });
+                consider([gx, gy + 69.0, 210.0, 20.0], btn_focused(23), &|| {
+                    Text::translate(
+                        &format!("options.difficulty.{}.info", DIFFICULTIES[o.difficulty()]),
+                        &[],
+                    )
+                });
+                consider([gx, gy + 97.0, 210.0, 20.0], btn_focused(24), &|| {
+                    Text::translate("selectWorld.allowCommands.info", &[])
+                });
+            }
+            // WorldTab: the Amplified preset's help text on the type button.
+            1 => {
+                if o.custom_preset.is_none() && o.world_type == crate::save::WorldPreset::Amplified
+                {
+                    consider([gx, gy, 150.0, 20.0], btn_focused(25), &|| {
+                        Text::translate("generator.minecraft.amplified.info", &[])
+                    });
+                }
+                consider(
+                    [gx + 266.0, gy + 73.0, 44.0, 20.0],
+                    btn_focused(27),
+                    &|| Text::translate("selectWorld.mapFeatures.info", &[]),
+                );
+            }
+            _ => {}
+        }
+        if let Some((text, rect, positioner, _)) = tip {
             ui::tooltip_widget_styled(
                 batch,
                 atlas,
@@ -639,7 +624,7 @@ mod create_tooltip_tests {
     use super::*;
 
     #[test]
-    fn keyboard_focused_game_mode_tooltip_draws_below_button_without_overlap() {
+    fn keyboard_focused_game_mode_tooltip_beats_hovered_name_and_draws_below_button() {
         let atlas = HudAtlas::boot();
         let mut batch = HudBatch::new(
             [854, 480],
@@ -650,14 +635,27 @@ mod create_tooltip_tests {
         );
         let (w, h) = (batch.width.ceil(), batch.height.ceil());
         let (gx, gy) = grid(w, h, 0);
+        let name_center = (gx + 10.0, gy + 20.0);
         let game_mode_rect = [gx, gy + 41.0, 210.0, 20.0];
-        let title = Title::new(std::path::PathBuf::new(), std::path::Path::new(""), "");
+        let mut title = Title::new(std::path::PathBuf::new(), std::path::Path::new(""), "");
+        title.activate_mode(title.new_world());
         let opts = WorldOptions::default();
 
-        // Cursor away from the button, keyboard focus on Game Mode -> BelowOrAbove.
-        crate::widgets::set_tooltip_focus(Some(game_mode_rect), true);
-        title.create_tooltip(&atlas, &mut batch, (0.0, 0.0), "New World", false, &opts);
-        crate::widgets::set_tooltip_focus(None, false);
+        // Cursor hovers the earlier Name field while keyboard focus is on Game Mode (id 20):
+        // focus wins over hover, and positions BelowOrAbove Game Mode without overlapping it.
+        let tooltip_focus = super::super::TooltipFocus {
+            nav: Some(super::super::NavFocus::Button(20)),
+            keyboard_input: true,
+        };
+        title.create_tooltip(
+            &atlas,
+            &mut batch,
+            name_center,
+            false,
+            2,
+            &opts,
+            tooltip_focus,
+        );
 
         assert!(
             !batch.vertices.is_empty(),
@@ -673,5 +671,46 @@ mod create_tooltip_tests {
             "BelowOrAbove tooltip top ({min_y}) must sit below Game Mode button bottom ({})",
             game_mode_rect[1] + game_mode_rect[3]
         );
+    }
+
+    #[test]
+    fn create_target_folder_is_cached_on_name_update_not_recomputed_per_frame() {
+        let dir = std::env::temp_dir().join(format!(
+            "sunrise-create-folder-cache-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut title = Title::new(dir.clone(), std::path::Path::new(""), "");
+        title.activate_mode(title.new_world());
+        assert_eq!(title.create_result_folder, "New World");
+        // Creating the folder on disk later does not change the cached value on render frames.
+        std::fs::create_dir_all(dir.join("New World")).unwrap();
+        let atlas = HudAtlas::boot();
+        let mut batch = HudBatch::new(
+            [854, 480],
+            crate::hud::GuiScale {
+                requested: 1,
+                unicode: false,
+            },
+        );
+        let opts = WorldOptions::default();
+        title.create_tooltip(
+            &atlas,
+            &mut batch,
+            (0.0, 0.0),
+            false,
+            0,
+            &opts,
+            super::super::TooltipFocus {
+                nav: Some(super::super::NavFocus::CreateField(0)),
+                keyboard_input: true,
+            },
+        );
+        assert_eq!(title.create_result_folder, "New World");
+        // Editing the name recomputes the cached target folder (`WorldCreationUiState.setName`).
+        title.type_text("!");
+        assert_eq!(title.create_result_folder, "New World!");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
