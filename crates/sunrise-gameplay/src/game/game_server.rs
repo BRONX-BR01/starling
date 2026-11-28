@@ -1905,6 +1905,12 @@ impl crate::game::ServerGame<'_> {
             }
         }
         let old = self.common.world.block(pos[0], pos[1], pos[2]);
+        let new = if kind.update_from_neighbors {
+            let at = sunrise_core::position::BlockPos::new(pos[0], pos[1], pos[2]);
+            self.with_level(|b, level, ticks| b.update_from_neighbour_shapes(level, ticks, at, new))
+        } else {
+            new
+        };
         self.level_set(pos, new)?;
         // BlockTransformer.TransformParticle.send.
         self.transform_particle(&particle, pos);
@@ -1924,7 +1930,23 @@ impl crate::game::ServerGame<'_> {
         }
         // ItemStack.useOn: a use that acted counts as one of the item.
         self.award_stat("used", &stack.item, 1);
-        self.damage_held(damage);
+        if kind.consume_on_use {
+            let items = self
+                .common
+                .server_items
+                .as_deref()
+                .unwrap_or_else(|| self.common.res.items());
+            let damageable = items
+                .get(&stack.item)
+                .is_some_and(|item| item.max_damage > 0);
+            if damageable {
+                if damage > 0 {
+                    self.damage_held(damage);
+                }
+            } else {
+                self.consume_held();
+            }
+        }
         self.post_block_game_event("minecraft:block_change", pos, self.sculk_actor(), Some(new));
         if kind.transform_type == "copper_chest" {
             self.transform_copper_chest_neighbour(pos, old, &particle);

@@ -102,6 +102,7 @@ sunrise-client cut_layout::game::server_side::block_items_server::tests::a_conte
 sunrise-client cut_layout::game::server_side::block_items_server::tests::a_mod_block_entity_rides_its_item_through_the_game lib daily resources
 sunrise-client cut_layout::game::block_part_tool_tests::a_block_part_allows_replaces_or_denies_a_tool_action_and_a_preview_changes_nothing lib daily resources
 sunrise-client cut_layout::game::block_part_tool_tests::a_block_part_can_deny_a_shovel_putting_out_a_campfire lib daily resources
+sunrise-client cut_layout::game::block_part_tool_tests::block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_neighbors lib daily resources
 sunrise-client-gameplay game::client_side::block_screen_effect_draw_tests::a_mod_draws_prepends_replaces_and_cancels_overlays lib daily resources
 sunrise-client-gameplay game::client_side::block_screen_effect_draw_tests::screen_effect_quads_draw_over_the_level_and_under_the_gui lib daily resources
 sunrise-client cut_layout::game::server_side::block_use_completion_tests::block_use_hive_bottles_report_shrink_and_exhaustion_on_both_routes lib daily resources

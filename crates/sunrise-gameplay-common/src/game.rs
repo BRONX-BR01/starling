@@ -858,11 +858,26 @@ impl Mining {
         (self.progress > 0.0).then(|| ((self.progress * 10.0) as u8).min(9))
     }
 }
-/// What a transform does beyond the swap: its `transform_type` and the `drop_strategy` its loot table's stacks pop with (both empty for a tool ability outside the table).
-#[derive(Clone, Debug, Default)]
+/// What a transform does beyond the swap: its `transform_type`, the `drop_strategy` its loot
+/// table's stacks pop with, whether the resulting state updates from neighbour shapes, and
+/// whether using the item consumes/damages it (`BlockTransformer.BlockTransformData`).
+#[derive(Clone, Debug)]
 pub struct TransformKind {
     pub transform_type: String,
     pub drop_strategy: String,
+    pub update_from_neighbors: bool,
+    pub consume_on_use: bool,
+}
+
+impl Default for TransformKind {
+    fn default() -> Self {
+        Self {
+            transform_type: String::new(),
+            drop_strategy: String::new(),
+            update_from_neighbors: true,
+            consume_on_use: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -3166,7 +3181,6 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             }
         }
         let id = self
-            .res
             .items()
             .get(&stack.item)
             .and_then(|i| i.block_transformer.clone())?;
@@ -3211,6 +3225,8 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 TransformKind {
                     transform_type: t.transform_type.clone(),
                     drop_strategy: t.drop_strategy.clone(),
+                    update_from_neighbors: t.update_from_neighbors,
+                    consume_on_use: t.consume_on_use,
                 },
             )
         };

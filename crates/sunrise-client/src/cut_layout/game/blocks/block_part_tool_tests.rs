@@ -147,6 +147,116 @@ fn a_block_part_can_deny_a_shovel_putting_out_a_campfire() {
     });
 }
 
+#[test]
+#[ignore = "daily"]
+fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_neighbors() {
+    use serde_json::json;
+    use sunrise_sim::block_transform::Transformers;
+
+    native_guest_turn_tests::with_guests(|game| {
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let registry = game.pack.assets.registry;
+        let state = |name: &str| registry.default_state(name).unwrap();
+
+        let mut items = (**game.common.res.items()).clone();
+        items
+            .items
+            .get_mut("minecraft:stick")
+            .expect("minecraft:stick must exist")
+            .block_transformer = Some("test:wand".into());
+        game.common.server_items = Some(Arc::new(items));
+
+        let wand_rules = json!([
+            {
+                "block_state_provider": {
+                    "type": "minecraft:rule_based",
+                    "rules": [{
+                        "if_true": {
+                            "type": "minecraft:matching_blocks",
+                            "blocks": "minecraft:stone"
+                        },
+                        "then": { "id": "minecraft:oak_fence" }
+                    }]
+                },
+                "sound": "minecraft:item.axe.strip",
+                "update_from_neighbors": true,
+                "consume_on_use": true,
+                "item_damage_per_use": 0
+            },
+            {
+                "block_state_provider": {
+                    "type": "minecraft:rule_based",
+                    "rules": [{
+                        "if_true": {
+                            "type": "minecraft:matching_blocks",
+                            "blocks": "minecraft:dirt"
+                        },
+                        "then": { "id": "minecraft:oak_fence" }
+                    }]
+                },
+                "sound": "minecraft:item.axe.strip",
+                "update_from_neighbors": false,
+                "consume_on_use": false,
+                "item_damage_per_use": 0
+            }
+        ]);
+        let transformers = Transformers::build([("test:wand", &wand_rules)], registry).unwrap();
+        game.common.res.set_transformers(Arc::new(transformers));
+
+        // Give guest 4 stackable sticks in slot 0.
+        let stack = ItemStack::new("minecraft:stick", 4);
+        game.server
+            .lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .guests
+            .update(0, |g| g.inventory[0] = Some(stack.clone()));
+
+        // Place target blocks with a solid stone neighbor to the east (+X).
+        game.world.set(4, 64, 0, state("minecraft:stone")).unwrap();
+        game.world.set(5, 64, 0, state("minecraft:stone")).unwrap();
+        game.world.set(0, 64, 0, state("minecraft:dirt")).unwrap();
+        game.world.set(1, 64, 0, state("minecraft:stone")).unwrap();
+
+        // 1. update_from_neighbors=true, consume_on_use=true: fence connects east, stack shrinks 4 -> 3.
+        game.as_guest(12, |game| {
+            let held = game.common.inventory[0].clone().unwrap();
+            assert!(
+                game.use_block_transformer(&held, &hit_on([4, 64, 0]))
+                    .unwrap()
+            );
+            assert_eq!(game.common.inventory[0].as_ref().map(|s| s.count), Some(3));
+        })
+        .unwrap();
+        let connected = registry.state(game.world.block(4, 64, 0)).unwrap();
+        assert_eq!(connected.name, "minecraft:oak_fence");
+        assert_eq!(
+            connected.properties.get("east").map(String::as_str),
+            Some("true")
+        );
+
+        // 2. update_from_neighbors=false, consume_on_use=false: fence stays disconnected, stack stays 3.
+        game.as_guest(12, |game| {
+            let held = game.common.inventory[0].clone().unwrap();
+            assert!(
+                game.use_block_transformer(&held, &hit_on([0, 64, 0]))
+                    .unwrap()
+            );
+            assert_eq!(game.common.inventory[0].as_ref().map(|s| s.count), Some(3));
+        })
+        .unwrap();
+        let disconnected = registry.state(game.world.block(0, 64, 0)).unwrap();
+        assert_eq!(disconnected.name, "minecraft:oak_fence");
+        assert_eq!(
+            disconnected.properties.get("east").map(String::as_str),
+            Some("false")
+        );
+    });
+}
+
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
 
 use sunrise_gameplay_common::game::native_server::NativeServerGameExt1 as _;
