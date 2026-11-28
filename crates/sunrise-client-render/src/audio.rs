@@ -1426,19 +1426,31 @@ fn audio_stream_config(config: &cpal::SupportedStreamConfig) -> cpal::StreamConf
 }
 
 #[cfg(feature = "audio")]
-fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
+fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32> + 'static>(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
     stream_config: &cpal::StreamConfig,
     mixer: Arc<Mutex<Mixer>>,
 ) -> Result<cpal::Stream> {
-    let rate = config.sample_rate().0;
-    let channels = config.channels() as usize;
+    let (mut output, on_error) =
+        output_callbacks::<T>(config.sample_rate().0, config.channels() as usize, mixer);
+    let stream =
+        device.build_output_stream(stream_config, move |data, _| output(data), on_error, None)?;
+    Ok(stream)
+}
+
+#[cfg(feature = "audio")]
+fn output_callbacks<T: cpal::SizedSample + cpal::FromSample<f32>>(
+    rate: u32,
+    channels: usize,
+    mixer: Arc<Mutex<Mixer>>,
+) -> (impl FnMut(&mut [T]), impl FnMut(cpal::StreamError)) {
     let mut scratch = Vec::new();
     let on_error = mixer.clone();
-    let stream = device.build_output_stream(
-        stream_config,
-        move |data: &mut [T], _| {
+    (
+        move |data: &mut [T]| {
+            #[cfg(target_os = "linux")]
+            sunrise_threads::heap_sample::ignore_this_thread();
             scratch.resize(data.len(), 0.0f32);
             if let Ok(mut m) = mixer.lock() {
                 mix_pieces(&mut m, &mut scratch, channels, rate);
@@ -1450,6 +1462,8 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
             }
         },
         move |e| {
+            #[cfg(target_os = "linux")]
+            sunrise_threads::heap_sample::ignore_this_thread();
             log::warn!("Sunrise: audio stream error: {e}");
             if let Ok(mut m) = on_error.lock() {
                 let dead = match e {
@@ -1466,10 +1480,9 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                 }
             }
         },
-        None,
-    )?;
-    Ok(stream)
+    )
 }
+
 /// Available audio output device names.
 #[cfg(feature = "audio")]
 pub fn output_devices() -> Vec<String> {
@@ -2557,6 +2570,91 @@ impl Sounds for Audio {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(all(feature = "audio", target_os = "linux"))]
+    #[global_allocator]
+    static ALLOC: sunrise_threads::heap_sample::SamplingAllocator =
+        sunrise_threads::heap_sample::SamplingAllocator;
+
+    #[cfg(all(feature = "audio", target_os = "linux"))]
+    #[test]
+    fn both_output_callbacks_keep_their_workers_out_of_heap_samples() {
+        use std::sync::Barrier;
+        use sunrise_threads::heap_sample::{self, Config};
+
+        let ready = Arc::new(Barrier::new(4));
+        let run = Arc::new(Barrier::new(4));
+        let mut workers = Vec::new();
+        for (name, error_first) in [("audio-data-test", false), ("audio-err-test", true)] {
+            let (ready, run) = (ready.clone(), run.clone());
+            workers.push(
+                std::thread::Builder::new()
+                    .name(name.into())
+                    .spawn(move || {
+                        let (mut data, mut error) = output_callbacks::<f32>(
+                            48_000,
+                            2,
+                            Arc::new(Mutex::new(Mixer::default())),
+                        );
+                        let mut buffer = [0.0; 2048];
+                        let (_, warnings) = crate::test_log::capture(|| {
+                            ready.wait();
+                            run.wait();
+                            if error_first {
+                                error(cpal::StreamError::DeviceNotAvailable);
+                            }
+                            data(&mut buffer);
+                            if !error_first {
+                                error(cpal::StreamError::DeviceNotAvailable);
+                            }
+                        });
+                        assert!(
+                            warnings
+                                .iter()
+                                .any(|warning| warning.contains("Sunrise: audio stream error:"))
+                        );
+                    })
+                    .unwrap(),
+            );
+        }
+        let (control_ready, control_run) = (ready.clone(), run.clone());
+        workers.push(
+            std::thread::Builder::new()
+                .name("heap-control".into())
+                .spawn(move || {
+                    control_ready.wait();
+                    control_run.wait();
+                    std::hint::black_box(vec![0u8; 8192]);
+                })
+                .unwrap(),
+        );
+
+        ready.wait();
+        let session = heap_sample::start(Config {
+            interval: 1,
+            block_s: 1.0,
+        })
+        .unwrap();
+        run.wait();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        let profile = session.stop().unwrap();
+        assert!(
+            profile
+                .agg
+                .threads
+                .iter()
+                .any(|name| name == "heap-control")
+        );
+        assert!(
+            !profile
+                .agg
+                .threads
+                .iter()
+                .any(|name| name.starts_with("audio-"))
+        );
+    }
+
     use super::*;
 
     /// A run of backend errors close together is a dead stream; one or two, or errors far apart,
