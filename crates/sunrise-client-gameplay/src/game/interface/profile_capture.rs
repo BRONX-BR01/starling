@@ -139,7 +139,7 @@ impl MemorySchedule {
 /// start to the next iteration's, which only that iteration knows. It books the frame with it,
 /// so a slow frame is recorded with its own work, never with the frame after it.
 pub(in crate::game) struct UnbookedFrame {
-    pub(in crate::game) cpu_ms: f32,
+    pub(in crate::game) cpu_at_redraw: Option<Duration>,
     pub(in crate::game) gpu_ms: Option<f32>,
     pub(in crate::game) spans: Vec<Span>,
 }
@@ -599,7 +599,7 @@ impl ClientGame<'_> {
         self.client.profile.gpu = options.gpu;
         self.client.profile.trace_file = options.file.as_ref().map(|f| f.display().to_string());
         self.client.profile.spans_were_on = spans::recording_here();
-        spans::record_here(true);
+        spans::record_here_with_cpu();
         self.client.profile.joined = None;
         self.client.profile.link = if side.is_none() {
             ServerLink::Pending
@@ -1070,13 +1070,13 @@ impl ClientGame<'_> {
     pub(in crate::game::client_side) fn record_perf_frame(
         &mut self,
         wall_ms: f32,
-        cpu_ms: f32,
+        cpu_ms: Option<f32>,
         gpu_ms: Option<f32>,
         frame_spans: &[Span],
     ) {
         // Spans exist only during a capture, which keeps the worst frames whatever the slow threshold is.
         let detail = (!frame_spans.is_empty()).then(|| TickDetail {
-            cpu_ms: Some(cpu_ms),
+            cpu_ms,
             spans: frame_spans.to_vec(),
         });
         let t = self.client.profile.perf.now();

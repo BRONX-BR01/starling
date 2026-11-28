@@ -344,7 +344,7 @@ impl ServerPerf {
     }
 
     /// The window's frame that ended at `t`: its CPU ms and the GPU frames timed since the last, written about once a second when the capture times the GPU.
-    pub fn gpu_frames(&mut self, t: f64, cpu_ms: f32, frames: &TimedFramesDto) {
+    pub fn gpu_frames(&mut self, t: f64, cpu_ms: Option<f32>, frames: &TimedFramesDto) {
         let Some(session) = &mut self.session else {
             return;
         };
@@ -352,7 +352,9 @@ impl ServerPerf {
             return;
         }
         let (now, origin) = (Instant::now(), session.origin);
-        session.gpu_log.cpu_frame(cpu_ms);
+        if let Some(cpu_ms) = cpu_ms {
+            session.gpu_log.cpu_frame(cpu_ms);
+        }
         session.gpu_log.add(
             frames,
             |at| t - now.saturating_duration_since(at).as_secs_f64() - origin,

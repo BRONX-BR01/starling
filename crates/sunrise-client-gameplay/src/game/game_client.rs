@@ -1939,6 +1939,7 @@ impl crate::game::ClientGame<'_> {
                     self.observe_fullscreen();
                     self.sync_ime();
                     let now = Instant::now();
+                    let cpu_at_redraw = sunrise_level::spans::thread_cpu();
                     sunrise_threads::work::tick_start();
                     let elapsed = now.duration_since(self.common.previous);
                     self.client.frame_ticks = elapsed.as_secs_f32() * 20.0;
@@ -1947,7 +1948,9 @@ impl crate::game::ClientGame<'_> {
                     if let Some(frame) = &booked {
                         self.record_perf_frame(
                             elapsed.as_secs_f32() * 1000.0,
-                            frame.cpu_ms,
+                            cpu_at_redraw.zip(frame.cpu_at_redraw).map(|(end, start)| {
+                                end.saturating_sub(start).as_secs_f32() * 1000.0
+                            }),
                             frame.gpu_ms,
                             &frame.spans,
                         );
@@ -2032,7 +2035,7 @@ impl crate::game::ClientGame<'_> {
                         } else {
                             None
                         };
-                        own_work = Some((ms(cpu), gpu));
+                        own_work = Some(gpu);
                         if rendered {
                             let g = &self.client.settings.sunrise;
                             // The scale while Dynamic Resolution moves it on its own.
@@ -2151,9 +2154,9 @@ impl crate::game::ClientGame<'_> {
                         log::warn!("Sunrise: couldn't save the world icon: {error}");
                     }
                     self.record_streaming_work(rendered, block_entity_work, &frame_spans);
-                    if let Some((cpu_ms, gpu_ms)) = own_work {
+                    if let Some(gpu_ms) = own_work {
                         self.client.profile.unbooked = Some(profile_capture::UnbookedFrame {
-                            cpu_ms,
+                            cpu_at_redraw,
                             gpu_ms,
                             spans: frame_spans,
                         });

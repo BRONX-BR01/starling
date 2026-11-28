@@ -9,9 +9,10 @@ use std::{
 static ENABLED: AtomicBool = AtomicBool::new(false);
 const ONGOING: u8 = 1;
 const FRAME: u8 = 2;
+const ONGOING_CPU: u8 = 4;
 thread_local! {
     static SPANS: RefCell<Vec<Span>> = const { RefCell::new(Vec::new()) };
-    /// Wall-only recording on this thread: the ongoing setting and the scoped frame override.
+    /// Recording on this thread: capture, thread CPU, and the scoped frame override.
     static HERE: Cell<u8> = const { Cell::new(0) };
     /// Block-entity load writes and item-render entity visits in this raw-flight frame.
     static BLOCK_ENTITY_WORK: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
@@ -53,12 +54,14 @@ pub fn enabled() -> bool {
 /// frame ([`take`]).
 pub fn record_here(on: bool) {
     HERE.with(|h| {
-        h.set(if on {
-            h.get() | ONGOING
-        } else {
-            h.get() & !ONGOING
-        })
+        let mode = h.get() & !(ONGOING | ONGOING_CPU);
+        h.set(if on { mode | ONGOING } else { mode });
     });
+}
+
+/// Record each span's wall and thread CPU times on this thread until the capture ends.
+pub fn record_here_with_cpu() {
+    HERE.with(|h| h.set(h.get() | ONGOING | ONGOING_CPU));
 }
 
 /// Record wall time during a measured frame without changing the ongoing setting.
@@ -121,11 +124,10 @@ impl Drop for FrameRecording {
 pub fn recording_here() -> bool {
     ENABLED.load(Ordering::Relaxed) || timeline::on() || HERE.with(Cell::get) != 0
 }
-/// The thread's CPU time when spans are on for every thread (`SUNRISE_SPIKES`): spans recorded
-/// by `record_here` alone keep wall time only.
+/// Read thread CPU time for global spike collection and captures that request it.
 #[inline]
 fn cpu_if_enabled() -> Option<Duration> {
-    if ENABLED.load(Ordering::Relaxed) {
+    if ENABLED.load(Ordering::Relaxed) || HERE.get() & ONGOING_CPU != 0 {
         thread_cpu()
     } else {
         None
@@ -853,6 +855,30 @@ mod tests {
         let names: Vec<&str> = notes.iter().map(|(_, w)| w.as_str()).collect();
         assert_eq!(names, ["b", "e", "c"]);
         assert!(super::take_notes().is_empty(), "taking them clears them");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn capture_laps_measure_a_sleep_as_waiting() {
+        let _switch = spans_switch();
+        super::enable(false);
+        super::record_here_with_cpu();
+        let mut laps = super::laps();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        laps.lap("sleeping lap");
+        super::record_here(false);
+
+        let spans = super::take_raw();
+        let [lap] = spans.as_slice() else {
+            panic!("expected one recorded lap");
+        };
+        assert!(lap.ms >= 20.0, "wall took {} ms", lap.ms);
+        assert!(
+            lap.ms - lap.cpu_ms >= 15.0,
+            "wall {} ms, CPU {} ms",
+            lap.ms,
+            lap.cpu_ms
+        );
     }
 
     #[test]

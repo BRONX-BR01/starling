@@ -118,7 +118,7 @@ impl ClientPerf {
         detail: Option<TickDetail>,
         world: impl FnOnce() -> WorldCounts,
     ) {
-        self.frame_with_gpu(t, wall_ms, cpu_ms, gpu_ms, detail, world, || None);
+        self.frame_with_gpu(t, wall_ms, Some(cpu_ms), gpu_ms, detail, world, || None);
     }
 
     /// [`ClientPerf::frame`], where `gpu` is asked for the pass timings only when this frame ends the capture's window.
@@ -127,13 +127,13 @@ impl ClientPerf {
         &mut self,
         t: f64,
         wall_ms: f32,
-        cpu_ms: f32,
+        cpu_ms: Option<f32>,
         gpu_ms: Option<f32>,
         detail: Option<TickDetail>,
         world: impl FnOnce() -> WorldCounts,
         gpu: impl FnOnce() -> Option<GpuReadout>,
     ) {
-        self.cpu_ms.push(cpu_ms);
+        self.cpu_ms.extend(cpu_ms);
         self.gpu_ms.extend(gpu_ms);
         if self.perf.gauges_due(t) {
             self.perf
@@ -150,7 +150,7 @@ impl ClientPerf {
     }
 
     /// The GPU frames timed since the last frame, with this frame's CPU ms, for a capture that times the GPU.
-    pub fn gpu_frames(&mut self, t: f64, cpu_ms: f32, frames: &TimedFrames) {
+    pub fn gpu_frames(&mut self, t: f64, cpu_ms: Option<f32>, frames: &TimedFrames) {
         self.perf.gpu_frames(t, cpu_ms, &timed_frames_dto(frames));
     }
 
