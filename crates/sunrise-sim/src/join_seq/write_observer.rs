@@ -17,7 +17,7 @@ struct Ledger {
 
 pub struct WriteObserver {
     previous: Option<Ledger>,
-    thread: PhantomData<Rc<()>>,
+    _thread: PhantomData<Rc<()>>,
 }
 
 impl WriteObserver {
@@ -29,7 +29,7 @@ impl WriteObserver {
                 unclassified: false,
                 last_index: None,
             })),
-            thread: PhantomData,
+            _thread: PhantomData,
         }
     }
 
