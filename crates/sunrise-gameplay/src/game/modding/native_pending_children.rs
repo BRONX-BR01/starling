@@ -166,6 +166,33 @@ impl UnspawnedMobWrite for PendingMob {
     fn set_custom_name(&mut self, name: Option<mod_api::Text>) -> Result<(), UnspawnedMobError> {
         native_unspawned_mob::write_mob_set_custom_name(&mut self.mob, name)
     }
+
+    #[inline]
+    fn set_no_ai(&mut self, on: bool) -> Result<(), UnspawnedMobError> {
+        native_unspawned_mob::write_mob_set_no_ai(&mut self.mob, on)
+    }
+
+    #[inline]
+    fn set_silent(&mut self, on: bool) -> Result<(), UnspawnedMobError> {
+        native_unspawned_mob::write_mob_set_silent(&mut self.mob, on)
+    }
+
+    /// A pending child refuses a baby state its species cannot take with `Invalid`; an adult
+    /// state is accepted for any species.
+    #[inline]
+    fn set_baby(&mut self, baby: bool) -> Result<(), UnspawnedMobError> {
+        native_unspawned_mob::write_mob_set_baby(&mut self.mob, baby, UnspawnedMobError::Invalid)
+    }
+
+    #[inline]
+    fn set_health(&mut self, health: f32) -> Result<(), UnspawnedMobError> {
+        native_unspawned_mob::write_mob_set_health(&mut self.mob, health)
+    }
+
+    #[inline]
+    fn set_fire_ticks(&mut self, ticks: i32) -> Result<(), UnspawnedMobError> {
+        native_unspawned_mob::write_mob_set_fire_ticks(&mut self.mob, ticks)
+    }
 }
 
 impl PendingChildWrite for PendingMob {
@@ -190,15 +217,6 @@ impl PendingChildWrite for PendingMob {
         self.mob.previous_body_yaw = yaw;
         self.mob.head_yaw = yaw;
         self.mob.previous_head_yaw = yaw;
-        Ok(())
-    }
-
-    #[inline]
-    fn set_baby(&mut self, baby: bool) -> Result<(), UnspawnedMobError> {
-        if baby && !finalize::supports_baby(self.mob.species()) {
-            return Err(UnspawnedMobError::Invalid);
-        }
-        finalize::set_baby(&mut self.mob, baby);
         Ok(())
     }
 

@@ -108,6 +108,39 @@ pub(crate) mod tests {
             },
         );
     }
+    /// NoAI, silent, baby, health and fire set through the editor (#6043) are on the pig that
+    /// joins: a pack's first pig rolls no baby state of its own, so the listener's stays.
+    #[test]
+    #[ignore = "daily"]
+    fn flags_and_values_set_through_the_editor_are_on_the_mob_that_joins() {
+        listening(
+            |_, event| {
+                let mob = &mut event.mob;
+                mob.set_no_ai(true).unwrap();
+                mob.set_silent(true).unwrap();
+                mob.set_baby(true).unwrap();
+                mob.set_health(4.0).unwrap();
+                mob.set_fire_ticks(100).unwrap();
+                assert_eq!(mob.set_health(f32::NAN), Err(UnspawnedMobError::Invalid));
+                Flow::Continue
+            },
+            || {
+                with_game(|game| {
+                    let spawned = spawn_pig(game).unwrap();
+                    let m = game.mobs.iter().find(|m| m.id == spawned).unwrap();
+                    assert!(m.no_ai, "NoAI");
+                    assert!(m.silent, "Silent");
+                    assert!(m.is_baby(), "a baby");
+                    assert_eq!(m.health, 4.0);
+                    assert!(
+                        (1..=100).contains(&m.fire_ticks),
+                        "burning: {}",
+                        m.fire_ticks
+                    );
+                });
+            },
+        );
+    }
     /// A mod's base written through the editor stays in the attribute's range, as documented.
     #[test]
     #[ignore = "daily"]
