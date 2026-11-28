@@ -3,14 +3,11 @@
 //! `neoforge:transformables`, and `neoforge:block_transform_appenders`, merged
 //! from the world's data packs and mods' files as a mod's own data maps are.
 use crate::game::ServerGame;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use sunrise_core::{identifier::Identifier, nbt::Tag};
-use sunrise_gameplay_common::game::{
-    data_map_json::to_tag,
-    native_data_maps_common::{MapRegistries, load_maps},
-};
+use sunrise_gameplay_common::game::native_data_maps_common::{MapRegistries, load_maps};
 use sunrise_sim::block_transform::{Transform, parse_transform};
 use sunrise_world::{
     level::{BlockMapValue, BlockMaps},
@@ -29,8 +26,8 @@ const BLOCK_TRANSFORM_APPENDERS_ID: &str = "neoforge:block_transform_appenders";
 
 #[derive(Clone)]
 enum TransformMapValue {
-    Transformable(BTreeMap<String, (Transform, Value)>),
-    Appender(Vec<(Transform, Value)>),
+    Transformable(BTreeMap<String, Transform>),
+    Appender(Vec<Transform>),
 }
 
 /// Loaded `neoforge:transformables` and `neoforge:block_transform_appenders` data maps
@@ -48,6 +45,8 @@ pub(in crate::game::server_side) fn load_transform_maps(
     overlay: &sunrise_world::loot::PackOverlay<'_>,
     registries: &dyn MapRegistries,
     block_registry: &BlockRegistry,
+    named_providers: &dyn Fn(&str) -> Option<&Value>,
+    sound_exists: &dyn Fn(&str) -> bool,
 ) -> LoadedTransformMaps {
     let block_reg = Identifier::parse_namespaced("minecraft:block").unwrap();
     let transformer_reg = Identifier::parse_namespaced("minecraft:block_transformer").unwrap();
@@ -85,10 +84,9 @@ pub(in crate::game::server_side) fn load_transform_maps(
                     let transformer_id = Identifier::parse(raw_id)
                         .map_err(|error| format!("transformer: {error}"))?
                         .to_string();
-                    let _ = to_tag(data)
-                        .map_err(|_| "transform_data cannot be represented as NBT".to_owned())?;
-                    let parsed = parse_transform(data, block_registry)?;
-                    entries.insert(transformer_id, (parsed, data.clone()));
+                    let parsed =
+                        parse_transform(data, block_registry, named_providers, sound_exists)?;
+                    entries.insert(transformer_id, parsed);
                 } else if let Some(transformers) = object.get("transformers") {
                     let Some(map) = transformers.as_object() else {
                         return Err("transformers must be an object".into());
@@ -97,11 +95,9 @@ pub(in crate::game::server_side) fn load_transform_maps(
                         let transformer_id = Identifier::parse(raw_id)
                             .map_err(|error| format!("transformers.{raw_id}: {error}"))?
                             .to_string();
-                        let _ = to_tag(data).map_err(|_| {
-                            format!("transformers.{raw_id} cannot be represented as NBT")
-                        })?;
-                        let parsed = parse_transform(data, block_registry)?;
-                        entries.insert(transformer_id, (parsed, data.clone()));
+                        let parsed =
+                            parse_transform(data, block_registry, named_providers, sound_exists)?;
+                        entries.insert(transformer_id, parsed);
                     }
                 } else {
                     return Err(
@@ -117,11 +113,9 @@ pub(in crate::game::server_side) fn load_transform_maps(
                 };
                 let mut entries = Vec::with_capacity(items.len());
                 for item in items {
-                    let _ = to_tag(item).map_err(|_| {
-                        "block_transform_appenders entry cannot be represented as NBT".to_owned()
-                    })?;
-                    let parsed = parse_transform(item, block_registry)?;
-                    entries.push((parsed, item.clone()));
+                    let parsed =
+                        parse_transform(item, block_registry, named_providers, sound_exists)?;
+                    entries.push(parsed);
                 }
                 Ok(TransformMapValue::Appender(entries))
             }
@@ -183,14 +177,12 @@ pub(in crate::game::server_side) fn load_transform_maps(
     {
         for (transformer_id, value) in entries {
             if let TransformMapValue::Appender(items) = value {
-                let json = Value::Array(items.iter().map(|(_, j)| j.clone()).collect());
-                if let Ok(tag) = to_tag(&json) {
-                    appender_tags.push((transformer_id.clone(), tag));
-                }
+                let tag = Tag::List(items.iter().map(Transform::to_tag).collect());
+                appender_tags.push((transformer_id.clone(), tag));
                 extra_transformers
                     .entry(transformer_id)
                     .or_default()
-                    .extend(items.into_iter().map(|(t, _)| t));
+                    .extend(items);
             }
         }
     }
@@ -201,23 +193,21 @@ pub(in crate::game::server_side) fn load_transform_maps(
     {
         for (block_id, value) in entries {
             if let TransformMapValue::Transformable(map) = value {
-                let json = if map.len() == 1 {
-                    let (id, (_, data)) = map.iter().next().unwrap();
-                    serde_json::json!({
-                        "transformer": id,
-                        "transform_data": data,
-                    })
+                let tag = if map.len() == 1 {
+                    let (id, transform) = map.iter().next().unwrap();
+                    Tag::compound([
+                        ("transformer", Tag::String(id.clone())),
+                        ("transform_data", transform.to_tag()),
+                    ])
                 } else {
-                    let mut obj = Map::new();
-                    for (id, (_, data)) in &map {
-                        obj.insert(id.clone(), data.clone());
+                    let mut obj = BTreeMap::new();
+                    for (id, transform) in &map {
+                        obj.insert(id.clone(), transform.to_tag());
                     }
-                    serde_json::json!({ "transformers": obj })
+                    Tag::compound([("transformers", Tag::Compound(obj))])
                 };
-                if let Ok(tag) = to_tag(&json) {
-                    transformable_tags.push((block_id, tag));
-                }
-                for (transformer_id, (transform, _)) in map {
+                transformable_tags.push((block_id, tag));
+                for (transformer_id, transform) in map {
                     extra_transformers
                         .entry(transformer_id)
                         .or_default()
@@ -744,7 +734,7 @@ mod tests {
             &overlay,
         );
 
-        let loaded = load_transform_maps(&overlay, &registries, &registry);
+        let loaded = load_transform_maps(&overlay, &registries, &registry, &|_| None, &|_| true);
 
         struct SingleBlock(&'static str);
         impl Around for SingleBlock {
@@ -907,7 +897,7 @@ mod tests {
             std::path::Path::new(""),
             &overlay,
         );
-        let loaded = load_transform_maps(&overlay, &registries, &registry);
+        let loaded = load_transform_maps(&overlay, &registries, &registry, &|_| None, &|_| true);
         struct SingleBlock(&'static str);
         impl Around for SingleBlock {
             fn state(&self, _offset: [i32; 3]) -> BlockState {
@@ -928,5 +918,149 @@ mod tests {
             )
             .expect("valid lower layer must survive refused upper layer with out-of-range offset");
         assert_eq!(state.name, "minecraft:cobblestone");
+    }
+
+    #[test]
+    fn transform_decode_resolves_named_providers_refuses_bad_predicates_or_sounds_and_accepts_ignored_null()
+     {
+        use sunrise_sim::block_transform::{Around, Transformers};
+        use sunrise_world::chunk::BlockState;
+        use sunrise_world::registry::BlockRegistry;
+
+        let names = [
+            "minecraft:air",
+            "minecraft:andesite",
+            "minecraft:cobblestone",
+        ];
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(sunrise_core::version::DATA_VERSION)),
+            (
+                "states",
+                Tag::List(
+                    names
+                        .iter()
+                        .map(|name| Tag::compound([("id", Tag::String((*name).into()))]))
+                        .collect(),
+                ),
+            ),
+            (
+                "defaults",
+                Tag::compound(
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, name)| (*name, Tag::Int(i as i32))),
+                ),
+            ),
+        ]))
+        .unwrap();
+        let named_provider = json!({
+            "type": "minecraft:rule_based",
+            "rules": [{
+                "if_true": {
+                    "type": "minecraft:matching_blocks",
+                    "blocks": "minecraft:andesite"
+                },
+                "then": { "id": "minecraft:cobblestone" }
+            }]
+        });
+        let named_providers =
+            |id: &str| (id == "test:andesite_to_cobble").then_some(&named_provider);
+        let sound_exists = |id: &str| id == "minecraft:item.shovel.flatten";
+        let layers = |values: &[serde_json::Value]| {
+            values
+                .iter()
+                .map(|value| serde_json::to_vec(value).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let files = vec![(
+            "data_maps/neoforge:block_transformer/block_transform_appenders".to_owned(),
+            layers(&[
+                // Layer 1: valid named provider reference + ignored null field (S6).
+                json!({
+                    "values": {
+                        "minecraft:shovel": [{
+                            "block_state_provider": "test:andesite_to_cobble",
+                            "sound": "minecraft:item.shovel.flatten",
+                            "unused_comment": null
+                        }]
+                    }
+                }),
+                // Layer 2: unregistered predicate block must refuse the replacing layer atomically.
+                json!({
+                    "replace": true,
+                    "values": {
+                        "minecraft:shovel": [{
+                            "block_state_provider": {
+                                "type": "minecraft:rule_based",
+                                "rules": [{
+                                    "if_true": {
+                                        "type": "minecraft:matching_blocks",
+                                        "blocks": "minecraft:nonexistent_block"
+                                    },
+                                    "then": { "id": "minecraft:air" }
+                                }]
+                            },
+                            "sound": "minecraft:item.shovel.flatten"
+                        }]
+                    }
+                }),
+                // Layer 3: unknown sound holder must refuse the replacing layer atomically.
+                json!({
+                    "replace": true,
+                    "values": {
+                        "minecraft:shovel": [{
+                            "block_state_provider": "test:andesite_to_cobble",
+                            "sound": "minecraft:nonexistent_sound"
+                        }]
+                    }
+                }),
+            ]),
+        )];
+        let overlay = sunrise_world::loot::PackOverlay {
+            files: &files,
+            ..sunrise_world::loot::PackOverlay::default()
+        };
+        let blocks = names.map(String::from);
+        let transformer_ids = ["minecraft:shovel"].map(String::from);
+        let items = sunrise_items::items::Items::empty();
+        let registries = WorldRegistries::new(
+            [
+                ("minecraft:block", blocks.as_slice()),
+                ("minecraft:block_transformer", transformer_ids.as_slice()),
+            ],
+            None,
+            &items,
+            std::path::Path::new(""),
+            &overlay,
+        );
+        let loaded = load_transform_maps(
+            &overlay,
+            &registries,
+            &registry,
+            &named_providers,
+            &sound_exists,
+        );
+        struct SingleBlock(&'static str);
+        impl Around for SingleBlock {
+            fn state(&self, _offset: [i32; 3]) -> BlockState {
+                BlockState {
+                    name: self.0.to_owned(),
+                    properties: Default::default(),
+                }
+            }
+        }
+        let transformers = Transformers::default().with_extra(loaded.extra_transformers);
+        let (_, t, state) = transformers
+            .apply(
+                &items,
+                &registry,
+                "minecraft:shovel",
+                "up",
+                &SingleBlock("minecraft:andesite"),
+            )
+            .expect("named provider transform must survive refused bad-block/bad-sound layers");
+        assert_eq!(state.name, "minecraft:cobblestone");
+        assert_eq!(t.sound, "minecraft:item.shovel.flatten");
     }
 }

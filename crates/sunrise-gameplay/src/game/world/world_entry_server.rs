@@ -1016,10 +1016,23 @@ impl crate::game::ServerGame<'_> {
         let block_id = |block: &str| table.block_by_name(block).map(|id| u32::from(id.0));
         let block_maps =
             crate::game::server_side::neoforge_block_maps::load(&overlay, &registries, block_id);
+        let named_providers: HashMap<&str, &serde_json::Value> = packed_registry_definitions
+            .validated("minecraft:worldgen/block_state_provider")
+            .into_iter()
+            .collect();
+        let sound_exists = |id: &str| {
+            items
+                .component_registry
+                .ids("minecraft:sound_event")
+                .binary_search_by(|sound| sound.as_str().cmp(id))
+                .is_ok()
+        };
         let transform_maps = neoforge_block_maps::load_transform_maps(
             &overlay,
             &registries,
             self.common.pack.assets.registry,
+            &|id| named_providers.get(id).copied(),
+            &sound_exists,
         );
         let transformers = Arc::new(transformers.with_extra(transform_maps.extra_transformers));
         let data_maps = DataMaps::load(
