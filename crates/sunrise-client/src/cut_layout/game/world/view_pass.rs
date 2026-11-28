@@ -541,7 +541,8 @@ pub(crate) mod tests {
                         pos: AT.map(|v| v >> 4),
                         entries: vec![Entry {
                             cell: Cell::of(AT),
-                            group: Some(729)
+                            group: Some(729),
+                            appearance: None,
                         }],
                     }),
                     "the replaced column was not sent with the group its block entity's load published"
