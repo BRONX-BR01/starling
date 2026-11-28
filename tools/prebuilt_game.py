@@ -459,8 +459,10 @@ def lower_crate_cfgs(metadata: dict, messages: list[dict], staged: Path, target_
 
 
 def discover_builtin_libraries(metadata: dict) -> list[dict]:
-    """Discover built-in library crates exported into the SDK by scanning `builtin/*/sunrise-mod.toml`
-    for manifests declaring both `builtin = true` and `library = true`. Feature built-ins omit
+    """Discover built-in library crates exported into the SDK by scanning
+    `extras/mods/*/sunrise-mod.toml` and `extras/libraries/*/sunrise-mod.toml` for manifests
+    declaring both `builtin = true` and `library = true`. Any crate under `extras/libraries/`
+    without `library = true` is refused. Feature built-ins under `extras/mods/` omit
     `library = true` and never enter the SDK."""
     raw_root = metadata.get("workspace_root")
     if not raw_root:
@@ -476,23 +478,29 @@ def discover_builtin_libraries(metadata: dict) -> list[dict]:
         if lib_target is not None:
             by_dir[manifest_dir] = (package, lib_target["name"].replace("-", "_"))
     found = []
-    for mod_toml in sorted(builtin_root.glob("*/sunrise-mod.toml")):
-        data = tomllib.loads(mod_toml.read_text(encoding="utf-8"))
-        if not (data.get("builtin") is True and data.get("library") is True):
+    for subdir in ("mods", "libraries"):
+        category_dir = builtin_root / subdir
+        if not category_dir.is_dir():
             continue
-        folder = mod_toml.parent.resolve()
-        if folder not in by_dir:
-            sys.exit(f"{mod_toml}: builtin library has no Cargo library target in workspace")
-        package, crate_name = by_dir[folder]
-        found.append({
-            "id": data["id"],
-            "package": package["name"],
-            "package_id": package["id"],
-            "crate": crate_name,
-            "version": data["version"],
-            "side": data.get("side", "both"),
-            "dir": folder.relative_to(workspace_root).as_posix(),
-        })
+        for mod_toml in sorted(category_dir.glob("*/sunrise-mod.toml")):
+            data = tomllib.loads(mod_toml.read_text(encoding="utf-8"))
+            if subdir == "libraries" and data.get("library") is not True:
+                sys.exit(f"{mod_toml}: crate under {BUILTIN_MODS_SRC}/libraries/ must declare library = true")
+            if not (data.get("builtin") is True and data.get("library") is True):
+                continue
+            folder = mod_toml.parent.resolve()
+            if folder not in by_dir:
+                sys.exit(f"{mod_toml}: builtin library has no Cargo library target in workspace")
+            package, crate_name = by_dir[folder]
+            found.append({
+                "id": data["id"],
+                "package": package["name"],
+                "package_id": package["id"],
+                "crate": crate_name,
+                "version": data["version"],
+                "side": data.get("side", "both"),
+                "dir": folder.relative_to(workspace_root).as_posix(),
+            })
     return found
 
 
@@ -559,7 +567,7 @@ def official_externs(deps: Path) -> list[str]:
     return ["--cfg", 'feature="official"', "--extern", f"sunrise_official={library}"] if library else []
 
 
-def api_route(out: Path, host: str) -> list[str]:
+def api_route(out: Path, host: str, extra_libraries: list[dict] = ()) -> list[str]:
     """Build the fixed executable shared by both native routes, once for this SDK."""
     deps = out / "deps"
     folder = out / RUNTIME
@@ -573,11 +581,40 @@ def api_route(out: Path, host: str) -> list[str]:
     # A cross build names the target and the linker Cargo would use, which a bare rustc does not read.
     linker = os.environ.get("CARGO_TARGET_" + host.upper().replace("-", "_") + "_LINKER")
     cross_args = ["--target", host, *(["-C", f"linker={linker}"] if linker else [])] if CROSS_TARGET else []
-    run(["rustc", *common, *cross_args, "--crate-type", "bin", "--crate-name", "sunrise_native_game",
-         *(flag for arg in link_args for flag in ("-C", f"link-arg={arg}")),
-         *extern_args(deps, "sunrise_client"), *extern_args(deps, "mod_api"), *extern_args(deps, "sunrise_mod_package"),
-         *extern_args(deps, "sunrise_mod_host"), *official_externs(deps),
-         "-o", str(folder / EXECUTABLE), str(API_MAIN)])
+    # Pure library built-ins (`extras/libraries/*`) are not statically linked into `sunrise-official`,
+    # so the dynamic game links their SDK dylibs and passes their `BuiltInMod` entries here.
+    library_externs = []
+    library_entries = []
+    for lib in extra_libraries:
+        if not lib["dir"].startswith(f"{BUILTIN_MODS_SRC}/libraries/"):
+            continue
+        found_dylib = dylib(deps, lib["crate"])
+        if found_dylib:
+            library_externs.extend(["--extern", f"{lib['crate']}={found_dylib}"])
+            library_entries.append(
+                f"sunrise_mod_host::BuiltInMod {{ manifest_toml: {lib['crate']}::MANIFEST_TOML, hooks: {lib['crate']}::mod_hooks }}"
+            )
+    main_source = API_MAIN
+    temp_main = None
+    if library_entries:
+        template_text = API_MAIN.read_text(encoding="utf-8")
+        joined = ",\n        ".join(library_entries)
+        patched = template_text.replace(
+            "sunrise_mod_host::main(builtins);",
+            f"let mut all_builtins = builtins.to_vec();\n    all_builtins.extend_from_slice(&[\n        {joined},\n    ]);\n    sunrise_mod_host::main(&all_builtins);",
+        )
+        temp_main = out / "_native_main_with_libs.rs"
+        temp_main.write_text(patched, encoding="utf-8")
+        main_source = temp_main
+    try:
+        run(["rustc", *common, *cross_args, "--crate-type", "bin", "--crate-name", "sunrise_native_game",
+             *(flag for arg in link_args for flag in ("-C", f"link-arg={arg}")),
+             *extern_args(deps, "sunrise_client"), *extern_args(deps, "mod_api"), *extern_args(deps, "sunrise_mod_package"),
+             *extern_args(deps, "sunrise_mod_host"), *official_externs(deps), *library_externs,
+             "-o", str(folder / EXECUTABLE), str(main_source)])
+    finally:
+        if temp_main is not None and temp_main.exists():
+            temp_main.unlink()
     built = sorted(path.relative_to(out).as_posix() for path in folder.iterdir())
     if not {path.name for path in folder.iterdir()} <= api_route_files():
         sys.exit(f"the API route's build left {built}, not only {sorted(api_route_files())}")
@@ -865,7 +902,8 @@ def _build_locked(out: Path, server: bool, target_dir: Path) -> None:
     if official and dylib(deps, "sunrise_official") is None:
         sys.exit("prebuilt client is missing the sunrise-official dylib")
     builtin_mods = copy_builtins(staged, out, server)
-    sliced = slices(metadata, copied, api_route(out, host), builtin_mods)
+    discovered_libs = discover_builtin_libraries(metadata)
+    sliced = slices(metadata, copied, api_route(out, host, discovered_libs), builtin_mods)
     files = {str(path.relative_to(out).as_posix()): sha256(path) for path in sorted(out.rglob("*")) if path.is_file()}
     identity = {
         "package_format": layout,

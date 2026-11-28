@@ -40,7 +40,7 @@ use std::sync::OnceLock;
 
 /// Embedded `sunrise-mod.toml` manifest, single source of truth for id, version, side, and flags.
 pub const MANIFEST_TOML: &str = include_str!("../sunrise-mod.toml");
-/// Mod ID matching `builtin/geckolib/sunrise-mod.toml`.
+/// Mod ID matching `extras/libraries/geckolib/sunrise-mod.toml`.
 pub const MOD_ID: &str = "geckolib";
 
 /// Process-wide GeckoLib runtime shared by the built-in mod and any dependent native mod.

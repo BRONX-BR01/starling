@@ -4995,7 +4995,6 @@ dependencies = [
 name = "sunrise-game"
 version = "0.1.0"
 dependencies = [
- "geckolib",
  "serde_json",
  "sunrise-client",
  "sunrise-client-lib",
@@ -5479,7 +5478,6 @@ dependencies = [
 name = "sunrise-official"
 version = "0.1.0"
 dependencies = [
- "geckolib",
  "log",
  "sunrise-addresses",
  "sunrise-controllers",
