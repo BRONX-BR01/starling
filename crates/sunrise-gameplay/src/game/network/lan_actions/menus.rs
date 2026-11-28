@@ -60,6 +60,13 @@ impl crate::game::ServerGame<'_> {
             };
             (menu, Slots::Block(pos))
         };
+        // A physical ender chest must have its live block entity: a
+        // positionless ender menu is the only one that may bypass the
+        // identity check (`PlayerEnderChestContainer.activeChest`). Refuse
+        // before replacing the open menu, so a refusal keeps the old window.
+        if slots == Slots::Ender && generation.is_none() {
+            return MenuOpen::Stale;
+        }
         // The menu provider's getDisplayName: a container's custom name
         // (BaseContainerBlockEntity.getName) or its default name.
         let custom = |k: (i32, i32, i32)| self.common.block_name_plain(k);
@@ -296,6 +303,11 @@ impl crate::game::ServerGame<'_> {
                     host.hub.guests.update(gi, |g| {
                         let open = g.menu.as_mut().expect("the window was just installed");
                         open.opener_block = Some(block.into_boxed_str());
+                        // `PlayerEnderChestContainer.activeChest`: the block entity
+                        // this menu belongs to, checked for identity on each use.
+                        if slots == Slots::Ender {
+                            open.active_chest = generation;
+                        }
                     });
                     Some(host.hub.guest(conn)?.menu_generation)
                 }) else {
@@ -471,6 +483,12 @@ impl crate::game::ServerGame<'_> {
             .and_then(|host| host.hub.guest(conn))
             .and_then(|guest| {
                 let menu = guest.menu.as_ref()?;
+                // A physical ender chest whose block entity was removed or replaced has
+                // no opener here any more: retiring it must not decrement the replacement's
+                // counter or play its close effects.
+                if menu.slots == Slots::Ender && !menu.active_chest_valid(&self.common.world) {
+                    return None;
+                }
                 let mut live = menu.live_opener_positions(&self.common.world);
                 let first = live.next()?;
                 Some(match live.next() {
