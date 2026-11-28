@@ -195,16 +195,13 @@ mod tests {
             fall_distance: 0.0,
             random: sunrise_core::random::LegacyRandom::new(0),
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: sunrise_sim::entity_core::EntityCore::new(1, p, Vec3::ZERO),
             health: 5,
             fire_ticks: 0,
-            id: 1,
             stack: sunrise_items::items::ItemStack::new("minecraft:egg", 1),
             thrower: None,
             target: None,
-            position: p,
             previous: p,
-            velocity: Vec3::ZERO,
             ground: sunrise_world::ground_support::GroundState {
                 on_ground: true,
                 ..Default::default()

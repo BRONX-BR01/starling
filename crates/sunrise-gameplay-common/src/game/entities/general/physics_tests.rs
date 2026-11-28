@@ -8,13 +8,10 @@ use sunrise_sim::mobs::living::Fluids;
 
 fn row() -> GeneralRow {
     GeneralRow {
-        id: 1,
+        core: sunrise_sim::entity_core::EntityCore::new(1, Vec3::new(0.5, 64.0, 0.5), Vec3::ZERO),
         uuid: [1, 2, 3, 4],
-        join: JoinSeq::UNJOINED,
         type_slot: 0,
-        position: Vec3::new(0.5, 64.0, 0.5),
         previous: Vec3::new(0.5, 64.0, 0.5),
-        velocity: Vec3::ZERO,
         rotation: [10.0, 20.0],
         previous_rotation: [10.0, 20.0],
         owner: None,

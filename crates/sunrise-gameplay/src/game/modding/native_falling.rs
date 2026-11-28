@@ -80,10 +80,12 @@ mod tests {
             let at = Vec3::new(4.5, 70.0, 0.5);
             let second = FallingBlock {
                 attachment_lifetime: Default::default(),
-                join: Default::default(),
-                id: 72,
+                core: sunrise_sim::entity_core::EntityCore::new(
+                    72,
+                    at,
+                    game.entities.falling[0].core.velocity,
+                ),
                 start_pos: BlockPos::new(4, 70, 0),
-                position: at,
                 previous: at,
                 ..game.entities.falling[0].clone()
             };
@@ -214,8 +216,7 @@ mod tests {
                         sync_velocity: false,
                         attachment_lifetime: Default::default(),
                         rotation: [0.0; 2],
-                        join: Default::default(),
-                        id,
+                        core: sunrise_sim::entity_core::EntityCore::new(id, pos, Vec3::ZERO),
                         state,
                         blocks_building: true,
                         start_pos: BlockPos::new(
@@ -223,9 +224,7 @@ mod tests {
                             at[1].floor() as i32,
                             at[2].floor() as i32,
                         ),
-                        position: pos,
                         previous: pos,
-                        velocity: Vec3::ZERO,
                         age: 0,
                         no_gravity: false,
                         portal: Default::default(),
@@ -279,14 +278,11 @@ mod tests {
             sync_velocity: false,
             attachment_lifetime: Default::default(),
             rotation: [0.0; 2],
-            join: Default::default(),
-            id: 71,
+            core: sunrise_sim::entity_core::EntityCore::new(71, at, Vec3::ZERO),
             state,
             blocks_building: true,
             start_pos: BlockPos::new(0, 70, 0),
-            position: at,
             previous: at,
-            velocity: Vec3::ZERO,
             age: 0,
             no_gravity: false,
             portal: Default::default(),

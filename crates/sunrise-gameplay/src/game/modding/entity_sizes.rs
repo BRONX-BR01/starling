@@ -1019,8 +1019,7 @@ pub(in crate::game) mod tests {
                     size_answer: None,
                     attachment_lifetime: Default::default(),
                     rotation: [0.0; 2],
-                    join: Default::default(),
-                    id: 9101,
+                    core: sunrise_sim::entity_core::EntityCore::new(9101, at, Vec3::ZERO),
                     blocks_building: true,
                     state: game
                         .pack
@@ -1029,9 +1028,7 @@ pub(in crate::game) mod tests {
                         .default_state("minecraft:anvil")
                         .unwrap(),
                     start_pos: sunrise_core::position::BlockPos::containing(at),
-                    position: at,
                     previous: at,
-                    velocity: Vec3::ZERO,
                     age: 1,
                     no_gravity: false,
                     portal: Default::default(),

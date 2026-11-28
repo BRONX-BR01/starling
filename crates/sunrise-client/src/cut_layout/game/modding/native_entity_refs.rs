@@ -17,13 +17,14 @@ pub(crate) mod general_handle_tests {
 
     fn row(id: u32, uuid: [i32; 4], fall: f64) -> GeneralRow {
         GeneralRow {
-            id,
+            core: sunrise_sim::entity_core::EntityCore::new(
+                id,
+                Vec3::new(0.5, 64.0, 0.5),
+                Vec3::ZERO,
+            ),
             uuid,
-            join: sunrise_sim::join_seq::JoinSeq::UNJOINED,
             type_slot: 0,
-            position: Vec3::new(0.5, 64.0, 0.5),
             previous: Vec3::new(0.5, 64.0, 0.5),
-            velocity: Vec3::ZERO,
             rotation: [0.0, 0.0],
             previous_rotation: [0.0, 0.0],
             owner: None,

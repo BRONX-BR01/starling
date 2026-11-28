@@ -266,17 +266,14 @@ mod tests {
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],
-            join: Default::default(),
+            core: sunrise_sim::entity_core::EntityCore::new(5, at, Vec3::ZERO),
             no_gravity: false,
-            id: 5,
             thrower: None,
             target: None,
             stack,
             health: 5,
             fire_ticks: 0,
-            position: at,
             previous: at,
-            velocity: Vec3::ZERO,
             ground: sunrise_world::ground_support::GroundState {
                 on_ground: true,
                 ..Default::default()

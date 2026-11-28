@@ -1143,15 +1143,11 @@ impl crate::game::ClientGame<'_> {
             .entities
             .dropped
             .partition_point(|item| item.join < join);
-        self.common.entities.dropped.insert(
-            index,
-            ItemEntity {
-                join,
-                random,
-                no_gravity,
-                ..ItemEntity::new(id as u32, stack, at, velocity, bob)
-            },
-        );
+        let mut item = ItemEntity::new(id as u32, stack, at, velocity, bob);
+        item.core.join = join;
+        item.random = random;
+        item.no_gravity = no_gravity;
+        self.common.entities.dropped.insert(index, item);
     }
     /// `AbstractMinecartRenderer.newExtractState`: sample the same weighted
     /// steps at the frame's partial tick, including corners within one tick.

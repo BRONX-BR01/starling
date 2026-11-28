@@ -1137,10 +1137,8 @@ pub(in crate::game) mod tests {
             size_answer: None,
             attachment_lifetime: Default::default(),
             rotation: [0.0, 0.0],
-            id: 1,
-            position: Vec3::ZERO,
+            core: sunrise_sim::entity_core::EntityCore::new(1, Vec3::ZERO, Vec3::ZERO),
             previous: Vec3::ZERO,
-            velocity: Vec3::ZERO,
             fuse: 80,
             ticks: 0,
             ground: Default::default(),
@@ -1153,7 +1151,6 @@ pub(in crate::game) mod tests {
             power: 4.0,
             used_portal: false,
             block_state: None,
-            join: Default::default(),
         };
         assert!(Entity::ticks_after_projectiles(&tnt));
         let arrow = Projectile::new(ProjectileKind::Snowball, Vec3::ZERO, None);

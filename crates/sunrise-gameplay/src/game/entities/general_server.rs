@@ -524,13 +524,14 @@ impl crate::game::ServerGame<'_> {
         self.remember_uuid(id, Some(record.uuid), tag);
         let position = Vec3::new(record.position[0], record.position[1], record.position[2]);
         let mut row = GeneralRow {
-            id,
+            core: sunrise_sim::entity_core::EntityCore::new(
+                id,
+                position,
+                Vec3::new(record.velocity[0], record.velocity[1], record.velocity[2]),
+            ),
             uuid: record.uuid,
-            join: JoinSeq::UNJOINED,
             type_slot: slot,
             previous: position,
-            position,
-            velocity: Vec3::new(record.velocity[0], record.velocity[1], record.velocity[2]),
             rotation: record.rotation,
             previous_rotation: record.rotation,
             owner: record.owner,
