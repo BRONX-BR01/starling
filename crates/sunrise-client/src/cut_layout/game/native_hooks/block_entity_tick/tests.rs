@@ -1140,6 +1140,11 @@ pub(crate) fn with_ticker_mods(
 #[test]
 #[ignore = "daily"]
 fn a_client_loaded_pack_ticks_native_block_entities_on_the_integrated_server() {
+    const NAME: &str = "cut_layout::game::server_side::native_hooks_server::block_entity_tick::tick_tests::a_client_loaded_pack_ticks_native_block_entities_on_the_integrated_server";
+    // The fixture installs a process-wide block-entity type table, so it runs in its own process.
+    if run_fresh_cases(NAME, "SUNRISE_CLIENT_BAKE_TICK", &["run"]) {
+        return;
+    }
     use sunrise_gameplay::game::native_entity_refs::tests::load_fixture_server_resources_uncached;
     use sunrise_gameplay_common::game::Options;
     use sunrise_gameplay_common::game::execution_role::ExecutionRole;
@@ -1161,8 +1166,7 @@ fn a_client_loaded_pack_ticks_native_block_entities_on_the_integrated_server() {
         let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
         options.resources = root.prepared().to_owned();
         options.execution_role = ExecutionRole::IntegratedServer;
-        options.game_dir =
-            Some(std::env::temp_dir().join(format!("sunrise-client-bake-{}", std::process::id())));
+        options.game_dir = Some(std::env::current_dir().unwrap().join("game"));
         let mut game = sunrise_gameplay::game::ServerGame::new(
             &resources,
             pack,

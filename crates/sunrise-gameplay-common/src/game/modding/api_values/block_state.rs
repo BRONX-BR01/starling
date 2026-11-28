@@ -65,7 +65,8 @@ pub fn bind(registry: &BlockRegistry) -> Result<(), String> {
     Ok(())
 }
 
-/// Bind the numeric bridge restricting block-entity ticker selectors to `role`'s logical side.
+/// Bind the numeric bridge, baking block-entity ticker selectors for every logical side a process
+/// with `role` hosts: the server always, the client unless `role` is a dedicated server.
 pub fn bind_for_role(
     registry: &BlockRegistry,
     role: crate::game::execution_role::ExecutionRole,
@@ -84,7 +85,8 @@ pub(crate) fn prepare(registry: &BlockRegistry) -> Result<Arc<Index>, String> {
     prepare_with_role(registry, None)
 }
 
-/// Prepare without activating thread-local state, evaluating only `role`'s ticker selectors.
+/// Prepare without activating thread-local state, baking ticker selectors for every logical side a
+/// process with `role` hosts: the server always, the client unless `role` is a dedicated server.
 pub fn prepare_for_role(
     registry: &BlockRegistry,
     role: crate::game::execution_role::ExecutionRole,
@@ -163,7 +165,6 @@ fn prepare_mod_tickers_with(
     // A bake is shared by every registry interned from the same metadata snapshot, so it covers
     // every side this process can host. A client can open a single-player world, whose integrated
     // server reuses this bake: it needs the server table. Only a dedicated server has no client.
-    let eval_server = true;
     let eval_client = role.is_none_or(|r| !r.is_dedicated_server());
     let Some(types) = types else {
         return tables.map(Arc::new);
@@ -171,8 +172,7 @@ fn prepare_mod_tickers_with(
     let mut by_block = FxHashMap::<_, Vec<_>>::default();
     for (block, kind) in types.memberships() {
         if let Some(binding) = types.registered(kind)
-            && ((eval_server && binding.server_ticker.is_some())
-                || (eval_client && binding.client_ticker.is_some()))
+            && (binding.server_ticker.is_some() || (eval_client && binding.client_ticker.is_some()))
         {
             by_block.entry(block).or_default().push(binding);
         }
@@ -196,7 +196,7 @@ fn prepare_mod_tickers_with(
         };
         for binding in bindings {
             for (table, (kind, side, enabled)) in tables.iter_mut().zip([
-                (binding.server_ticker, LogicalSide::Server, eval_server),
+                (binding.server_ticker, LogicalSide::Server, true),
                 (binding.client_ticker, LogicalSide::Client, eval_client),
             ]) {
                 if !enabled {
