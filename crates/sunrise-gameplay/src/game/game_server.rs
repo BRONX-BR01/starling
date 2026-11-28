@@ -1886,12 +1886,12 @@ impl crate::game::ServerGame<'_> {
         let pos = hit.pos;
         let face = hit.face;
         let mut random = self.common.world.random.clone();
-        let Some((new, sound, loot, damage, particle, kind)) =
-            self.block_transform_with_random(stack, hit, self.server_acting_sneak(), &mut random)
-        else {
+        let candidate =
+            self.block_transform_with_random(stack, hit, self.server_acting_sneak(), &mut random);
+        self.common.world.random = random;
+        let Some((new, sound, loot, damage, particle, kind)) = candidate else {
             return Ok(false);
         };
-        self.common.world.random = random;
         // BlockTransformer.transformBlock: neighbor-shaped result is computed before action effects.
         let new = if kind.update_from_neighbors {
             let at = sunrise_core::position::BlockPos::new(pos[0], pos[1], pos[2]);

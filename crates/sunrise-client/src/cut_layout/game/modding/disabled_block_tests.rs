@@ -664,7 +664,7 @@ pub(crate) mod tests {
                     &bindings,
                 );
                 game.res.set_transformers(Arc::new(
-                    sunrise_sim::block_transform::Transformers::default().with_extra(extra),
+                    sunrise_sim::block_transform::Transformers::default().with_extra(extra, None),
                 ));
                 let hit = Hit {
                     pos: [POS.x, POS.y, POS.z],

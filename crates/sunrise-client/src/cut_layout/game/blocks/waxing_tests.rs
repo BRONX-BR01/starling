@@ -85,7 +85,7 @@ fn honeycomb_and_the_axe_read_the_block_maps_before_vanillas_tables() {
         let bindings = sunrise_sim::block_transform::provider_bindings(registry, None).unwrap();
         let extra =
             sunrise_sim::block_transform::assemble_extra_transformers([], ox, wax, [], &bindings);
-        let transformers = Transformers::default().with_extra(extra);
+        let transformers = Transformers::default().with_extra(extra, None);
         struct One(BlockState);
         impl Around for One {
             fn state(&self, _: [i32; 3]) -> BlockState {
