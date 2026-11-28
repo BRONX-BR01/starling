@@ -48,7 +48,9 @@ pub(in crate::game) fn mob_render_bounds(
     use sunrise_sim::mobs::Species;
     let visuals = models.get(&mob.kind.id)?;
     let (width, height, _) = mob.awake_dims();
-    let at = mob.previous.lerp(mob.position, f64::from(alpha as f32));
+    let at = mob
+        .previous
+        .lerp(mob.core.position, f64::from(alpha as f32));
     if matches!(
         mob.species(),
         Species::Guardian | Species::ElderGuardian | Species::Phantom
@@ -372,7 +374,7 @@ impl ClientGame<'_> {
                     if !m.removed && m.bounds().intersects(area) {
                         let cand = m.solid_candidate();
                         if solids.accepts(&cand, || {
-                            self.client_boat_collision_root(m.id, Target::Mob(m.id))
+                            self.client_boat_collision_root(m.core.id, Target::Mob(m.core.id))
                         }) {
                             each(&cand, Some(j));
                         }

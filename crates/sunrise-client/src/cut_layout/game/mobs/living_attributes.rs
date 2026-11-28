@@ -66,7 +66,7 @@ pub(crate) mod tests {
             let zombie = living(game, 12);
             let attack = |game: &sunrise_gameplay::game::ServerGame<'_>| {
                 gear::attack_damage(
-                    game.entities.mobs.iter().find(|m| m.id == 12).unwrap(),
+                    game.entities.mobs.iter().find(|m| m.core.id == 12).unwrap(),
                     Some(game.res.items()),
                 )
             };
@@ -207,7 +207,7 @@ pub(crate) mod tests {
                 .entities
                 .mobs
                 .iter()
-                .find(|m| m.id == loaded_id)
+                .find(|m| m.core.id == loaded_id)
                 .unwrap();
             assert_eq!(sunrise_sim::mobs::armor::values(loaded), (20.0, 0.0));
             game.apply_entity_nbt(Target::Mob(12), saved).unwrap();

@@ -567,7 +567,7 @@ fn decorations(game: &ServerGame<'_>, shared: &mut EntityGroups, items: &Items, 
         .iter()
         .filter(|e| e.extra.leash.is_some() || e.extra.leash_pending.is_some())
     {
-        (0u8, e.id, e.extra.leash_player, e.extra.leash_knot_id).hash(&mut knots.hash);
+        (0u8, e.core.id, e.extra.leash_player, e.extra.leash_knot_id).hash(&mut knots.hash);
         hash_leash(&mut knots.hash, e.extra.leash, e.extra.leash_pending);
     }
     for e in game
@@ -1201,7 +1201,7 @@ fn seats(game: &ServerGame<'_>) -> Group {
         .values()
         .filter_map(|e| e.as_mob())
         .collect();
-    let retained_ids: BTreeSet<_> = retained.iter().map(|e| e.id).collect();
+    let retained_ids: BTreeSet<_> = retained.iter().map(|e| e.core.id).collect();
     let mobs = game
         .common
         .entities
@@ -1209,7 +1209,7 @@ fn seats(game: &ServerGame<'_>) -> Group {
         .iter()
         .chain(retained)
         .filter(|e| !e.removed)
-        .filter_map(|e| Some((e.id, e.extra.mount?)));
+        .filter_map(|e| Some((e.core.id, e.extra.mount?)));
     let rows = game
         .common
         .entities

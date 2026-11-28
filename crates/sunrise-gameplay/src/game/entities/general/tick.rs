@@ -226,7 +226,7 @@ impl ServerGame<'_> {
             while let Some(mob) = self.common.entities.mobs.get_mut(at) {
                 if !mob.removed && mob.extra.mount == Some(id) {
                     seat.position_mob(mob);
-                    let rider = mob.id;
+                    let rider = mob.core.id;
                     self.snap_mob_passengers(rider);
                 }
                 at += 1;

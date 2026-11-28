@@ -1174,9 +1174,9 @@ impl Layer {
 pub fn origin_transform(m: &Mob, alpha: f32, camera: glam::DVec3) -> glam::Mat4 {
     let a = f64::from(alpha);
     let p = glam::DVec3::new(
-        m.previous.x + (m.position.x - m.previous.x) * a,
-        m.previous.y + (m.position.y - m.previous.y) * a,
-        m.previous.z + (m.position.z - m.previous.z) * a,
+        m.previous.x + (m.core.position.x - m.previous.x) * a,
+        m.previous.y + (m.core.position.y - m.previous.y) * a,
+        m.previous.z + (m.core.position.z - m.previous.z) * a,
     ) - camera
         + enderman_render_offset(m, alpha)
         + super::shulker::render_offset(m, alpha);
@@ -1216,7 +1216,7 @@ fn enderman_render_offset(m: &Mob, alpha: f32) -> glam::DVec3 {
         return glam::DVec3::ZERO;
     }
     let frame = (m.age as f32 + alpha).to_bits();
-    let mut random = LegacyRandom::new((i64::from(m.id) << 32) ^ i64::from(frame));
+    let mut random = LegacyRandom::new((i64::from(m.core.id) << 32) ^ i64::from(frame));
     // `0.02 * state.scale`.
     let d = 0.02 * f64::from(m.model_scale());
     let x = random.next_gaussian() * d;
@@ -1317,7 +1317,10 @@ pub fn base_transform_at(m: &Mob, alpha: f32, origin: glam::Mat4) -> glam::Mat4 
         }
         let yaw = m.previous_head_yaw + wrap(m.head_yaw - m.previous_head_yaw) * alpha;
         let (look_x, look_z) = (-(yaw.to_radians()).msin(), (yaw.to_radians()).mcos());
-        let v = m.extra.previous_velocity.lerp(m.velocity, f64::from(alpha));
+        let v = m
+            .extra
+            .previous_velocity
+            .lerp(m.core.velocity, f64::from(alpha));
         let view_scale = (pitch.to_radians()).mcos();
         let (look_x, look_z) = (look_x * view_scale, look_z * view_scale);
         let view_length = f64::from(look_x * look_x + look_z * look_z);
@@ -1952,9 +1955,9 @@ pub fn cape(
     anim::setup(m, &s, &mut poses, &tables.data.animations);
     let a = f64::from(alpha);
     let at = [
-        m.previous.x + (m.position.x - m.previous.x) * a,
-        m.previous.y + (m.position.y - m.previous.y) * a,
-        m.previous.z + (m.position.z - m.previous.z) * a,
+        m.previous.x + (m.core.position.x - m.previous.x) * a,
+        m.previous.y + (m.core.position.y - m.previous.y) * a,
+        m.previous.z + (m.core.position.z - m.previous.z) * a,
     ];
     let body = anim::body_rot(m, alpha);
     // LivingEntityRenderState.fallFlyingScale.
@@ -2497,7 +2500,7 @@ pub fn render_equipment_layers(
                 if super::villager::sleeping(m) {
                     Some(b.shut.as_str())
                 } else {
-                    b.frame(s.age as u32, m.id.wrapping_mul(0x9E37_79B1))
+                    b.frame(s.age as u32, m.core.id.wrapping_mul(0x9E37_79B1))
                 }
             })
             .filter(|f| atlas(f).is_some());
@@ -2750,7 +2753,7 @@ fn render_selected(
                 if super::villager::sleeping(m) {
                     Some(b.shut.as_str())
                 } else {
-                    b.frame(s.age as u32, m.id.wrapping_mul(0x9E37_79B1))
+                    b.frame(s.age as u32, m.core.id.wrapping_mul(0x9E37_79B1))
                 }
             })
             .filter(|f| atlas(f).is_some());
@@ -3933,7 +3936,7 @@ mod tests {
             m.extra.fall_flying = true;
             m.extra.fall_fly_ticks = 20;
             m.extra.previous_velocity = previous;
-            m.velocity = current;
+            m.core.velocity = current;
             m
         };
         let from = Vec3::new(0.4, 0.0, 0.4);

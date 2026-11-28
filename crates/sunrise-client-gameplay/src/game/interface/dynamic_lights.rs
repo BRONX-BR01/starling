@@ -86,7 +86,7 @@ impl ClientGame<'_> {
                     if level == 0 {
                         return None;
                     }
-                    let at = m.previous.lerp(m.position, alpha);
+                    let at = m.previous.lerp(m.core.position, alpha);
                     Some((
                         Source {
                             at: DVec3::new(at.x, at.y + f64::from(m.height()) * 0.6, at.z),

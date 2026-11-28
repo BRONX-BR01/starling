@@ -391,7 +391,7 @@ pub fn with_common_entity_projection<R>(
             .entities
             .mobs
             .iter()
-            .find(|e| e.id == id)
+            .find(|e| e.core.id == id)
             .map(|e| visit(e)),
         Target::Item(id) => common
             .entities

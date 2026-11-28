@@ -68,7 +68,11 @@ impl crate::game::ClientGame<'_> {
         if !mob.silent {
             let mut sound = LevelSound::new(
                 result.sound(),
-                [mob.position.x, mob.position.y, mob.position.z],
+                [
+                    mob.core.position.x,
+                    mob.core.position.y,
+                    mob.core.position.z,
+                ],
                 2.0,
                 1.0,
             )

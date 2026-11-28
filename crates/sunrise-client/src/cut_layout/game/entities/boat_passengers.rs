@@ -79,8 +79,9 @@ pub(crate) mod tests {
                 game.entities
                     .mobs
                     .iter()
-                    .find(|m| m.id == id)
+                    .find(|m| m.core.id == id)
                     .unwrap()
+                    .core
                     .velocity
             };
             assert!(velocity(1).x < 0.0, "pushed back west: {:?}", velocity(1));
@@ -88,7 +89,7 @@ pub(crate) mod tests {
                 .entities
                 .mobs
                 .iter()
-                .filter(|m| m.velocity == Vec3::ZERO);
+                .filter(|m| m.core.velocity == Vec3::ZERO);
             assert_eq!(idle.count(), game.entities.mobs.len() - 1);
             velocity(1)
         });
@@ -124,7 +125,7 @@ pub(crate) mod tests {
             let area = Aabb::new(corner, corner.add_vector(size));
             if round % 40 == 20 {
                 let j = round % game.entities.mobs.len();
-                game.entities.mobs[j].position = area.center();
+                game.entities.mobs[j].core.position = area.center();
             }
             let walked: Vec<Aabb> = game
                 .entities
@@ -221,8 +222,8 @@ mod off_level_tests {
                 sunrise_gameplay_common::game::entity_memory::OffLevel::Mob(ghost),
             );
             game.position_riders();
-            assert_eq!(game.mob_object(73).unwrap().position, expected);
-            assert_eq!(game.mob_object(72).unwrap().position, Vec3::ZERO);
+            assert_eq!(game.mob_object(73).unwrap().core.position, expected);
+            assert_eq!(game.mob_object(72).unwrap().core.position, Vec3::ZERO);
         });
     }
 }
@@ -360,8 +361,8 @@ mod boat_callback_review_tests {
                     sunrise_gameplay_common::game::commands_common::Target::Boat(71)
                 ));
                 assert!(game.mob_object(72).unwrap().removed);
-                assert_eq!(game.mob_object(72).unwrap().position, original);
-                assert_eq!(game.mob_object(73).unwrap().position, original);
+                assert_eq!(game.mob_object(72).unwrap().core.position, original);
+                assert_eq!(game.mob_object(73).unwrap().core.position, original);
             });
         });
     }

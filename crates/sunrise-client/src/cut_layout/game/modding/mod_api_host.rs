@@ -70,7 +70,7 @@ mod attachment_membership_tests {
             assert_membership(game, id);
             let fence = [0, 70, 0];
             game.tie_knot(fence);
-            let mob = game.entities.mobs[0].id;
+            let mob = game.entities.mobs[0].core.id;
             assert!(game.set_leash(
                 Target::Mob(mob),
                 sunrise_sim::mobs::leash::Holder::Knot(fence),

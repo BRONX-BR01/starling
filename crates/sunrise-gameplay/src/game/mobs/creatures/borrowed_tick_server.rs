@@ -145,7 +145,7 @@ pub(in crate::game) fn retain_mob_rows(
     mobs.retain(|mob| {
         let kept = keep(mob);
         if !kept {
-            player_credit.remove(&mob.id);
+            player_credit.remove(&mob.core.id);
         }
         kept
     });
@@ -205,7 +205,7 @@ impl crate::game::ServerGame<'_> {
             Some(Who::Player) => self
                 .server
                 .last_hurt_by_player
-                .get(&m.id)
+                .get(&m.core.id)
                 .and_then(|credit| self.resolve_player_credit(*credit))
                 .and_then(|conn| self.player_entity_id_by_connection(conn))
                 .map_or(0, |id| id as u32),
@@ -281,10 +281,10 @@ impl crate::game::ServerGame<'_> {
         // A restored list can put new joins first. Keep its storage and view
         // slots intact, but walk its turns in join order when interleaving stands.
         let turn_order = (!self.server.ordered.armor_stands.is_empty()
-            && !mobs.is_sorted_by_key(|mob| mob.join))
+            && !mobs.is_sorted_by_key(|mob| mob.core.join))
         .then(|| {
             let mut order: Vec<_> = (0..original_len).collect();
-            order.sort_unstable_by_key(|&slot| mobs[slot].join);
+            order.sort_unstable_by_key(|&slot| mobs[slot].core.join);
             order
         });
         let mut keep = std::mem::take(&mut self.common.creatures.keep_buf);
@@ -453,16 +453,17 @@ impl crate::game::ServerGame<'_> {
                         .ordered
                         .armor_stands
                         .front()
-                        .is_some_and(|&join| join < m.join)
+                        .is_some_and(|&join| join < m.core.join)
                     {
-                        stand_cut = Some(m.join);
+                        stand_cut = Some(m.core.join);
                         break;
                     }
-                    let retried = retried_rider.take() == Some(m.id);
+                    let retried = retried_rider.take() == Some(m.core.id);
                     // Checks already ran before Pre or a pause in the tick.
                     let resuming = resume.is_some();
                     let checked = resuming || told_at == Some(cursor);
-                    if blocked.contains(&m.id) || resuming && resume_entity != Some((m.id, m.join))
+                    if blocked.contains(&m.core.id)
+                        || resuming && resume_entity != Some((m.core.id, m.core.join))
                     {
                         cursor += 1;
                         resume = None;
@@ -481,13 +482,16 @@ impl crate::game::ServerGame<'_> {
                         cursor += 1;
                         continue;
                     }
-                    let (bx, bz) = (m.position.x.floor() as i32, m.position.z.floor() as i32);
+                    let (bx, bz) = (
+                        m.core.position.x.floor() as i32,
+                        m.core.position.z.floor() as i32,
+                    );
                     let seen_guest = if resuming {
                         resume_guest
                     } else if guests.is_empty() {
                         None
                     } else {
-                        let bound = bindings.get(&m.id).copied();
+                        let bound = bindings.get(&m.core.id).copied();
                         let conn = super::super::lan_mobs::player_for(
                             m,
                             base.player.as_ref(),
@@ -496,10 +500,10 @@ impl crate::game::ServerGame<'_> {
                         );
                         match conn {
                             Some(conn) => {
-                                bindings.insert(m.id, conn);
+                                bindings.insert(m.core.id, conn);
                             }
                             None => {
-                                bindings.remove(&m.id);
+                                bindings.remove(&m.core.id);
                             }
                         }
                         conn
@@ -508,7 +512,7 @@ impl crate::game::ServerGame<'_> {
                         keep[slot] = !m.hostile() || m.persistent;
                         gone_rows |= !keep[slot];
                         cursor += 1;
-                        let id = m.id;
+                        let id = m.core.id;
                         if !keep[slot]
                             && (m.extra.mount.is_some()
                                 || self.has_seated_passengers_with_lent_mobs(id, &mobs))
@@ -527,7 +531,7 @@ impl crate::game::ServerGame<'_> {
                         continue;
                     }
                     let nearest_player = nearest
-                        .nearest(m.position.x, m.position.y, m.position.z)
+                        .nearest(m.core.position.x, m.core.position.y, m.core.position.z)
                         .map(|p| p.position);
                     // `MobDespawnEvent`, before `checkDespawn`'s own draws; one branch
                     // with no listener. Cleared below: the tick may not reach the check.
@@ -545,9 +549,9 @@ impl crate::game::ServerGame<'_> {
                         && let Some(epoch) = self.common.native_lifecycle.epoch()
                     {
                         let (id, kind, at) = (
-                            m.id,
+                            m.core.id,
                             std::sync::Arc::clone(&m.kind),
-                            [m.position.x, m.position.y, m.position.z],
+                            [m.core.position.x, m.core.position.y, m.core.position.z],
                         );
                         let mut result = mod_api::Despawn::default();
                         let outcome =
@@ -613,7 +617,7 @@ impl crate::game::ServerGame<'_> {
                         keep[slot] = kept;
                         gone_rows |= !kept;
                         cursor += 1;
-                        let id = m.id;
+                        let id = m.core.id;
                         if !kept
                             && (m.extra.mount.is_some()
                                 || self.has_seated_passengers_with_lent_mobs(id, &mobs))
@@ -627,23 +631,23 @@ impl crate::game::ServerGame<'_> {
                         .then(|| {
                             base.player
                                 .as_ref()
-                                .filter(|p| p.riding_vehicle == Some(m.id))
+                                .filter(|p| p.riding_vehicle == Some(m.core.id))
                                 .map(|p| p.velocity)
                                 .or_else(|| {
                                     guests
                                         .iter()
-                                        .find(|(_, p)| p.riding_vehicle == Some(m.id))
+                                        .find(|(_, p)| p.riding_vehicle == Some(m.core.id))
                                         .map(|(_, p)| p.velocity)
                                 })
                         })
                         .flatten();
                     // A mob hears its own Pre immediately before its tick.
                     if !checked && round.pre() {
-                        tell_pre = Some((m.id, std::sync::Arc::clone(&m.kind), i));
+                        tell_pre = Some((m.core.id, std::sync::Arc::clone(&m.kind), i));
                         break;
                     }
                     // A mod canceled its tick: it stays as it is.
-                    if !resuming && round.canceled(m.id) {
+                    if !resuming && round.canceled(m.core.id) {
                         m.despawn = mod_api::Despawn::default();
                         cursor += 1;
                         continue;
@@ -654,7 +658,7 @@ impl crate::game::ServerGame<'_> {
                             self.common.persist.removed_vehicles.contains_key(&vehicle)
                         })
                     {
-                        retry_rider = Some(m.id);
+                        retry_rider = Some(m.core.id);
                         break;
                     }
                     if !resuming
@@ -670,7 +674,7 @@ impl crate::game::ServerGame<'_> {
                             )
                         })
                     {
-                        tick_enchantments = Some((m.id, m.join));
+                        tick_enchantments = Some((m.core.id, m.core.join));
                         break;
                     }
                     // getCurrentDifficultyAt(blockPosition()): the mob's own chunk,
@@ -680,9 +684,9 @@ impl crate::game::ServerGame<'_> {
                         Some((key, difficulty)) if key == chunk_key => difficulty,
                         _ => {
                             let difficulty = self.common.local_difficulty([
-                                m.position.x,
-                                m.position.y,
-                                m.position.z,
+                                m.core.position.x,
+                                m.core.position.y,
+                                m.core.position.z,
                             ]);
                             cached_difficulty = Some((chunk_key, difficulty));
                             difficulty
@@ -814,8 +818,9 @@ impl crate::game::ServerGame<'_> {
                     };
                     w.section_writer = live_section_observer.as_ref().map(|observer| {
                         let epoch = observer.borrow().epoch();
-                        let residency = self.entity_residency(mod_api::EntityRef::new(epoch, m.id));
-                        observer.borrow_mut().set_residency(m.id, residency);
+                        let residency =
+                            self.entity_residency(mod_api::EntityRef::new(epoch, m.core.id));
+                        observer.borrow_mut().set_residency(m.core.id, residency);
                         std::rc::Rc::clone(observer)
                             as sunrise_sim::mobs::living::section_writes::Observer
                     });
@@ -824,7 +829,7 @@ impl crate::game::ServerGame<'_> {
                     let pre_tick = (!resuming && crate::game::state_transcript::is_recording())
                         .then(|| {
                             (
-                                m.id,
+                                m.core.id,
                                 crate::game::native_hooks::mob_kind(m),
                                 m.extra.mount,
                                 m.age,
@@ -984,7 +989,7 @@ impl crate::game::ServerGame<'_> {
                                 seen_guest,
                                 &guest_ids,
                                 &mut guest_events,
-                                mobs[i].id,
+                                mobs[i].core.id,
                             );
                             dispatch_panic = Some(payload);
                             break;
@@ -1033,7 +1038,7 @@ impl crate::game::ServerGame<'_> {
                             resume_sampled = sampled;
                             resume_guest = seen_guest;
                             resume_selection = selection;
-                            resume_entity = Some((mobs[i].id, mobs[i].join));
+                            resume_entity = Some((mobs[i].core.id, mobs[i].core.join));
                             pause = Some(paused);
                             sunrise_threads::work::clear_work();
                             break;
@@ -1061,23 +1066,23 @@ impl crate::game::ServerGame<'_> {
                     if round.sections() || entries {
                         let start = section_moves.len();
                         let captured = sunrise_sim::mobs::living::section_writes::drain_for(
-                            m.id,
+                            m.core.id,
                             &mut section_moves,
                         );
                         if kept && !m.removed {
-                            if captured == 0 && m.previous != m.position {
+                            if captured == 0 && m.previous != m.core.position {
                                 // A position changed before the lifted tick (or a raw test fixture)
                                 // still has the old filed section as its first write.
                                 if round.sections() {
                                     section_moves.push(
                                         sunrise_sim::mobs::living::section_writes::PositionWrite::baseline(
-                                            m.id, m.join, m.previous,
+                                            m.core.id, m.core.join, m.previous,
                                         ),
                                     );
                                 }
                                 section_moves.push(
                                     sunrise_sim::mobs::living::section_writes::PositionWrite::captured(
-                                        m.id, m.join, m.previous, m.position,
+                                        m.core.id, m.core.join, m.previous, m.core.position,
                                     ),
                                 );
                             }
@@ -1106,9 +1111,9 @@ impl crate::game::ServerGame<'_> {
                         && let Some(player) = selection.selected()
                     {
                         if let Some(conn) = player.connection {
-                            bindings.insert(m.id, conn);
+                            bindings.insert(m.core.id, conn);
                         } else {
-                            bindings.remove(&m.id);
+                            bindings.remove(&m.core.id);
                         }
                     }
                     m.despawn = mod_api::Despawn::default();
@@ -1127,10 +1132,10 @@ impl crate::game::ServerGame<'_> {
                             );
                         if m.death_time >= 20 {
                             let (width, height) = (f64::from(m.width()), f64::from(m.height()));
-                            gone.push((m.id, m.position, width, height));
+                            gone.push((m.core.id, m.core.position, width, height));
                         }
                         if split || !m.extra.effects.is_empty() {
-                            removal = Some((m.join, split));
+                            removal = Some((m.core.join, split));
                         }
                     }
                     route_player_events(
@@ -1139,10 +1144,10 @@ impl crate::game::ServerGame<'_> {
                         seen_guest,
                         &guest_ids,
                         &mut guest_events,
-                        m.id,
+                        m.core.id,
                     );
                     // Killed during its own tick (drowning, burning, falling...).
-                    if !m.alive() && !m.removed && died.insert(m.id) {
+                    if !m.alive() && !m.removed && died.insert(m.core.id) {
                         dead.push(m.clone());
                     }
                     if !kept {
@@ -1164,7 +1169,7 @@ impl crate::game::ServerGame<'_> {
                     gone_rows |= !kept;
                     // Its own Post, right after its tick, also when it died or went in it.
                     if round.post() {
-                        tell_post = Some((m.id, std::sync::Arc::clone(&m.kind)));
+                        tell_post = Some((m.core.id, std::sync::Arc::clone(&m.kind)));
                     }
                     // ServerLevel ticks entities one after another: the ones
                     // after this mob see it as it is now.
@@ -1172,7 +1177,7 @@ impl crate::game::ServerGame<'_> {
                     snapshot[slot].alive &= kept;
                     snapshot[slot].removed |= !kept;
                     grid.update(slot, snapshot[slot].bounds);
-                    let id = m.id;
+                    let id = m.core.id;
                     brain_from = from;
                     let before_brain = mobs.stamp();
                     sting = sunrise_sim::mobs::apply_brain_events_until_hurt(
@@ -1267,10 +1272,10 @@ impl crate::game::ServerGame<'_> {
                 retain_mob_rows(&mut mobs, &mut player_credit, |m| {
                     // Give the departing vehicle back for its pre-removal effects
                     // and for marking it removed before the dismount hooks.
-                    removing_vehicle == Some(m.id)
-                        || removal.is_some_and(|(join, _)| join == m.join)
+                    removing_vehicle == Some(m.core.id)
+                        || removal.is_some_and(|(join, _)| join == m.core.join)
                         || index
-                            .get(&m.id)
+                            .get(&m.core.id)
                             .and_then(|&slot| keep.get(slot as usize))
                             .copied()
                             .unwrap_or(true)
@@ -1322,7 +1327,9 @@ impl crate::game::ServerGame<'_> {
                                     game.common
                                         .mob_index
                                         .find(&game.common.entities.mobs, id)
-                                        .is_some_and(|i| game.common.entities.mobs[i].join == join)
+                                        .is_some_and(|i| {
+                                            game.common.entities.mobs[i].core.join == join
+                                        })
                                 }) {
                                     vehicle_split = split;
                                 } else {
@@ -1385,7 +1392,7 @@ impl crate::game::ServerGame<'_> {
                                 pause.as_mut().zip(resume_entity)
                                 && let Some(i) =
                                     game.common.mob_index.find(&game.common.entities.mobs, id)
-                                && game.common.entities.mobs[i].join == join
+                                && game.common.entities.mobs[i].core.join == join
                                 && !game.common.entities.mobs[i].removed
                             {
                                 match paused {
@@ -1423,7 +1430,7 @@ impl crate::game::ServerGame<'_> {
                                             .common
                                             .mob_index
                                             .find(&game.common.entities.mobs, id)
-                                            && game.common.entities.mobs[i].join == join
+                                            && game.common.entities.mobs[i].core.join == join
                                             && !game.common.entities.mobs[i].removed
                                         {
                                             game.server.paused_mob_hurt.0 = paused_hurt.take();
@@ -1498,7 +1505,7 @@ impl crate::game::ServerGame<'_> {
                                     .entities
                                     .mobs
                                     .iter()
-                                    .position(|mob| mob.id == id)
+                                    .position(|mob| mob.core.id == id)
                                 {
                                     game.common.entities.mobs.remove(index);
                                 }
@@ -1515,7 +1522,7 @@ impl crate::game::ServerGame<'_> {
                             if let Some((id, join)) = tick_enchantments
                                 && game
                                     .mob_object(id)
-                                    .is_some_and(|mob| mob.join == join && !mob.removed)
+                                    .is_some_and(|mob| mob.core.join == join && !mob.removed)
                             {
                                 game.tick_equipment_enchantments(
                                     crate::game::commands::Target::Mob(id),
@@ -1532,7 +1539,7 @@ impl crate::game::ServerGame<'_> {
                                 && let Some(i) = super::super::native_ticks::place(
                                     &game.common.entities.mobs,
                                     *at,
-                                    |m| m.id == *id,
+                                    |m| m.core.id == *id,
                                 )
                             {
                                 game.sync_sleeping_mob(i);
@@ -1592,7 +1599,7 @@ impl crate::game::ServerGame<'_> {
                 positions.resize(snapshot.len(), None);
                 for (i, m) in mobs.iter().enumerate() {
                     let current = seen(m, uuid, world_items!(self));
-                    match index.entry(m.id) {
+                    match index.entry(m.core.id) {
                         Entry::Occupied(entry) => {
                             let slot = *entry.get() as usize;
                             snapshot[slot] = current;
@@ -1639,7 +1646,7 @@ impl crate::game::ServerGame<'_> {
             } else {
                 retain_mob_rows(&mut mobs, &mut player_credit, |m| {
                     index
-                        .get(&m.id)
+                        .get(&m.core.id)
                         .and_then(|&slot| keep.get(slot as usize))
                         .copied()
                         .unwrap_or(true)
@@ -1789,7 +1796,7 @@ struct GameMobInsideAccess<'a, 'g> {
 impl GameMobInsideAccess<'_, '_> {
     fn slot(&self) -> Option<usize> {
         native_ticks::place(&self.game.common.entities.mobs, self.slot, |m| {
-            m.id == self.mob_id && m.join == self.join && !m.removed
+            m.core.id == self.mob_id && m.core.join == self.join && !m.removed
         })
     }
 
@@ -1821,14 +1828,16 @@ impl mod_api::InsideEntityAccess for GameMobInsideAccess<'_, '_> {
 
     #[inline]
     fn position(&self) -> [f64; 3] {
-        self.mob()
-            .map_or([0.0; 3], |m| [m.position.x, m.position.y, m.position.z])
+        self.mob().map_or([0.0; 3], |m| {
+            [m.core.position.x, m.core.position.y, m.core.position.z]
+        })
     }
 
     #[inline]
     fn velocity(&self) -> [f64; 3] {
-        self.mob()
-            .map_or([0.0; 3], |m| [m.velocity.x, m.velocity.y, m.velocity.z])
+        self.mob().map_or([0.0; 3], |m| {
+            [m.core.velocity.x, m.core.velocity.y, m.core.velocity.z]
+        })
     }
 
     #[inline]
@@ -1863,7 +1872,8 @@ impl mod_api::InsideEntityAccess for GameMobInsideAccess<'_, '_> {
         let Some(m) = self.mob_mut() else {
             return false;
         };
-        m.velocity = m
+        m.core.velocity = m
+            .core
             .velocity
             .add_vector(Vec3::new(delta[0], delta[1], delta[2]));
         true
@@ -1877,7 +1887,7 @@ impl mod_api::InsideEntityAccess for GameMobInsideAccess<'_, '_> {
         let Some(m) = self.mob_mut() else {
             return false;
         };
-        m.velocity = Vec3::new(velocity[0], velocity[1], velocity[2]);
+        m.core.velocity = Vec3::new(velocity[0], velocity[1], velocity[2]);
         true
     }
 
@@ -1935,7 +1945,7 @@ impl mod_api::InsideEntityAccess for GameMobInsideAccess<'_, '_> {
         let Some(m) = self.mob() else {
             return false;
         };
-        let subject_pos = [m.position.x, m.position.y, m.position.z];
+        let subject_pos = [m.core.position.x, m.core.position.y, m.core.position.z];
         let Some((direct, causing, from)) = self.game.resolve_inside_damage_sources(
             self.mob_id,
             crate::game::commands::Target::Mob(self.mob_id),
@@ -2049,7 +2059,7 @@ impl mod_api::InsideEntityAccess for GameMobInsideAccess<'_, '_> {
                     && self.hurt_with_source("minecraft:lava", 4.0, None, None)
                     && let Some(m) = self.mob_mut().filter(|m| !m.silent)
                 {
-                    let at = m.position.components();
+                    let at = m.core.position.components();
                     let pitch = 2.0 + m.random.next_float() * 0.4;
                     self.game
                         .server_play_sound("minecraft:entity.generic.burn", at, 0.4, pitch);

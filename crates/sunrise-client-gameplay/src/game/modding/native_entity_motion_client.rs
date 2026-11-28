@@ -9,7 +9,13 @@ use sunrise_gameplay_common::game::native_entity_motion_values::corners;
 
 impl crate::game::ClientGame<'_> {
     fn client_walk_entity(&self, id: u32) -> Option<EntityHandle> {
-        if let Some(i) = self.common.entities.mobs.iter().position(|e| e.id == id) {
+        if let Some(i) = self
+            .common
+            .entities
+            .mobs
+            .iter()
+            .position(|e| e.core.id == id)
+        {
             return Some(EntityHandle::Mob(i));
         }
         if let Some(i) = self

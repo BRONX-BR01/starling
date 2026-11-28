@@ -644,7 +644,14 @@ fn a_sweep_launches_a_loaded_sulfur_cube_with_off_center_aim_without_the_living_
             0.144_000_005_722_045_88,
             0.534_698_680_463_567_3,
         ];
-        assert_eq!([mob.velocity.x, mob.velocity.y, mob.velocity.z], expected);
+        assert_eq!(
+            [
+                mob.core.velocity.x,
+                mob.core.velocity.y,
+                mob.core.velocity.z
+            ],
+            expected
+        );
         assert!(mob.attacker_aim.is_none());
         let sounds: Vec<_> = mob
             .outbox
@@ -704,7 +711,7 @@ fn callable_knockback_respects_the_hook_and_resistance_without_dealing_damage() 
         zombie_at(game, 42, Vec3::ZERO);
         let living = game.living(game.entity(42).unwrap()).unwrap();
         game.entities.mobs[0].attrs.knockback_resistance = 0.5;
-        game.entities.mobs[0].velocity = Vec3::new(2.0, 0.25, 2.0);
+        game.entities.mobs[0].core.velocity = Vec3::new(2.0, 0.25, 2.0);
         game.entities.mobs[0].ground.on_ground = true;
         let health = game.entities.mobs[0].health;
         log.lock().unwrap().set_strength = Some(1.0);
@@ -712,18 +719,18 @@ fn callable_knockback_respects_the_hook_and_resistance_without_dealing_damage() 
         // The listener flips X and sets strength to 1. Resistance halves it to 0.5.
         assert!(living.knockback(game, 0.25, [1.0, 0.0]));
         let after = Vec3::new(1.5, 0.4, 1.0);
-        assert_eq!(game.entities.mobs[0].velocity, after);
+        assert_eq!(game.entities.mobs[0].core.velocity, after);
 
         log.lock().unwrap().cancel = true;
         assert!(!living.knockback(game, 0.25, [0.0, 1.0]));
-        assert_eq!(game.entities.mobs[0].velocity, after);
+        assert_eq!(game.entities.mobs[0].core.velocity, after);
 
         log.lock().unwrap().cancel = false;
         game.entities.mobs[0].attrs.knockback_resistance = 1.0;
         assert!(!living.knockback(game, 0.25, [0.0, 1.0]));
-        assert_eq!(game.entities.mobs[0].velocity, after);
+        assert_eq!(game.entities.mobs[0].core.velocity, after);
         assert!(!living.knockback(game, f64::NAN, [1.0, 0.0]));
-        assert_eq!(game.entities.mobs[0].velocity, after);
+        assert_eq!(game.entities.mobs[0].core.velocity, after);
         assert_eq!(game.entities.mobs[0].health, health);
     });
     assert_eq!(heard.knocks, vec![(0, None, None); 3]);
@@ -771,7 +778,7 @@ fn callable_knockback_reads_resistance_written_this_tick() {
             Some(true)
         );
         assert!(!living.knockback(game, 0.5, [1.0, 0.0]));
-        assert_eq!(game.entities.mobs[0].velocity, Vec3::ZERO);
+        assert_eq!(game.entities.mobs[0].core.velocity, Vec3::ZERO);
     });
 }
 

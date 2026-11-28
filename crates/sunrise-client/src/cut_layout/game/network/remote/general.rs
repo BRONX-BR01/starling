@@ -213,7 +213,7 @@ pub(crate) mod tests {
                         game.entities
                             .mobs
                             .iter()
-                            .find(|mob| mob.id == 20)
+                            .find(|mob| mob.core.id == 20)
                             .unwrap()
                             .extra
                             .counter,

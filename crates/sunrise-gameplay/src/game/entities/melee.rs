@@ -205,7 +205,7 @@ impl crate::game::ServerGame<'_> {
         let ((amount, scale, crit, magic), admitted) = self.melee_damage_with_admission(
             &target_kind,
             true,
-            Some(self.common.entities.mobs[index].id),
+            Some(self.common.entities.mobs[index].core.id),
         );
         // Player.onAttack: the hit starts the attack strength again, hurt or not.
         self.server.attack_ticks = 0;
@@ -229,8 +229,8 @@ impl crate::game::ServerGame<'_> {
             None => sunrise_sim::mobs::Damage::of(sunrise_sim::mobs::DamageKind::Generic),
         };
         let (id, join) = (
-            self.common.entities.mobs[index].id,
-            self.common.entities.mobs[index].join,
+            self.common.entities.mobs[index].core.id,
+            self.common.entities.mobs[index].core.join,
         );
         let (landed, _) = self.hurt_by_player(index, amount, source);
         let Some(index) = self
@@ -238,7 +238,8 @@ impl crate::game::ServerGame<'_> {
             .mob_index
             .find(&self.common.entities.mobs, id)
             .filter(|&i| {
-                self.common.entities.mobs[i].join == join && !self.common.entities.mobs[i].removed
+                self.common.entities.mobs[i].core.join == join
+                    && !self.common.entities.mobs[i].removed
             })
         else {
             if landed {
@@ -262,7 +263,7 @@ impl crate::game::ServerGame<'_> {
             p.attack_log.push(sunrise_sim::health::AttackRecord {
                 game_time: p.health.game_time(),
                 target: target_kind.clone(),
-                id: self.common.entities.mobs[index].id,
+                id: self.common.entities.mobs[index].core.id,
                 killed: landed && !self.common.entities.mobs[index].alive(),
                 amount,
                 scale,
@@ -277,7 +278,7 @@ impl crate::game::ServerGame<'_> {
                 let (xd, zd) = self.extra_knockback_direction();
                 let aim = self.attacker_aim(source.attacker);
                 let plan = self.prepare_knockback_credit(
-                    self.common.entities.mobs[index].id as i32,
+                    self.common.entities.mobs[index].core.id as i32,
                     None,
                     &attack,
                 );
@@ -305,7 +306,11 @@ impl crate::game::ServerGame<'_> {
             let actual = old_health - mob.health; // Player.damageStatsAndHearts
             // Player.attack: crit emitter and damage indicator hearts.
             let (feet, width, height) = (
-                [mob.position.x, mob.position.y, mob.position.z],
+                [
+                    mob.core.position.x,
+                    mob.core.position.y,
+                    mob.core.position.z,
+                ],
                 mob.kind.width,
                 mob.kind.height,
             );
@@ -313,7 +318,7 @@ impl crate::game::ServerGame<'_> {
             if crit {
                 self.critical_hit(
                     self.server.lan_acting,
-                    self.common.entities.mobs[index].id as i32,
+                    self.common.entities.mobs[index].core.id as i32,
                     feet,
                     width,
                     height,
@@ -324,7 +329,7 @@ impl crate::game::ServerGame<'_> {
             if magic {
                 self.critical_hit(
                     self.server.lan_acting,
-                    self.common.entities.mobs[index].id as i32,
+                    self.common.entities.mobs[index].core.id as i32,
                     feet,
                     width,
                     height,
@@ -360,7 +365,7 @@ impl crate::game::ServerGame<'_> {
             if let Some(at) = sweep {
                 let target = (
                     self.common.entities.mobs[index].bounds(),
-                    mace::Spared::Mob(self.common.entities.mobs[index].id),
+                    mace::Spared::Mob(self.common.entities.mobs[index].core.id),
                 );
                 self.sweep_attack(at, from, Some(target), scale);
             }
@@ -378,7 +383,7 @@ impl crate::game::ServerGame<'_> {
                 .mob_index
                 .find(&self.common.entities.mobs, id)
                 .filter(|&i| {
-                    self.common.entities.mobs[i].join == join
+                    self.common.entities.mobs[i].core.join == join
                         && !self.common.entities.mobs[i].removed
                 })
             else {
@@ -404,7 +409,7 @@ impl crate::game::ServerGame<'_> {
                 self.spawn_infested(at, velocities);
             }
             if let Some(i) = self.common.mob_index.find(&self.common.entities.mobs, id)
-                && self.common.entities.mobs[i].join == join
+                && self.common.entities.mobs[i].core.join == join
                 && !self.common.entities.mobs[i].removed
             {
                 self.weapon_hit(i, source);

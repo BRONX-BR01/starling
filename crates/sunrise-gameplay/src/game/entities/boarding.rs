@@ -103,7 +103,7 @@ where
         let mut seat_mob = |m: &Mob| {
             matches(SeatedPassenger {
                 order: m.extra.vehicle_order,
-                id: m.id,
+                id: m.core.id,
                 player: false,
             })
         };

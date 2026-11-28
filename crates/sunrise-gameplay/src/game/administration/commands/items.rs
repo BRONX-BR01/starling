@@ -495,7 +495,7 @@ impl crate::game::ServerGame<'_> {
                 .entities
                 .mobs
                 .iter()
-                .find(|m| m.id == *id)
+                .find(|m| m.core.id == *id)
                 .is_some_and(|m| {
                     m.species() == sunrise_sim::mobs::Species::SulfurCube
                         && sunrise_sim::mobs::sulfur_cube::swallowable(m, &stack.item)
