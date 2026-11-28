@@ -731,6 +731,9 @@ impl crate::game::ClientGame<'_> {
         seed: i32,
         head_skins: Option<&HeadSkinJournal>,
     ) {
+        if self.try_draw_cached_plain_gui_item(batch, stack, [x, y], head_skins) == Some(true) {
+            return;
+        }
         let owner = self.player_owner(Some(stack));
         self.draw_item_model_with_owner_and_skins(
             batch,
@@ -752,6 +755,37 @@ impl crate::game::ClientGame<'_> {
     ) {
         self.draw_item_model_with_owner_and_skins(batch, stack, [x, y], 0, owner, None);
     }
+    fn try_draw_cached_plain_gui_item(
+        &self,
+        batch: &mut HudBatch,
+        stack: &ItemStack,
+        [x, y]: [f32; 2],
+        head_skins: Option<&HeadSkinJournal>,
+    ) -> Option<bool> {
+        let renderer = &self.client.client_pack.item_renderer;
+        if stack.damage != 0
+            || stack.extra.is_some()
+            || stack.count == 0
+            || &*stack.item == "minecraft:air"
+            || renderer.cit.is_some()
+        {
+            return Some(false);
+        }
+        let hdr_on = self.client.renderer.0.as_ref().is_some_and(|r| r.hdr_on());
+        renderer.draw_cached_gui_plain_item(
+            &stack.item,
+            &self.client.gui.atlas.sprites,
+            || Host {
+                head_skins,
+                ..self.item_host()
+            },
+            batch,
+            x,
+            y,
+            self.client.glint_frame,
+            hdr_on,
+        )
+    }
     fn draw_item_model_with_owner_and_skins(
         &self,
         batch: &mut HudBatch,
@@ -761,14 +795,22 @@ impl crate::game::ClientGame<'_> {
         owner: Option<&OwnerState>,
         head_skins: Option<&HeadSkinJournal>,
     ) {
+        let record_plain =
+            match self.try_draw_cached_plain_gui_item(batch, stack, [x, y], head_skins) {
+                Some(true) => return,
+                Some(false) => false,
+                None => true,
+            };
+        let renderer = &self.client.client_pack.item_renderer;
         let state = self.resolve_item(stack, DisplayContext::Gui, owner, seed);
         let host = Host {
             head_skins,
             ..self.item_host()
         };
+        let start = batch.vertices.len();
         item_render::gui::draw_with_frame(
             &state,
-            &self.client.client_pack.item_renderer,
+            renderer,
             &self.client.gui.atlas.sprites,
             &host,
             batch,
@@ -776,6 +818,19 @@ impl crate::game::ClientGame<'_> {
             y,
             self.client.glint_frame,
         );
+        if record_plain {
+            let hdr_on = self.client.renderer.0.as_ref().is_some_and(|r| r.hdr_on());
+            renderer.record_gui_plain_item(
+                &stack.item,
+                state,
+                &self.client.gui.atlas.sprites,
+                &batch.vertices[start..],
+                x,
+                y,
+                batch.scale,
+                hdr_on,
+            );
+        }
     }
     /// An item under `pose` (GUI pixels), cut by no slot and with a depth of its own: what
     /// `DrawContext::model_3d` draws a turned item with.

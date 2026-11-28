@@ -423,7 +423,7 @@ struct SlotLayerKey {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct SlotKey {
+pub(crate) struct SlotKey {
     oversized: bool,
     layers: Vec<SlotLayerKey>,
 }
@@ -526,14 +526,23 @@ impl GuiItemAtlasSlots {
         gui_scale: f32,
         max_texture_size: u32,
     ) -> (u32, u32) {
+        let key = SlotKey::of(state);
+        self.slot_for_key(&key, is_animated_slot(state), gui_scale, max_texture_size)
+    }
+
+    pub(crate) fn slot_for_key(
+        &mut self,
+        key: &SlotKey,
+        animated: bool,
+        gui_scale: f32,
+        max_texture_size: u32,
+    ) -> (u32, u32) {
         let scale = (gui_scale.round() as u32).max(1);
         if self.gui_scale != scale || self.storage_size == 0 {
             let tex = compute_atlas_texture_size(16 * scale, 1, max_texture_size);
             self.reset(scale, tex);
         }
-        let key = SlotKey::of(state);
-        let animated = is_animated_slot(state);
-        if let Some(entry) = self.used.get_mut(&key) {
+        if let Some(entry) = self.used.get_mut(key) {
             entry.discard_after_frame |= animated;
             entry.used_this_frame = true;
             return (
@@ -586,7 +595,7 @@ impl GuiItemAtlasSlots {
         self.free[idx] = false;
         let index = idx as u32;
         self.used.insert(
-            key,
+            key.clone(),
             SlotEntry {
                 index,
                 discard_after_frame: animated,
@@ -595,6 +604,175 @@ impl GuiItemAtlasSlots {
         );
         (index % self.storage_size, index / self.storage_size)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct GuiStaticDrawnKey {
+    sprites_ptr: usize,
+    sprites_len: usize,
+    at: [u32; 2],
+    gui_scale: u32,
+}
+
+struct GuiStaticItem {
+    state: Arc<ItemRenderState>,
+    slot_key: SlotKey,
+    oversized_target: bool,
+    drawn: HashMap<GuiStaticDrawnKey, Arc<[crate::hud::HudVertex]>>,
+}
+
+enum GuiStaticEntry {
+    Dynamic,
+    Static(GuiStaticItem),
+}
+
+/// Per-item cache for plain static GUI stacks (default components, zero damage,
+/// no CIT rules): holds the resolved [`ItemRenderState`], precomputed [`SlotKey`],
+/// and position-keyed HUD vertices. Invalidated on resource reload (new
+/// [`ItemRenderer`]), HDR toggle, or GUI scale / atlas change.
+#[derive(Default)]
+pub(crate) struct GuiStaticCache {
+    hdr_on: bool,
+    total_drawn: usize,
+    entries: HashMap<String, GuiStaticEntry>,
+}
+
+fn is_cacheable_static_state(state: &ItemRenderState) -> bool {
+    if state.is_empty() || state.animated || state.cit_glint.is_some() {
+        return false;
+    }
+    state.layers.iter().all(|layer| {
+        matches!(
+            (&layer.geometry, &layer.tints),
+            (
+                super::LayerGeometry::Quads(_),
+                super::LayerTints::Owned(_)
+            ) if layer.foil == super::FoilType::None
+                && layer.submit_options == mod_api::SpecialModelSubmitOptions::default()
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_cached_plain<H: SpecialHost>(
+    renderer: &ItemRenderer,
+    item: &str,
+    sprites: &HashMap<String, Rect>,
+    make_host: impl FnOnce() -> H,
+    batch: &mut HudBatch,
+    x: f32,
+    y: f32,
+    frame: GlintFrame,
+    hdr_on: bool,
+) -> Option<bool> {
+    let gui_scale = batch.scale.max(1.0);
+    let key = GuiStaticDrawnKey {
+        sprites_ptr: std::ptr::from_ref(sprites) as usize,
+        sprites_len: sprites.len(),
+        at: [x.to_bits(), y.to_bits()],
+        gui_scale: gui_scale.to_bits(),
+    };
+    let state = {
+        let mut cache = renderer.gui_static.lock().ok()?;
+        if cache.hdr_on != hdr_on {
+            cache.entries.clear();
+            cache.total_drawn = 0;
+            cache.hdr_on = hdr_on;
+        }
+        match cache.entries.get(item) {
+            None => return None,
+            Some(GuiStaticEntry::Dynamic) => return Some(false),
+            Some(GuiStaticEntry::Static(entry)) => {
+                if let Some(verts) = entry.drawn.get(&key) {
+                    if !entry.oversized_target {
+                        renderer.gui_item_slot_by_key(&entry.slot_key, false, gui_scale);
+                    }
+                    batch.vertices.extend_from_slice(verts);
+                    return Some(true);
+                }
+                Arc::clone(&entry.state)
+            }
+        }
+    };
+    let host = make_host();
+    let start = batch.vertices.len();
+    draw_now(&state, renderer, sprites, &host, batch, x, y, frame, None);
+    let verts: Arc<[crate::hud::HudVertex]> = batch.vertices[start..].into();
+    if let Ok(mut cache) = renderer.gui_static.lock()
+        && cache.hdr_on == hdr_on
+    {
+        if cache.total_drawn >= DRAWN_LIMIT {
+            for entry in cache.entries.values_mut() {
+                if let GuiStaticEntry::Static(item) = entry {
+                    item.drawn.clear();
+                }
+            }
+            cache.total_drawn = 0;
+        }
+        if let Some(GuiStaticEntry::Static(entry)) = cache.entries.get_mut(item)
+            && entry.drawn.insert(key, verts).is_none()
+        {
+            cache.total_drawn += 1;
+        }
+    }
+    Some(true)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_plain(
+    renderer: &ItemRenderer,
+    item: &str,
+    state: ItemRenderState,
+    sprites: &HashMap<String, Rect>,
+    verts: &[crate::hud::HudVertex],
+    x: f32,
+    y: f32,
+    gui_scale: f32,
+    hdr_on: bool,
+) {
+    let is_static = renderer.models.is_static_plain_item(item) && is_cacheable_static_state(&state);
+    let Ok(mut cache) = renderer.gui_static.lock() else {
+        return;
+    };
+    if cache.hdr_on != hdr_on {
+        cache.entries.clear();
+        cache.total_drawn = 0;
+        cache.hdr_on = hdr_on;
+    }
+    if !is_static {
+        cache
+            .entries
+            .insert(item.to_owned(), GuiStaticEntry::Dynamic);
+        return;
+    }
+    if cache.total_drawn >= DRAWN_LIMIT {
+        for entry in cache.entries.values_mut() {
+            if let GuiStaticEntry::Static(item) = entry {
+                item.drawn.clear();
+            }
+        }
+        cache.total_drawn = 0;
+    }
+    let key = GuiStaticDrawnKey {
+        sprites_ptr: std::ptr::from_ref(sprites) as usize,
+        sprites_len: sprites.len(),
+        at: [x.to_bits(), y.to_bits()],
+        gui_scale: gui_scale.max(1.0).to_bits(),
+    };
+    let slot_key = SlotKey::of(&state);
+    let oversized_target = is_oversized_target(&state);
+    let mut drawn = HashMap::new();
+    drawn.insert(key, Arc::from(verts));
+    cache.entries.insert(
+        item.to_owned(),
+        GuiStaticEntry::Static(GuiStaticItem {
+            state: Arc::new(state),
+            slot_key,
+            oversized_target,
+            drawn,
+        }),
+    );
+    cache.total_drawn += 1;
 }
 
 /// Whether `state` uses vanilla's `OversizedItemRenderer` target instead of `GuiItemAtlas`.

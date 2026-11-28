@@ -1326,6 +1326,9 @@ pub struct ItemRenderer {
     /// GUI items already drawn: the HUD vertices of a static item at a GUI position
     /// (`gui::draw`), which are the same every frame it stays there.
     pub(crate) gui_drawn: Mutex<HashMap<gui::DrawnKey, Arc<[crate::hud::HudVertex]>>>,
+    /// Per-item cache for plain static GUI stacks (resolved state, precomputed slot key,
+    /// and position-keyed vertices).
+    pub(crate) gui_static: Mutex<gui::GuiStaticCache>,
     /// Vanilla 26.3's `GuiItemAtlas` / `DynamicAtlasAllocator` physical slot assignment.
     pub(crate) gui_item_atlas: Mutex<gui::GuiItemAtlasSlots>,
     max_texture_size: AtomicU32,
@@ -1424,6 +1427,7 @@ impl ItemRenderer {
             extents: Mutex::default(),
             special_generation: Arc::new(()),
             gui_drawn: Mutex::default(),
+            gui_static: Mutex::default(),
             gui_item_atlas: Mutex::default(),
             max_texture_size: AtomicU32::new(self.max_texture_size.load(Ordering::Relaxed)),
             parts: self.parts.clone(),
@@ -1618,6 +1622,7 @@ impl ItemRenderer {
             extents: Mutex::default(),
             special_generation: Arc::new(()),
             gui_drawn: Mutex::default(),
+            gui_static: Mutex::default(),
             gui_item_atlas: Mutex::default(),
             max_texture_size: AtomicU32::new(16384),
             parts,
@@ -1649,6 +1654,53 @@ impl ItemRenderer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .slot_for(state, gui_scale, max_tex)
+    }
+
+    pub(crate) fn gui_item_slot_by_key(
+        &self,
+        key: &gui::SlotKey,
+        animated: bool,
+        gui_scale: f32,
+    ) -> (u32, u32) {
+        let max_tex = self.max_texture_size.load(Ordering::Relaxed);
+        self.gui_item_atlas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .slot_for_key(key, animated, gui_scale, max_tex)
+    }
+
+    /// Try to draw a plain static GUI item (default components, zero damage, no CIT)
+    /// from the per-item cache without re-resolving its model or recomputing its slot key.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_cached_gui_plain_item<H: SpecialHost>(
+        &self,
+        item: &str,
+        sprites: &HashMap<String, crate::hud::Rect>,
+        make_host: impl FnOnce() -> H,
+        batch: &mut crate::hud::HudBatch,
+        x: f32,
+        y: f32,
+        frame: GlintFrame,
+        hdr_on: bool,
+    ) -> Option<bool> {
+        gui::draw_cached_plain(self, item, sprites, make_host, batch, x, y, frame, hdr_on)
+    }
+
+    /// Record a freshly resolved plain GUI item into the per-item static cache (or mark
+    /// it dynamic if its model tree or resolved layers are not statically cacheable).
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_gui_plain_item(
+        &self,
+        item: &str,
+        state: ItemRenderState,
+        sprites: &HashMap<String, crate::hud::Rect>,
+        verts: &[crate::hud::HudVertex],
+        x: f32,
+        y: f32,
+        gui_scale: f32,
+        hdr_on: bool,
+    ) {
+        gui::record_plain(self, item, state, sprites, verts, x, y, gui_scale, hdr_on);
     }
 
     /// `ModelBakery` item baking, cached per model.

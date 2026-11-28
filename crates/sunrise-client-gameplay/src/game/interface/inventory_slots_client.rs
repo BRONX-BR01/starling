@@ -340,6 +340,19 @@ impl crate::game::ClientGame<'_> {
         y: f32,
         count_text: Option<&str>,
     ) {
+        // Fast-path plain stacks: default components, zero damage, no count to
+        // draw, no active cooldowns, and no mod `ItemBar` listener.
+        let no_count = matches!(count_text, Some("")) || (count_text.is_none() && stack.count == 1);
+        if no_count
+            && stack.damage == 0
+            && stack.extra.is_none()
+            && self.common.cooldowns.is_empty()
+            && (sunrise_client::widgets::is_collecting_widgets()
+                || (!mod_api::__private::has_part_hook(mod_api::HookId::ItemBar)
+                    && !mod_api::__private::listened(mod_api::HookId::ItemBar)))
+        {
+            return;
+        }
         // GuiGraphicsExtractor.itemDecorations, laid out at the origin and
         // moved to (x, y): the damage bar, the cooldown shade and the count.
         let items = self.items();
@@ -786,5 +799,48 @@ impl crate::game::ClientGame<'_> {
             }
         }
         v
+    }
+}
+
+#[cfg(test)]
+mod plain_stack_decorations_tests {
+    use super::*;
+    use crate::game::native_entity_refs::tests::{fixture_root, with_game_role_client};
+    use sunrise_gameplay_common::game::execution_role::ExecutionRole;
+
+    #[test]
+    #[ignore]
+    fn plain_stack_decorations_fast_path_skips_only_plain_and_keeps_count_damage_cooldown() {
+        with_game_role_client(fixture_root(), ExecutionRole::Client, |g| {
+            let plain = ItemStack::new("minecraft:stone", 1);
+
+            // Plain stack with count 1 and no count_text (or empty count_text): 0 vertices.
+            let mut batch = HudBatch::scratch([320, 240]);
+            g.draw_vanilla_item_decorations(&mut batch, &plain, 16.0, 24.0, None);
+            assert!(batch.vertices.is_empty());
+            g.draw_vanilla_item_decorations(&mut batch, &plain, 16.0, 24.0, Some(""));
+            assert!(batch.vertices.is_empty());
+
+            // Non-unit count still renders count glyphs.
+            let stacked = ItemStack::new("minecraft:stone", 12);
+            g.draw_vanilla_item_decorations(&mut batch, &stacked, 16.0, 24.0, None);
+            assert!(!batch.vertices.is_empty(), "count > 1 must still draw");
+
+            // Damaged tool still renders durability bar.
+            batch.vertices.clear();
+            let mut damaged = ItemStack::new("minecraft:diamond_pickaxe", 1);
+            damaged.damage = 10;
+            g.draw_vanilla_item_decorations(&mut batch, &damaged, 16.0, 24.0, Some(""));
+            assert!(!batch.vertices.is_empty(), "damage > 0 must still draw bar");
+
+            // Active cooldown still renders cooldown overlay on an otherwise plain stack.
+            batch.vertices.clear();
+            g.common.cooldowns.add(Arc::from("minecraft:stone"), 40);
+            g.draw_vanilla_item_decorations(&mut batch, &plain, 16.0, 24.0, Some(""));
+            assert!(
+                !batch.vertices.is_empty(),
+                "active cooldown must bypass plain-stack fast path"
+            );
+        });
     }
 }
