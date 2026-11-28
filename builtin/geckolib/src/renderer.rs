@@ -383,3 +383,303 @@ pub fn submit_armor_slot(
     }
     draw.pop();
 }
+
+/// Shared [`mod_api::RenderDataKey`] used by [`GeoEntityRenderer`] and
+/// [`mod_api::EntityRenderStateModifier`]s to carry a frame's [`GeoRenderState`]
+/// across the P1 extraction boundary into host-less `submit`.
+pub fn geo_render_state_key() -> mod_api::RenderDataKey<crate::GeoRenderState> {
+    mod_api::RenderDataKey::new(
+        mod_api::Identifier::parse("geckolib:render_state").expect("valid identifier"),
+    )
+}
+
+/// Ready-to-register [`mod_api::EntityRenderer`] for a GeckoLib animated entity (wired to P1
+/// render-state data).
+pub struct GeoEntityRenderer {
+    model_id: String,
+    texture_sprite: String,
+    animation_set_id: Option<String>,
+    default_animation: Option<String>,
+    tint_rgb: u32,
+}
+
+impl GeoEntityRenderer {
+    /// Create a GeckoLib entity renderer referencing a model in [`crate::GeckoLibCache`].
+    pub fn new(model_id: impl Into<String>, texture_sprite: impl Into<String>) -> Self {
+        Self {
+            model_id: model_id.into(),
+            texture_sprite: texture_sprite.into(),
+            animation_set_id: None,
+            default_animation: None,
+            tint_rgb: 0x00FF_FFFF,
+        }
+    }
+
+    /// Attach an animation set and default looping animation name from [`crate::GeckoLibCache`].
+    pub fn with_animation(
+        mut self,
+        animation_set_id: impl Into<String>,
+        animation_name: impl Into<String>,
+    ) -> Self {
+        self.animation_set_id = Some(animation_set_id.into());
+        self.default_animation = Some(animation_name.into());
+        self
+    }
+
+    /// Set the RGB tint multiplier (default white `0xFFFFFF`).
+    pub fn with_tint(mut self, tint_rgb: u32) -> Self {
+        self.tint_rgb = tint_rgb;
+        self
+    }
+}
+
+fn pose_looping_animation(
+    model: &BakedGeoModel,
+    animation_set_id: Option<&str>,
+    animation_name: Option<&str>,
+    age_ticks: f64,
+) -> BoneSnapshots {
+    if let (Some(set_id), Some(anim_name)) = (animation_set_id, animation_name)
+        && let Some(anims) = crate::runtime().cache().get_animations(set_id)
+        && let Some(anim) = anims.get(anim_name)
+    {
+        let anim_time = if anim.length > 0.0 {
+            age_ticks.rem_euclid(anim.length)
+        } else {
+            age_ticks
+        };
+        let state = ControllerState {
+            animation_point: crate::AnimationPoint::create(
+                anim.clone(),
+                None,
+                crate::LoopType::Loop,
+                anim_time,
+            ),
+            prev_animation_point: None,
+            transition_time: -1.0,
+            transition_ticks: 0,
+            additive: false,
+            easing_override: None,
+            query_values: HashMap::from([
+                ("query.anim_time".into(), anim_time / 20.0),
+                ("query.life_time".into(), age_ticks / 20.0),
+            ]),
+        };
+        return pose_model(model, &[state]);
+    }
+    BoneSnapshots::from_model(model)
+}
+
+impl mod_api::EntityRenderer for GeoEntityRenderer {
+    fn submit(
+        &self,
+        entity: &mod_api::EntityRenderState,
+        draw: &mut dyn BlockEntityDrawContext,
+    ) -> Result<(), String> {
+        let Some(model) = crate::runtime().cache().get_model(&self.model_id) else {
+            return Ok(());
+        };
+        let _ = entity.render_data(&geo_render_state_key());
+        let snapshots = pose_looping_animation(
+            &model,
+            self.animation_set_id.as_deref(),
+            self.default_animation.as_deref(),
+            f64::from(entity.age),
+        );
+        draw.push();
+        draw.rotate_about([0.0, 1.0, 0.0], -entity.yaw, [0.0, 0.0, 0.0]);
+        submit_geo_model(&model, &snapshots, &self.texture_sprite, self.tint_rgb, draw);
+        draw.pop();
+        Ok(())
+    }
+}
+
+/// Ready-to-use GeckoLib block-entity renderer helper for `Hooks::block_entity_submit`.
+pub struct GeoBlockRenderer {
+    model_id: String,
+    texture_sprite: String,
+    animation_set_id: Option<String>,
+    default_animation: Option<String>,
+    tint_rgb: u32,
+}
+
+impl GeoBlockRenderer {
+    pub fn new(model_id: impl Into<String>, texture_sprite: impl Into<String>) -> Self {
+        Self {
+            model_id: model_id.into(),
+            texture_sprite: texture_sprite.into(),
+            animation_set_id: None,
+            default_animation: None,
+            tint_rgb: 0x00FF_FFFF,
+        }
+    }
+
+    pub fn with_animation(
+        mut self,
+        animation_set_id: impl Into<String>,
+        animation_name: impl Into<String>,
+    ) -> Self {
+        self.animation_set_id = Some(animation_set_id.into());
+        self.default_animation = Some(animation_name.into());
+        self
+    }
+
+    /// Pose and submit the animated block entity model into `draw`.
+    pub fn submit(
+        &self,
+        age_ticks: f64,
+        _partial_tick: f32,
+        draw: &mut dyn BlockEntityDrawContext,
+    ) {
+        let Some(model) = crate::runtime().cache().get_model(&self.model_id) else {
+            return;
+        };
+        let snapshots = pose_looping_animation(
+            &model,
+            self.animation_set_id.as_deref(),
+            self.default_animation.as_deref(),
+            age_ticks,
+        );
+        draw.push();
+        draw.translate([0.5, 0.0, 0.5]);
+        submit_geo_model(&model, &snapshots, &self.texture_sprite, self.tint_rgb, draw);
+        draw.pop();
+    }
+}
+
+/// Ready-to-register [`mod_api::SpecialModelRenderer`] for a GeckoLib animated item (wired to P3
+/// `SpecialModelContext` & optional `EntityRef` holder, and P4 `StackAnimatableIdComponent`).
+pub struct GeoItemRenderer {
+    model: std::sync::Arc<BakedGeoModel>,
+    baked: BakedSpecialGeoModel,
+    animation_set_id: Option<String>,
+    default_animation: Option<String>,
+}
+
+impl GeoItemRenderer {
+    /// Bake a GeckoLib model against `bake_ctx` for use as a `minecraft:special` item model.
+    pub fn bake(
+        model: std::sync::Arc<BakedGeoModel>,
+        texture_sprite: &str,
+        animation_set_id: Option<String>,
+        default_animation: Option<String>,
+        bake_ctx: &dyn SpecialModelBakeContext,
+    ) -> Result<Self, String> {
+        let baked = BakedSpecialGeoModel::bake(&model, texture_sprite, bake_ctx)?;
+        Ok(Self {
+            model,
+            baked,
+            animation_set_id,
+            default_animation,
+        })
+    }
+}
+
+impl mod_api::SpecialModelRenderer for GeoItemRenderer {
+    type Argument = (Option<i64>, Option<mod_api::EntityRef>);
+
+    fn extract_argument(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        stack: &mod_api::SpecialModelStack<'_>,
+        context: &mod_api::SpecialModelContext,
+    ) -> Self::Argument {
+        let anim_id = stack.get(&crate::StackAnimatableIdComponent);
+        (anim_id, context.holder)
+    }
+
+    fn submit(
+        &self,
+        _argument: &Self::Argument,
+        context: &mod_api::SpecialModelContext,
+        collector: &mut SpecialModelCollector<'_>,
+    ) -> Result<(), String> {
+        let age = context.game_time.unwrap_or(0) as f64 + f64::from(context.partial_tick);
+        let snapshots = pose_looping_animation(
+            &self.model,
+            self.animation_set_id.as_deref(),
+            self.default_animation.as_deref(),
+            age,
+        );
+        self.baked.submit(
+            &self.model,
+            &snapshots,
+            SpecialModelTints::Untinted,
+            SpecialModelSubmitOptions::default(),
+            collector,
+        )
+    }
+}
+
+/// Ready-to-register [`mod_api::EntityRenderLayer`] for GeckoLib animated armour on players,
+/// humanoid mobs, and armour stands (wired to P2 `register_entity_layers` + `StockLayerDraw`).
+pub struct GeoArmorLayer {
+    slot: ArmorLayerSlot,
+    model_id: String,
+    texture_sprite: String,
+    animation_set_id: Option<String>,
+    default_animation: Option<String>,
+    tint_rgb: u32,
+}
+
+impl GeoArmorLayer {
+    pub fn new(
+        slot: ArmorLayerSlot,
+        model_id: impl Into<String>,
+        texture_sprite: impl Into<String>,
+    ) -> Self {
+        Self {
+            slot,
+            model_id: model_id.into(),
+            texture_sprite: texture_sprite.into(),
+            animation_set_id: None,
+            default_animation: None,
+            tint_rgb: 0x00FF_FFFF,
+        }
+    }
+
+    pub fn with_animation(
+        mut self,
+        animation_set_id: impl Into<String>,
+        animation_name: impl Into<String>,
+    ) -> Self {
+        self.animation_set_id = Some(animation_set_id.into());
+        self.default_animation = Some(animation_name.into());
+        self
+    }
+}
+
+impl mod_api::EntityRenderLayer for GeoArmorLayer {
+    fn submit(
+        &self,
+        entity: &mod_api::EntityRenderState,
+        model: Option<&dyn FrameModel>,
+        draw: &mut dyn BlockEntityDrawContext,
+        stock: &mut dyn mod_api::StockLayerDraw,
+    ) -> Result<(), String> {
+        let Some(geo_model) = crate::runtime().cache().get_model(&self.model_id) else {
+            return stock.draw_stock_layer(mod_api::StockLayer::Armor(
+                self.slot,
+                mod_api::ArmorLayerPass::Base,
+            ));
+        };
+        let mut snapshots = pose_looping_animation(
+            &geo_model,
+            self.animation_set_id.as_deref(),
+            self.default_animation.as_deref(),
+            f64::from(entity.age),
+        );
+        if let Some(body) = model {
+            sync_armor_bones_to_humanoid(self.slot, body, &mut snapshots);
+        }
+        submit_armor_slot(
+            &geo_model,
+            self.slot,
+            &snapshots,
+            &self.texture_sprite,
+            self.tint_rgb,
+            draw,
+        );
+        Ok(())
+    }
+}

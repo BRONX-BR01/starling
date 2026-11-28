@@ -804,6 +804,10 @@ def _build_locked(out: Path, server: bool, target_dir: Path) -> None:
     # No official layer in a dedicated server.
     official = not server
     packages = ["-p", GAME, "-p", OFFICIAL] if official else ["-p", GAME]
+    side_name = "server" if server else "client"
+    for lib in discover_builtin_libraries(metadata):
+        if lib["side"] in ("both", side_name) and lib["package"] not in packages:
+            packages.extend(["-p", lib["package"]])
     # Encoded flags take precedence over RUSTFLAGS in Cargo.
     environment = {key: value for key, value in os.environ.items() if key != "CARGO_ENCODED_RUSTFLAGS"}
     # The SDK game is the game players run with native mods: it keeps the release profile's single codegen unit,
