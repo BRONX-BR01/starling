@@ -714,13 +714,13 @@ pub(crate) fn run_witness_trident_enderman_dodge_122() {
                     ));
                     break;
                 }
-                if vec_bits(t.velocity) != exp.proj_vel_bits {
+                if vec_bits(t.core.velocity) != exp.proj_vel_bits {
                     failures.push(format!(
                         "{label} t={}: vel expected {:?} got {:?} ({:?})",
                         exp.tick,
                         exp.proj_vel_bits,
-                        vec_bits(t.velocity),
-                        t.velocity
+                        vec_bits(t.core.velocity),
+                        t.core.velocity
                     ));
                     break;
                 }
