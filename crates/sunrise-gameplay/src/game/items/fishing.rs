@@ -558,6 +558,12 @@ impl crate::game::ServerGame<'_> {
         let (id, join) = (hook.id, hook.join);
         let damage = self.retrieve_hook_extracted(rod, &mut hook);
         self.common.hook.retire_extracted(id, join);
+        crate::game::record_departure!(
+            self.common.dim,
+            id,
+            "minecraft:fishing_bobber",
+            Some("discarded")
+        );
         damage
     }
     pub fn retrieve_hook_extracted(&mut self, rod: &ItemStack, hook: &mut Hook) -> u32 {
@@ -972,6 +978,12 @@ impl crate::game::ServerGame<'_> {
             }
             None => {
                 self.common.hook.retire_extracted(id, join);
+                crate::game::record_departure!(
+                    self.common.dim,
+                    id,
+                    "minecraft:fishing_bobber",
+                    Some("discarded")
+                );
                 None
             }
         }
@@ -980,6 +992,7 @@ impl crate::game::ServerGame<'_> {
     pub fn tick_fishing(&mut self) {
         if let Some((id, from, to)) = self.with_extracted_hook(|game, hook| {
             let (id, from) = (hook.id, hook.position);
+            crate::game::record_turn!(game.common.dim, id, "minecraft:fishing_bobber", None);
             let hook = game.tick_fishing_extracted(hook)?;
             let to = hook.position;
             Some((hook, (id, from, to)))

@@ -1070,7 +1070,7 @@ fn particle_options(
     p: &sunrise_level::particle_options::ParticleOptions,
     items: &Items,
 ) {
-    use mod_api::client::particles::PositionSource;
+    use mod_api::PositionSource;
     (
         discriminant(&p.ty),
         &p.block,
