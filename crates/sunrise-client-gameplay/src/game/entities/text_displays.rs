@@ -596,12 +596,10 @@ impl RemoteTextDisplay {
                 .get(usize::from(d.billboard))
                 .copied()
                 .unwrap_or(mod_api::Billboard::Fixed),
-            brightness: (d.brightness != -1).then(|| {
-                (
-                    ((d.brightness >> 4) & 15) as u8,
-                    ((d.brightness >> 20) & 15) as u8,
-                )
-            }),
+            brightness: (d.brightness != -1).then_some((
+                ((d.brightness >> 4) & 15) as u8,
+                ((d.brightness >> 20) & 15) as u8,
+            )),
             view_range: d.view_range,
             shadow_radius: d.shadow_radius,
             shadow_strength: d.shadow_strength,

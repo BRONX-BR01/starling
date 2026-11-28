@@ -28,9 +28,6 @@ pub mod game_facade;
 pub use cut_layout::game;
 #[cfg(all(test, not(feature = "client")))]
 pub(crate) use sunrise_client_lib::settings;
-#[cfg(test)]
-#[path = "../../sunrise-core/src/prepared_test_root.rs"]
-pub(crate) mod prepared_test_root;
 #[cfg(all(test, not(feature = "client")))]
 pub(crate) use sunrise_game_data::scoreboard;
 #[cfg(all(test, not(feature = "client")))]
@@ -45,7 +42,7 @@ mod test_game_dir;
 
 // The one way a unit test gets prepared data: `SUNRISE_TEST_RESOURCES`, else the checkout's
 // `.local/sunrise-client/<version>`, with every input it names required.
-#[cfg(test)]
+#[cfg(all(test, feature = "client"))]
 #[path = "../../sunrise-core/src/prepared_test_root.rs"]
 pub(crate) mod prepared_test_root;
 

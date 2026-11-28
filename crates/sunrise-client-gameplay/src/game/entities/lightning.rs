@@ -7,6 +7,7 @@
 use crate::game::ClientGame;
 use sunrise_core::random::RandomSource;
 use sunrise_gameplay_common::game::lightning_common::Bolt;
+use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;
 
 #[cfg(feature = "client")]
 impl ClientGame<'_> {
@@ -217,7 +218,5 @@ pub(in crate::game) mod tests {
         }
     }
 }
-
-use sunrise_gameplay_common::game::native_ticks::NativeTicksGameExt1 as _;
 
 // A conversion keeps the old mob's state; lives here for the lightning's.
