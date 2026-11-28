@@ -52,16 +52,18 @@ pub trait PayloadsServerHost {
     ) -> u32;
     /// Side: server.
     /// Queue `bundle` on each of `players`' connections, following
-    /// [`PlayerRef::send_bundled_payloads`]'s rules per player. A player whose send fails any
-    /// entry or bundle check is skipped for the whole bundle and not counted: a bundle is never
-    /// sent in part. Returns how many players accepted the bundle, which is 0 for an empty list;
-    /// a player listed twice is sent to twice. Publication waits for root commit; abort publishes
-    /// nothing.
+    /// [`PlayerRef::send_bundled_payloads`]'s rules per player. The bundle's entry limit
+    /// ([`PAYLOAD_BUNDLE_LIMIT`]) and typed tokens are validated once up front (even when
+    /// `players` is empty), returning `Err` without sending to anyone if invalid. Otherwise each
+    /// player whose send fails any entry or connection check is skipped for the whole bundle and
+    /// not counted: a bundle is never sent in part. Returns how many players accepted the bundle,
+    /// which is `Ok(0)` for an empty list; a player listed twice is sent to twice. Publication
+    /// waits for root commit; abort publishes nothing.
     fn players_send_bundled_payloads(
         &mut self,
         players: &[PlayerRef],
         bundle: &PayloadBundle,
-    ) -> u32;
+    ) -> Result<u32, PayloadSendError>;
 }
 
 /// Client connection sends, available during configuration as well as play.

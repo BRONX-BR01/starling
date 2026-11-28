@@ -16,7 +16,7 @@ pub use incoming::{Body, Classified, Failure, Incoming};
 mod endpoint;
 pub use endpoint::{
     Admission, ConfigurationTask, Endpoint, HostedAdmission, HostedEndpoint, HostedOutput,
-    HostedPreparedSend, Output, Prepared, PreparedSend,
+    HostedPreparedSend, Output, Prepared, PreparedSend, ValidatedBundle,
 };
 mod pairing;
 pub use pairing::PairingPayload;

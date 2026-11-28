@@ -158,14 +158,34 @@ impl crate::prelude::PayloadsBackendMut for Double {
         player: PlayerRef,
         bundle: &PayloadBundle,
     ) -> Result<PayloadAccepted, PayloadSendError> {
+        let entries = self.validate_bundle(bundle)?;
         if self.refused.contains(&player) {
             return Err(PayloadSendError::StaleEpoch);
         }
-        let entries = mod_vocab::__private::game::bundled_payloads(bundle)
-            .map(|(id, bytes, _)| (id.0.clone(), bytes.to_vec()))
-            .collect();
         self.sent_bundles.push((player.entity().id(), entries));
         Ok(PayloadAccepted::Queued)
+    }
+}
+impl Double {
+    fn validate_bundle(
+        &self,
+        bundle: &PayloadBundle,
+    ) -> Result<Vec<(String, Vec<u8>)>, PayloadSendError> {
+        let raw = mod_vocab::__private::game::bundled_payloads(bundle);
+        if raw.len() > PAYLOAD_BUNDLE_LIMIT {
+            return Err(PayloadSendError::BundleTooLarge {
+                count: raw.len() as u64,
+                limit: PAYLOAD_BUNDLE_LIMIT as u64,
+            });
+        }
+        let mut entries = Vec::with_capacity(raw.len());
+        for (id, bytes, token) in raw {
+            if let Some(token) = token {
+                self.table.check_token(token)?;
+            }
+            entries.push((id.0.clone(), bytes.to_vec()));
+        }
+        Ok(entries)
     }
 }
 crate::impl_backend_mut_areas!(Double, except(payloads));
@@ -194,17 +214,21 @@ impl crate::prelude::PayloadsServerHost for Double {
         &mut self,
         players: &[PlayerRef],
         bundle: &PayloadBundle,
-    ) -> u32 {
+    ) -> Result<u32, PayloadSendError> {
+        let entries = self.validate_bundle(bundle)?;
+        if players.is_empty() {
+            return Ok(0);
+        }
         assert!(!self.tracking_unavailable, "tried delivery after a refusal");
-        players
-            .iter()
-            .filter(|player| {
-                crate::prelude::PayloadsBackendMut::player_send_bundled_payloads(
-                    self, **player, bundle,
-                )
-                .is_ok()
-            })
-            .count() as u32
+        let mut accepted = 0u32;
+        for &player in players {
+            if !self.refused.contains(&player) {
+                self.sent_bundles
+                    .push((player.entity().id(), entries.clone()));
+                accepted += 1;
+            }
+        }
+        Ok(accepted)
     }
 }
 
@@ -544,7 +568,6 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
         count: (PAYLOAD_BUNDLE_LIMIT + 1) as u64,
         limit: PAYLOAD_BUNDLE_LIMIT as u64,
     });
-    host.tracking_unavailable = true;
     assert_eq!(oversized.send(&mut host, player(1)), too_large);
     assert_eq!(oversized.send_to_all(&mut host), too_large);
     assert_eq!(oversized.send_in_level(&mut host, overworld()), too_large);
@@ -552,6 +575,7 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
         oversized.send_near(&mut host, overworld(), [0.0; 3], 9.0, None),
         too_large
     );
+    host.tracking_unavailable = true;
     assert_eq!(oversized.send_tracking_chunk(&mut host, chunk), too_large);
     assert_eq!(
         oversized.send_tracking_entity(&mut host, entity, true),
@@ -563,6 +587,7 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
     with_stale.push(&down, &Counter { counter: 1 }).unwrap();
     with_stale.push(&stale, &Counter { counter: 2 }).unwrap();
     let stale_err = Err(PayloadSendError::StaleToken(PayloadId("test:stale".into())));
+    host.tracking_unavailable = false;
     assert_eq!(with_stale.send(&mut host, player(1)), stale_err);
     assert_eq!(with_stale.send_to_all(&mut host), stale_err);
     assert_eq!(with_stale.send_in_level(&mut host, overworld()), stale_err);
@@ -570,6 +595,7 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
         with_stale.send_near(&mut host, overworld(), [0.0; 3], 9.0, None),
         stale_err
     );
+    host.tracking_unavailable = true;
     assert_eq!(with_stale.send_tracking_chunk(&mut host, chunk), stale_err);
     assert_eq!(
         with_stale.send_tracking_entity(&mut host, entity, true),

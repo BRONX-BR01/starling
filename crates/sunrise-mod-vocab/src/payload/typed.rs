@@ -104,9 +104,6 @@ macro_rules! token {
             pub fn token(&self) -> &PayloadToken {
                 &self.token
             }
-            pub(super) fn value_schema(&self) -> u64 {
-                self.value_schema
-            }
         }
         impl<T> Clone for $name<T> {
             fn clone(&self) -> Self {
@@ -180,6 +177,10 @@ impl<T: Wire> ToServer<T> {
 }
 
 impl<T: Wire> ToClient<T> {
+    pub(super) fn value_schema(&self) -> u64 {
+        self.value_schema
+    }
+
     /// Queue `value` to `player` through [`PlayerRef::send_payload`], with its results, after
     /// checking the token: `StaleToken` for one the registrar did not hand out for this type.
     ///
@@ -326,13 +327,14 @@ impl<T: Wire> ToClient<T> {
 
 pub(super) fn collect_in_level(host: &dyn ServerHost, level: LevelRef) -> Option<Vec<PlayerRef>> {
     let mut players = Vec::new();
-    level
-        .visit_online_players(host, &mut |player| {
-            players.push(player);
-            ControlFlow::Continue(())
-        })
-        .ok()?;
-    Some(players)
+    match level.visit_online_players(host, &mut |player| {
+        players.push(player);
+        ControlFlow::Continue(())
+    }) {
+        Ok(ControlFlow::Continue(())) => Some(players),
+        Ok(ControlFlow::Break(())) => unreachable!("visitor always returns Continue"),
+        Err(_) => None,
+    }
 }
 
 pub(super) fn collect_near(
@@ -344,20 +346,21 @@ pub(super) fn collect_near(
 ) -> Option<Vec<PlayerRef>> {
     let mut near = Vec::new();
     let radius_squared = radius * radius;
-    level
-        .visit_online_players(host, &mut |player| {
-            if Some(player) != except
-                && player.entity().position(host).is_some_and(|at| {
-                    let [dx, dy, dz] = [at[0] - pos[0], at[1] - pos[1], at[2] - pos[2]];
-                    dx * dx + dy * dy + dz * dz < radius_squared
-                })
-            {
-                near.push(player);
-            }
-            ControlFlow::Continue(())
-        })
-        .ok()?;
-    Some(near)
+    match level.visit_online_players(host, &mut |player| {
+        if Some(player) != except
+            && player.entity().position(host).is_some_and(|at| {
+                let [dx, dy, dz] = [at[0] - pos[0], at[1] - pos[1], at[2] - pos[2]];
+                dx * dx + dy * dy + dz * dz < radius_squared
+            })
+        {
+            near.push(player);
+        }
+        ControlFlow::Continue(())
+    }) {
+        Ok(ControlFlow::Continue(())) => Some(near),
+        Ok(ControlFlow::Break(())) => unreachable!("visitor always returns Continue"),
+        Err(_) => None,
+    }
 }
 
 pub(super) fn collect_tracking_chunk(

@@ -8,7 +8,9 @@ use mod_api::{
 };
 use std::sync::Arc;
 use sunrise_protocol::payload_negotiation::Phase;
-use sunrise_sim::raw_payloads::{Body, Endpoint, Incoming, Prepared, Side, connection::Epoch};
+use sunrise_sim::raw_payloads::{
+    Body, Endpoint, Incoming, Prepared, Side, ValidatedBundle, connection::Epoch,
+};
 
 /// Fits the journal-growth allowance already charged by each prepared operation.
 pub struct Deferred {
@@ -54,37 +56,32 @@ pub trait PayloadTransportGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         player: PlayerRef,
         bundle: &PayloadBundle,
     ) -> Result<PayloadAccepted, PayloadSendError> {
-        check_bundle_upfront(bundle)?;
-        let entries: Vec<(&PayloadId, &[u8])> = mod_api::__private::game::bundled_payloads(bundle)
-            .map(|(id, bytes, _)| (id, bytes))
-            .collect();
-        self.queue_checked_bundle_to_player(player, &entries)
+        let validated = ValidatedBundle::validate(bundle)?;
+        self.queue_checked_bundle_to_player(player, &validated)
     }
-    /// `player_send_bundled_payloads` to each of `players`; a player who fails any entry or
-    /// bundle check is skipped for the whole bundle and not counted.
+    /// `player_send_bundled_payloads` to each of `players`; validates `bundle` once up front
+    /// (even when `players` is empty), then skips any player who fails per-connection checks.
     fn players_send_bundled_payloads(
         &mut self,
         players: &[PlayerRef],
         bundle: &PayloadBundle,
-    ) -> u32 {
-        if players.is_empty() || check_bundle_upfront(bundle).is_err() {
-            return 0;
+    ) -> Result<u32, PayloadSendError> {
+        let validated = ValidatedBundle::validate(bundle)?;
+        if players.is_empty() {
+            return Ok(0);
         }
-        let entries: Vec<(&PayloadId, &[u8])> = mod_api::__private::game::bundled_payloads(bundle)
-            .map(|(id, bytes, _)| (id, bytes))
-            .collect();
-        players
+        Ok(players
             .iter()
             .filter(|player| {
-                self.queue_checked_bundle_to_player(**player, &entries)
+                self.queue_checked_bundle_to_player(**player, &validated)
                     .is_ok()
             })
-            .count() as u32
+            .count() as u32)
     }
     fn queue_checked_bundle_to_player(
         &mut self,
         player: PlayerRef,
-        entries: &[(&PayloadId, &[u8])],
+        bundle: &ValidatedBundle<'_>,
     ) -> Result<PayloadAccepted, PayloadSendError> {
         let sender = self
             .side_online_player_sender(player)
@@ -94,7 +91,7 @@ pub trait PayloadTransportGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             .transport()
             .epoch()
             .ok_or(PayloadSendError::NotNegotiated)?;
-        let prepared = endpoint.prepare_bundle(&epoch, entries)?;
+        let prepared = endpoint.prepare_bundle(&epoch, bundle)?;
         self.after_commit(super::transactions::After::Payload(Deferred {
             epoch,
             prepared,
@@ -192,22 +189,6 @@ pub trait PayloadTransportGameExt1<'__sg>: crate::game::SideGame<'__sg> {
     }
 }
 impl<'__sg, G: crate::game::SideGame<'__sg>> PayloadTransportGameExt1<'__sg> for G {}
-
-fn check_bundle_upfront(bundle: &PayloadBundle) -> Result<(), PayloadSendError> {
-    let entries = mod_api::__private::game::bundled_payloads(bundle);
-    if entries.len() > mod_api::PAYLOAD_BUNDLE_LIMIT {
-        return Err(PayloadSendError::BundleTooLarge {
-            count: entries.len() as u64,
-            limit: mod_api::PAYLOAD_BUNDLE_LIMIT as u64,
-        });
-    }
-    for (_, _, token) in entries {
-        if let Some(token) = token {
-            mod_api::__private::game::check_payload_token(token)?;
-        }
-    }
-    Ok(())
-}
 
 struct MainContext<'a, 'resources, S: crate::game::SideGame<'resources>> {
     game: &'a mut S,

@@ -1,10 +1,10 @@
 //! Wire, admission, atomicity and credit-accounting tests for serverbound-to-client play payload
 //! bundles (`Endpoint::prepare_bundle` / `PlayerSender::prepare_bundle` / `Outbox::publish_many`).
 use crate::lan::PlayerSender;
-use crate::raw_payloads::{Endpoint, Side, Transport};
+use crate::raw_payloads::{Endpoint, Side, Transport, ValidatedBundle};
 use mod_api::{
-    Hooks, IPayloadContext, IPayloadHandler, ModEntry, PAYLOAD_BUNDLE_LIMIT, PayloadBytes,
-    PayloadFrameStage, PayloadId, PayloadSendError, Registrar,
+    Hooks, IPayloadContext, IPayloadHandler, ModEntry, PAYLOAD_BUNDLE_LIMIT, PayloadBundle,
+    PayloadBytes, PayloadFrameStage, PayloadId, PayloadSendError, Registrar,
 };
 use std::sync::{Arc, atomic::Ordering};
 use sunrise_protocol::connection::Framing;
@@ -85,6 +85,24 @@ fn expected_custom_payload(channel: &str, body: &[u8]) -> Vec<u8> {
     packet
 }
 
+fn raw_bundle(entries: &[(&PayloadId, &[u8])]) -> PayloadBundle {
+    let mut bundle = PayloadBundle::with_capacity(entries.len());
+    for &(id, bytes) in entries {
+        bundle.push_raw(id, PayloadBytes(bytes.to_vec()));
+    }
+    bundle
+}
+
+fn prepare_raw(
+    endpoint: &Endpoint,
+    epoch: &Arc<crate::raw_payloads::connection::Epoch>,
+    entries: &[(&PayloadId, &[u8])],
+) -> Result<crate::raw_payloads::Prepared, PayloadSendError> {
+    let bundle = raw_bundle(entries);
+    let validated = ValidatedBundle::validate(&bundle)?;
+    endpoint.prepare_bundle(epoch, &validated)
+}
+
 #[test]
 fn play_bundle_publishes_delimited_packets_in_order_and_allows_empty() {
     with_transport(true, true, |transport| {
@@ -95,9 +113,12 @@ fn play_bundle_publishes_delimited_packets_in_order_and_allows_empty() {
         let b = PayloadId(CHAN_B.into());
         let raw = PayloadId(CHAN_RAW.into());
 
-        let prepared = endpoint
-            .prepare_bundle(&epoch, &[(&a, &[1, 2]), (&b, &[3]), (&raw, &[4, 5, 6])])
-            .expect("valid play bundle prepares");
+        let prepared = prepare_raw(
+            &endpoint,
+            &epoch,
+            &[(&a, &[1, 2]), (&b, &[3]), (&raw, &[4, 5, 6])],
+        )
+        .expect("valid play bundle prepares");
         assert!(sender.pending.load(Ordering::SeqCst) > 0);
         assert!(out().is_empty(), "preparing publishes nothing");
         prepared.publish().expect("bundle publishes atomically");
@@ -116,8 +137,7 @@ fn play_bundle_publishes_delimited_packets_in_order_and_allows_empty() {
         );
 
         // Empty bundles are allowed and emitted as two delimiters.
-        endpoint
-            .prepare_bundle(&epoch, &[])
+        prepare_raw(&endpoint, &epoch, &[])
             .expect("empty bundle prepares")
             .publish()
             .expect("empty bundle publishes");
@@ -142,8 +162,7 @@ fn play_bundle_refusals_are_atomic_and_refund_rollback() {
         let raw = PayloadId(CHAN_RAW.into());
 
         // Dropping a prepared bundle before publication queues nothing and refunds its credit.
-        let staged = endpoint
-            .prepare_bundle(&epoch, &[(&a, &[1, 2]), (&raw, &[3, 4])])
+        let staged = prepare_raw(&endpoint, &epoch, &[(&a, &[1, 2]), (&raw, &[3, 4])])
             .expect("staged bundle prepares");
         assert!(sender.pending.load(Ordering::SeqCst) > 0);
         assert!(out().is_empty());
@@ -154,7 +173,7 @@ fn play_bundle_refusals_are_atomic_and_refund_rollback() {
         // Over the vanilla 4096-entry limit.
         let too_many: Vec<(&PayloadId, &[u8])> = vec![(&a, &[1]); PAYLOAD_BUNDLE_LIMIT + 1];
         assert_eq!(
-            endpoint.prepare_bundle(&epoch, &too_many).err(),
+            prepare_raw(&endpoint, &epoch, &too_many).err(),
             Some(PayloadSendError::BundleTooLarge {
                 count: (PAYLOAD_BUNDLE_LIMIT + 1) as u64,
                 limit: PAYLOAD_BUNDLE_LIMIT as u64,
@@ -163,40 +182,30 @@ fn play_bundle_refusals_are_atomic_and_refund_rollback() {
 
         // Any Droppable entry refuses the whole bundle atomically.
         assert_eq!(
-            endpoint
-                .prepare_bundle(&epoch, &[(&a, &[1]), (&drop_id, &[2])])
-                .err(),
+            prepare_raw(&endpoint, &epoch, &[(&a, &[1]), (&drop_id, &[2])]).err(),
             Some(PayloadSendError::DroppableInBundle(drop_id))
         );
 
         // Missing optional peer channel refuses the whole bundle atomically.
         assert_eq!(
-            endpoint
-                .prepare_bundle(&epoch, &[(&a, &[1]), (&b, &[2])])
-                .err(),
+            prepare_raw(&endpoint, &epoch, &[(&a, &[1]), (&b, &[2])]).err(),
             Some(PayloadSendError::UnsupportedPeer(b))
         );
 
         // Wrong direction and wrong protocol entries refuse the whole bundle atomically.
         assert_eq!(
-            endpoint
-                .prepare_bundle(&epoch, &[(&a, &[1]), (&up, &[2])])
-                .err(),
+            prepare_raw(&endpoint, &epoch, &[(&a, &[1]), (&up, &[2])]).err(),
             Some(PayloadSendError::WrongDirection(up))
         );
         assert_eq!(
-            endpoint
-                .prepare_bundle(&epoch, &[(&a, &[1]), (&cfg, &[2])])
-                .err(),
+            prepare_raw(&endpoint, &epoch, &[(&a, &[1]), (&cfg, &[2])]).err(),
             Some(PayloadSendError::WrongProtocol(cfg))
         );
 
         // Raw clientbound 1 MiB limit refuses the whole bundle atomically.
         let oversized_raw = vec![0u8; 1_048_577];
         assert_eq!(
-            endpoint
-                .prepare_bundle(&epoch, &[(&a, &[1]), (&raw, &oversized_raw)])
-                .err(),
+            prepare_raw(&endpoint, &epoch, &[(&a, &[1]), (&raw, &oversized_raw)]).err(),
             Some(PayloadSendError::PayloadTooLarge {
                 id: raw,
                 size: 1_048_577,
@@ -208,7 +217,7 @@ fn play_bundle_refusals_are_atomic_and_refund_rollback() {
         let near_cap = super::io_pool::MAX_PENDING - 100;
         sender.pending.store(near_cap, Ordering::SeqCst);
         assert_eq!(
-            endpoint.prepare_bundle(&epoch, &[(&a, &[1])]).err(),
+            prepare_raw(&endpoint, &epoch, &[(&a, &[1])]).err(),
             Some(PayloadSendError::Backpressure)
         );
         assert_eq!(sender.pending.load(Ordering::SeqCst), near_cap);
@@ -217,14 +226,14 @@ fn play_bundle_refusals_are_atomic_and_refund_rollback() {
         // Retired writer reports Disconnected at reservation without leaking credit.
         sender.retire_test_writer();
         assert_eq!(
-            endpoint.prepare_bundle(&epoch, &[(&a, &[1])]).err(),
+            prepare_raw(&endpoint, &epoch, &[(&a, &[1])]).err(),
             Some(PayloadSendError::Disconnected)
         );
 
         // Stale epoch after close refuses immediately.
         transport.close();
         assert_eq!(
-            endpoint.prepare_bundle(&epoch, &[(&a, &[1])]).err(),
+            prepare_raw(&endpoint, &epoch, &[(&a, &[1])]).err(),
             Some(PayloadSendError::StaleEpoch)
         );
 
@@ -243,11 +252,11 @@ fn configuration_epoch_refuses_bundle_with_wrong_protocol() {
         let cfg = PayloadId(CHAN_CFG.into());
 
         assert_eq!(
-            endpoint.prepare_bundle(&epoch, &[(&cfg, &[1])]).err(),
+            prepare_raw(&endpoint, &epoch, &[(&cfg, &[1])]).err(),
             Some(PayloadSendError::WrongProtocol(cfg))
         );
         assert_eq!(
-            endpoint.prepare_bundle(&epoch, &[]).err(),
+            prepare_raw(&endpoint, &epoch, &[]).err(),
             Some(PayloadSendError::WrongProtocol(PayloadId(
                 "minecraft:bundle_delimiter".into()
             )))
@@ -266,7 +275,7 @@ fn frame_limit_refuses_whole_bundle_atomically_under_network_framing() {
         let too_big = vec![0u8; sunrise_protocol::frame::MAX_FRAME + 1];
 
         assert!(matches!(
-            endpoint.prepare_bundle(&epoch, &[(&a, &[1]), (&a, &too_big)]),
+            prepare_raw(&endpoint, &epoch, &[(&a, &[1]), (&a, &too_big)]),
             Err(PayloadSendError::FrameTooLarge {
                 id,
                 stage: PayloadFrameStage::Encoded,

@@ -148,6 +148,41 @@ impl Prepared {
     }
 }
 
+/// A [`mod_api::PayloadBundle`] whose entry count (at most [`mod_api::PAYLOAD_BUNDLE_LIMIT`])
+/// and typed payload tokens have been validated once at the host send boundary.
+///
+/// [`Self::validate`] is its only constructor, so [`Endpoint::prepare_bundle`] and the host
+/// send paths never repeat input validation per recipient.
+pub struct ValidatedBundle<'a> {
+    entries: Vec<(&'a PayloadId, &'a [u8])>,
+}
+
+impl<'a> ValidatedBundle<'a> {
+    /// Validate `bundle`'s entry count and all typed tokens once against the installed payload
+    /// table.
+    pub fn validate(bundle: &'a mod_api::PayloadBundle) -> Result<Self, PayloadSendError> {
+        let raw_entries = mod_api::__private::game::bundled_payloads(bundle);
+        if raw_entries.len() > mod_api::PAYLOAD_BUNDLE_LIMIT {
+            return Err(PayloadSendError::BundleTooLarge {
+                count: raw_entries.len() as u64,
+                limit: mod_api::PAYLOAD_BUNDLE_LIMIT as u64,
+            });
+        }
+        let mut entries = Vec::with_capacity(raw_entries.len());
+        for (id, bytes, token) in raw_entries {
+            if let Some(token) = token {
+                mod_api::__private::game::check_payload_token(token)?;
+            }
+            entries.push((id, bytes));
+        }
+        Ok(Self { entries })
+    }
+
+    pub fn entries(&self) -> &[(&'a PayloadId, &'a [u8])] {
+        &self.entries
+    }
+}
+
 /// A hosted guest's endpoint: it alone can prepare a body for a pairing bundle,
 /// so the wrong connection cannot compile its way into one.
 pub struct HostedEndpoint(Arc<dyn HostedOutput>);
@@ -274,23 +309,17 @@ impl Endpoint {
         let body = encode(epoch.phase, self.side(), id, bytes);
         admission.prepare(body, id).map(Prepared::Frame)
     }
-    /// Prepare a whole clientbound play bundle (`ClientboundBundlePacket`) atomically.
+    /// Prepare a whole validated clientbound play bundle (`ClientboundBundlePacket`) atomically.
     ///
-    /// Empty bundles are allowed; more than [`mod_api::PAYLOAD_BUNDLE_LIMIT`] entries return
-    /// [`PayloadSendError::BundleTooLarge`]; sends outside play return
-    /// [`PayloadSendError::WrongProtocol`]; `Droppable` channels return
-    /// [`PayloadSendError::DroppableInBundle`]. No partial bundle is ever queued.
+    /// Empty bundles are allowed; sends outside play return [`PayloadSendError::WrongProtocol`];
+    /// `Droppable` channels return [`PayloadSendError::DroppableInBundle`]. No partial bundle is
+    /// ever queued. Entry count and typed tokens were already checked by [`ValidatedBundle::validate`].
     pub fn prepare_bundle(
         &self,
         epoch: &Arc<Epoch>,
-        entries: &[(&PayloadId, &[u8])],
+        bundle: &ValidatedBundle<'_>,
     ) -> Result<Prepared, PayloadSendError> {
-        if entries.len() > mod_api::PAYLOAD_BUNDLE_LIMIT {
-            return Err(PayloadSendError::BundleTooLarge {
-                count: entries.len() as u64,
-                limit: mod_api::PAYLOAD_BUNDLE_LIMIT as u64,
-            });
-        }
+        let entries = bundle.entries();
         if !epoch.active() {
             return Err(PayloadSendError::StaleEpoch);
         }
