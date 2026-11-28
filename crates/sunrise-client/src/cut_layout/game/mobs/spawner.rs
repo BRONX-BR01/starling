@@ -128,6 +128,131 @@ pub(crate) mod tests {
         });
     }
 
+    /// Where the spawners of the entity tests below stand.
+    const AT: (i32, i32, i32) = (8, 64, 8);
+
+    /// A game from the prepared resources with the nine empty columns around `AT` resident and
+    /// the player 13 blocks above it: in the spawner's 16-block range, clear of a dragon's box.
+    fn with_spawner_game(test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>)) {
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        sunrise_gameplay::game::native_entity_refs::tests::with_game_at(root, |game| {
+            game.options.dedicated = Some(Vec::new());
+            for cx in -1..=1 {
+                for cz in -1..=1 {
+                    game.world.chunks.insert(
+                        (cx, cz),
+                        std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(cx, cz)),
+                    );
+                }
+            }
+            game.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                game.motion,
+                Vec3::new(8.5, 77.0, 8.5),
+            ));
+            test(game);
+        });
+    }
+
+    /// One server tick of a spawner at `AT` loaded from `snbt` (its saved block entity); the
+    /// spawner's delay after it.
+    fn tick_spawner_from(game: &mut sunrise_gameplay::game::ServerGame<'_>, snbt: &str) -> i32 {
+        use sunrise_sim::mobs::spawner::SpawnerExt as _;
+        let (tag, _) = sunrise_core::nbt::parse_snbt(snbt).expect("snbt");
+        game.world
+            .block_entities
+            .insert(AT, BlockEntity::Spawner(Box::new(Spawner::load(&tag))));
+        game.tick_spawner(AT).unwrap();
+        match game.world.block_entities.get(&AT) {
+            Some(BlockEntity::Spawner(s)) => s.spawn_delay,
+            _ => panic!("the spawner is gone"),
+        }
+    }
+
+    /// `BaseSpawner.serverTick` (#6599) creates an armor stand, which is no mob: each attempt
+    /// adds one before the next, so with `MaxNearbyEntities` 2 the third of four attempts finds
+    /// two stands near and draws the next delay.
+    #[test]
+    #[ignore = "daily"]
+    fn a_spawner_adds_armor_stands_up_to_its_nearby_limit() {
+        with_spawner_game(|game| {
+            let delay = tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:4,MaxNearbyEntities:2,\
+                 SpawnData:{entity:{id:\"minecraft:armor_stand\"}}}",
+            );
+            assert_eq!(game.armor_stands.len(), 2);
+            assert!(game.mobs.is_empty());
+            assert!((200..800).contains(&delay), "{delay}");
+        });
+    }
+
+    /// A boat and a minecart spawn from a spawner (#6599). The nearby count is by exact class,
+    /// and every wooden boat is a `Boat`: a birch boat spawner with `MaxNearbyEntities` 1 beside
+    /// the oak boat adds none.
+    #[test]
+    #[ignore = "daily"]
+    fn a_spawner_adds_boats_and_minecarts_and_counts_wooden_boats_as_one_class() {
+        with_spawner_game(|game| {
+            tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:oak_boat\"}}}",
+            );
+            assert_eq!(game.boats.len(), 1);
+            tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:1,MaxNearbyEntities:1,\
+                 SpawnData:{entity:{id:\"minecraft:birch_boat\"}}}",
+            );
+            assert_eq!(
+                game.boats.len(),
+                1,
+                "the oak boat counts for the birch boat spawner"
+            );
+            tick_spawner_from(
+                game,
+                // Up to four attempts, as one may meet the boat's collision box.
+                "{Delay:0,SpawnCount:4,MaxNearbyEntities:1,\
+                 SpawnData:{entity:{id:\"minecraft:minecart\"}}}",
+            );
+            assert_eq!(game.carts.len(), 1);
+        });
+    }
+
+    /// Primed TNT spawns from a spawner with the fuse its data gives (#6599).
+    #[test]
+    #[ignore = "daily"]
+    fn a_spawner_adds_primed_tnt() {
+        with_spawner_game(|game| {
+            let delay = tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:tnt\",fuse:40s}}}",
+            );
+            assert_eq!(game.tnts.len(), 1);
+            assert!((200..800).contains(&delay), "{delay}");
+        });
+    }
+
+    /// The ender dragon, a `Mob` outside the mob table, spawns from a spawner (#6599): within
+    /// the spawn range. Sunrise keeps one dragon a level, so a second
+    /// spawn tick adds none.
+    #[test]
+    #[ignore = "daily"]
+    fn a_spawner_adds_the_ender_dragon() {
+        with_spawner_game(|game| {
+            let snbt = "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:ender_dragon\"}}}";
+            tick_spawner_from(game, snbt);
+            let dragon = game.dragon.as_ref().expect("the spawner's dragon");
+            let (at, id) = (dragon.position, dragon.id);
+            assert!(
+                (4.5..=12.5).contains(&at.x) && (4.5..=12.5).contains(&at.z),
+                "{at:?}"
+            );
+            assert!((63.0..=65.0).contains(&at.y), "{at:?}");
+            tick_spawner_from(game, snbt);
+            assert_eq!(game.dragon.as_ref().map(|d| d.id), Some(id));
+        });
+    }
+
     /// `BaseSpawner.serverTick` with a player in range: a running delay only
     /// goes down by one a tick, drawing nothing from the level random and
     /// adding no mob. At 0 the spawn runs: with nothing to spawn it calls

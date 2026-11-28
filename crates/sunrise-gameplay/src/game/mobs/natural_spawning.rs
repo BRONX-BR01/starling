@@ -379,6 +379,8 @@ pub struct GameLevel<'g, 'a> {
     pending: std::cell::RefCell<Vec<PendingMob>>,
     /// UUIDs reserved by configured spawner trees in this pass (both families).
     pending_uuids: std::cell::RefCell<sunrise_core::fast_hash::FxHashSet<[i32; 4]>>,
+    /// Entities outside the mob table a spawner accepted during this pass, not yet added.
+    pending_entities: std::cell::RefCell<Vec<PendingEntity>>,
     /// The mobs this pass's finalizeSpawn calls made (jockeys and mounts),
     /// and the chicken-jockey links on mobs already in the game's list, both
     /// applied by [`Game::add_spawned`].
@@ -433,6 +435,23 @@ struct PendingMob {
     kind: std::sync::Arc<MobType>,
     bounds: Aabb,
     collidable: bool,
+}
+/// A spawner's entity outside the mob table, which vanilla adds before the next attempt.
+struct PendingEntity {
+    id: String,
+    bounds: Aabb,
+    /// `canBeCollidedWith(null)`: a boat's.
+    collidable: bool,
+}
+/// `EntityTypeTest.forExactClass(entity.getClass())` as a type key: the wooden boats are all a
+/// `Boat` and the chest boats a `ChestBoat`; every other vanilla type has a class of its own.
+fn spawner_class(id: &str) -> &str {
+    match id {
+        "minecraft:bamboo_raft" | "minecraft:bamboo_chest_raft" => id,
+        _ if id.starts_with("minecraft:") && id.ends_with("_chest_boat") => "minecraft:chest_boat",
+        _ if id.starts_with("minecraft:") && id.ends_with("_boat") => "minecraft:boat",
+        _ => id,
+    }
 }
 /// A mob not removed: its index in `Game::mobs`, box, and whether
 /// `EntitySelector.CAN_BE_COLLIDED_WITH` counts it.
@@ -551,6 +570,48 @@ impl<'g> GameLevel<'g, '_> {
             self.record_pending(mob);
         }
         true
+    }
+    /// `tryAddFreshEntityWithPassengers` of a spawner's entity outside the mob table, `id` at
+    /// `at`: refused when one of its tree's `uuids` is loaded or taken by this pass. Accepted, it
+    /// counts for the next attempts' nearby count and collision as vanilla's added entity does.
+    pub(in crate::game::server_side) fn admit_pending_entity(
+        &self,
+        id: &str,
+        at: [f64; 3],
+        uuids: Vec<[i32; 4]>,
+    ) -> bool {
+        let mut pending = self.pending_uuids.borrow_mut();
+        if uuids
+            .iter()
+            .any(|uuid| pending.contains(uuid) || self.game.is_loaded_uuid_in_level(*uuid))
+        {
+            return false;
+        }
+        pending.extend(uuids);
+        let (width, height) = self
+            .game
+            .res
+            .rest()
+            .spawner_types
+            .get(id)
+            .map_or((0.0, 0.0), |kind| kind.entity_dimensions());
+        let class = spawner_class(id);
+        self.pending_entities.borrow_mut().push(PendingEntity {
+            id: id.to_owned(),
+            bounds: spawn_selection::spawn_box(at[0], at[1], at[2], width as f32, height as f32),
+            collidable: matches!(
+                class,
+                "minecraft:boat"
+                    | "minecraft:chest_boat"
+                    | "minecraft:bamboo_raft"
+                    | "minecraft:bamboo_chest_raft"
+            ),
+        });
+        true
+    }
+    /// Whether this pass already accepted an entity of type `id` outside the mob table.
+    pub(in crate::game::server_side) fn has_pending_entity(&self, id: &str) -> bool {
+        self.pending_entities.borrow().iter().any(|e| e.id == id)
     }
     fn biome(&self, x: i32, y: i32, z: i32) -> Option<&BiomeInfo> {
         Some(self.w.biomes.get(self.noise_biome(x, y, z)?))
@@ -1101,6 +1162,11 @@ impl NaturalLevel for GameLevel<'_, '_> {
                     .borrow()
                     .iter()
                     .any(|mob| mob.collidable && mob.bounds.intersects(query))
+                || self
+                    .pending_entities
+                    .borrow()
+                    .iter()
+                    .any(|entity| entity.collidable && entity.bounds.intersects(query))
         })
     }
     /// `EntityGetter.isUnobstructed`: the fresh mob cannot already have a
@@ -1211,6 +1277,59 @@ impl sunrise_sim::mobs::spawner::SpawnerLevel for GameLevel<'_, '_> {
             .filter(|mob| mob.kind.id == id && mob.bounds.intersects(bounds))
             .count();
         mobs + pending
+    }
+    /// `EntityType.create` makes every type but these two from spawn data; the ender dragon is
+    /// the one `Mob` outside the mob table.
+    #[inline]
+    fn spawner_entity(&self, id: &str) -> Option<sunrise_sim::mobs::spawner::SpawnerEntity> {
+        use sunrise_sim::mobs::spawner::SpawnerEntity;
+        match id {
+            "minecraft:player" | "minecraft:fishing_bobber" => None,
+            "minecraft:ender_dragon" => Some(SpawnerEntity::Mob),
+            _ => Some(SpawnerEntity::Entity),
+        }
+    }
+    /// `getEntities(EntityTypeTest.forExactClass(..), box)` over every entity of the level that
+    /// is not a mob, the dragon and this pass's accepted spawns included.
+    fn count_spawner_entities(&self, id: &str, bounds: Aabb) -> usize {
+        use sunrise_gameplay_common::game::entity::{
+            Entity as _, entity_lists_of, for_each_entity,
+        };
+        let class = spawner_class(id);
+        let mut count = 0;
+        for_each_entity!(entity_lists_of!(self.game), entity => {
+            if !entity.is_removed()
+                && spawner_class(&entity.native_type()) == class
+                && entity.bounds().intersects(bounds)
+            {
+                count += 1;
+            }
+        });
+        if class == "minecraft:ender_dragon"
+            && self
+                .game
+                .dragon
+                .as_ref()
+                .is_some_and(|dragon| dragon.body_bounds().intersects(bounds))
+        {
+            count += 1;
+        }
+        let crystals = if class == "minecraft:end_crystal" {
+            self.game
+                .crystals
+                .iter()
+                .filter(|crystal| crystal.bounds().intersects(bounds))
+                .count()
+        } else {
+            0
+        };
+        let pending = self
+            .pending_entities
+            .borrow()
+            .iter()
+            .filter(|entity| spawner_class(&entity.id) == class && entity.bounds.intersects(bounds))
+            .count();
+        count + crystals + pending
     }
 }
 fn remap_spawn_links(mob: &mut Mob, links: &HashMap<u32, u32>) {
@@ -1364,6 +1483,7 @@ impl<'a> crate::game::ServerGame<'a> {
             search,
             pending: Default::default(),
             pending_uuids: Default::default(),
+            pending_entities: Default::default(),
             spawned: Default::default(),
             rides: Default::default(),
             provisional: Default::default(),

@@ -342,6 +342,18 @@ impl SpawnerTypeFacts {
     }
 }
 
+/// What `EntityType.loadEntityRecursive` makes of spawn data whose type is not in the mob table
+/// ([`NaturalLevel::mob_type`]): which of `BaseSpawner.serverTick`'s `Mob` steps it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpawnerEntity {
+    /// Not a `Mob` (an armor stand, a boat, a minecart, primed TNT): no spawn rules, obstruction
+    /// check, `finalizeSpawn`, equipment or `spawnAnim`.
+    Entity,
+    /// A `Mob` the mob table does not hold (`EnderDragon`): `checkSpawnObstruction`,
+    /// `finalizeSpawn` and `spawnAnim` as for any mob.
+    Mob,
+}
+
 /// What a spawner reads from the level besides the spawn rules.
 pub trait SpawnerLevel: NaturalLevel {
     /// `hasNearbyAlivePlayer`: a living non-spectator closer than `range`
@@ -359,6 +371,100 @@ pub trait SpawnerLevel: NaturalLevel {
     fn spawner_type(&self, id: &str) -> Option<SpawnerTypeFacts>;
     /// Entities of the exact class of `id` whose box meets `bounds`.
     fn count_entities(&self, id: &str, bounds: Aabb) -> usize;
+    /// `EntityType.loadEntityRecursive` of a type outside the mob table: whether the level
+    /// creates it from spawn data, and as what. None (the default) when it does not: the
+    /// spawner delays, as for a null entity.
+    fn spawner_entity(&self, _id: &str) -> Option<SpawnerEntity> {
+        None
+    }
+    /// [`Self::count_entities`] for a type outside the mob table: the entities of the exact
+    /// class of `id` (the wooden boats share one) whose box meets `bounds`, those this tick's
+    /// spawns added included.
+    fn count_spawner_entities(&self, _id: &str, _bounds: Aabb) -> usize {
+        0
+    }
+}
+
+/// How an attempt at an entity outside the mob table ended.
+enum EntityAttempt {
+    /// `delay` and return, as `serverTick` does.
+    Delay,
+    /// The next attempt (`continue`).
+    Skipped,
+    Spawned,
+}
+
+/// The box `serverTick` counts nearby entities in: the spawner's block grown by its range.
+fn spawn_area(pos: [i32; 3], range: i32) -> Aabb {
+    let range = f64::from(range);
+    Aabb::new(
+        Vec3::new(f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])),
+        Vec3::new(
+            f64::from(pos[0] + 1),
+            f64::from(pos[1] + 1),
+            f64::from(pos[2] + 1),
+        ),
+    )
+    .inflate(Vec3::new(range, range, range))
+}
+
+/// The rest of a `BaseSpawner.serverTick` attempt once the spawn rules passed, for a type the
+/// mob table does not hold: `loadEntityRecursive` (snapped to `at`), the nearby count, the
+/// random yaw, the `Mob` steps only for [`SpawnerEntity::Mob`], then
+/// `tryAddFreshEntityWithPassengers` and the effects.
+#[allow(clippy::too_many_arguments)]
+fn spawn_entity<L: SpawnerLevel, R: RandomSource + Clone>(
+    s: &Spawner,
+    l: &L,
+    random: &mut R,
+    pos: [i32; 3],
+    data: &SpawnData,
+    id: &str,
+    kind: SpawnerTypeFacts,
+    at: [f64; 3],
+    block: [i32; 3],
+    spawn: &mut dyn FnMut(&L, &mut R, &SpawnerSpawn) -> Option<SpawnerAdded>,
+    events: &mut Vec<SpawnerEvent>,
+) -> EntityAttempt {
+    // loadEntityRecursive: a null entity delays.
+    let Some(entity) = l.spawner_entity(id) else {
+        return EntityAttempt::Delay;
+    };
+    if l.count_spawner_entities(id, spawn_area(pos, s.spawn_range)) as i64
+        >= i64::from(s.max_nearby_entities)
+    {
+        return EntityAttempt::Delay;
+    }
+    // snapTo(getX(), getY(), getZ(), random.nextFloat() * 360, 0).
+    let yaw = random.next_float() * 360.0;
+    let mob = entity == SpawnerEntity::Mob;
+    if mob {
+        // Mob.checkSpawnRules is true for a type that does not override it (the dragon), and
+        // checkSpawnObstruction is Mob's `isUnobstructed`.
+        let (width, height) = kind.entity_dimensions();
+        let bounds = spawn_selection::spawn_box(at[0], at[1], at[2], width as f32, height as f32);
+        if !l.unobstructed(bounds) {
+            return EntityAttempt::Skipped;
+        }
+    }
+    let request = SpawnerSpawn {
+        entity: &data.entity,
+        id,
+        position: at,
+        yaw,
+        finalize: mob && data.unconfigured(),
+        equipment: if mob { data.equipment.as_ref() } else { None },
+        trial: false,
+    };
+    let Some(result) = spawn(l, random, &request) else {
+        return EntityAttempt::Delay;
+    };
+    events.push(SpawnerEvent::LevelEvent(2004));
+    events.push(SpawnerEvent::EntityPlace(result.id, block));
+    if result.mob {
+        events.push(SpawnerEvent::SpawnAnim(result.id));
+    }
+    EntityAttempt::Spawned
 }
 
 /// `BaseSpawner`'s behaviour, over the data in `chunk::block_entity`.
@@ -646,25 +752,23 @@ impl SpawnerExt for Spawner {
             ) {
                 continue;
             }
-            // loadEntityRecursive: a type the game cannot create delays.
+            // loadEntityRecursive creates any entity type, not only the mob table's: the rest
+            // of the attempt for one outside it skips what is only a `Mob`'s.
             let Some(mob) = l.mob_type(&id) else {
-                self.delay(random, events);
-                return;
+                match spawn_entity(
+                    self, l, random, pos, &data, &id, kind, at, block, spawn, events,
+                ) {
+                    EntityAttempt::Delay => {
+                        self.delay(random, events);
+                        return;
+                    }
+                    EntityAttempt::Skipped => {}
+                    EntityAttempt::Spawned => delay = true,
+                }
+                continue;
             };
             let s = mob.species;
-            let around = Aabb::new(
-                Vec3::new(f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])),
-                Vec3::new(
-                    f64::from(pos[0] + 1),
-                    f64::from(pos[1] + 1),
-                    f64::from(pos[2] + 1),
-                ),
-            )
-            .inflate(Vec3::new(
-                f64::from(self.spawn_range),
-                f64::from(self.spawn_range),
-                f64::from(self.spawn_range),
-            ));
+            let around = spawn_area(pos, self.spawn_range);
             if l.count_entities(&id, around) as i64 >= i64::from(self.max_nearby_entities) {
                 self.delay(random, events);
                 return;

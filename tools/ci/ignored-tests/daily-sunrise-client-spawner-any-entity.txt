@@ -1,0 +1,5 @@
+# Spawners create any entity type, not only the mob table's (#6599).
+sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_adds_armor_stands_up_to_its_nearby_limit lib daily resources
+sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_adds_boats_and_minecarts_and_counts_wooden_boats_as_one_class lib daily resources
+sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_adds_primed_tnt lib daily resources
+sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_adds_the_ender_dragon lib daily resources

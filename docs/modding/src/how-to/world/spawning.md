@@ -295,6 +295,13 @@ Both configured ordinary spawners and chunk-generation packs lend the real candi
 loads its configured entity data before the position check. Trial spawners post placement checks, but run
 obstruction checks directly without posting a position check.
 
+A monster spawner block or spawner minecart creates any entity type its `SpawnData` names, as vanilla's
+`BaseSpawner` does: an armor stand, a boat, a minecart, primed TNT or the ender dragon spawns with its passengers.
+`mob_spawn_position_check` fires only for a type in the mob table. Of the rest, only the dragon is a `Mob`:
+its spawn runs `finalize_spawn` as `/summon`'s dragon does. The others skip both hooks, as NeoForge's events
+are a `Mob`'s. Sunrise keeps one dragon per level, so a dragon spawner adds nothing while one is there.
+Trial spawners still spawn only types in the mob table.
+
 To keep a monster spawner running with no player near, or idle with one beside it, answer [`spawner_active`](https://github.com/sunrise-org/sunrise/blob/main/crates/sunrise-mod-vocab/src/hooks/spawner_active.rs).
 
 ## Stopping a spawn or leaving a mob plain
