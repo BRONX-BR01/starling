@@ -313,12 +313,14 @@ impl MembershipRecord {
             if guest.respawning || guest.released {
                 return MembershipPolicy::default();
             }
-            if !guest.placed || guest.kind == GuestKind::Fake {
+            if !guest.placed || guest.held || guest.kind == GuestKind::Fake {
                 policy.turn = TurnRoute::None;
                 policy.save = SaveRoute::None;
                 policy.pairing = false;
+                policy.always_ticking = false;
+                policy.freeze_exempt = false;
             }
-            policy.ordered &= guest.placed;
+            policy.ordered &= guest.placed && !guest.held;
         }
         if self.id.is_none() {
             policy.directory = DirectoryRoute::None;
@@ -329,6 +331,8 @@ impl MembershipRecord {
         if availability == MembershipAvailability::Taken {
             policy.turn = TurnRoute::None;
             policy.save = SaveRoute::None;
+            policy.always_ticking = false;
+            policy.freeze_exempt = false;
             policy.pairing = false;
             policy.join_hook = false;
             policy.leave_hook = false;
@@ -439,6 +443,11 @@ pub struct MembershipView {
 }
 
 impl MembershipView {
+    /// Dimension of the prepared view, if it has been refreshed.
+    pub fn dimension(&self) -> Option<DimensionKey> {
+        self.dimension
+    }
+
     /// Prefer the bound owner; return a unique exceptional owner if there is no bound owner.
     pub fn by_id(&self, id: NonZeroU32) -> Option<&MembershipRecord> {
         self.get(self.ids.get(&(self.dimension?, id))?.preferred()?)
@@ -541,27 +550,50 @@ impl MembershipView {
         Some(record)
     }
 
+    fn bound_id_address(&self, address: MembershipAddress) -> Option<MembershipAddress> {
+        self.ids.get(&address.id_key()?)?.bound
+    }
+
+    fn bound_join_address(&self, address: MembershipAddress) -> Option<MembershipAddress> {
+        let (owner, join) = address.join_key()?;
+        match address.location.source {
+            Source::DragonPart(offset) => self.part_address(owner, join, offset),
+            _ => self.joins.get(&(owner, join))?.bound,
+        }
+    }
+
+    fn put_back(&mut self, address: MembershipAddress, details: IdentityDetails) {
+        if self.get(address).is_some() {
+            close_membership_loan(&mut self.extracted, address);
+        } else if address.storage == MembershipStorage::Bound
+            && self.bound_id_address(address).is_none()
+            && self.bound_join_address(address).is_none()
+        {
+            self.install(MembershipRecord::bound(
+                address.location,
+                address.id,
+                details,
+            ));
+        }
+    }
+
     fn install(&mut self, record: MembershipRecord) {
         let address = record.address();
+        if address.location.owner.kind == Kind::DragonPart
+            && !matches!(address.location.source, Source::DragonPart(0..=7))
+        {
+            return;
+        }
         if let Some(existing) = self.records.get_mut(&address) {
             *existing = record;
             return;
         }
         if address.storage == MembershipStorage::Bound {
-            if let Some(previous) = address.id_key().and_then(|key| self.ids.get(&key)?.bound) {
+            if let Some(previous) = self.bound_id_address(address) {
                 self.remove(previous);
             }
-            if let Some((owner, join)) = address.join_key() {
-                let previous = match address.location.source {
-                    Source::DragonPart(offset) => self.part_address(owner, join, offset),
-                    _ => self
-                        .joins
-                        .get(&(owner, join))
-                        .and_then(|bucket| bucket.bound),
-                };
-                if let Some(previous) = previous {
-                    self.remove(previous);
-                }
+            if let Some(previous) = self.bound_join_address(address) {
+                self.remove(previous);
             }
         }
         self.index(record);
@@ -640,8 +672,11 @@ fn apply_membership_op(view: &mut MembershipView, op: MembershipOp) {
                 view.remove(address);
             }
             MembershipChange::Extract(address) => view.extract(address),
-            MembershipChange::PutBack(address) => {
-                close_membership_loan(&mut view.extracted, address)
+            MembershipChange::PutBack(address, details) if address.id.is_none() => {
+                view.put_back(address, details);
+            }
+            MembershipChange::PutBack(address, _) => {
+                close_membership_loan(&mut view.extracted, address);
             }
         },
         MembershipOp::Legacy(event) => match event.change {
@@ -669,16 +704,7 @@ fn apply_membership_op(view: &mut MembershipView, op: MembershipOp) {
             }
             Change::Extract(identity) => view.extract(legacy_address(event.owner, identity)),
             Change::PutBack(identity) => {
-                let address = legacy_address(event.owner, identity);
-                if view.get(address).is_some() {
-                    close_membership_loan(&mut view.extracted, address);
-                } else if !address.id_key().is_some_and(|key| {
-                    view.ids
-                        .get(&key)
-                        .is_some_and(|bucket| bucket.bound.is_some())
-                }) {
-                    view.publish_legacy(address, identity.details);
-                }
+                view.put_back(legacy_address(event.owner, identity), identity.details);
             }
             Change::Remove(identity) => {
                 view.remove(legacy_address(event.owner, identity));
@@ -698,7 +724,7 @@ fn membership_owner(op: MembershipOp) -> Owner {
         MembershipOp::Membership(
             MembershipChange::Remove(address)
             | MembershipChange::Extract(address)
-            | MembershipChange::PutBack(address),
+            | MembershipChange::PutBack(address, _),
         ) => address.location.owner,
     }
 }
@@ -800,7 +826,7 @@ impl EntityTable {
             self.uuids
                 .remember(update, self.rows.get(&update.id).copied());
         }
-        for op in self.pending.membership_ops() {
+        for op in self.pending.drain_membership_ops() {
             apply_membership_op(&mut self.membership, op);
             let MembershipOp::Legacy(event) = op else {
                 continue;
@@ -881,7 +907,6 @@ impl EntityTable {
                 }
             }
         }
-        self.pending.clear_structural();
     }
 
     /// Replay queued operations into reusable scratch without draining or consulting live bodies.

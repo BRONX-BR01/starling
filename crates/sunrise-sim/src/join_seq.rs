@@ -23,6 +23,11 @@ pub mod visibility;
 static NEXT: AtomicU64 = AtomicU64::new(1);
 static NEXT_LIST: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(test)]
+std::thread_local! {
+    static TEST_JOIN_ALLOCATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Identifies a list and its write generation. Equal stamps mean the same list
 /// with no intervening mutable access. Clones receive a fresh identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +56,8 @@ impl JoinSeq {
     pub const UNJOINED: Self = Self(0);
     /// Assign the next number when an entity joins, with one relaxed add.
     pub fn next() -> Self {
+        #[cfg(test)]
+        TEST_JOIN_ALLOCATIONS.set(TEST_JOIN_ALLOCATIONS.get() + 1);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
     /// The latest sequence assigned anywhere in this process.

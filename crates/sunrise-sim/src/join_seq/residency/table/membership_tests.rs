@@ -1,5 +1,8 @@
 use super::*;
-use crate::join_seq::residency::PendingIdChange;
+use crate::join_seq::{
+    TEST_JOIN_ALLOCATIONS,
+    residency::{EntitySubtype, PendingIdChange},
+};
 use sunrise_core::geometry::{Aabb, Vec3};
 
 const HOME: DimensionKey = DimensionKey::OVERWORLD;
@@ -51,6 +54,7 @@ fn snapshots_keep_delayed_publication_and_the_legacy_observer_and_indexes_indepe
     let address = address(owner, promoted);
     let pending_address = MembershipAddress::pending(address.location);
 
+    let initial_allocations = TEST_JOIN_ALLOCATIONS.get();
     binding.pending_membership(promoted.join, PendingIdChange::Install);
     let install = emit(&journal, owner, Change::Install(later));
     let view = table.membership_snapshot(HOME, &mut scratch);
@@ -76,6 +80,14 @@ fn snapshots_keep_delayed_publication_and_the_legacy_observer_and_indexes_indepe
         Err(MembershipSourceError::Missing)
     );
 
+    let mut pending = *table
+        .membership_snapshot(HOME, &mut scratch)
+        .get(pending_address)
+        .unwrap();
+    pending.policy.freeze_exempt = true;
+    pending.qualifiers.provisional_admission = true;
+    journal.push_membership(MembershipChange::Install(pending));
+    binding.pending_membership(promoted.join, PendingIdChange::Extract);
     let uuid = [1, 2, 3, 4];
     journal.set_saved_uuid(HOME, promoted.id.get(), Some([7; 4]));
     let spawned = emit(&journal, owner, Change::Spawned(promoted));
@@ -92,7 +104,9 @@ fn snapshots_keep_delayed_publication_and_the_legacy_observer_and_indexes_indepe
                 ..
             }),
             MembershipOp::Membership(MembershipChange::Extract(_)),
-            MembershipOp::Membership(MembershipChange::PutBack(_)),
+            MembershipOp::Membership(MembershipChange::PutBack(_, _)),
+            MembershipOp::Membership(MembershipChange::Install(_)),
+            MembershipOp::Membership(MembershipChange::Extract(_)),
             MembershipOp::Legacy(Event {
                 change: Change::Spawned(_),
                 ..
@@ -111,6 +125,13 @@ fn snapshots_keep_delayed_publication_and_the_legacy_observer_and_indexes_indepe
             view.by_owner_join(owner, promoted.join).unwrap().id,
             Some(promoted.id)
         );
+        let promoted_record = view.get(address).unwrap();
+        assert!(promoted_record.policy.freeze_exempt);
+        assert!(promoted_record.qualifiers.provisional_admission);
+        assert_eq!(
+            view.availability(address, None),
+            Ok(MembershipAvailability::Taken)
+        );
         assert!(table.rows.is_empty());
         assert!(table.level_admissions.is_empty());
         assert!(!table.spatial.has_unfiled(HOME));
@@ -119,6 +140,7 @@ fn snapshots_keep_delayed_publication_and_the_legacy_observer_and_indexes_indepe
         journal.copy_membership_ops_into(&mut copied);
         assert_eq!(copied, ops);
     }
+    assert_eq!(TEST_JOIN_ALLOCATIONS.get(), initial_allocations);
     let mut seen = Vec::new();
     observer.drain_into(&mut seen);
     assert_eq!(seen, [install, spawned]);
@@ -127,6 +149,7 @@ fn snapshots_keep_delayed_publication_and_the_legacy_observer_and_indexes_indepe
     assert_eq!(first, Some((promoted.join, promoted.id)));
     let second = table.level_entity_candidate_after(HOME, first).unwrap();
     assert_eq!(second.1, later.id);
+    assert_eq!(TEST_JOIN_ALLOCATIONS.get(), initial_allocations + 1);
     assert!(second.0 > later.join);
     assert_eq!(table.level_entity_candidate_after(HOME, Some(second)), None);
     assert_eq!(
@@ -302,6 +325,22 @@ fn scoped_exceptional_ownership_and_exact_retirement_survive_transfer_and_reset(
         Ok(MembershipAvailability::MetadataOnly)
     );
 
+    let removed = MembershipRecord::retained(
+        unjoined,
+        id,
+        IdentityDetails::default(),
+        RetainedReason::RemovedVehicle,
+    );
+    old_epoch.push_membership(MembershipChange::Install(removed));
+    let view = table.membership_snapshot(HOME, &mut scratch);
+    assert!(view.by_id(id).is_none());
+    assert!(view.get(retained.address()).is_some());
+    assert_eq!(
+        view.get(removed.address()).unwrap().policy.save,
+        SaveRoute::None
+    );
+    old_epoch.push_membership(MembershipChange::Remove(removed.address()));
+
     let departed = Identity::new(7, JoinSeq::next()).unwrap();
     let from = address(owner, departed);
     let other = Owner {
@@ -380,6 +419,10 @@ fn scoped_exceptional_ownership_and_exact_retirement_survive_transfer_and_reset(
     old_epoch.push_membership(MembershipChange::Remove(retained.address()));
     old_epoch.push_membership(MembershipChange::Install(transit));
     emit(&old_epoch, other, Change::Install(departed));
+    let mut stale_ops = Vec::new();
+    old_epoch.copy_membership_ops_into(&mut stale_ops);
+    assert!(stale_ops.is_empty());
+
     assert_eq!(
         table
             .membership_snapshot(HOME, &mut scratch)
@@ -407,10 +450,14 @@ fn stale_pending_source_changes_cannot_touch_the_new_binding() {
     binding.source(Source::Hook { caster: None });
     binding.pending_membership(join, PendingIdChange::Install);
     let stale = binding.clone();
-    stale.pending_membership(join, PendingIdChange::Remove);
     binding.source(Source::Hook { caster: Some(3) });
     binding.pending_membership(join, PendingIdChange::Install);
+    stale.pending_membership(join, PendingIdChange::PutBack);
     stale.pending_membership(join, PendingIdChange::Extract);
+    let legacy = Identity::new(8, join)
+        .unwrap()
+        .at_source(Source::Hook { caster: None });
+    emit(&journal, owner, Change::PutBack(legacy));
     stale.pending_membership(join, PendingIdChange::Remove);
 
     let view = table.membership_snapshot(HOME, &mut scratch);
@@ -430,7 +477,13 @@ fn stale_pending_source_changes_cannot_touch_the_new_binding() {
             .count(),
         0
     );
-    assert_eq!(table.admitted_metadata().count(), 0);
+    assert_eq!(table.admitted_metadata().count(), 1);
+    assert!(
+        table
+            .membership_snapshot(HOME, &mut scratch)
+            .by_id(legacy.id)
+            .is_none()
+    );
 }
 
 #[test]
@@ -471,6 +524,28 @@ fn dragon_parts_share_one_join_with_independent_bounded_offsets() {
         assert_eq!(part.policy.directory, DirectoryRoute::Part);
         assert!(!part.policy.ordered);
     }
+    let old = Identity::new(41, root.join)
+        .unwrap()
+        .at_source(Source::DragonPart(0));
+    let replacement = Identity::new(90, root.join)
+        .unwrap()
+        .at_source(Source::DragonPart(0));
+    let invalid = Identity::new(99, root.join)
+        .unwrap()
+        .at_source(Source::DragonPart(8));
+    emit(&journal, parts, Change::Install(replacement));
+    emit(&journal, parts, Change::Remove(old));
+    emit(&journal, parts, Change::Install(invalid));
+    emit(&journal, owner(Kind::Dragon), Change::Restored);
+    let view = table.membership_snapshot(HOME, &mut scratch);
+    let part = view.by_part(parts, root.join, 0).unwrap();
+    assert_eq!(part.id, Some(replacement.id));
+    assert_eq!(
+        view.availability(part.address(), None),
+        Err(MembershipSourceError::Missing)
+    );
+    assert!(view.by_id(old.id).is_none());
+    assert!(view.by_id(invalid.id).is_none());
     assert_eq!(collect_level_entities(&mut table, HOME), [40]);
 }
 
@@ -482,6 +557,18 @@ fn effective_routes_keep_capabilities_and_visibility_separate() {
     for (kind, turn, save, has_hooks) in [
         (Kind::Knot, TurnRoute::None, SaveRoute::None, false),
         (Kind::Bolt, TurnRoute::Simulated, SaveRoute::None, false),
+        (
+            Kind::Spawner,
+            TurnRoute::Simulated,
+            SaveRoute::Always,
+            false,
+        ),
+        (
+            Kind::Projectile,
+            TurnRoute::Simulated,
+            SaveRoute::Conditional,
+            true,
+        ),
         (Kind::Fangs, TurnRoute::Simulated, SaveRoute::Always, false),
         (
             Kind::Cloud,
@@ -562,6 +649,28 @@ fn effective_routes_keep_capabilities_and_visibility_separate() {
         ),
         (
             GuestMembership {
+                held: true,
+                ..network
+            },
+            DirectoryRoute::Actor,
+            false,
+            TurnRoute::None,
+            SaveRoute::None,
+            false,
+        ),
+        (
+            GuestMembership {
+                placed: false,
+                ..network
+            },
+            DirectoryRoute::Actor,
+            false,
+            TurnRoute::None,
+            SaveRoute::None,
+            false,
+        ),
+        (
+            GuestMembership {
                 respawning: true,
                 ..network
             },
@@ -586,16 +695,65 @@ fn effective_routes_keep_capabilities_and_visibility_separate() {
         actor.qualifiers.guest = Some(guest);
         let policy = actor.effective_policy(present);
         assert_eq!(
-            (
-                policy.directory,
-                policy.ordered,
-                policy.turn,
-                policy.save,
-                policy.pairing
-            ),
-            (directory, ordered, turn, save, pairing)
+            policy,
+            MembershipPolicy {
+                directory,
+                ordered,
+                turn,
+                save,
+                pairing,
+                always_ticking: turn == TurnRoute::Actor,
+                freeze_exempt: turn == TurnRoute::Actor,
+                ..MembershipPolicy::default()
+            }
         );
     }
+    let local = MembershipRecord::bound(
+        location(Kind::Player, join, Source::LocalPlayer),
+        id,
+        IdentityDetails::default(),
+    );
+    let actor_routes = MembershipPolicy {
+        directory: DirectoryRoute::Actor,
+        ordered: true,
+        turn: TurnRoute::Actor,
+        save: SaveRoute::Actor,
+        always_ticking: true,
+        freeze_exempt: true,
+        ..MembershipPolicy::default()
+    };
+    assert_eq!(local.effective_policy(present), actor_routes);
+    assert_eq!(
+        local.effective_policy(MembershipAvailability::Taken),
+        MembershipPolicy {
+            directory: DirectoryRoute::Actor,
+            ordered: true,
+            ..MembershipPolicy::default()
+        }
+    );
+    let pending = MembershipRecord::bound(
+        location(Kind::Projectile, join, Source::Ordinary),
+        None,
+        IdentityDetails::default(),
+    );
+    assert_eq!(
+        pending.effective_policy(present),
+        MembershipPolicy {
+            ordered: true,
+            turn: TurnRoute::Simulated,
+            save: SaveRoute::Conditional,
+            ..MembershipPolicy::default()
+        }
+    );
+    let resident = MembershipRecord::bound(pending.location, id, IdentityDetails::default());
+    assert_eq!(
+        resident.effective_policy(MembershipAvailability::Taken),
+        MembershipPolicy {
+            directory: DirectoryRoute::Ordinary,
+            ordered: true,
+            ..MembershipPolicy::default()
+        }
+    );
     let hook = MembershipRecord::bound(
         location(Kind::Hook, join, Source::Hook { caster: Some(2) }),
         id,
@@ -629,4 +787,130 @@ fn effective_routes_keep_capabilities_and_visibility_separate() {
             DirectoryRoute::Ordinary
         );
     }
+}
+
+#[test]
+fn body_backed_pending_returns_publish_fresh_bindings_and_preserve_existing_metadata() {
+    let mut table = EntityTable::new(Journal::default());
+    let mut scratch = MembershipSnapshot::default();
+    let owner = owner(Kind::Spawner);
+    let entity = (0, JoinSeq::next(), [6, 7, 8, 9]);
+    let details = IdentityDetails {
+        known_uuid: Some(entity.2),
+        subtype: EntitySubtype::Merchant,
+    };
+    table.reset();
+    let journal = table.producer();
+    let mut binding = journal.bind(owner, |value: &(u32, JoinSeq, [i32; 4])| (value.0, value.1));
+    binding.known_uuid(Some(|value| Some(value.2)));
+    binding.subtype(|_| EntitySubtype::Merchant);
+    binding.pending_entity(&entity, entity.1, PendingIdChange::Install);
+    let view = table.membership_snapshot(HOME, &mut scratch);
+    assert_eq!(view.dimension(), Some(HOME));
+    assert_eq!(
+        view.by_owner_join(owner, entity.1).unwrap().details,
+        details
+    );
+
+    binding.pending_membership(entity.1, PendingIdChange::Remove);
+    binding.pending_entity(&entity, entity.1, PendingIdChange::PutBack);
+    let view = table.membership_snapshot(HOME, &mut scratch);
+    let mut member = *view.by_owner_join(owner, entity.1).unwrap();
+    assert_eq!(member.details, details);
+    assert_eq!(member.state, MembershipState::PendingId);
+    member.qualifiers.level_removal = true;
+    journal.push_membership(MembershipChange::Install(member));
+    binding.pending_membership(entity.1, PendingIdChange::Extract);
+    let changed = (entity.0, entity.1, [1; 4]);
+    binding.pending_entity(&changed, entity.1, PendingIdChange::PutBack);
+    let view = table.membership_snapshot(HOME, &mut scratch);
+    assert_eq!(view.get(member.address()), Some(&member));
+    assert_eq!(
+        view.availability(member.address(), None),
+        Err(MembershipSourceError::Missing)
+    );
+}
+
+#[test]
+fn nested_extractions_and_redundant_closes_expire_without_corrupting_next_loans() {
+    let mut table = EntityTable::new(Journal::default());
+    let journal = table.producer();
+    let mut scratch = MembershipSnapshot::default();
+    let owner = owner(Kind::Mob);
+    let identity = Identity::new(8, JoinSeq::next()).unwrap();
+    let member = address(owner, identity);
+    emit(&journal, owner, Change::Install(identity));
+    emit(&journal, owner, Change::Extract(identity));
+    emit(&journal, owner, Change::Extract(identity));
+    emit(&journal, owner, Change::PutBack(identity));
+    let view = table.membership_snapshot(HOME, &mut scratch);
+    assert_eq!(
+        view.availability(member, None),
+        Ok(MembershipAvailability::Taken)
+    );
+    for _ in 0..2 {
+        emit(&journal, owner, Change::PutBack(identity));
+        emit(&journal, owner, Change::Restored);
+    }
+    let view = table.membership_snapshot(HOME, &mut scratch);
+    assert_eq!(
+        view.availability(member, None),
+        Err(MembershipSourceError::Missing)
+    );
+    emit(&journal, owner, Change::Lifted);
+    emit(&journal, owner, Change::Extract(identity));
+    let view = table.membership_snapshot(HOME, &mut scratch);
+    assert_eq!(
+        view.availability(member, None),
+        Ok(MembershipAvailability::Taken)
+    );
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| table.end_tick()));
+    if cfg!(debug_assertions) {
+        assert!(ended.is_err());
+    } else {
+        assert_eq!(
+            ended.unwrap(),
+            Err(UnbalancedPass {
+                extractions: 1,
+                lifts: 1
+            })
+        );
+    }
+    let view = table.membership_snapshot(HOME, &mut scratch);
+    assert_eq!(
+        view.availability(member, None),
+        Err(MembershipSourceError::Missing)
+    );
+    table.end_tick().unwrap();
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn a_drain_unwind_discards_the_unconsumed_batch_and_allows_the_next_drain() {
+    let mut table = EntityTable::new(Journal::default());
+    let journal = table.producer();
+    let mut scratch = MembershipSnapshot::default();
+    let owner = owner(Kind::Mob);
+    let original = Identity::new(4, JoinSeq::next()).unwrap();
+    let duplicate = Identity::new(4, JoinSeq::next()).unwrap();
+    let discarded = Identity::new(5, JoinSeq::next()).unwrap();
+    emit(&journal, owner, Change::Install(original));
+    emit(&journal, owner, Change::Install(duplicate));
+    emit(&journal, owner, Change::Install(discarded));
+    let pending = MembershipRecord::bound(
+        address(owner, discarded).location,
+        None,
+        IdentityDetails::default(),
+    );
+    journal.push_membership(MembershipChange::Install(pending));
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| table.drain())).is_err());
+    assert!(table.pending.is_empty());
+
+    let next = Identity::new(6, JoinSeq::next()).unwrap();
+    emit(&journal, owner, Change::Install(next));
+    assert_eq!(collect_level_entities(&mut table, HOME), [4, 6]);
+    let view = table.membership_snapshot(HOME, &mut scratch);
+    assert!(view.by_id(discarded.id).is_none());
+    assert!(view.get(pending.address()).is_none());
+    assert_eq!(view.by_id(next.id).unwrap().location.join, next.join);
 }

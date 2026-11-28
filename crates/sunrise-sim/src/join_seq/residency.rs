@@ -155,8 +155,8 @@ pub enum MembershipChange {
     Remove(table::MembershipAddress),
     /// Open a loan for this exact address.
     Extract(table::MembershipAddress),
-    /// Close a loan for this exact address.
-    PutBack(table::MembershipAddress),
+    /// Close an exact loan or publish an unoccupied pending binding with the supplied identity details.
+    PutBack(table::MembershipAddress, IdentityDetails),
 }
 
 /// The ordered membership input, including the existing directory events.
@@ -195,21 +195,22 @@ impl Batches {
     }
 
     pub(super) fn membership_ops(&self) -> impl Iterator<Item = MembershipOp> + '_ {
-        let mut legacy = self
-            .structural_ordinals
-            .iter()
-            .zip(&self.structural)
-            .peekable();
-        let mut membership = self.membership.iter().peekable();
-        std::iter::from_fn(move || match (legacy.peek(), membership.peek()) {
-            (Some((legacy_at, _)), Some((member_at, _))) if **legacy_at > *member_at => membership
-                .next()
-                .map(|&(_, change)| MembershipOp::Membership(change)),
-            (Some(_), _) => legacy.next().map(|(_, &event)| MembershipOp::Legacy(event)),
-            (None, _) => membership
-                .next()
-                .map(|&(_, change)| MembershipOp::Membership(change)),
-        })
+        merge_membership_ops(
+            self.structural_ordinals
+                .iter()
+                .copied()
+                .zip(self.structural.iter().copied()),
+            self.membership.iter().copied(),
+        )
+    }
+
+    pub(super) fn drain_membership_ops(&mut self) -> impl Iterator<Item = MembershipOp> + '_ {
+        merge_membership_ops(
+            self.structural_ordinals
+                .drain(..)
+                .zip(self.structural.drain(..)),
+            self.membership.drain(..),
+        )
     }
 
     pub(super) fn clear_structural(&mut self) {
@@ -217,6 +218,23 @@ impl Batches {
         self.structural_ordinals.clear();
         self.membership.clear();
     }
+}
+
+fn merge_membership_ops(
+    legacy: impl Iterator<Item = (u64, Event)>,
+    membership: impl Iterator<Item = (u64, MembershipChange)>,
+) -> impl Iterator<Item = MembershipOp> {
+    let mut legacy = legacy.peekable();
+    let mut membership = membership.peekable();
+    std::iter::from_fn(move || match (legacy.peek(), membership.peek()) {
+        (Some((legacy_at, _)), Some((member_at, _))) if legacy_at > member_at => membership
+            .next()
+            .map(|(_, change)| MembershipOp::Membership(change)),
+        (Some(_), _) => legacy.next().map(|(_, event)| MembershipOp::Legacy(event)),
+        (None, _) => membership
+            .next()
+            .map(|(_, change)| MembershipOp::Membership(change)),
+    })
 }
 
 #[derive(Debug, Default)]
@@ -272,6 +290,10 @@ impl Journal {
         if self.0.retired.load(Ordering::Relaxed) {
             return;
         }
+        debug_assert!(
+            events.membership.len() < 1_000_000,
+            "membership journal was not drained"
+        );
         let ordinal = events.next_ordinal();
         events.membership.push((ordinal, change));
         self.0.ready.store(true, Ordering::Release);
@@ -360,6 +382,10 @@ impl Journal {
 }
 
 /// Zero-ID transitions for bound containers before their legacy Spawned event.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Pending ID container producers are not wired yet")
+)]
 pub(super) enum PendingIdChange {
     Install,
     Remove,
@@ -428,8 +454,31 @@ impl<T> Binding<T> {
             && self.subtype.is_some() == other.subtype.is_some()
             && self.journal.same_epoch(&other.journal)
     }
-    /// Emit a zero-ID lifecycle operation without a legacy structural event.
+    /// Emit a zero-ID operation when only the storage join is available.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Pending ID container producers are not wired yet")
+    )]
     pub(super) fn pending_membership(&self, join: JoinSeq, change: PendingIdChange) {
+        self.emit_pending(join, change, IdentityDetails::default());
+    }
+
+    /// Emit a zero-ID operation with identity details borrowed from the body and its already read join.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Pending ID container producers are not wired yet")
+    )]
+    pub(super) fn pending_entity(&self, entity: &T, join: JoinSeq, change: PendingIdChange) {
+        let details = match change {
+            PendingIdChange::Install | PendingIdChange::PutBack => {
+                self.identity_details(Some(entity))
+            }
+            PendingIdChange::Remove | PendingIdChange::Extract => IdentityDetails::default(),
+        };
+        self.emit_pending(join, change, details);
+    }
+
+    fn emit_pending(&self, join: JoinSeq, change: PendingIdChange, details: IdentityDetails) {
         let address = table::MembershipAddress::pending(table::Location {
             owner: self.owner,
             join,
@@ -439,11 +488,11 @@ impl<T> Binding<T> {
             PendingIdChange::Install => MembershipChange::Install(table::MembershipRecord::bound(
                 address.location,
                 None,
-                IdentityDetails::default(),
+                details,
             )),
             PendingIdChange::Remove => MembershipChange::Remove(address),
             PendingIdChange::Extract => MembershipChange::Extract(address),
-            PendingIdChange::PutBack => MembershipChange::PutBack(address),
+            PendingIdChange::PutBack => MembershipChange::PutBack(address, details),
         });
     }
     pub(super) fn marker(&self, change: Change) {
@@ -463,16 +512,10 @@ impl<T> Binding<T> {
         change: fn(Identity) -> Change,
     ) {
         if let Some(identity) = Identity::new(id, join) {
-            let known = entity.and_then(|entity| self.known_uuid.and_then(|uuid| uuid(entity)));
-            let subtype = entity
-                .and_then(|entity| self.subtype.map(|subtype| subtype(entity)))
-                .unwrap_or_default();
-            self.marker(change(
-                identity
-                    .at_source(self.source)
-                    .with_known_uuid(known)
-                    .with_subtype(subtype),
-            ));
+            self.marker(change(Identity {
+                details: self.identity_details(entity),
+                ..identity.at_source(self.source)
+            }));
             if let Some((kind, count, uuid)) = self.children {
                 for offset in 0..count {
                     let Some(child) = Identity::new(id.wrapping_add(u32::from(offset) + 1), join)
@@ -494,6 +537,15 @@ impl<T> Binding<T> {
             }
         }
     }
+    fn identity_details(&self, entity: Option<&T>) -> IdentityDetails {
+        IdentityDetails {
+            known_uuid: entity.and_then(|entity| self.known_uuid.and_then(|uuid| uuid(entity))),
+            subtype: entity
+                .and_then(|entity| self.subtype.map(|subtype| subtype(entity)))
+                .unwrap_or_default(),
+        }
+    }
+
     pub(super) fn location(&self, entity: &T) -> Option<table::Location> {
         let (id, join) = self.read(entity);
         NonZeroU32::new(id)?;
@@ -680,23 +732,35 @@ mod tests {
     #[test]
     fn retirement_is_rechecked_after_a_blocked_push_takes_the_mutex() {
         use std::{sync::mpsc, time::Duration};
-        let stale = Journal::default();
-        let guard = stale.0.events.lock().unwrap();
-        let pusher = stale.clone();
-        let (started_tx, started_rx) = mpsc::channel();
-        let pusher = std::thread::spawn(move || {
-            started_tx.send(()).unwrap();
-            pusher.push(event(DimensionKey::NETHER, Kind::Mob, Change::Lifted));
-        });
-        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        // Give an incorrect pre-lock load time to observe retired=false.
-        // Correct code cannot read retirement until this guard is released.
-        std::thread::sleep(Duration::from_millis(100));
-        stale.0.retired.store(true, Ordering::Relaxed);
-        drop(guard);
-        pusher.join().unwrap();
-        assert!(stale.0.events.lock().unwrap().is_empty());
-        assert!(!stale.0.ready.load(Ordering::Acquire));
+        for membership_only in [false, true] {
+            let stale = Journal::default();
+            let guard = stale.0.events.lock().unwrap();
+            let pusher = stale.clone();
+            let (started_tx, started_rx) = mpsc::channel();
+            let pusher = std::thread::spawn(move || {
+                started_tx.send(()).unwrap();
+                let legacy = event(DimensionKey::NETHER, Kind::Mob, Change::Lifted);
+                if membership_only {
+                    let address = table::MembershipAddress::pending(table::Location {
+                        owner: legacy.owner,
+                        join: JoinSeq::next(),
+                        source: Source::Ordinary,
+                    });
+                    pusher.push_membership(MembershipChange::Remove(address));
+                } else {
+                    pusher.push(legacy);
+                }
+            });
+            started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            // Give an incorrect pre-lock load time to observe retired=false.
+            // Correct code cannot read retirement until this guard is released.
+            std::thread::sleep(Duration::from_millis(100));
+            stale.0.retired.store(true, Ordering::Relaxed);
+            drop(guard);
+            pusher.join().unwrap();
+            assert!(stale.0.events.lock().unwrap().is_empty());
+            assert!(!stale.0.ready.load(Ordering::Acquire));
+        }
     }
 
     #[test]
