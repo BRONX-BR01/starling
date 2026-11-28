@@ -156,8 +156,9 @@ scalar `WEIGHT_CODEC` (`Int`) for both stored and network forms. Infinity remain
 never JSON null. Use `BiomeKey`
 to query biome values, `ProfessionKey` to query villager professions (unregistered professions
 return `DataMapError::InvalidKey`), and `GameEventKey` to query game-event values. The built-in
-NeoForge maps listed in these two sections are optional synced maps (`DataMapSync::Optional`)
-sent to Sunrise clients on join and on every `/reload`.
+NeoForge maps listed in these two sections other than `villager_compostables` are optional synced
+maps (`DataMapSync::Optional`) sent to Sunrise clients on join and on every `/reload`.
+`villager_compostables` is server-only: NeoForge builds it without a network codec.
 
 The gameplay readers and structure generation use immutable world-owned snapshots.
 Villager types apply to finalizeSpawn only; bred villagers retain the existing biome-facts
