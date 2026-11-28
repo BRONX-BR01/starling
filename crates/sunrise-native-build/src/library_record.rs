@@ -216,4 +216,24 @@ mod tests {
         let (rebuilt, _) = identities("s1b");
         assert!(exported.iter().zip(&rebuilt).all(|(a, b)| a != b));
     }
+
+    /// Semver selects a built-in library (`^5` matches `5.0.0`), while exact build identity
+    /// protects ABI: two different builds of the same built-in library version produce distinct
+    /// add-on identities, so a mismatched build is refused before add-on code runs.
+    #[test]
+    fn different_builds_of_same_builtin_library_version_produce_distinct_addon_identities() {
+        let mut build_a = Identities::default();
+        build_a.seed("geckolib", "commitA geckolib 5.0.0 shaA".into());
+        let id_a = build_a.next("build", "gecko_addon", "0.1.0", "src", ["geckolib"]);
+
+        let mut build_b = Identities::default();
+        build_b.seed("geckolib", "commitB geckolib 5.0.0 shaB".into());
+        let id_b = build_b.next("build", "gecko_addon", "0.1.0", "src", ["geckolib"]);
+
+        assert_ne!(id_a, id_b);
+        assert_ne!(
+            build_a.recorded("gecko_addon"),
+            build_b.recorded("gecko_addon")
+        );
+    }
 }

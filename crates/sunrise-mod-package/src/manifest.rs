@@ -3126,4 +3126,18 @@ issues = \"http://example.org/issues\"
                 .contains(".smod")
         );
     }
+
+    #[test]
+    fn library_flag_requires_builtin() {
+        let ok = "id = 'demo_lib'\nname = 'Demo Lib'\nversion = '1.0.0'\nside = 'both'\nbuiltin = true\nlibrary = true\n";
+        let m = Manifest::parse(ok).unwrap();
+        assert!(m.builtin && m.library);
+
+        let bad = "id = 'demo_lib'\nname = 'Demo Lib'\nversion = '1.0.0'\nside = 'both'\nlibrary = true\n";
+        let err = Manifest::parse(bad).unwrap_err();
+        assert!(
+            err.contains("library = true is only allowed on built-in mods"),
+            "{err}"
+        );
+    }
 }
