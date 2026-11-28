@@ -486,6 +486,7 @@ mod tests {
             sha256: "e".repeat(64),
             size: 10,
             identity: format!("{commit} {id} 1.0.0 1.92.0"),
+            mods: Vec::new(),
         }
     }
 
@@ -586,6 +587,44 @@ mod tests {
         assert_eq!(listed[0].profile.as_deref(), Some("quick"));
         assert_eq!(listed[0].abis["arm64-v8a"].apk.as_deref(), Some(apk));
         assert!(builds(r#"{"schema": 2, "builds": []}"#).is_err());
+    }
+
+    #[test]
+    fn a_sets_source_is_the_one_the_store_and_its_service_say() {
+        use sha2::{Digest, Sha256};
+        let sha = |bytes: &[u8]| -> String {
+            Sha256::digest(bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+        let (a, b) = (sha(b"first package"), sha(b"second package"));
+        // mod-builds' mod_lib.py set_source and worker/ modSetJobOf gave this job for these two.
+        let job = "1e60594eba7fae11ad36fd20cd2270c1.arm64-v8a";
+        assert_eq!(
+            job_of(&set_source(&[a.clone(), b.clone()]), "arm64-v8a"),
+            job
+        );
+        assert_eq!(
+            job_of(&set_source(&[b, a]), "arm64-v8a"),
+            job,
+            "in any order"
+        );
+    }
+
+    #[test]
+    fn an_index_keeps_a_sets_library_with_the_mods_it_holds() {
+        let mut set = library(MIXINS, &"d".repeat(64), BUILD);
+        set.version = "set-0123456789ab".into();
+        set.identity = format!("{BUILD} {MIXINS} set-0123456789ab 1.92.0");
+        set.mods = vec!["better_inventory".into(), "supercam".into()];
+        let mut row = row(&set);
+        row["mods"] = serde_json::json!(set.mods);
+        let text = serde_json::json!({"schema": 1, "build": BUILD, "mods": [row]}).to_string();
+        let read = index(&text, BUILD).unwrap();
+        let kept = &read.mods[&set.job];
+        assert_eq!(kept.held(), ["better_inventory", "supercam"]);
+        assert_eq!(library("wrench", &"e".repeat(64), BUILD).held(), ["wrench"]);
     }
 
     #[test]
