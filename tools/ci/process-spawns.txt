@@ -5,5 +5,4 @@ engine::spawn               # sunrise-server: starts the game
 isolated_test               # sunrise-mod-package: reruns the test in a child process of its own
 load_with_child_command
 Hardware::detect            # sunrise-bench: asks the system (uname, sysctl) about the machine
-in_fresh_test_process       # sunrise-sim: reruns the exact test in a child before touching process-wide tables
 Report::new                 # sunrise-bench: a report describes this machine (Hardware::detect)
