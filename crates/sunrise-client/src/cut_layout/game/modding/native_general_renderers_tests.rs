@@ -480,7 +480,8 @@ fn general_submission_keeps_lookup_order_across_removal_and_reentry() {
                 passengers: vec![12],
             }))
             .unwrap();
-            game.position_remote_general_passengers();
+            use sunrise_gameplay_common::game::passengers_common::PassengersCommonGameExt1 as _;
+            game.position_riders();
             assert_eq!(
                 game.client.remote.as_ref().unwrap().passenger_vehicle(12),
                 Some(42)

@@ -118,7 +118,8 @@ pub struct EntityMemory {
     pub sync_body_position: HashSet<u32>,
     /// Entities that set `Entity.needsSync` (e.g. `EntityRef::push`) this tick, cleared after tracking.
     pub needs_sync_entities: HashSet<u32>,
-    /// Entities that set `Entity.syncVelocity` (e.g. `EntityRef::sync_velocity`) this tick, cleared after tracking.
+    /// Entities that set `Entity.syncVelocity` (e.g. `EntityRef::sync_velocity`, `Entity.markHurt`)
+    /// this tick, cleared after tracking.
     pub sync_velocity_entities: HashSet<u32>,
     /// Synched entity-data entries dirtied by forced writes since the last sync.
     pub forced_meta: HashMap<u32, [u64; 4]>,

@@ -578,6 +578,7 @@ pub mod render_tooltip_pre;
 pub mod render_tooltip_texture;
 pub mod resolve_player_skin;
 pub mod respawn_position;
+pub mod rider_position;
 pub mod right_click_empty;
 pub mod right_click_item;
 pub mod runtime_environment;
