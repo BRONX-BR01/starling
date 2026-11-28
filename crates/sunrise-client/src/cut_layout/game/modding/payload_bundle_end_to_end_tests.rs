@@ -4,7 +4,7 @@
 //! apply in order inside one client turn.
 #![cfg(all(test, feature = "client"))]
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use mod_api::{
     ConnectionType, Hooks, IPayloadContext, IPayloadHandler, ModEntry, PayloadAccepted,
@@ -47,8 +47,8 @@ impl IPayloadHandler for RawSecond {
 
 struct BundleProbe {
     received: Received,
-    first: Arc<OnceLock<ToClient<u32>>>,
-    third: Arc<OnceLock<ToClient<u32>>>,
+    first: Arc<Mutex<Option<ToClient<u32>>>>,
+    third: Arc<Mutex<Option<ToClient<u32>>>>,
 }
 
 #[mod_api::__subscriptions]
@@ -64,7 +64,7 @@ impl Hooks for BundleProbe {
                 .push(("first", value, ctx.connection_type()));
             Ok(())
         });
-        let _ = self.first.set(first);
+        *self.first.lock().unwrap() = Some(first);
 
         reg.play_to_client(
             PayloadId(SECOND.into()),
@@ -79,7 +79,7 @@ impl Hooks for BundleProbe {
                 .push(("third", value, ctx.connection_type()));
             Ok(())
         });
-        let _ = self.third.set(third);
+        *self.third.lock().unwrap() = Some(third);
     }
 }
 
@@ -90,8 +90,8 @@ fn server_bundled_payloads_apply_three_client_handlers_in_one_turn() {
         "cut_layout::game::payload_bundle_end_to_end_tests::server_bundled_payloads_apply_three_client_handlers_in_one_turn",
         || {
             let received: Received = Arc::new(Mutex::new(Vec::new()));
-            let first = Arc::new(OnceLock::new());
-            let third = Arc::new(OnceLock::new());
+            let first = Arc::new(Mutex::new(None));
+            let third = Arc::new(Mutex::new(None));
             let probe = BundleProbe {
                 received: received.clone(),
                 first: first.clone(),
@@ -101,8 +101,16 @@ fn server_bundled_payloads_apply_three_client_handlers_in_one_turn() {
                 vec![ModEntry::new("bundle_e2e", Box::new(probe))].into(),
                 || {
                     with_integrated_pair(|pair| {
-                        let first = first.get().expect("first token registered").clone();
-                        let third = third.get().expect("third token registered").clone();
+                        let first = first
+                            .lock()
+                            .unwrap()
+                            .clone()
+                            .expect("first token registered");
+                        let third = third
+                            .lock()
+                            .unwrap()
+                            .clone()
+                            .expect("third token registered");
 
                         pair.call(move |server| {
                             let players = server.players().server_players();
