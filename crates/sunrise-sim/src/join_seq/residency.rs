@@ -570,6 +570,18 @@ impl<T> Binding<T> {
         }
     }
 
+    pub(super) fn membership_address(&self, entity: &T) -> table::MembershipAddress {
+        let (id, join) = self.read(entity);
+        table::MembershipAddress {
+            location: table::Location {
+                owner: self.owner,
+                join,
+                source: self.source,
+            },
+            id: NonZeroU32::new(id),
+            storage: table::MembershipStorage::Bound,
+        }
+    }
     pub(super) fn location(&self, entity: &T) -> Option<table::Location> {
         let (id, join) = self.read(entity);
         NonZeroU32::new(id)?;

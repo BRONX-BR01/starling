@@ -3,7 +3,7 @@
 use super::{
     Binding, Change, Event, Identity, IdentityDetails, Journal, MembershipChange, Owner,
     PendingIdChange, Source,
-    table::{Location, MembershipAddress, MembershipRecord},
+    table::{Location, MembershipAddress, MembershipRecord, MembershipStorage},
 };
 use crate::join_seq::JoinSeq;
 use std::num::NonZeroU32;
@@ -117,6 +117,20 @@ impl Member {
             owner: *owner,
             join: self.join,
             source: identity.source,
+        })
+    }
+
+    /// The exact binding, including an owner waiting for its runtime ID.
+    pub fn membership_address(&self) -> Option<MembershipAddress> {
+        let (_, owner, identity) = self.binding.as_ref()?;
+        Some(MembershipAddress {
+            location: Location {
+                owner: *owner,
+                join: self.join,
+                source: identity.source,
+            },
+            id: identity.id,
+            storage: MembershipStorage::Bound,
         })
     }
 

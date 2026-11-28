@@ -1,8 +1,5 @@
-use super::{
-    lan_actions_server::DisplacedPlayer,
-    resident_walk::{
-        MembershipBody, MembershipSources, MembershipVisitor, ProjectionMode, WalkEntry, WalkError,
-    },
+use super::resident_walk::{
+    MembershipBody, MembershipSources, MembershipVisitor, ProjectionMode, WalkEntry, WalkError,
 };
 use crate::game::ServerGame;
 use std::num::NonZeroU32;
@@ -20,12 +17,12 @@ use sunrise_sim::{
             EntitySubtype, IdentityDetails, Kind, Owner, Source,
             table::{
                 GuestMembership, Location, MembershipAddress, MembershipAvailability,
-                MembershipQualifiers, MembershipRecord, MembershipStorage, MembershipView,
+                MembershipQualifiers, MembershipRecord, MembershipSourceError, MembershipStorage,
+                MembershipView,
             },
         },
     },
     lan::{guest::Guest, playerdata::uuid_ints},
-    motion::PlayerMotion,
 };
 
 struct ActorCtx<'a, 'g, 's> {
@@ -80,6 +77,7 @@ fn project_walk_actors(
     projected: &mut Vec<WalkEntry>,
     visit: &mut MembershipVisitor<'_>,
 ) -> Result<(), WalkError> {
+    check_actor_sources(ctx)?;
     for record in ctx.view.records() {
         if record.address().storage != MembershipStorage::Bound
             || !matches!(record.location.owner.kind, Kind::Player | Kind::Hook)
@@ -89,6 +87,91 @@ fn project_walk_actors(
         project_walk_actor_record(ctx, record, projected, &mut *visit)?;
     }
     Ok(())
+}
+
+#[inline(always)]
+fn check_actor_sources(ctx: &ActorCtx<'_, '_, '_>) -> Result<(), WalkError> {
+    let dimension = ctx.dim.key();
+    let check = |address: MembershipAddress| {
+        if address.location.owner.dimension != dimension {
+            return Ok(());
+        }
+        if !address.location.join.is_joined() {
+            return Err(WalkError::Unjoined(address));
+        }
+        ctx.view.get(address).map(|_| ()).ok_or(WalkError::Source {
+            address,
+            error: MembershipSourceError::UnknownAddress,
+        })
+    };
+    if let Some(address) = ctx
+        .game
+        .common
+        .resident_entities
+        .local_player
+        .membership_address()
+    {
+        check(address)?;
+    }
+    let check_hook = |slot: &ResidentSlot<Hook>, in_scope, caster| {
+        if let Some(hook) = slot.as_ref() {
+            if let Some(address) = slot.membership_address() {
+                check(address)?;
+            } else if in_scope {
+                let address = bound_address(
+                    Location {
+                        owner: Owner {
+                            dimension,
+                            kind: Kind::Hook,
+                        },
+                        join: hook.join_seq(),
+                        source: Source::Hook { caster },
+                    },
+                    hook.id(),
+                );
+                if !address.location.join.is_joined() {
+                    return Err(WalkError::Unjoined(address));
+                }
+                return Err(WalkError::Source {
+                    address,
+                    error: MembershipSourceError::UnknownAddress,
+                });
+            }
+        }
+        Ok(())
+    };
+    let acting = ctx.game.server.lan_acting;
+    check_hook(
+        &ctx.game.common.hook,
+        ctx.game.common.dim == ctx.dim,
+        acting,
+    )?;
+    if let Some(host) = ctx.game.server.lan.as_ref() {
+        for guest in host.hub.guests.iter() {
+            if let Some(address) = guest.residency.membership_address() {
+                check(address)?;
+            }
+            if acting != Some(guest.conn)
+                && !ctx.game.server.lan_guest_swaps.contains(&guest.conn)
+                && let Some(play) = host.play.get(&guest.conn)
+            {
+                check_hook(
+                    &play.hook,
+                    guest.dimension == ctx.dim.id(),
+                    Some(guest.conn),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[inline(always)]
+fn source_mismatch(address: MembershipAddress, observed: MembershipAddress) -> WalkError {
+    WalkError::Source {
+        address,
+        error: MembershipSourceError::Mismatch { observed },
+    }
 }
 
 #[inline(always)]
@@ -104,7 +187,7 @@ fn project_walk_actor_record(
     }
     match (record.location.owner.kind, record.location.source) {
         (Kind::Player, Source::LocalPlayer) => {
-            let resolved = resolve_local_player_source(ctx.game, record);
+            let resolved = resolve_local_player_source(ctx.game, record)?;
             let availability = ctx
                 .view
                 .availability(address, resolved.observed)
@@ -128,7 +211,7 @@ fn project_walk_actor_record(
             Ok(())
         }
         (Kind::Player, Source::Guest(conn)) => {
-            let resolved = resolve_guest_player_source(ctx.game, record, conn);
+            let resolved = resolve_guest_player_source(ctx.game, record, conn)?;
             let availability = ctx
                 .view
                 .availability(address, resolved.observed)
@@ -153,7 +236,7 @@ fn project_walk_actor_record(
             Ok(())
         }
         (Kind::Hook, Source::Hook { caster }) => {
-            let resolved = resolve_hook_source(ctx.game, record, caster);
+            let resolved = resolve_hook_source(ctx.game, record, caster)?;
             let availability = ctx
                 .view
                 .availability(address, resolved.observed)
@@ -270,7 +353,7 @@ fn project_recorder_actors(
         let qualifiers = actor_qualifiers(
             ctx.sources,
             ctx.dim,
-            record.id.map(|id| Target::Hook(id.get())),
+            Some(Target::Hook(hook.id())),
             None,
             record.id,
             None,
@@ -303,7 +386,7 @@ fn project_recorder_actors(
             let qualifiers = actor_qualifiers(
                 ctx.sources,
                 ctx.dim,
-                record.id.map(|id| Target::Hook(id.get())),
+                Some(Target::Hook(hook.id())),
                 None,
                 record.id,
                 None,
@@ -324,39 +407,58 @@ fn project_recorder_actors(
 fn resolve_local_player_source<'a>(
     game: &'a ServerGame<'_>,
     record: &MembershipRecord,
-) -> ResolvedActor<'a> {
+) -> Result<ResolvedActor<'a>, WalkError> {
     let local = &game.common.resident_entities.local_player;
-    let Some(member_loc) = local.location() else {
-        return absent_actor(None);
+    let Some(member_addr) = local.membership_address() else {
+        return Ok(absent_actor(None));
     };
-    let member_addr = MembershipAddress {
-        location: member_loc,
-        id: local.identity().map(|identity| identity.id),
-        storage: MembershipStorage::Bound,
-    };
+    let member_loc = member_addr.location;
     if member_addr != record.address() {
-        return mismatched_actor(member_addr, None);
+        return Err(source_mismatch(record.address(), member_addr));
     }
     if game.server.lan_acting.is_some() {
-        let Some((frame, body)) = displaced_local_player(game) else {
-            return absent_actor(None);
+        let Some(frame) = game.server.lan_displaced_players.0.first() else {
+            return Ok(absent_actor(None));
         };
-        let observed = bound_address(member_loc, body.entity_id as u32);
-        return ResolvedActor {
+        let Some(body) = frame.body.as_ref() else {
+            return Ok(absent_actor(None));
+        };
+        let observed = bound_address(
+            Location {
+                owner: Owner {
+                    dimension: frame.dimension.key(),
+                    ..member_loc.owner
+                },
+                ..member_loc
+            },
+            body.entity_id as u32,
+        );
+        let known_uuid = local
+            .identity()
+            .and_then(|identity| identity.details.known_uuid);
+        if game.server.lan_guest_swaps.first().copied() != Some(frame.record_conn)
+            || frame
+                .uuid
+                .map(uuid_ints)
+                .is_some_and(|uuid| known_uuid != Some(uuid))
+        {
+            return Err(source_mismatch(member_addr, observed));
+        }
+        return Ok(ResolvedActor {
             observed: Some(observed),
             body: Some(MembershipBody::DisplacedPlayer(frame)),
             guest: None,
-        };
+        });
     }
     let Some(player) = game.common.player.as_ref() else {
-        return absent_actor(None);
+        return Ok(absent_actor(None));
     };
     let observed = bound_address(member_loc, player.entity_id as u32);
-    ResolvedActor {
+    Ok(ResolvedActor {
         observed: Some(observed),
         body: Some(MembershipBody::InPlacePlayer(player)),
         guest: None,
-    }
+    })
 }
 
 #[inline(always)]
@@ -364,40 +466,36 @@ fn resolve_guest_player_source<'a>(
     game: &'a ServerGame<'_>,
     record: &MembershipRecord,
     conn: u32,
-) -> ResolvedActor<'a> {
+) -> Result<ResolvedActor<'a>, WalkError> {
     let Some(host) = game.server.lan.as_ref() else {
-        return absent_actor(None);
+        return Ok(absent_actor(None));
     };
     let Some(index) = host.hub.guests.connection_index(conn) else {
-        return absent_actor(None);
+        return Ok(absent_actor(None));
     };
     let guest = &host.hub.guests[index];
     let info = Some(guest_membership(guest));
-    let Some(guest_loc) = guest.residency.location() else {
-        return absent_actor(info);
+    let Some(member_addr) = guest.residency.membership_address() else {
+        return Ok(absent_actor(info));
     };
-    let member_addr = MembershipAddress {
-        location: guest_loc,
-        id: guest.residency.identity().map(|identity| identity.id),
-        storage: MembershipStorage::Bound,
-    };
+    let guest_loc = member_addr.location;
     if member_addr != record.address() {
-        return mismatched_actor(member_addr, info);
+        return Err(source_mismatch(record.address(), member_addr));
     }
     let guest_addr = bound_address(guest_loc, guest.entity_id as u32);
     if guest_addr != record.address() {
-        return mismatched_actor(guest_addr, info);
+        return Err(source_mismatch(record.address(), guest_addr));
     }
     if game.server.lan_acting == Some(conn) {
         let Some(player) = game.common.player.as_ref() else {
-            return absent_actor(info);
+            return Ok(absent_actor(info));
         };
         let observed = bound_address(guest_loc, player.entity_id as u32);
-        return ResolvedActor {
+        return Ok(ResolvedActor {
             observed: Some(observed),
             body: Some(MembershipBody::InPlacePlayer(player)),
             guest: info,
-        };
+        });
     }
     if let Some(swap_pos) = game
         .server
@@ -405,21 +503,39 @@ fn resolve_guest_player_source<'a>(
         .iter()
         .position(|&swapped| swapped == conn)
     {
-        let Some((frame, body)) = displaced_guest_player(game, guest, swap_pos) else {
-            return absent_actor(info);
+        let depth = swap_pos + 1;
+        let Some(frame) = game.server.lan_displaced_players.0.get(depth) else {
+            return Ok(absent_actor(info));
         };
-        let observed = bound_address(guest_loc, body.entity_id as u32);
-        return ResolvedActor {
+        let Some(body) = frame.body.as_ref() else {
+            return Ok(absent_actor(info));
+        };
+        let observed = bound_address(
+            Location {
+                owner: Owner {
+                    dimension: frame.dimension.key(),
+                    ..guest_loc.owner
+                },
+                ..guest_loc
+            },
+            body.entity_id as u32,
+        );
+        if game.server.lan_guest_swaps.get(depth).copied() != Some(frame.record_conn)
+            || frame.uuid != Some(guest.uuid)
+        {
+            return Err(source_mismatch(member_addr, observed));
+        }
+        return Ok(ResolvedActor {
             observed: Some(observed),
             body: Some(MembershipBody::DisplacedPlayer(frame)),
             guest: info,
-        };
+        });
     }
-    ResolvedActor {
+    Ok(ResolvedActor {
         observed: Some(guest_addr),
         body: Some(MembershipBody::Guest(guest)),
         guest: info,
-    }
+    })
 }
 
 #[inline(always)]
@@ -427,11 +543,11 @@ fn resolve_hook_source<'a>(
     game: &'a ServerGame<'_>,
     record: &MembershipRecord,
     caster: Option<u32>,
-) -> ResolvedActor<'a> {
+) -> Result<ResolvedActor<'a>, WalkError> {
     let (slot, expected_generation) = match caster {
         None => {
             if game.server.lan_acting.is_some() {
-                return absent_actor(None);
+                return Ok(absent_actor(None));
             }
             (
                 &game.common.hook,
@@ -440,7 +556,7 @@ fn resolve_hook_source<'a>(
         }
         Some(conn) => {
             let Some(host) = game.server.lan.as_ref() else {
-                return absent_actor(None);
+                return Ok(absent_actor(None));
             };
             let expected = host
                 .hub
@@ -451,10 +567,10 @@ fn resolve_hook_source<'a>(
                 &game.common.hook
             } else {
                 if game.server.lan_guest_swaps.contains(&conn) {
-                    return absent_actor(None);
+                    return Ok(absent_actor(None));
                 }
                 let Some(play) = host.play.get(&conn) else {
-                    return absent_actor(None);
+                    return Ok(absent_actor(None));
                 };
                 &play.hook
             };
@@ -462,46 +578,41 @@ fn resolve_hook_source<'a>(
         }
     };
     let Some(hook) = slot.as_ref() else {
-        return absent_actor(None);
+        return Ok(absent_actor(None));
     };
-    if expected_generation.is_some_and(|generation| hook.caster_generation != generation) {
-        return absent_actor(None);
-    }
-    let (owner, source) = match slot.resident_location() {
-        Some(location) => (
-            location.owner,
-            if location.source != record.location.source {
-                location.source
-            } else {
-                Source::Hook {
-                    caster: hook.caster,
-                }
-            },
-        ),
-        None => (
-            record.location.owner,
-            Source::Hook {
-                caster: hook.caster,
-            },
-        ),
-    };
+    let address = record.address();
     let observed = bound_address(
         Location {
-            owner,
             join: hook.join_seq(),
-            source,
+            source: Source::Hook {
+                caster: hook.caster,
+            },
+            ..record.location
         },
         hook.id(),
     );
-    ResolvedActor {
-        observed: Some(observed),
+    let Some(binding) = slot.membership_address() else {
+        return Err(source_mismatch(address, observed));
+    };
+    if expected_generation.is_some_and(|generation| hook.caster_generation != generation)
+        || binding.location.source != observed.location.source
+    {
+        return Err(source_mismatch(address, observed));
+    }
+    Ok(ResolvedActor {
+        observed: Some(binding),
         body: Some(MembershipBody::Hook(hook)),
         guest: None,
-    }
+    })
 }
 
 #[inline(always)]
 fn recorder_in_place_player_record(ctx: &ActorCtx<'_, '_, '_>, id: u32) -> RecorderPlayerMatch {
+    let known_uuid = ctx.game.server.lan_acting_uuid.map(uuid_ints).or(ctx
+        .game
+        .common
+        .level
+        .player_uuid);
     if let Some(conn) = ctx.game.server.lan_acting {
         let guest = ctx.game.server.lan.as_ref().and_then(|host| {
             let index = host.hub.guests.connection_index(conn)?;
@@ -521,18 +632,11 @@ fn recorder_in_place_player_record(ctx: &ActorCtx<'_, '_, '_>, id: u32) -> Recor
                     })
                     .copied()
             });
-        let record = from_view.unwrap_or_else(|| {
+        let mut record = from_view.unwrap_or_else(|| {
             let join = guest.map_or_else(
                 || ctx.game.common.resident_entities.local_player.join(),
                 |guest| guest.residency.join(),
             );
-            let known_uuid = ctx
-                .game
-                .server
-                .lan_acting_uuid
-                .map(uuid_ints)
-                .or_else(|| guest.map(|guest| uuid_ints(guest.uuid)))
-                .or(ctx.game.common.level.player_uuid);
             MembershipRecord::bound(
                 Location {
                     owner: Owner {
@@ -549,6 +653,7 @@ fn recorder_in_place_player_record(ctx: &ActorCtx<'_, '_, '_>, id: u32) -> Recor
                 },
             )
         });
+        record.details.known_uuid = known_uuid;
         return RecorderPlayerMatch {
             record,
             target: Target::Guest(conn),
@@ -571,7 +676,7 @@ fn recorder_in_place_player_record(ctx: &ActorCtx<'_, '_, '_>, id: u32) -> Recor
                 })
                 .copied()
         });
-    let record = from_view.unwrap_or_else(|| {
+    let mut record = from_view.unwrap_or_else(|| {
         MembershipRecord::bound(
             Location {
                 owner: Owner {
@@ -588,6 +693,7 @@ fn recorder_in_place_player_record(ctx: &ActorCtx<'_, '_, '_>, id: u32) -> Recor
             },
         )
     });
+    record.details.known_uuid = known_uuid;
     RecorderPlayerMatch {
         record,
         target: Target::Player,
@@ -613,7 +719,7 @@ fn recorder_guest_record(dim: Dim, view: &MembershipView, guest: &Guest) -> Memb
                 })
                 .copied()
         });
-    from_view.unwrap_or_else(|| {
+    let mut record = from_view.unwrap_or_else(|| {
         MembershipRecord::bound(
             Location {
                 owner: Owner {
@@ -629,7 +735,9 @@ fn recorder_guest_record(dim: Dim, view: &MembershipView, guest: &Guest) -> Memb
                 subtype: EntitySubtype::Ordinary,
             },
         )
-    })
+    });
+    record.details.known_uuid = Some(uuid_ints(guest.uuid));
+    record
 }
 
 #[inline(always)]
@@ -659,7 +767,7 @@ fn recorder_hook_record(
                 })
                 .copied()
         });
-    from_view.unwrap_or_else(|| {
+    let mut record = from_view.unwrap_or_else(|| {
         MembershipRecord::bound(
             Location {
                 owner: Owner {
@@ -675,36 +783,9 @@ fn recorder_hook_record(
                 subtype: EntitySubtype::Ordinary,
             },
         )
-    })
-}
-
-#[inline(always)]
-fn displaced_local_player<'a>(
-    game: &'a ServerGame<'_>,
-) -> Option<(&'a DisplacedPlayer, &'a PlayerMotion)> {
-    let frame = game.server.lan_displaced_players.0.first()?;
-    if game.server.lan_guest_swaps.first().copied() != Some(frame.record_conn)
-        || frame.uuid.is_some()
-    {
-        return None;
-    }
-    Some((frame, frame.body.as_ref()?))
-}
-
-#[inline(always)]
-fn displaced_guest_player<'a>(
-    game: &'a ServerGame<'_>,
-    guest: &Guest,
-    swap_pos: usize,
-) -> Option<(&'a DisplacedPlayer, &'a PlayerMotion)> {
-    // Displaced frame k + 1 belongs to lan_guest_swaps[k] and is held by borrower lan_guest_swaps[k + 1].
-    let depth = swap_pos + 1;
-    let borrower = *game.server.lan_guest_swaps.get(depth)?;
-    let frame = game.server.lan_displaced_players.0.get(depth)?;
-    if frame.record_conn != borrower || frame.uuid != Some(guest.uuid) {
-        return None;
-    }
-    Some((frame, frame.body.as_ref()?))
+    });
+    record.details.known_uuid = Some(hook.uuid);
+    record
 }
 
 #[inline(always)]
@@ -818,18 +899,6 @@ fn bound_address(location: Location, id: u32) -> MembershipAddress {
 fn absent_actor<'a>(guest: Option<GuestMembership>) -> ResolvedActor<'a> {
     ResolvedActor {
         observed: None,
-        body: None,
-        guest,
-    }
-}
-
-#[inline(always)]
-fn mismatched_actor<'a>(
-    observed: MembershipAddress,
-    guest: Option<GuestMembership>,
-) -> ResolvedActor<'a> {
-    ResolvedActor {
-        observed: Some(observed),
         body: None,
         guest,
     }

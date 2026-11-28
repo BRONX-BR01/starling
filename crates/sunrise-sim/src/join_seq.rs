@@ -308,6 +308,10 @@ impl<T> ResidentSlot<T> {
     pub fn resident_location(&self) -> Option<residency::table::Location> {
         self.1.as_ref()?.location(self.0.as_ref()?)
     }
+    /// Validate a filled slot's actual binding, even while its runtime ID is pending.
+    pub fn membership_address(&self) -> Option<residency::table::MembershipAddress> {
+        Some(self.1.as_ref()?.membership_address(self.0.as_ref()?))
+    }
     /// The whole real slot is moving into a caller-held actor frame. Its
     /// payload and binding travel together; only this identity is unavailable.
     pub fn begin_loan(&self) {
