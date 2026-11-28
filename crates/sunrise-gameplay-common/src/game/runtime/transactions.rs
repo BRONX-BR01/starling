@@ -142,6 +142,8 @@ pub struct OpenTransactions {
     /// kept in sync with open transaction frames so mutations roll back on abort.
     pub(in crate::game) retained_original_attachments:
         Vec<std::sync::Arc<std::sync::Mutex<super::player_state::OriginalAttachmentSlot>>>,
+    /// Root-commit queue for mod-owned [`mod_api::SnapshotJournal`] participants.
+    pub snapshot_journals: mod_api::__private::SnapshotJournalCoordinator,
     #[cfg(any(test, feature = "test-support"))]
     pub trace: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
 }
@@ -580,6 +582,8 @@ pub struct Level {
     /// The entities taken for a transfer whose arrival is not adopted yet, by source id, each
     /// with the slot its arrival reads an abort's way back from.
     pub in_flight: HashMap<u32, entities::ArrivalRollback>,
+    /// Mod-owned [`mod_api::SnapshotJournal`] participants enlisted at this depth.
+    pub snapshot_journals: mod_api::__private::SnapshotJournalFrame,
 }
 
 /// A slot's stack before a transaction first wrote it, and the generation of the block entity

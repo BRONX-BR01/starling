@@ -118,6 +118,11 @@ impl crate::game::ServerGame<'_> {
         if retire {
             guard.game.world.block_entities.publish_retirement();
         }
+        if commit && guard.game.common.transactions.is_empty() {
+            mod_api::__private::drain_root_commits(guard.game, |game| {
+                &mut game.common.transactions.snapshot_journals
+            });
+        }
         Some(if commit {
             StorageSettlement::Committed(owned)
         } else if refused {
@@ -152,6 +157,7 @@ impl crate::game::ServerGame<'_> {
         merchant_corrections.append(&mut level.trades.correct_on_abort);
         let mount_replies = std::mem::take(&mut level.mount_replies);
         let departed = std::mem::take(&mut level.departed);
+        let snapshot_journals = std::mem::take(&mut level.snapshot_journals);
         guard
             .game
             .transactions
@@ -171,6 +177,7 @@ impl crate::game::ServerGame<'_> {
         level.after.clear();
         let _ = std::mem::take(&mut level.lifetimes);
         guard.game.server_tx_roll_back(level);
+        let snapshot_panic = snapshot_journals.abort();
         guard.game.close_departures(departed);
         if let Some(outer) = guard.game.transactions.last_mut() {
             outer.trades.refused_clicks.extend(merchant_corrections);
@@ -180,6 +187,7 @@ impl crate::game::ServerGame<'_> {
             }
         }
         guard.game.settle_mount_replies(mount_replies);
+        mod_api::__private::resume_settlement_panic(snapshot_panic);
     }
     /// What closing `level` does, with the closing phase already set.
     pub(in crate::game) fn close_level(&mut self, mut level: Level, commit: bool) {
@@ -195,6 +203,8 @@ impl crate::game::ServerGame<'_> {
         }
         let mount_replies = std::mem::take(&mut level.mount_replies);
         let departed = std::mem::take(&mut level.departed);
+        let snapshot_journals = std::mem::take(&mut level.snapshot_journals);
+        let mut snapshot_panic = None;
         debug_assert_eq!(
             level.dimension,
             Some(self.dim),
@@ -360,6 +370,7 @@ impl crate::game::ServerGame<'_> {
                 outer.save_chunks.extend(level.save_chunks);
                 outer.new_maps.append(&mut level.new_maps);
                 outer.after.extend(level.after);
+                outer.snapshot_journals.merge_child(snapshot_journals);
                 // The nearest enclosing transaction of this level takes its entities back; a
                 // parent in another level can't, and with none in this level they are told now.
                 match (level.dimension)
@@ -377,12 +388,17 @@ impl crate::game::ServerGame<'_> {
                 // The commit is in place before the effects run: a join one causes (a placed
                 // item's leftover spawning) never announces what the transaction added and removed.
                 self.commit_entity_journal(lifetimes, |game| game.server_tx_root_commit(level));
+                self.common
+                    .transactions
+                    .snapshot_journals
+                    .enqueue_root_commit(snapshot_journals);
             }
             (false, _) => {
                 // The entities it added go first, so nothing is put back into one.
                 let arrivals = self.roll_back_entity_journal(lifetimes);
                 let dimension = level.dimension;
                 self.server_tx_roll_back(level);
+                snapshot_panic = snapshot_journals.abort();
                 if let Some(enclosing) =
                     dimension.and_then(|dim| entities::open_in(&mut self.common.transactions, dim))
                 {
@@ -401,6 +417,7 @@ impl crate::game::ServerGame<'_> {
             }
         }
         self.settle_mount_replies(mount_replies);
+        mod_api::__private::resume_settlement_panic(snapshot_panic);
     }
 
     /// An unseeded pot loot table may draw from either the level or a named stream.
