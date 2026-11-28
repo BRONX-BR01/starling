@@ -136,6 +136,10 @@ impl crate::game::ClientGame<'_> {
             }
             return;
         };
+        let codec_context =
+            sunrise_gameplay_common::game::side_ops::modapi::ModapiSideGameExt::side_attachment_codec_context(
+                self,
+            );
         let Some(r) = self.client.remote.as_mut() else {
             return;
         };
@@ -149,10 +153,16 @@ impl crate::game::ClientGame<'_> {
             .ok()
             .and_then(|id| r.attachments.get(&Holder::Entity(id)))
         {
-            Some(existing) => mod_api::__private::game::capture_entity_render_attachments(existing),
-            None => {
-                mod_api::__private::game::capture_entity_render_attachments(&Attachments::default())
+            Some(existing) => {
+                mod_api::__private::game::capture_entity_render_attachments_with_context(
+                    existing,
+                    codec_context,
+                )
             }
+            None => mod_api::__private::game::capture_entity_render_attachments_with_context(
+                &Attachments::default(),
+                codec_context,
+            ),
         };
         let row = RemoteGeneral::new(type_slot, uuid, position, rotation, render_attachments);
         self.common
@@ -233,17 +243,29 @@ impl RemoteGeneral {
             render_attachments,
         }
     }
-    pub(in crate::game::client_side) fn publish_attachments(&mut self, attachments: &Attachments) {
+    pub(in crate::game::client_side) fn publish_attachments(
+        &mut self,
+        attachments: &Attachments,
+        decode_context: sunrise_mod_runtime::attachments::SharedCodecContext,
+    ) {
         self.render_attachments =
-            mod_api::__private::game::capture_entity_render_attachments(attachments);
+            mod_api::__private::game::capture_entity_render_attachments_with_context(
+                attachments,
+                decode_context,
+            );
     }
 }
 
 impl RemoteGenerals {
     /// Publish after the complete message has been applied.
-    pub fn attachments_arrived(&mut self, id: i32, attachments: &Attachments) {
+    pub fn attachments_arrived(
+        &mut self,
+        id: i32,
+        attachments: &Attachments,
+        decode_context: sunrise_mod_runtime::attachments::SharedCodecContext,
+    ) {
         if let Some(row) = self.rows.get_mut(&id) {
-            row.publish_attachments(attachments);
+            row.publish_attachments(attachments, decode_context);
         }
     }
     /// Forget every row: a world change or a respawn into another dimension.

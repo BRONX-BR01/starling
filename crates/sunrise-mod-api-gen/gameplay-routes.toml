@@ -981,8 +981,8 @@ owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntit
 
 [host.client."ModStateHost::attachment_query"]
 borrow = "shared"
-kind = "common"
-owner = "::sunrise_gameplay_common::game::CommonGame"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::attachment_indexes::AttachmentIndexesGameExt<'_>"
 
 [host.client."ModStateHost::attachment_read_scope"]
 borrow = "shared"
@@ -2141,8 +2141,8 @@ owner = "::sunrise_gameplay_common::game::native_entity_refs_common::NativeEntit
 
 [host.server."ModStateHost::attachment_query"]
 borrow = "shared"
-kind = "common"
-owner = "::sunrise_gameplay_common::game::CommonGame"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::attachment_indexes::AttachmentIndexesGameExt<'_>"
 
 [host.server."ModStateHost::attachment_read_scope"]
 borrow = "shared"

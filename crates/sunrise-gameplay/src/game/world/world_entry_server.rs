@@ -106,6 +106,7 @@ impl crate::game::ServerGame<'_> {
         }
         self.common.adv.tree = advancements;
         self.common.adv.reset_tree();
+        self.refresh_attachment_codec_context();
         self.announce_data_bound(mod_api::TagsUpdateCause::ServerDataLoad { reload: true });
         self.announce_data_maps_updated(mod_api::DataMapsUpdateCause::ServerReload);
     }
@@ -194,6 +195,7 @@ impl crate::game::ServerGame<'_> {
         self.share_biome_keys();
         self.sync_test_registry_ids();
         sunrise_sim::datapack_net::serve(self.common.mods.datapack_registries.clone());
+        self.refresh_attachment_codec_context();
         Ok(())
     }
 

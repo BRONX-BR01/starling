@@ -313,6 +313,9 @@ macro_rules! host_attachment_store {
             fn queue_sync(&mut self, holder: Holder, key: &AttachmentStoreKey<'_>) -> AttachmentResult<()> {
                 self.attachments().queue_sync(holder, key)
             }
+            fn decode_context(&mut self) -> sunrise_mod_runtime::attachments::SharedCodecContext {
+                self.attachments().decode_context()
+            }
         }
     )+ };
 }

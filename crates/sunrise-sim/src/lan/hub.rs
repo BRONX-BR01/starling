@@ -418,6 +418,8 @@ pub struct Hub {
     pub attachment_snapshots: Vec<AttachmentSnapshot>,
     /// Whether native mods can produce synced attachments.
     pub sync_attachments: bool,
+    /// Server's read-only attachment codec context for sync projection and player saves.
+    pub attachment_codec_context: sunrise_mod_runtime::attachments::SharedCodecContext,
     /// Criteria `CriteriaTriggers.TICK` granted to players, for the game to tell the mods.
     pub native_advancement_grants: Vec<TickGrants>,
     pub native_reload_pending: bool,
@@ -881,6 +883,7 @@ impl Hub {
             tracking_after_sounds: Vec::new(),
             attachment_snapshots: Vec::new(),
             sync_attachments: false,
+            attachment_codec_context: sunrise_mod_runtime::attachments::SharedCodecContext::empty(),
             native_advancement_grants: Vec::new(),
             native_reload_pending: false,
             mods_loaded: false,
@@ -2718,6 +2721,7 @@ impl Hub {
         let attachments: Option<&crate::lan::entity::InitialAttachmentLookup<'_>> =
             self.sync_attachments.then_some(&attachment_lookup);
         level.range_percent = Some(self.entity_range_percent);
+        level.attachment_codec_context = self.attachment_codec_context.clone();
         let (types, sync) = (&mut self.entity_types, &self.sync);
         level.tick(&entities, &self.riding, &mut viewers, attachments, |kind| {
             entity_type(types, sync, kind)

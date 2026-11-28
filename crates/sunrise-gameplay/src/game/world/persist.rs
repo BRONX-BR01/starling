@@ -286,13 +286,19 @@ pub fn write_attachments(
     tag: &mut Tag,
     id: u32,
     maps: &sunrise_gameplay_common::game::native_collider_state::EntityMaps,
-) -> std::result::Result<(), sunrise_mod_runtime::attachments::AttachmentEncodeError> {
+    encode_context: sunrise_mod_runtime::attachments::CodecContext<'_>,
+) {
     if let Tag::Compound(root) = tag {
         maps.write_collider(root, id);
         if let Some(map) = maps.get(&id)
             && attachment_compound(root.get(&ATTACHMENTS_KEY.into())).is_ok()
         {
-            let data = map.try_to_nbt()?;
+            let holder = sunrise_mod_runtime::attachments::Holder::Entity(id);
+            let data = map.to_nbt_for_save(encode_context, |owner, namespace, name, error| {
+                mod_api::__private::report_attachment_save_error(
+                    holder, owner, namespace, name, error,
+                );
+            });
             if data.is_empty() {
                 root.remove(&ATTACHMENTS_KEY.into());
             } else {
@@ -300,7 +306,6 @@ pub fn write_attachments(
             }
         }
     }
-    Ok(())
 }
 
 fn painting_center(p: &sunrise_sim::entities::Painting) -> Vec3 {
@@ -436,6 +441,7 @@ impl crate::game::ServerGame<'_> {
         extras.last_update = time;
         // PistonMovingBlockEntity.saveAdditional: a block caught mid-move is
         // saved with its chunk (#3310).
+        let encode_context = self.attachment_codec_context();
         for (p, piston) in &self.common.block_ticks.moving_pistons {
             if (p.x >> 4, p.z >> 4) != (chunk.x, chunk.z) {
                 continue;
@@ -443,19 +449,11 @@ impl crate::game::ServerGame<'_> {
             extras
                 .block_entities
                 .retain(|tag| block_entity_pos(tag) != [p.x, p.y, p.z]);
-            match self.common.saved_moving_piston(*p, piston) {
-                Ok(tag) => extras.block_entities.push(tag),
-                Err(_) => {
-                    if let Some(carried) =
-                        self.common.world.block_entities.carried(&(p.x, p.y, p.z))
-                        && let Some(attachments) = carried.attachments.as_ref()
-                    {
-                        extras
-                            .block_entity_attachments
-                            .push(((p.x, p.y, p.z), attachments.clone()));
-                    }
-                }
-            }
+            extras.block_entities.push(self.common.saved_moving_piston(
+                *p,
+                piston,
+                encode_context.as_ref(),
+            ));
         }
         // TheEndGatewayBlockEntity saves its Age (the server copy's).
         for tag in &mut extras.block_entities {
@@ -1376,12 +1374,13 @@ impl crate::game::ServerGame<'_> {
     }
 
     pub(in crate::game) fn write_entity_attachments(&mut self, tag: &mut Tag, id: u32) {
-        if let Err(error) = write_attachments(tag, id, &self.common.entity_attachments) {
-            self.common
-                .persist
-                .attachment_encode_error
-                .get_or_insert(error);
-        }
+        let encode_context = self.attachment_codec_context();
+        write_attachments(
+            tag,
+            id,
+            &self.common.entity_attachments,
+            encode_context.as_ref(),
+        );
     }
 
     /// The root vehicle `root` with its passengers (`Entity.save`).
@@ -1871,12 +1870,9 @@ impl crate::game::ServerGame<'_> {
         let include_transient = matches!(purpose, EntitySnapshot::Structure);
         // Each root with its id and join number, ordered once all are in.
         let mut roots: HashMap<ChunkKey, Vec<(u32, JoinSeq, Tag)>> = HashMap::new();
-        let mut failed_chunks: HashMap<
-            ChunkKey,
-            sunrise_mod_runtime::attachments::AttachmentEncodeError,
-        > = HashMap::new();
         // Every kind in `entity_lists!` saves itself (`Entity::save_nbt`).
-        self.save_every_entity(keys, &mut roots, &mut failed_chunks, include_transient);
+        self.save_every_entity(keys, &mut roots, include_transient);
+        let encode_context = self.attachment_codec_context();
         // Owned, since saving a passenger tree borrows `self` mutably.
         let transient = self.common.persist.transient.clone();
         let include = |id, at| {
@@ -1894,29 +1890,31 @@ impl crate::game::ServerGame<'_> {
                 self.common.persist.raw.get(&d.id),
             );
             let key = chunk_of(d.position);
-            match write_attachments(&mut tag, d.id, &self.common.entity_attachments) {
-                Ok(()) => roots
-                    .entry(key)
-                    .or_default()
-                    .push((d.id, d.join_seq(), tag)),
-                Err(error) => {
-                    failed_chunks.entry(key).or_insert(error);
-                }
-            }
+            write_attachments(
+                &mut tag,
+                d.id,
+                &self.common.entity_attachments,
+                encode_context.as_ref(),
+            );
+            roots
+                .entry(key)
+                .or_default()
+                .push((d.id, d.join_seq(), tag));
         }
         for c in &self.common.crystals {
             if include(c.id, c.position) {
                 let mut tag = self.crystal_nbt(c);
                 let key = chunk_of(c.position);
-                match write_attachments(&mut tag, c.id, &self.common.entity_attachments) {
-                    Ok(()) => roots
-                        .entry(key)
-                        .or_default()
-                        .push((c.id, c.join_seq(), tag)),
-                    Err(error) => {
-                        failed_chunks.entry(key).or_insert(error);
-                    }
-                }
+                write_attachments(
+                    &mut tag,
+                    c.id,
+                    &self.common.entity_attachments,
+                    encode_context.as_ref(),
+                );
+                roots
+                    .entry(key)
+                    .or_default()
+                    .push((c.id, c.join_seq(), tag));
             }
         }
         for s in &self.common.ominous_spawners {
@@ -1937,15 +1935,16 @@ impl crate::game::ServerGame<'_> {
                     self.common.res.items(),
                 );
                 let key = chunk_of(at);
-                match write_attachments(&mut tag, s.id, &self.common.entity_attachments) {
-                    Ok(()) => roots
-                        .entry(key)
-                        .or_default()
-                        .push((s.id, s.join_seq(), tag)),
-                    Err(error) => {
-                        failed_chunks.entry(key).or_insert(error);
-                    }
-                }
+                write_attachments(
+                    &mut tag,
+                    s.id,
+                    &self.common.entity_attachments,
+                    encode_context.as_ref(),
+                );
+                roots
+                    .entry(key)
+                    .or_default()
+                    .push((s.id, s.join_seq(), tag));
             }
         }
         for f in &self.common.item_frames {
@@ -1970,15 +1969,16 @@ impl crate::game::ServerGame<'_> {
                     self.common.res.items(),
                 );
                 let key = chunk_of(at);
-                match write_attachments(&mut tag, f.id, &self.common.entity_attachments) {
-                    Ok(()) => roots
-                        .entry(key)
-                        .or_default()
-                        .push((f.id, f.join_seq(), tag)),
-                    Err(error) => {
-                        failed_chunks.entry(key).or_insert(error);
-                    }
-                }
+                write_attachments(
+                    &mut tag,
+                    f.id,
+                    &self.common.entity_attachments,
+                    encode_context.as_ref(),
+                );
+                roots
+                    .entry(key)
+                    .or_default()
+                    .push((f.id, f.join_seq(), tag));
             }
         }
         for c in &self.common.cushions {
@@ -1993,15 +1993,16 @@ impl crate::game::ServerGame<'_> {
                 let mut tag =
                     entity_nbt::cushion_to_nbt(c, uuid, self.common.persist.raw.get(&c.id));
                 let key = chunk_of(c.position);
-                match write_attachments(&mut tag, c.id, &self.common.entity_attachments) {
-                    Ok(()) => roots
-                        .entry(key)
-                        .or_default()
-                        .push((c.id, c.join_seq(), tag)),
-                    Err(error) => {
-                        failed_chunks.entry(key).or_insert(error);
-                    }
-                }
+                write_attachments(
+                    &mut tag,
+                    c.id,
+                    &self.common.entity_attachments,
+                    encode_context.as_ref(),
+                );
+                roots
+                    .entry(key)
+                    .or_default()
+                    .push((c.id, c.join_seq(), tag));
             }
         }
         for p in &self.common.paintings {
@@ -2017,15 +2018,16 @@ impl crate::game::ServerGame<'_> {
                 let mut tag =
                     entity_nbt::painting_to_nbt(p, uuid, self.common.persist.raw.get(&p.id));
                 let key = chunk_of(at);
-                match write_attachments(&mut tag, p.id, &self.common.entity_attachments) {
-                    Ok(()) => roots
-                        .entry(key)
-                        .or_default()
-                        .push((p.id, p.join_seq(), tag)),
-                    Err(error) => {
-                        failed_chunks.entry(key).or_insert(error);
-                    }
-                }
+                write_attachments(
+                    &mut tag,
+                    p.id,
+                    &self.common.entity_attachments,
+                    encode_context.as_ref(),
+                );
+                roots
+                    .entry(key)
+                    .or_default()
+                    .push((p.id, p.join_seq(), tag));
             }
         }
         for f in &self.common.fangs.list {
@@ -2040,15 +2042,16 @@ impl crate::game::ServerGame<'_> {
                     .unwrap_or_else(random_uuid);
                 let mut tag = self.fangs_to_nbt(f, uuid);
                 let key = chunk_of(at);
-                match write_attachments(&mut tag, f.id, &self.common.entity_attachments) {
-                    Ok(()) => roots
-                        .entry(key)
-                        .or_default()
-                        .push((f.id, f.join_seq(), tag)),
-                    Err(error) => {
-                        failed_chunks.entry(key).or_insert(error);
-                    }
-                }
+                write_attachments(
+                    &mut tag,
+                    f.id,
+                    &self.common.entity_attachments,
+                    encode_context.as_ref(),
+                );
+                roots
+                    .entry(key)
+                    .or_default()
+                    .push((f.id, f.join_seq(), tag));
             }
         }
         // `AreaEffectCloud.addAdditionalSaveData`: a lingering potion's cloud is
@@ -2068,15 +2071,16 @@ impl crate::game::ServerGame<'_> {
                 .unwrap_or_else(random_uuid);
             let mut tag = area_effect_cloud_to_nbt(c, uuid, self.common.persist.raw.get(&c.id));
             let key = chunk_of(at);
-            match write_attachments(&mut tag, c.id, &self.common.entity_attachments) {
-                Ok(()) => roots
-                    .entry(key)
-                    .or_default()
-                    .push((c.id, c.join_seq(), tag)),
-                Err(error) => {
-                    failed_chunks.entry(key).or_insert(error);
-                }
-            }
+            write_attachments(
+                &mut tag,
+                c.id,
+                &self.common.entity_attachments,
+                encode_context.as_ref(),
+            );
+            roots
+                .entry(key)
+                .or_default()
+                .push((c.id, c.join_seq(), tag));
         }
         for i in 0..self.server.others.0.len() {
             let o = &self.server.others.0[i];
@@ -2091,7 +2095,6 @@ impl crate::game::ServerGame<'_> {
                     .unwrap_or_else(random_uuid);
                 let (id, position, join) = (o.id, o.position, o.join_seq());
                 let key = chunk_of(position);
-                self.common.persist.attachment_encode_error = None;
                 let tag = if super::general::quarantined_kind(&o.kind)
                     && let Some(raw) = self.common.persist.raw.get(&o.id)
                 {
@@ -2099,14 +2102,15 @@ impl crate::game::ServerGame<'_> {
                 } else {
                     let mut tag = self.other_to_nbt(o, uuid);
                     self.put_passengers(&mut tag, id);
-                    self.write_entity_attachments(&mut tag, id);
+                    write_attachments(
+                        &mut tag,
+                        id,
+                        &self.common.entity_attachments,
+                        encode_context.as_ref(),
+                    );
                     tag
                 };
-                if let Some(error) = self.common.persist.attachment_encode_error.take() {
-                    failed_chunks.entry(key).or_insert(error);
-                } else {
-                    roots.entry(key).or_default().push((id, join, tag));
-                }
+                roots.entry(key).or_default().push((id, join, tag));
             }
         }
         // `PersistentEntitySectionManager.storeChunkSections`: section by
@@ -2114,16 +2118,7 @@ impl crate::game::ServerGame<'_> {
         // yet given an id is not a lookup member: its join stands in.
         let mut out: HashMap<(i32, i32), Vec<Tag>> =
             keys.iter().map(|k| (*k, Vec::new())).collect();
-        let refused: HashSet<ChunkKey> = failed_chunks.keys().copied().collect();
-        for (key, error) in failed_chunks {
-            out.remove(&key);
-            if !matches!(purpose, EntitySnapshot::Structure) {
-                self.server
-                    .save
-                    .0
-                    .report_entity_record_failure(key, &std::io::Error::other(error));
-            }
-        }
+        let refused: HashSet<ChunkKey> = HashSet::new();
         {
             // A native discard takes effect before the physical removal sweep.
             let removed: HashSet<_> = self

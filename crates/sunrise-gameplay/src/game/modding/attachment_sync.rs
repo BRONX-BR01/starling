@@ -22,6 +22,7 @@ impl ServerGame<'_> {
     /// own, and for a chunk those of its block entities. A player holder with
     /// none still gives one, to drop what the client holds.
     pub fn attachment_snapshot(&mut self, holder: Holder) -> Vec<Message> {
+        let codec_context = self.server_attachment_codec_context();
         let changes = match holder {
             // Read in place: a chunk lent to a mod is copied and saved.
             Holder::Chunk([x, z]) => self
@@ -30,18 +31,20 @@ impl ServerGame<'_> {
                 .chunks
                 .get(&(x, z))
                 .and_then(|chunk| chunk.saved.as_ref())
-                .map(|extras| extras.attachments.synced(project_attachment_sync(holder))),
+                .map(|extras| {
+                    extras.attachments.synced(project_attachment_sync(
+                        holder,
+                        codec_context.clone(),
+                        true,
+                    ))
+                }),
             // Read in place: lending the map would give the entity one.
-            Holder::Entity(id) => self
-                .common
-                .entity_attachments
-                .get(&id)
-                .map(|map| map.synced(project_attachment_sync(holder))),
-            _ => self
-                .attachment_map_read(holder)
-                .ok()
-                .flatten()
-                .map(|map| map.synced(project_attachment_sync(holder))),
+            Holder::Entity(id) => self.common.entity_attachments.get(&id).map(|map| {
+                map.synced(project_attachment_sync(holder, codec_context.clone(), true))
+            }),
+            _ => self.attachment_map_read(holder).ok().flatten().map(|map| {
+                map.synced(project_attachment_sync(holder, codec_context.clone(), true))
+            }),
         }
         .unwrap_or_default();
         let mut holders = vec![(holder, changes)];
@@ -54,7 +57,14 @@ impl ServerGame<'_> {
                     .into_iter()
                     .map(|((x, y, z), map)| {
                         let holder = Holder::BlockEntity([x, y, z]);
-                        (holder, map.synced(project_attachment_sync(holder)))
+                        (
+                            holder,
+                            map.synced(project_attachment_sync(
+                                holder,
+                                codec_context.clone(),
+                                true,
+                            )),
+                        )
                     }),
             );
         }
@@ -171,6 +181,7 @@ impl ServerGame<'_> {
         }
         let mut recipients = Vec::new();
         let mut ordered = Vec::new();
+        let codec_context = self.server_attachment_codec_context();
         for holder in std::mem::take(&mut self.common.world.attachment_syncs) {
             if !self
                 .attachment_map_read(holder)
@@ -206,7 +217,11 @@ impl ServerGame<'_> {
                 );
                 continue;
             }
-            let changes = map.take_sync_changes(project_attachment_sync(holder));
+            let changes = map.take_sync_changes(project_attachment_sync(
+                holder,
+                codec_context.clone(),
+                false,
+            ));
             if changes.is_empty() {
                 continue;
             }
@@ -235,7 +250,11 @@ impl ServerGame<'_> {
             if senders.peek().is_none() {
                 continue;
             }
-            let Some(change) = pending.project(project_attachment_sync(*holder)) else {
+            let Some(change) = pending.project(project_attachment_sync(
+                *holder,
+                codec_context.clone(),
+                false,
+            )) else {
                 continue;
             };
             self.send_attachment_sync(

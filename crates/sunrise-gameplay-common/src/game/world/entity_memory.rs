@@ -172,8 +172,6 @@ pub struct EntityMemory {
     /// lookup from the call on, taken out of their lists at the next sweep of
     /// departed entities. Mobs go at once and never wait here.
     pub removals: Vec<Target>,
-    /// First attachment persistence error raised while building the current entity record.
-    pub attachment_encode_error: Option<sunrise_mod_runtime::attachments::AttachmentEncodeError>,
     pub dragon_death_canceled: Option<HashSet<[i32; 4]>>,
     pub entity_metadata_on_disk: bool,
 }

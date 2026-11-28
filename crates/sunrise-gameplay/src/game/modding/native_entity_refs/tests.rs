@@ -238,6 +238,7 @@ pub fn with_game_role_and_facts(
         sunrise_sim::save::LevelShape::OVERWORLD,
         Some(Default::default()),
     ));
+    game.refresh_attachment_codec_context();
     test(&mut game);
 }
 

@@ -3,7 +3,6 @@
 //! `SimpleEnergyHandler` in an attachment: handlers over an [`AttachmentKey`] the mod registers,
 //! saved by its codec. Every write is an attachment write, so the game's transaction journal,
 //! which keeps each holder's attachment map, puts it back on an abort.
-use crate::content::registry_keys::{fluid_id, fluid_key, item_id, item_key_by_identifier};
 use crate::{
     AttachmentCodec, AttachmentError, AttachmentKey, Components, Compound, EnergyHandler,
     FluidIdentity, FluidResource, FluidStack, Holder, Identifier, ItemResource, ItemStack,
@@ -68,8 +67,8 @@ enum StackWriteError {
 
 impl<R: StackedResource> AttachedStacks<R> {
     /// `size` indices of `attachment` on `holder`, each holding up to `capacity` of what `valid`
-    /// accepts. Only occupied indices take space. A codec, if declared, may refuse a write it
-    /// cannot represent.
+    /// accepts. Only occupied indices take space. Persistence codecs run at save snapshot time,
+    /// not during in-memory writes.
     pub fn new(
         attachment: &AttachmentKey<StackList<R>>,
         holder: Holder,
@@ -166,19 +165,7 @@ impl<R: StackedResource> AttachedStacks<R> {
         }
         match self.write(host, index, Some((resource.clone(), have + went))) {
             Ok(()) => ControlFlow::Continue(went),
-            // A codec may refuse just this index, whether the slot is empty or holds a top-up
-            // too large to encode. Only the stock codec's `Slot` (an NBT Int) rules out the
-            // rest of the range: an index past `i32::MAX` has no suffix that can be written.
-            Err(StackWriteError::Write(AttachmentError::Encode | AttachmentError::Decode)) => {
-                ControlFlow::Continue(0)
-            }
-            Err(StackWriteError::Write(AttachmentError::StackEncoding { index: failed }))
-                if failed == index && i32::try_from(index).is_ok() =>
-            {
-                ControlFlow::Continue(0)
-            }
-            // A failed read or unavailable holder affects the whole attachment, as does an
-            // unencodable unchanged entry or a stock-codec `Slot` beyond its NBT Int.
+            // A failed read, type mismatch, or unavailable holder affects the whole attachment.
             Err(_) => ControlFlow::Break(()),
         }
     }
@@ -384,11 +371,14 @@ impl EnergyHandler for AttachedEnergy {
 /// with [`AttachmentError::StackEncoding`] rather than wrapping; a negative saved index fails
 /// decoding.
 pub const ITEM_STACKS: AttachmentCodec<StackList<ItemResource>> = AttachmentCodec {
-    encode: |list| {
+    encode: |list, ctx| {
         encode_stacks(list, |item, amount| {
             let stack = item.to_stack(amount)?;
             let mut saved = Compound::new();
-            saved.insert("id".into(), Tag::String(item_id(stack.item())?.into()));
+            saved.insert(
+                "id".into(),
+                Tag::String(ctx.item_key_id(stack.item())?.into()),
+            );
             saved.insert("count".into(), Tag::Int(i32::try_from(amount).ok()?));
             let mut patch = stack
                 .components()
@@ -402,13 +392,14 @@ pub const ITEM_STACKS: AttachmentCodec<StackList<ItemResource>> = AttachmentCode
             }
             Some(saved)
         })
+        .map(Some)
     },
-    decode: |saved| {
+    decode: |saved, ctx| {
         decode_stacks(saved, |entry| {
             let Some(Tag::String(id)) = entry.get(&"id".into()) else {
                 return None;
             };
-            let item = item_key_by_identifier(&Identifier::parse(&id.to_string_lossy()).ok()?)?;
+            let item = ctx.item_key(&Identifier::parse(&id.to_string_lossy()).ok()?)?;
             let Some(&Tag::Int(count)) = entry.get(&"count".into()) else {
                 return None;
             };
@@ -427,11 +418,14 @@ pub const ITEM_STACKS: AttachmentCodec<StackList<ItemResource>> = AttachmentCode
 /// `Int`s: an occupied index or amount above `i32::MAX` fails with
 /// [`AttachmentError::StackEncoding`], and a negative saved index fails decoding.
 pub const FLUID_STACKS: AttachmentCodec<StackList<FluidResource>> = AttachmentCodec {
-    encode: |list| {
+    encode: |list, ctx| {
         encode_stacks(list, |fluid, amount| {
             let stack = fluid.to_stack(amount);
             let mut saved = Compound::new();
-            saved.insert("id".into(), Tag::String(fluid_id(stack.key()?)?.into()));
+            saved.insert(
+                "id".into(),
+                Tag::String(ctx.fluid_key_id(stack.key()?)?.into()),
+            );
             saved.insert("amount".into(), Tag::Int(i32::try_from(amount).ok()?));
             if stack.has_components()
                 && let Some(components) = &stack.components
@@ -443,8 +437,9 @@ pub const FLUID_STACKS: AttachmentCodec<StackList<FluidResource>> = AttachmentCo
             }
             Some(saved)
         })
+        .map(Some)
     },
-    decode: |saved| {
+    decode: |saved, ctx| {
         decode_stacks(saved, |entry| {
             let Some(Tag::String(id)) = entry.get(&"id".into()) else {
                 return None;
@@ -457,7 +452,7 @@ pub const FLUID_STACKS: AttachmentCodec<StackList<FluidResource>> = AttachmentCo
                 _ => None,
             };
             let stack = FluidStack {
-                fluid: FluidIdentity::Resolved(fluid_key(&id.to_string_lossy())?),
+                fluid: FluidIdentity::Resolved(ctx.fluid_key(&id.to_string_lossy())?),
                 amount: 1,
                 components,
             };

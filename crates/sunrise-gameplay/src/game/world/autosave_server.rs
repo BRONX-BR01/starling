@@ -103,9 +103,13 @@ impl crate::game::ServerGame<'_> {
                 }
             }
         }
-        if self.common.options.execution_role.is_logical_server()
-            && let Some(host) = self.server.lan.as_mut()
-        {
+        if self.common.options.execution_role.is_logical_server() && self.server.lan.is_some() {
+            let encode_context = self.attachment_codec_context();
+            let host = self
+                .server
+                .lan
+                .as_mut()
+                .expect("the player list is still installed");
             let owner = host.owner.as_ref().map(|owner| owner.uuid);
 
             host.hub.guests.update_all(|g| {
@@ -126,7 +130,12 @@ impl crate::game::ServerGame<'_> {
                                 "progress":g.advancements.to_json(&self.common.adv.tree, sunrise_world::DATA_VERSION)})
                         );
                     }
-                    self.server.player_autosaves.0.enqueue(g, &self.server.world_root, self.common.res.items());
+                    self.server.player_autosaves.0.enqueue_with_context(
+                        g,
+                        &self.server.world_root,
+                        self.common.res.items(),
+                        encode_context.as_ref(),
+                    );
                 }
             });
             let host = self

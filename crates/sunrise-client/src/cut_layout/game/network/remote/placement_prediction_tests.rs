@@ -653,13 +653,22 @@ fn a_predicted_break_reconciles_its_neighbour_s_shape_change() {
 #[test]
 #[ignore = "daily"]
 fn a_denied_break_restores_wall_sign_text_and_synced_attachments() {
-    use mod_api::{AttachmentCodec, AttachmentDescriptor, AttachmentKey, Host};
+    use mod_api::{
+        AttachmentCodec, AttachmentDescriptor, AttachmentKey, AttachmentSyncCodec, Host,
+    };
     use sunrise_mod_runtime::attachments::AttachmentSync;
     use sunrise_protocol::attachment_sync::Message;
 
     const VALUE_CODEC: AttachmentCodec<i32> = AttachmentCodec {
-        encode: |n| Ok([("n".into(), Tag::Int(*n))].into()),
-        decode: |c| match c.get(&"n".into()) {
+        encode: |n, _| Ok(Some([("n".into(), Tag::Int(*n))].into())),
+        decode: |c, _| match c.get(&"n".into()) {
+            Some(Tag::Int(n)) => Ok(*n),
+            _ => Err(mod_api::AttachmentError::Decode),
+        },
+    };
+    const VALUE_SYNC_CODEC: AttachmentSyncCodec<i32> = AttachmentSyncCodec {
+        encode: |n, _, _| Ok(Some([("n".into(), Tag::Int(*n))].into())),
+        decode: |c, _| match c.get(&"n".into()) {
             Some(Tag::Int(n)) => Ok(*n),
             _ => Err(mod_api::AttachmentError::Decode),
         },
@@ -672,7 +681,7 @@ fn a_denied_break_restores_wall_sign_text_and_synced_attachments() {
                 .register_attachment_type(
                     AttachmentDescriptor::new("break_test:wall_sign", || 0i32)
                         .serialize(VALUE_CODEC)
-                        .sync(VALUE_CODEC),
+                        .sync(VALUE_SYNC_CODEC),
                 )
                 .unwrap();
             *self.0.lock().unwrap() = Some(key);

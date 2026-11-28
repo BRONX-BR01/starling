@@ -1411,13 +1411,13 @@ impl crate::game::ServerGame<'_> {
                 | Target::Bolt(_)
         ) {
             let mut tag = self.command_target_nbt(target)?;
-            if let Err(error) =
-                super::persist::write_attachments(&mut tag, id, &self.common.entity_attachments)
-            {
-                log::error!(
-                    "Sunrise: portal transfer attachment encode failed for entity {id}: {error}"
-                );
-            }
+            let encode_context = self.attachment_codec_context();
+            super::persist::write_attachments(
+                &mut tag,
+                id,
+                &self.common.entity_attachments,
+                encode_context.as_ref(),
+            );
             let state = self.take_transferred_entity_state(id);
             // Remove only the resident body: no death, drops, or discard effects.
             match target {
@@ -1523,13 +1523,13 @@ impl crate::game::ServerGame<'_> {
                 })?;
                 (tag, List::Projectile, i)
             };
-        if let Err(error) =
-            super::persist::write_attachments(&mut tag, id, &self.common.entity_attachments)
-        {
-            log::error!(
-                "Sunrise: portal transfer attachment encode failed for entity {id}: {error}"
-            );
-        }
+        let encode_context = self.attachment_codec_context();
+        super::persist::write_attachments(
+            &mut tag,
+            id,
+            &self.common.entity_attachments,
+            encode_context.as_ref(),
+        );
         let state = self.take_transferred_entity_state(id);
         match list {
             List::Item => {
@@ -1949,14 +1949,13 @@ impl crate::game::ServerGame<'_> {
             }
         }
         let transferred = if f.id != 0 {
-            if let Err(error) =
-                super::persist::write_attachments(&mut tag, f.id, &self.common.entity_attachments)
-            {
-                log::error!(
-                    "Sunrise: portal transfer attachment encode failed for entity {}: {error}",
-                    f.id
-                );
-            }
+            let encode_context = self.attachment_codec_context();
+            super::persist::write_attachments(
+                &mut tag,
+                f.id,
+                &self.common.entity_attachments,
+                encode_context.as_ref(),
+            );
             let state = self.take_transferred_entity_state(f.id);
             self.forget_entity(f.id);
             Some(TransferredArrivalState::Entity(state))
