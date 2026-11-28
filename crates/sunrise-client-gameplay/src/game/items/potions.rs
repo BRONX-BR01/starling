@@ -133,7 +133,8 @@ impl crate::game::ClientGame<'_> {
                 continue;
             }
             let p = previous.lerp(position, alpha);
-            let owner = owner_at(p.to_array(), 0.0, &t.stack.item);
+            let mut owner = owner_at(p.to_array(), 0.0, &t.stack.item);
+            owner.entity_id = (t.id != 0).then_some(t.id);
             let state = self.resolve_item(&t.stack, DisplayContext::Ground, Some(&owner), 0);
             if state.is_empty() {
                 continue;

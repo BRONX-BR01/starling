@@ -427,11 +427,12 @@ impl ClientGame<'_> {
         };
         use sunrise_assets::item_model::DisplayContext;
         use sunrise_client::mobs::render::part_matrix;
-        let owner = super::item_draw::owner_at(
+        let mut owner = super::item_draw::owner_at(
             [a.position.x, a.position.y, a.position.z],
             a.yaw,
             "minecraft:armor_stand",
         );
+        owner.entity_id = Some(a.id);
         // `useBabyOffset`: small stands use the baby hand offsets.
         let (ox, oy, oz) = if a.small {
             (0.0, 1.0, -4.5)

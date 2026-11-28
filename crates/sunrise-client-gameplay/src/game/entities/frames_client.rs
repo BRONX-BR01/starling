@@ -65,7 +65,9 @@ pub(in crate::game) struct FramedItem {
 /// with the frame entity): `ItemFrame.position` and
 /// `ItemFrame.getVisualRotationYInDegrees`.
 pub(in crate::game) fn frame_owner(f: &ItemFrame) -> OwnerState {
-    super::item_draw::owner_at(center(f), visual_rotation_y_degrees(f), f.kind())
+    let mut owner = super::item_draw::owner_at(center(f), visual_rotation_y_degrees(f), f.kind());
+    owner.entity_id = Some(f.id);
+    owner
 }
 /// `ItemFrame.getVisualRotationYInDegrees`: the frame's own yaw, as an item
 /// model's owner reads it (a framed compass's needle turns with it).

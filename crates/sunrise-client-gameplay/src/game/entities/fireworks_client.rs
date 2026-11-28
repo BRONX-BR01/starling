@@ -39,7 +39,8 @@ impl crate::game::ClientGame<'_> {
                 r.previous.z + (r.position.z - r.previous.z) * alpha,
             );
             // `updateForNonLiving`: GROUND, owned by the rocket.
-            let owner = owner_at(p.to_array(), 0.0, "minecraft:firework_rocket");
+            let mut owner = owner_at(p.to_array(), 0.0, "minecraft:firework_rocket");
+            owner.entity_id = Some(r.id);
             let state = self.resolve_item(&r.item, DisplayContext::Ground, Some(&owner), 0);
             if state.is_empty() {
                 continue;

@@ -768,7 +768,8 @@ impl crate::game::ClientGame<'_> {
             // at the renderer's scale for the kind. `packed` is already 15, the
             // renderer's full bright.
             if let Some(stack) = a.item.as_ref() {
-                let owner = super::item_draw::owner_at(at, 0.0, a.kind.id());
+                let mut owner = super::item_draw::owner_at(at, 0.0, a.kind.id());
+                owner.entity_id = Some(a.id);
                 let state = self.resolve_item(stack, DisplayContext::Ground, Some(&owner), 0);
                 let pose = glam::Mat4::from_translation(c)
                     * glam::Mat4::from_quat(self.camera_orientation())
