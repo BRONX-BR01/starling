@@ -1114,7 +1114,10 @@ mod tests {
         let routed = |id: &str| id == ARMOR_STAND;
         let mut registration = LayerRegistration::new(&rows, &renderers, &routed, &stock);
         let target = LayerTarget::Entity(ARMOR_STAND.into());
-        assert_eq!(registration.stock_layers(&target), &ARMOR_STAND_STOCK_LAYERS);
+        assert_eq!(
+            registration.stock_layers(&target),
+            &ARMOR_STAND_STOCK_LAYERS
+        );
         let layer: Arc<dyn EntityRenderLayer> = Arc::new(NoDraw);
         registration.add(target.clone(), layer.clone()).unwrap();
         registration

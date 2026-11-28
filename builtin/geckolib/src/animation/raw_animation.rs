@@ -69,8 +69,7 @@ impl RawAnimation {
 
     /// Append an animation that loops continuously.
     pub fn then_loop(mut self, animation_name: impl Into<String>) -> Self {
-        self.stages
-            .push(Stage::new(animation_name, LoopType::Loop));
+        self.stages.push(Stage::new(animation_name, LoopType::Loop));
         self
     }
 

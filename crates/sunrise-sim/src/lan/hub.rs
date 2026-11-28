@@ -3038,7 +3038,10 @@ impl Hub {
         let mut changes = Vec::new();
         for slot in 0..46 {
             let now = self.guests[i].menu_slot(slot);
-            if !ItemStack::option_sync_matches(now.as_ref(), self.guests[i].menu_sent[slot].as_ref()) {
+            if !ItemStack::option_sync_matches(
+                now.as_ref(),
+                self.guests[i].menu_sent[slot].as_ref(),
+            ) {
                 changes.push((slot, now));
             }
         }

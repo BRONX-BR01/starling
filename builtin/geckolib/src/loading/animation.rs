@@ -495,7 +495,9 @@ mod tests {
             EasingType::EaseInOutSine
         );
         let mut ctx = MolangContext::empty();
-        let val = anim.bone_animations[0].rotation.z[1].end_value.eval(&mut ctx);
+        let val = anim.bone_animations[0].rotation.z[1]
+            .end_value
+            .eval(&mut ctx);
         assert!((val - 90.0_f64.to_radians()).abs() < 1e-6);
         assert!(anim.used_variables.contains("query.anim_time"));
         assert_eq!(anim.keyframe_markers.sounds.len(), 1);

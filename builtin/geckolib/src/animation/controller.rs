@@ -306,7 +306,8 @@ impl AnimationController {
 
         if let Some(timeline) = &self.timeline {
             if self.timeline_time >= 0.0 {
-                self.timeline_time = (self.timeline_time + time_delta).clamp(0.0, timeline.total_time());
+                self.timeline_time =
+                    (self.timeline_time + time_delta).clamp(0.0, timeline.total_time());
             }
         } else {
             self.timeline_time = NOT_ANIMATING;
@@ -502,7 +503,9 @@ impl AnimationController {
                     return;
                 }
             }
-            if prev_time < cur_stage.end_time && self.timeline_time < timeline.last_animation_end_time() {
+            if prev_time < cur_stage.end_time
+                && self.timeline_time < timeline.last_animation_end_time()
+            {
                 self.transition_from = if prev_time < self.timeline_time {
                     Some(point.clone())
                 } else {

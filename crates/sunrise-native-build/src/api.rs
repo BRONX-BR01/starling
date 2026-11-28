@@ -266,12 +266,14 @@ impl<'a> Project<'a> {
     }
 
     fn builtin_library_entries(&self) -> impl Iterator<Item = (&CargoDependency, &str, &str)> {
-        self.dependencies.iter().filter_map(|dep| match &dep.source {
-            CargoSource::BuiltinLibrary { package, library } if dep.kind == "dependencies" => {
-                Some((dep, package.as_str(), library.as_str()))
-            }
-            _ => None,
-        })
+        self.dependencies
+            .iter()
+            .filter_map(|dep| match &dep.source {
+                CargoSource::BuiltinLibrary { package, library } if dep.kind == "dependencies" => {
+                    Some((dep, package.as_str(), library.as_str()))
+                }
+                _ => None,
+            })
     }
 
     /// The built-in library crates this mod links from the SDK: `(alias_crate_name, library_crate_name)`.

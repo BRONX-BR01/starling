@@ -192,10 +192,7 @@ fn parse_bone(val: &Value) -> Result<RawBone, GeometryLoadError> {
     let pivot = parse_vec3(obj.get("pivot")).unwrap_or(Vec3::ZERO);
     let rotation = parse_vec3(obj.get("rotation")).unwrap_or(Vec3::ZERO);
     let mirror = obj.get("mirror").and_then(Value::as_bool);
-    let inflate = obj
-        .get("inflate")
-        .and_then(Value::as_f64)
-        .map(|v| v as f32);
+    let inflate = obj.get("inflate").and_then(Value::as_f64).map(|v| v as f32);
 
     let mut cubes = Vec::new();
     if let Some(arr) = obj.get("cubes").and_then(Value::as_array) {
@@ -247,10 +244,7 @@ fn parse_cube(val: &Value) -> Result<RawCube, GeometryLoadError> {
     let size = parse_vec3(obj.get("size")).unwrap_or(Vec3::ZERO);
     let rotation = parse_vec3(obj.get("rotation")).unwrap_or(Vec3::ZERO);
     let pivot = parse_vec3(obj.get("pivot")).unwrap_or(Vec3::ZERO);
-    let inflate = obj
-        .get("inflate")
-        .and_then(Value::as_f64)
-        .map(|v| v as f32);
+    let inflate = obj.get("inflate").and_then(Value::as_f64).map(|v| v as f32);
     let mirror = obj.get("mirror").and_then(Value::as_bool);
     let uv = parse_uv(obj.get("uv"))?;
 
@@ -311,11 +305,7 @@ fn bake_bone(
     all_locators: &mut HashMap<String, GeoLocator>,
 ) -> GeoBone {
     let raw = &all[idx];
-    let cubes: Vec<GeoCube> = raw
-        .cubes
-        .iter()
-        .map(|c| bake_cube(c, raw, props))
-        .collect();
+    let cubes: Vec<GeoCube> = raw.cubes.iter().map(|c| bake_cube(c, raw, props)).collect();
     let mut locators = Vec::with_capacity(raw.locators.len());
     for (name, loc) in &raw.locators {
         let baked = GeoLocator {
@@ -424,7 +414,11 @@ fn build_quad(
 
     match uv {
         RawUv::Box(u, v) => {
-            let uv_size = Vec3::new(cube_size.x.floor(), cube_size.y.floor(), cube_size.z.floor());
+            let uv_size = Vec3::new(
+                cube_size.x.floor(),
+                cube_size.y.floor(),
+                cube_size.z.floor(),
+            );
             let (uv_coords, face_size) = box_uv_for_direction(dir, *u, *v, uv_size);
             Some(bake_quad(
                 vertices,
@@ -579,12 +573,36 @@ impl VertexSet {
             self.bottom_right_back,
         ];
         match dir {
-            FaceDirection::West => if mirror { east } else { west },
-            FaceDirection::East => if mirror { west } else { east },
+            FaceDirection::West => {
+                if mirror {
+                    east
+                } else {
+                    west
+                }
+            }
+            FaceDirection::East => {
+                if mirror {
+                    west
+                } else {
+                    east
+                }
+            }
             FaceDirection::North => north,
             FaceDirection::South => south,
-            FaceDirection::Up => if mirror && !box_uv { down } else { up },
-            FaceDirection::Down => if mirror && !box_uv { up } else { down },
+            FaceDirection::Up => {
+                if mirror && !box_uv {
+                    down
+                } else {
+                    up
+                }
+            }
+            FaceDirection::Down => {
+                if mirror && !box_uv {
+                    up
+                } else {
+                    down
+                }
+            }
         }
     }
 }

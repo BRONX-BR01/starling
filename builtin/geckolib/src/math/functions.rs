@@ -113,11 +113,7 @@ impl BuiltinFunction {
             | Self::Pow
             | Self::Random
             | Self::RandomInteger => 2,
-            Self::Clamp
-            | Self::DieRoll
-            | Self::DieRollInteger
-            | Self::Lerp
-            | Self::LerpRotate => 3,
+            Self::Clamp | Self::DieRoll | Self::DieRollInteger | Self::Lerp | Self::LerpRotate => 3,
         }
     }
 

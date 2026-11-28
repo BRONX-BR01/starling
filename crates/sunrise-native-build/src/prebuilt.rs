@@ -931,7 +931,8 @@ pub fn compile(
     own_folder(out, &out.join("staged"))?;
     crate::host::mark_used(out)?;
     let deps = game.join("deps");
-    let mut libraries: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
+    let mut libraries: std::collections::HashMap<String, PathBuf> =
+        std::collections::HashMap::new();
     for (package, name) in native_route::PACKAGES {
         if package != native_route::INTERNALS_PACKAGE {
             libraries.insert(name.to_owned(), library(&deps, name)?);

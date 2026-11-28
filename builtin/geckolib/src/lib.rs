@@ -28,8 +28,7 @@ pub use cache::animation::{
     KeyframeMarkers, KeyframeStack, ParticleKeyframeData, SoundKeyframeData,
 };
 pub use cache::model::{
-    BakedGeoModel, FaceDirection, GeoBone, GeoCube, GeoLocator, GeoQuad, GeoVertex,
-    ModelProperties,
+    BakedGeoModel, FaceDirection, GeoBone, GeoCube, GeoLocator, GeoQuad, GeoVertex, ModelProperties,
 };
 pub use loading::{
     AnimationLoadError, GeometryLoadError, parse_animations_json, parse_geometry_json,
@@ -75,7 +74,11 @@ pub struct GeckoLibMod;
 
 #[mod_api::sunrise_mod]
 impl mod_api::Hooks for GeckoLibMod {
-    fn register(&self, _registrar: &mut dyn mod_api::Registrar, _ctx: &mod_api::RegistrationContext) {
+    fn register(
+        &self,
+        _registrar: &mut dyn mod_api::Registrar,
+        _ctx: &mod_api::RegistrationContext,
+    ) {
         let _ = runtime();
     }
 

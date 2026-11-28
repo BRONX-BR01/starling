@@ -44,7 +44,8 @@ struct ModifierOwner {
 
 type ModifierOwners = HashMap<(&'static str, usize), ModifierOwner>;
 
-static MODIFIER_OWNERS: LazyLock<Mutex<ModifierOwners>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static MODIFIER_OWNERS: LazyLock<Mutex<ModifierOwners>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static ANY: AtomicBool = AtomicBool::new(false);
 
 /// Fast check: whether any render-state modifier is registered for this resource load.
@@ -222,7 +223,10 @@ fn run_modifiers(
 
 impl ClientGame<'_> {
     /// Collect and resolve all mods' entity render-state modifiers for this resource load.
-    pub(in crate::game::client_side) fn resolve_render_state_modifiers(&self, rows: &EntityTypeRows) {
+    pub(in crate::game::client_side) fn resolve_render_state_modifiers(
+        &self,
+        rows: &EntityTypeRows,
+    ) {
         let mut registration = ModifierRegistration::new(rows);
         crate::game::client_side::native_hooks_client::register_render_state_modifiers::native_register_render_state_modifiers(
             &RegistrationContext::new(),
@@ -252,9 +256,7 @@ impl ClientGame<'_> {
         }
         let modifiers = {
             let table = TABLE.read().unwrap_or_else(PoisonError::into_inner);
-            table
-                .as_ref()
-                .and_then(|t| t.of(entity_type, player_model))
+            table.as_ref().and_then(|t| t.of(entity_type, player_model))
         };
         let Some(modifiers) = modifiers else {
             return;

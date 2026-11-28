@@ -72,7 +72,11 @@ fn apply_bone_pose(
         draw.translate([trans.x / 16.0, trans.y / 16.0, trans.z / 16.0]);
     }
 
-    let pivot = [bone.pivot.x / 16.0, bone.pivot.y / 16.0, bone.pivot.z / 16.0];
+    let pivot = [
+        bone.pivot.x / 16.0,
+        bone.pivot.y / 16.0,
+        bone.pivot.z / 16.0,
+    ];
     let has_pivot = bone.pivot != Vec3::ZERO;
     if has_pivot {
         draw.translate(pivot);
@@ -105,7 +109,11 @@ fn submit_cube(
 ) {
     if cube.has_rotation {
         draw.push();
-        let pivot = [cube.pivot.x / 16.0, cube.pivot.y / 16.0, cube.pivot.z / 16.0];
+        let pivot = [
+            cube.pivot.x / 16.0,
+            cube.pivot.y / 16.0,
+            cube.pivot.z / 16.0,
+        ];
         draw.translate(pivot);
         if cube.rotation.z != 0.0 {
             draw.rotate_about([0.0, 0.0, 1.0], cube.rotation.z.to_degrees(), [0.0; 3]);
@@ -226,9 +234,7 @@ impl BakedSpecialGeoModel {
         let mat = bone_local_matrix(bone, snap);
 
         collector.with_pose(mat4_to_row_major_3x4(mat), |c| {
-            if !hidden
-                && let Some(geom) = self.bone_geometries.get(&bone.name)
-            {
+            if !hidden && let Some(geom) = self.bone_geometries.get(&bone.name) {
                 c.submit_model(geom, tints.clone(), options)?;
             }
             if !children_hidden {
@@ -241,10 +247,7 @@ impl BakedSpecialGeoModel {
     }
 }
 
-fn bone_local_matrix(
-    bone: &GeoBone,
-    snap: Option<&crate::animation::BoneSnapshot>,
-) -> Mat4 {
+fn bone_local_matrix(bone: &GeoBone, snap: Option<&crate::animation::BoneSnapshot>) -> Mat4 {
     let (trans, rot, scale) = match snap {
         Some(s) => (s.translation, bone.base_rotation + s.rotation, s.scale),
         None => (Vec3::ZERO, bone.base_rotation, Vec3::ONE),
@@ -275,9 +278,8 @@ fn cube_local_matrix(cube: &GeoCube) -> Mat4 {
 fn mat4_to_row_major_3x4(m: Mat4) -> [f32; 12] {
     let cols = m.to_cols_array_2d();
     [
-        cols[0][0], cols[1][0], cols[2][0], cols[3][0],
-        cols[0][1], cols[1][1], cols[2][1], cols[3][1],
-        cols[0][2], cols[1][2], cols[2][2], cols[3][2],
+        cols[0][0], cols[1][0], cols[2][0], cols[3][0], cols[0][1], cols[1][1], cols[2][1],
+        cols[3][1], cols[0][2], cols[1][2], cols[2][2], cols[3][2],
     ]
 }
 
@@ -488,7 +490,13 @@ impl mod_api::EntityRenderer for GeoEntityRenderer {
         );
         draw.push();
         draw.rotate_about([0.0, 1.0, 0.0], -entity.yaw, [0.0, 0.0, 0.0]);
-        submit_geo_model(&model, &snapshots, &self.texture_sprite, self.tint_rgb, draw);
+        submit_geo_model(
+            &model,
+            &snapshots,
+            &self.texture_sprite,
+            self.tint_rgb,
+            draw,
+        );
         draw.pop();
         Ok(())
     }
@@ -542,7 +550,13 @@ impl GeoBlockRenderer {
         );
         draw.push();
         draw.translate([0.5, 0.0, 0.5]);
-        submit_geo_model(&model, &snapshots, &self.texture_sprite, self.tint_rgb, draw);
+        submit_geo_model(
+            &model,
+            &snapshots,
+            &self.texture_sprite,
+            self.tint_rgb,
+            draw,
+        );
         draw.pop();
     }
 }

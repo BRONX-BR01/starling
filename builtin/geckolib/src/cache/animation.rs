@@ -81,9 +81,7 @@ pub struct KeyframeMarkers {
 
 impl KeyframeMarkers {
     pub fn is_empty(&self) -> bool {
-        self.sounds.is_empty()
-            && self.particles.is_empty()
-            && self.custom_instructions.is_empty()
+        self.sounds.is_empty() && self.particles.is_empty() && self.custom_instructions.is_empty()
     }
 }
 

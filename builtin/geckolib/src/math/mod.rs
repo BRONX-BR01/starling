@@ -808,27 +808,17 @@ fn is_likely_variable(s: &str) -> bool {
     let Some(first) = parts.next() else {
         return false;
     };
-    if first.is_empty()
-        || !first
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c == '_')
-    {
+    if first.is_empty() || !first.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
         return false;
     }
     let mut has_second = false;
     for part in parts {
         has_second = true;
-        if part.is_empty()
-            || !part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
+        if part.is_empty() || !part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return false;
         }
     }
-    has_second
-        && BuiltinFunction::from_name(s).is_none()
-        && Operator::from_symbol(s).is_none()
+    has_second && BuiltinFunction::from_name(s).is_none() && Operator::from_symbol(s).is_none()
 }
 
 #[cfg(test)]
@@ -860,7 +850,9 @@ mod tests {
     fn trig_uses_degrees_like_bedrock_molang() {
         assert!((eval("math.sin(90)", &[]) - 1.0).abs() < 1e-9);
         assert!((eval("math.cos(180)", &[]) - -1.0).abs() < 1e-9);
-        assert!((eval("math.sin(q.anim_time * 360)", &[("query.anim_time", 0.25)]) - 1.0).abs() < 1e-9);
+        assert!(
+            (eval("math.sin(q.anim_time * 360)", &[("query.anim_time", 0.25)]) - 1.0).abs() < 1e-9
+        );
         assert!((eval("math.asin(1)", &[]) - 90.0).abs() < 1e-9);
         assert!((eval("math.lerp(10, 20, 0.25)", &[]) - 12.5).abs() < 1e-9);
         assert!((eval("math.clamp(5, 0, 3)", &[]) - 3.0).abs() < 1e-9);
@@ -869,10 +861,19 @@ mod tests {
 
     #[test]
     fn ternary_compound_and_variable_assignment() {
-        assert_eq!(eval("q.is_moving ? 15 : -5", &[("query.is_moving", 1.0)]), 15.0);
-        assert_eq!(eval("q.is_moving ? 15 : -5", &[("query.is_moving", 0.0)]), -5.0);
         assert_eq!(
-            eval("t.a = q.anim_time * 2; return t.a + 3;", &[("query.anim_time", 4.0)]),
+            eval("q.is_moving ? 15 : -5", &[("query.is_moving", 1.0)]),
+            15.0
+        );
+        assert_eq!(
+            eval("q.is_moving ? 15 : -5", &[("query.is_moving", 0.0)]),
+            -5.0
+        );
+        assert_eq!(
+            eval(
+                "t.a = q.anim_time * 2; return t.a + 3;",
+                &[("query.anim_time", 4.0)]
+            ),
             11.0
         );
         assert_eq!(eval("!0", &[]), 1.0);

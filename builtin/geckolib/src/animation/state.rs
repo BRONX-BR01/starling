@@ -225,7 +225,12 @@ impl AnimationPoint {
 }
 
 fn find_bone_points(bone: &BoneAnimation, out: &mut [[i32; 3]; 3], anim_time: f64, reverse: bool) {
-    find_stack_points(&bone.scale, &mut out[Transform::Scale as usize], anim_time, reverse);
+    find_stack_points(
+        &bone.scale,
+        &mut out[Transform::Scale as usize],
+        anim_time,
+        reverse,
+    );
     find_stack_points(
         &bone.rotation,
         &mut out[Transform::Rotation as usize],
@@ -298,11 +303,7 @@ pub struct AnimationTimeline {
 
 impl AnimationTimeline {
     /// Build a timeline from a [`RawAnimation`] using a lookup closure for animation names.
-    pub fn create<F>(
-        raw: &RawAnimation,
-        transition_ticks: i32,
-        mut resolve: F,
-    ) -> Option<Self>
+    pub fn create<F>(raw: &RawAnimation, transition_ticks: i32, mut resolve: F) -> Option<Self>
     where
         F: FnMut(&str) -> Option<Arc<Animation>>,
     {
@@ -449,12 +450,7 @@ impl AnimationTimeline {
     }
 
     /// Collect keyframe markers fired between `from_time` and `to_time`.
-    pub fn collect_markers_between<M, F>(
-        &self,
-        from_time: f64,
-        to_time: f64,
-        extract: F,
-    ) -> Vec<M>
+    pub fn collect_markers_between<M, F>(&self, from_time: f64, to_time: f64, extract: F) -> Vec<M>
     where
         M: Clone,
         F: Fn(&Animation) -> Vec<(f64, M)>,
@@ -466,7 +462,10 @@ impl AnimationTimeline {
             if stage.start_time > max_t {
                 break;
             }
-            if stage.end_time > min_t && !stage.is_transition && !stage.animation.keyframe_markers.is_empty() {
+            if stage.end_time > min_t
+                && !stage.is_transition
+                && !stage.animation.keyframe_markers.is_empty()
+            {
                 let anim_from = (min_t - stage.start_time).max(0.0);
                 let anim_to = (max_t - stage.start_time).min(stage.animation.length);
                 for (t, marker) in extract(&stage.animation) {

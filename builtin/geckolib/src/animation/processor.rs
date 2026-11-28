@@ -2,8 +2,8 @@
 
 use super::easing::EasingType;
 use super::state::{AnimationPoint, Axis, BoneSnapshot, BoneSnapshots, ControllerState, Transform};
-use crate::math::functions::wrap_degrees;
 use crate::math::MolangContext;
+use crate::math::functions::wrap_degrees;
 use std::collections::HashSet;
 
 /// Evaluates [`ControllerState`]s into posed [`BoneSnapshots`].

@@ -462,7 +462,10 @@ def discover_builtin_libraries(metadata: dict) -> list[dict]:
     """Discover built-in library crates exported into the SDK by scanning `builtin/*/sunrise-mod.toml`
     for manifests declaring both `builtin = true` and `library = true`. Feature built-ins omit
     `library = true` and never enter the SDK."""
-    workspace_root = Path(metadata["workspace_root"]).resolve()
+    raw_root = metadata.get("workspace_root")
+    if not raw_root:
+        return []
+    workspace_root = Path(raw_root).resolve()
     builtin_root = workspace_root / BUILTIN_MODS_SRC
     if not builtin_root.is_dir():
         return []

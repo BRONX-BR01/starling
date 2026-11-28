@@ -376,10 +376,7 @@ pub fn install_instance_identity_components(mut ids: Vec<String>) {
 
 /// Scope a temporary set of per-stack instance identity component IDs to the current test thread.
 #[cfg(any(test, feature = "test-support"))]
-pub fn with_instance_identity_components_for_tests<R>(
-    ids: &[&str],
-    f: impl FnOnce() -> R,
-) -> R {
+pub fn with_instance_identity_components_for_tests<R>(ids: &[&str], f: impl FnOnce() -> R) -> R {
     let mut sorted: Vec<String> = ids.iter().map(|s| (*s).to_owned()).collect();
     sorted.sort();
     sorted.dedup();
@@ -419,12 +416,8 @@ pub fn is_instance_identity_component(id: &str) -> bool {
 }
 
 fn preserved_eq_ignoring_instance_identity(a: &[(String, Tag)], b: &[(String, Tag)]) -> bool {
-    let mut ai = a
-        .iter()
-        .filter(|(k, _)| !is_instance_identity_component(k));
-    let mut bi = b
-        .iter()
-        .filter(|(k, _)| !is_instance_identity_component(k));
+    let mut ai = a.iter().filter(|(k, _)| !is_instance_identity_component(k));
+    let mut bi = b.iter().filter(|(k, _)| !is_instance_identity_component(k));
     loop {
         match (ai.next(), bi.next()) {
             (Some(x), Some(y)) if x == y => continue,
@@ -5504,13 +5497,22 @@ mod custom_data_boundary_tests {
 
             // Rule 2: ordinary copy keeps the ID; strip_instance_identity strips only the marked one.
             let whole_copy = charged.clone();
-            assert_eq!(whole_copy.data().and_then(|d| d.other(ID)), Some(&Tag::Long(101)));
+            assert_eq!(
+                whole_copy.data().and_then(|d| d.other(ID)),
+                Some(&Tag::Long(101))
+            );
             let mut stripped = charged.clone();
             stripped.strip_instance_identity();
             assert_eq!(stripped.data().and_then(|d| d.other(ID)), None);
-            assert_eq!(stripped.data().and_then(|d| d.other(OTHER)), Some(&Tag::Int(5)));
+            assert_eq!(
+                stripped.data().and_then(|d| d.other(OTHER)),
+                Some(&Tag::Int(5))
+            );
             // Original still keeps its ID.
-            assert_eq!(charged.data().and_then(|d| d.other(ID)), Some(&Tag::Long(101)));
+            assert_eq!(
+                charged.data().and_then(|d| d.other(ID)),
+                Some(&Tag::Long(101))
+            );
 
             // Rule 3: sync_matches detects an ID assigned or changed without a count change.
             assert!(!with_id_1.sync_matches(&bare));
