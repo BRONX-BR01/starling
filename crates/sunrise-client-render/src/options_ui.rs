@@ -2061,6 +2061,34 @@ impl OptionsUi {
             m.blur_search();
         }
     }
+    /// Synchronize `OptionsUi`'s own focus identity with game-level keyboard/controller navigation.
+    pub fn sync_navigation_focus(
+        &mut self,
+        s: &Settings,
+        size: (f32, f32),
+        pos: Option<(f32, f32)>,
+        keyboard: bool,
+    ) {
+        let Some((x, y)) = pos else {
+            return;
+        };
+        let layout = self.built_layout(s, size.0, size.1);
+        let (widgets, top, bottom, _) = layout.parts();
+        let visible = |wd: &Widget| !wd.list || (wd.y < bottom && wd.y + wd.h > top);
+        if let Some((idx, wd)) = widgets.iter().enumerate().find(|(_, wd)| {
+            visible(wd)
+                && ui::hovered((x, y), wd.x, wd.y, wd.w, wd.h)
+                && (!wd.list || y >= top && y < bottom)
+        }) {
+            self.focus = Some(focus_id(idx, wd));
+            self.focus_from_keyboard = keyboard;
+        }
+    }
+    /// Clear keyboard/controller navigation focus on this options screen.
+    pub fn clear_navigation_focus(&mut self) {
+        self.focus = None;
+        self.focus_from_keyboard = false;
+    }
     /// A switch from `sunrise-extras.txt` on the AI Agent page: "Caption: On".
     fn extra_button(&self, s: &Settings, item: crate::extras::Item) -> Widget {
         let label = Text::option_name_value(

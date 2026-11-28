@@ -903,9 +903,19 @@ impl crate::game::ClientGame<'_> {
             self.clear_screen_click_focus();
         }
         self.sync_mounted_focus(target);
+        if self.client.screen == Screen::Options {
+            let size = self.gui_size();
+            self.client.chat_ui.options.sync_navigation_focus(
+                &self.client.settings,
+                size,
+                Some(target.center()),
+                true,
+            );
+        }
         self.client.menu_focus.pending = None;
         self.client.menu_focus.nudge = None;
-        self.menu_pointer_to(event_loop, target.center());
+        // Vanilla `Screen.keyPressed` -> `changeFocus` does not move the mouse cursor, so
+        // focus moves must not park the pointer over the focused widget.
         // The key itself was narrated (`narrate_input`).
         self.key_focus_landed(event_loop, left, target);
     }
@@ -1333,6 +1343,7 @@ impl crate::game::ClientGame<'_> {
     /// before the next frame, so nothing stays highlighted.
     pub fn clear_screen_focus(&mut self) {
         self.client.menu_focus.clear_focus();
+        self.client.chat_ui.options.clear_navigation_focus();
     }
 
     /// A key pressed in a menu, before the screen takes it
