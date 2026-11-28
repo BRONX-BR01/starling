@@ -32,21 +32,9 @@ pub trait PayloadsBackendMut {
         player: PlayerRef,
         bundle: &PayloadBundle,
     ) -> Result<PayloadAccepted, PayloadSendError>;
-    /// Side: server.
-    /// Queue an already-validated `bundle` on each of `players`' connections, following
-    /// [`PlayerRef::send_bundled_payloads`]'s per-connection rules. Called by [`PayloadBundle`]'s
-    /// group send methods after validating [`PAYLOAD_BUNDLE_LIMIT`] and all typed tokens once at
-    /// the boundary. Each player whose send fails any entry or connection check is skipped for
-    /// the whole bundle and not counted. Publication waits for root commit; abort publishes
-    /// nothing.
-    fn players_send_bundled_payloads(
-        &mut self,
-        players: &[PlayerRef],
-        bundle: &PayloadBundle,
-    ) -> u32;
 }
 
-/// The group send, a method of the server host: no one player is its receiver.
+/// The group sends, methods of the server host: no one player is their receiver.
 #[sunrise_mod_api_macros::host_area]
 pub trait PayloadsServerHost {
     /// Side: server.
@@ -62,6 +50,20 @@ pub trait PayloadsServerHost {
         id: &PayloadId,
         bytes: PayloadBytes,
     ) -> u32;
+    /// Side: server.
+    /// Queue `bundle` as one vanilla play bundle (`ClientboundBundlePacket`) on each of
+    /// `players`' connections, following [`PlayerRef::send_bundled_payloads`]'s per-connection
+    /// rules. Validates [`PAYLOAD_BUNDLE_LIMIT`] and all typed tokens once at the boundary:
+    /// an over-limit bundle or stale token returns `Err` without sending to anyone. Each
+    /// player whose send fails any per-entry or per-connection check is skipped for the whole
+    /// bundle and not counted. Returns how many players accepted the bundle, which is `Ok(0)`
+    /// for an empty list after validation succeeds; a player listed twice is sent to twice.
+    /// Publication waits for root commit; abort publishes nothing.
+    fn players_send_bundled_payloads(
+        &mut self,
+        players: &[PlayerRef],
+        bundle: &PayloadBundle,
+    ) -> Result<u32, PayloadSendError>;
 }
 
 /// Client connection sends, available during configuration as well as play.

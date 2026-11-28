@@ -386,8 +386,10 @@ fn register(r: &mut dyn Registrar) {
 - **Bundled play payloads.** Build a reusable `PayloadBundle` with `PayloadBundle::new()`,
   `push(&to_client, &value)` (typed `ToClient` payloads) and `push_raw(&id, bytes)` (raw channels),
   then send it as one vanilla `ClientboundBundlePacket` to one player (`bundle.send(host, player)`
-  or `PlayerRef::send_bundled_payloads`) or any of `ToClient`'s player groups (`send_to_all`,
-  `send_in_level`, `send_near`, `send_tracking_chunk`, `send_tracking_entity`). Vanilla handles the entries in order inside
+  or `PlayerRef::send_bundled_payloads`), an arbitrary player slice
+  (`ServerHost::players_send_bundled_payloads(players, &bundle)`), or any of `ToClient`'s player
+  groups (`send_to_all`, `send_in_level`, `send_near`, `send_tracking_chunk`,
+  `send_tracking_entity`). Vanilla handles the entries in order inside
   one bundle. Empty bundles are allowed; more than `PAYLOAD_BUNDLE_LIMIT` (4096) entries return
   `BundleTooLarge`; sends outside play return `WrongProtocol`; `Droppable` channels return
   `DroppableInBundle`. A bundle is never sent in part.

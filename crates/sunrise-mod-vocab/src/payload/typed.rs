@@ -331,8 +331,7 @@ pub(super) fn collect_in_level(host: &dyn ServerHost, level: LevelRef) -> Option
         players.push(player);
         ControlFlow::Continue(())
     }) {
-        Ok(ControlFlow::Continue(())) => Some(players),
-        Ok(ControlFlow::Break(())) => unreachable!("visitor always returns Continue"),
+        Ok(_) => Some(players),
         Err(_) => None,
     }
 }
@@ -357,8 +356,7 @@ pub(super) fn collect_near(
         }
         ControlFlow::Continue(())
     }) {
-        Ok(ControlFlow::Continue(())) => Some(near),
-        Ok(ControlFlow::Break(())) => unreachable!("visitor always returns Continue"),
+        Ok(_) => Some(near),
         Err(_) => None,
     }
 }

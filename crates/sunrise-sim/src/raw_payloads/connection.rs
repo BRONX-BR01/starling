@@ -252,10 +252,12 @@ impl Connection {
     }
     /// The I/O executor starts a fresh configuration before accepting application bytes.
     pub fn begin_configuration(&self) {
-        let mut current = self.current.lock().unwrap();
-        current.connection_type = None;
-        if let Some(old) = current.epoch.take() {
-            drop(current);
+        let old = {
+            let mut current = self.current.lock().unwrap();
+            current.connection_type = None;
+            current.epoch.take()
+        };
+        if let Some(old) = old {
             old.invalidate();
         }
         self.clear_payloads();

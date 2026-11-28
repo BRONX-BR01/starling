@@ -178,15 +178,6 @@ impl<'a> ValidatedBundle<'a> {
         Ok(Self { entries })
     }
 
-    /// Wrap a `bundle` whose entry count and typed tokens were already validated at the
-    /// `PayloadBundle` send boundary, without re-checking them per send.
-    pub fn from_checked(bundle: &'a mod_api::PayloadBundle) -> Self {
-        let raw_entries = mod_api::__private::game::bundled_payloads(bundle);
-        debug_assert!(raw_entries.len() <= mod_api::PAYLOAD_BUNDLE_LIMIT);
-        let entries = raw_entries.map(|(id, bytes, _)| (id, bytes)).collect();
-        Self { entries }
-    }
-
     pub fn entries(&self) -> &[(&'a PayloadId, &'a [u8])] {
         &self.entries
     }

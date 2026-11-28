@@ -172,25 +172,6 @@ impl crate::prelude::PayloadsBackendMut for Double {
         self.sent_bundles.push((player.entity().id(), entries));
         Ok(PayloadAccepted::Queued)
     }
-    fn players_send_bundled_payloads(
-        &mut self,
-        players: &[PlayerRef],
-        bundle: &PayloadBundle,
-    ) -> u32 {
-        assert!(!self.tracking_unavailable, "tried delivery after a refusal");
-        let entries: Vec<(String, Vec<u8>)> = mod_vocab::__private::game::bundled_payloads(bundle)
-            .map(|(id, bytes, _)| (id.0.clone(), bytes.to_vec()))
-            .collect();
-        let mut accepted = 0u32;
-        for &player in players {
-            if !self.refused.contains(&player) {
-                self.sent_bundles
-                    .push((player.entity().id(), entries.clone()));
-                accepted += 1;
-            }
-        }
-        accepted
-    }
 }
 impl Double {
     fn validate_bundle(
@@ -235,6 +216,23 @@ impl crate::prelude::PayloadsServerHost for Double {
                 .is_ok()
             })
             .count() as u32
+    }
+    fn players_send_bundled_payloads(
+        &mut self,
+        players: &[PlayerRef],
+        bundle: &PayloadBundle,
+    ) -> Result<u32, PayloadSendError> {
+        assert!(!self.tracking_unavailable, "tried delivery after a refusal");
+        let entries = self.validate_bundle(bundle)?;
+        let mut accepted = 0u32;
+        for &player in players {
+            if !self.refused.contains(&player) {
+                self.sent_bundles
+                    .push((player.entity().id(), entries.clone()));
+                accepted += 1;
+            }
+        }
+        Ok(accepted)
     }
 }
 
@@ -468,7 +466,7 @@ fn bundle_recipients(host: &Double) -> Vec<u32> {
 #[test]
 fn payload_bundle_reaches_every_target_and_reuses_staged_entries() {
     let (mut host, down, _) = setup();
-    let mut bundle = PayloadBundle::with_capacity(3);
+    let mut bundle = PayloadBundle::new();
     bundle
         .push(&down, &Counter { counter: 7 })
         .unwrap()
@@ -490,6 +488,28 @@ fn payload_bundle_reaches_every_target_and_reuses_staged_entries() {
     assert_eq!(bundle_recipients(&host), [2]);
     assert_eq!(host.sent_bundles[0].1, expected);
     host.sent_bundles.clear();
+
+    // Arbitrary player slice via PayloadsServerHost.
+    assert_eq!(
+        crate::prelude::PayloadsServerHost::players_send_bundled_payloads(
+            &mut host,
+            &[player(1), player(3), player(1)],
+            &bundle,
+        ),
+        Ok(3)
+    );
+    assert_eq!(bundle_recipients(&host), [1, 3, 1]);
+    assert!(
+        host.sent_bundles
+            .iter()
+            .all(|(_, entries)| *entries == expected)
+    );
+    host.sent_bundles.clear();
+    assert_eq!(
+        crate::prelude::PayloadsServerHost::players_send_bundled_payloads(&mut host, &[], &bundle),
+        Ok(0)
+    );
+    assert!(host.sent_bundles.is_empty());
 
     assert_eq!(bundle.send_to_all(&mut host), Ok(4));
     assert_eq!(bundle_recipients(&host), [1, 2, 3, 4]);
@@ -566,17 +586,36 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
     let chunk = ChunkRef::new(overworld(), [0, 0]);
     let entity = EntityRef::new(WorldEpoch::new(1), 9);
 
-    let mut oversized = PayloadBundle::with_capacity(PAYLOAD_BUNDLE_LIMIT + 1);
+    // Pin 4097 and 4096 independently of PAYLOAD_BUNDLE_LIMIT.
+    let mut oversized = PayloadBundle::new();
     let raw = PayloadId("test:raw".into());
-    for _ in 0..=PAYLOAD_BUNDLE_LIMIT {
+    for _ in 0..4097 {
         oversized.push_raw(&raw, PayloadBytes(vec![1]));
     }
     let too_large = PayloadSendError::BundleTooLarge {
-        count: (PAYLOAD_BUNDLE_LIMIT + 1) as u64,
-        limit: PAYLOAD_BUNDLE_LIMIT as u64,
+        count: 4097,
+        limit: 4096,
     };
     host.lookups.set(0);
     assert_eq!(oversized.send(&mut host, player(1)).unwrap_err(), too_large);
+    assert_eq!(
+        crate::prelude::PayloadsServerHost::players_send_bundled_payloads(
+            &mut host,
+            &[player(1)],
+            &oversized,
+        )
+        .unwrap_err(),
+        too_large
+    );
+    assert_eq!(
+        crate::prelude::PayloadsServerHost::players_send_bundled_payloads(
+            &mut host,
+            &[],
+            &oversized,
+        )
+        .unwrap_err(),
+        too_large
+    );
     assert_eq!(oversized.send_to_all(&mut host).unwrap_err(), too_large);
     assert_eq!(
         oversized.send_in_level(&mut host, overworld()).unwrap_err(),
@@ -614,6 +653,15 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
     host.lookups.set(0);
     assert_eq!(
         with_stale.send(&mut host, player(1)).unwrap_err(),
+        stale_err
+    );
+    assert_eq!(
+        crate::prelude::PayloadsServerHost::players_send_bundled_payloads(
+            &mut host,
+            &[player(1)],
+            &with_stale,
+        )
+        .unwrap_err(),
         stale_err
     );
     assert_eq!(with_stale.send_to_all(&mut host).unwrap_err(), stale_err);

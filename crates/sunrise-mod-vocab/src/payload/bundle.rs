@@ -31,7 +31,7 @@ struct BundledEntry {
 /// play return [`PayloadSendError::WrongProtocol`]; `Droppable` channels return
 /// [`PayloadSendError::DroppableInBundle`]. A bundle is never sent in part.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-// exhaustive: its entries are private; build one with `new`, `push` and `push_raw`.
+#[non_exhaustive]
 // no wire: a reusable server-to-client send builder, not wire payload data.
 pub struct PayloadBundle {
     entries: Vec<BundledEntry>,
@@ -41,13 +41,6 @@ impl PayloadBundle {
     /// Start an empty payload bundle.
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Start an empty payload bundle with room for `capacity` entries.
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self {
-            entries: Vec::with_capacity(capacity),
-        }
     }
 
     /// How many payloads have been pushed into this bundle.
@@ -128,9 +121,7 @@ impl PayloadBundle {
         if players.is_empty() {
             return Ok(0);
         }
-        Ok(crate::backend_mut_of(host)
-            .ok_or(PayloadSendError::Unavailable)?
-            .players_send_bundled_payloads(players, self))
+        host.players_send_bundled_payloads(players, self)
     }
 
     /// Queue this bundle to `player` through [`PlayerRef::send_bundled_payloads`].

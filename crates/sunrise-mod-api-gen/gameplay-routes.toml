@@ -2229,7 +2229,7 @@ borrow = "mutable"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::payload_transport::PayloadTransportGameExt1<'_>"
 
-[host.server."PayloadsBackendMut::players_send_bundled_payloads"]
+[host.server."PayloadsServerHost::players_send_bundled_payloads"]
 borrow = "mutable"
 kind = "shared_trait"
 owner = "::sunrise_gameplay_common::game::payload_transport::PayloadTransportGameExt1<'_>"

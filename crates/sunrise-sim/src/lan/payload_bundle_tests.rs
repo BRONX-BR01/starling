@@ -3,8 +3,8 @@
 use crate::lan::PlayerSender;
 use crate::raw_payloads::{Endpoint, Side, Transport, ValidatedBundle};
 use mod_api::{
-    Hooks, IPayloadContext, IPayloadHandler, ModEntry, PAYLOAD_BUNDLE_LIMIT, PayloadBundle,
-    PayloadBytes, PayloadFrameStage, PayloadId, PayloadSendError, Registrar,
+    Hooks, IPayloadContext, IPayloadHandler, ModEntry, PayloadBundle, PayloadBytes,
+    PayloadFrameStage, PayloadId, PayloadSendError, Registrar,
 };
 use std::sync::{Arc, atomic::Ordering};
 use sunrise_protocol::connection::Framing;
@@ -86,7 +86,7 @@ fn expected_custom_payload(channel: &str, body: &[u8]) -> Vec<u8> {
 }
 
 fn raw_bundle(entries: &[(&PayloadId, &[u8])]) -> PayloadBundle {
-    let mut bundle = PayloadBundle::with_capacity(entries.len());
+    let mut bundle = PayloadBundle::new();
     for &(id, bytes) in entries {
         bundle.push_raw(id, PayloadBytes(bytes.to_vec()));
     }
@@ -170,13 +170,13 @@ fn play_bundle_refusals_are_atomic_and_refund_rollback() {
         assert_eq!(sender.pending.load(Ordering::SeqCst), 0);
         assert!(out().is_empty());
 
-        // Over the vanilla 4096-entry limit.
-        let too_many: Vec<(&PayloadId, &[u8])> = vec![(&a, &[1]); PAYLOAD_BUNDLE_LIMIT + 1];
+        // Over the vanilla 4096-entry limit (pinned independently of PAYLOAD_BUNDLE_LIMIT).
+        let too_many: Vec<(&PayloadId, &[u8])> = vec![(&a, &[1]); 4097];
         assert_eq!(
             prepare_raw(&endpoint, &epoch, &too_many).err(),
             Some(PayloadSendError::BundleTooLarge {
-                count: (PAYLOAD_BUNDLE_LIMIT + 1) as u64,
-                limit: PAYLOAD_BUNDLE_LIMIT as u64,
+                count: 4097,
+                limit: 4096,
             })
         );
 
