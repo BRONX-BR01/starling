@@ -717,9 +717,14 @@ impl crate::game::ClientGame<'_> {
     }
 
     fn pad_click_at(&mut self, event_loop: &dyn EventLoopCtl, at: (f32, f32), right: bool) {
+        let saved = self.pad_focus_mode().then_some(self.client.cursor);
         self.pad_pointer_to(event_loop, at);
         self.pad_pointer_button(event_loop, right, true);
         self.pad_pointer_button(event_loop, right, false);
+        if let Some(prev) = saved {
+            self.pad_pointer_to(event_loop, prev);
+            self.client.pad.0.menu.pos = None;
+        }
     }
 
     /// The wheel event being handled only scrolls (`MenuCursor::stick_scroll`).
@@ -800,6 +805,7 @@ impl crate::game::ClientGame<'_> {
             if let Some(target) = first {
                 self.pad_focus_selects_row(target);
             }
+            return;
         }
         let at = first.map_or(self.client.cursor, |t| t.center());
         self.pad_pointer_to(event_loop, at);
@@ -1542,9 +1548,8 @@ impl crate::game::ClientGame<'_> {
         self.sync_mounted_focus(target);
         self.client.pad.0.menu.pending = None;
         self.client.pad.0.menu.nudge = None;
-        if !self.client.pad.0.menu.held[0] {
-            self.pad_pointer_to(event_loop, target.center());
-        }
+        // Vanilla `Screen.keyPressed` -> `changeFocus` does not move the mouse cursor, so
+        // `isHovered` stays false and `WidgetTooltipHolder` uses `BelowOrAbove`.
         if self.client.pad.0.menu.keyboard {
             // The key itself was narrated (`narrate_input`).
             self.key_focus_landed(event_loop, left, target);
@@ -2447,36 +2452,15 @@ impl crate::game::ClientGame<'_> {
             let (screen, rect) = (self.key_screen(), focus.rect);
             Some(FocusName { screen, rect, name })
         });
-        let Some(focus) = self.client.pad.0.menu.focus else {
+        if self.client.pad.0.menu.focus.is_none() {
             return;
-        };
+        }
         // Includes focus restored or followed directly above, not only explicit
         // pad_focus_on landings. The pad now owns the screen's focus mark.
         if !self.client.pad.0.menu.keyboard
             && let Some(title) = self.client.title.0.as_mut()
         {
             title.missing_mods_pad_focus();
-        }
-        if self.client.pad.0.menu.pos.is_none() || self.client.pad.0.menu.held.iter().any(|h| *h) {
-            return;
-        }
-        let at = match self.client.pad.0.menu.nudge {
-            Some((rect, x)) if rect == focus.rect => (x, focus.center().1),
-            _ => focus.center(),
-        };
-        // A text field the keyboard focused keeps the pointer where its
-        // click put the caret.
-        let [x, y, w, h] = focus.rect;
-        let inside = (x..x + w).contains(&self.client.cursor.0)
-            && (y..y + h).contains(&self.client.cursor.1);
-        if self.client.pad.0.menu.keyboard
-            && matches!(focus.kind, Kind::Field | Kind::Mounted { field: true, .. })
-            && inside
-        {
-            return;
-        }
-        if (at.0 - self.client.cursor.0).abs() > 0.5 || (at.1 - self.client.cursor.1).abs() > 0.5 {
-            self.pad_pointer_to(event_loop, at);
         }
     }
 

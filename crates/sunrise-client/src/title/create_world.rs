@@ -533,7 +533,8 @@ impl Title {
             );
         }
     }
-    /// The hovered widget's tooltip, wrapped to Tooltip's 170 pixels.
+    /// The hovered or keyboard-focused widget's tooltip (`WidgetTooltipHolder`), wrapped to
+    /// Tooltip's 170 pixels.
     pub(super) fn create_tooltip(
         &self,
         atlas: &HudAtlas,
@@ -545,37 +546,132 @@ impl Title {
     ) {
         let (w, h) = (batch.width.ceil(), batch.height.ceil());
         let (gx, gy) = grid(w, h, o.tab);
-        let over = |x: f32, y: f32, width: f32| ui::hovered(cursor, x, y, width, 20.0);
-        let text = match o.tab {
-            0 if over(gx + 1.0, gy + 13.0, 208.0) => Some(Text::translate(
-                "selectWorld.targetFolder",
-                &[Text::literal(self.target_folder(name)).italic()],
-            )),
-            0 if over(gx, gy + 41.0, 210.0) => Some(Text::translate(
-                &format!("{}.info", game_mode(creative, o.hardcore)),
-                &[],
-            )),
-            0 if over(gx, gy + 69.0, 210.0) => Some(Text::translate(
-                &format!("options.difficulty.{}.info", DIFFICULTIES[o.difficulty()]),
-                &[],
-            )),
-            0 if over(gx, gy + 97.0, 210.0) => {
-                Some(Text::translate("selectWorld.allowCommands.info", &[]))
-            }
+        let (focused_rect, keyboard_input) = crate::widgets::tooltip_focus();
+        let show =
+            |x: f32, y: f32, width: f32| -> Option<([f32; 4], ui::WidgetTooltipPositioner)> {
+                let rect = [x, y, width, 20.0];
+                let hovered = ui::hovered(cursor, x, y, width, 20.0);
+                let focused = focused_rect.is_some_and(|f| {
+                    (f[0] - rect[0]).abs() < 0.5
+                        && (f[1] - rect[1]).abs() < 0.5
+                        && (f[2] - rect[2]).abs() < 0.5
+                        && (f[3] - rect[3]).abs() < 0.5
+                });
+                ui::widget_tooltip_display(hovered, focused, keyboard_input).map(|pos| (rect, pos))
+            };
+        let tip = match o.tab {
+            0 => show(gx + 1.0, gy + 13.0, 208.0)
+                .map(|(r, p)| {
+                    (
+                        Text::translate(
+                            "selectWorld.targetFolder",
+                            &[Text::literal(self.target_folder(name)).italic()],
+                        ),
+                        r,
+                        p,
+                    )
+                })
+                .or_else(|| {
+                    show(gx, gy + 41.0, 210.0).map(|(r, p)| {
+                        (
+                            Text::translate(
+                                &format!("{}.info", game_mode(creative, o.hardcore)),
+                                &[],
+                            ),
+                            r,
+                            p,
+                        )
+                    })
+                })
+                .or_else(|| {
+                    show(gx, gy + 69.0, 210.0).map(|(r, p)| {
+                        (
+                            Text::translate(
+                                &format!(
+                                    "options.difficulty.{}.info",
+                                    DIFFICULTIES[o.difficulty()]
+                                ),
+                                &[],
+                            ),
+                            r,
+                            p,
+                        )
+                    })
+                })
+                .or_else(|| {
+                    show(gx, gy + 97.0, 210.0).map(|(r, p)| {
+                        (Text::translate("selectWorld.allowCommands.info", &[]), r, p)
+                    })
+                }),
             // WorldTab: the Amplified preset's help text on the type button.
-            1 if o.custom_preset.is_none()
-                && o.world_type == crate::save::WorldPreset::Amplified
-                && over(gx, gy, 150.0) =>
-            {
-                Some(Text::translate("generator.minecraft.amplified.info", &[]))
-            }
-            1 if over(gx + 266.0, gy + 73.0, 44.0) => {
-                Some(Text::translate("selectWorld.mapFeatures.info", &[]))
-            }
+            1 => (o.custom_preset.is_none() && o.world_type == crate::save::WorldPreset::Amplified)
+                .then(|| show(gx, gy, 150.0))
+                .flatten()
+                .map(|(r, p)| {
+                    (
+                        Text::translate("generator.minecraft.amplified.info", &[]),
+                        r,
+                        p,
+                    )
+                })
+                .or_else(|| {
+                    show(gx + 266.0, gy + 73.0, 44.0)
+                        .map(|(r, p)| (Text::translate("selectWorld.mapFeatures.info", &[]), r, p))
+                }),
             _ => None,
         };
-        if let Some(text) = text {
-            ui::tooltip(batch, atlas, &atlas.font.split(&text, 170.0), cursor);
+        if let Some((text, rect, positioner)) = tip {
+            ui::tooltip_widget_styled(
+                batch,
+                atlas,
+                &atlas.font.split(&text, 170.0),
+                None,
+                positioner,
+                cursor,
+                rect,
+            );
         }
+    }
+}
+
+#[cfg(test)]
+mod create_tooltip_tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_focused_game_mode_tooltip_draws_below_button_without_overlap() {
+        let atlas = HudAtlas::boot();
+        let mut batch = HudBatch::new(
+            [854, 480],
+            crate::hud::GuiScale {
+                requested: 1,
+                unicode: false,
+            },
+        );
+        let (w, h) = (batch.width.ceil(), batch.height.ceil());
+        let (gx, gy) = grid(w, h, 0);
+        let game_mode_rect = [gx, gy + 41.0, 210.0, 20.0];
+        let title = Title::new(std::path::PathBuf::new(), std::path::Path::new(""), "");
+        let opts = WorldOptions::default();
+
+        // Cursor away from the button, keyboard focus on Game Mode -> BelowOrAbove.
+        crate::widgets::set_tooltip_focus(Some(game_mode_rect), true);
+        title.create_tooltip(&atlas, &mut batch, (0.0, 0.0), "New World", false, &opts);
+        crate::widgets::set_tooltip_focus(None, false);
+
+        assert!(
+            !batch.vertices.is_empty(),
+            "keyboard-focused Game Mode button must render its tooltip"
+        );
+        let min_y = batch
+            .vertices
+            .iter()
+            .map(|v| v.pos[1])
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            min_y >= game_mode_rect[1] + game_mode_rect[3],
+            "BelowOrAbove tooltip top ({min_y}) must sit below Game Mode button bottom ({})",
+            game_mode_rect[1] + game_mode_rect[3]
+        );
     }
 }

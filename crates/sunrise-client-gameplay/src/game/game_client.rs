@@ -2331,6 +2331,10 @@ impl crate::game::ClientGame<'_> {
             return batch;
         }
         if self.client.title.0.is_some() {
+            sunrise_client::widgets::set_tooltip_focus(
+                self.pad_focus_rect(),
+                self.client.narration.input_type().is_keyboard(),
+            );
             // TitleScreen.extractRenderState, then ToastManager over it: vanilla
             // draws the toast manager on every screen, so a pack download or a
             // resource-reload failure still shows on the title (#4428).

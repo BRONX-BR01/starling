@@ -1810,9 +1810,6 @@ pub struct OptionsUi {
     /// The glyphs menus show (`Glyphs::of`: the setting, else the pad's family, and a Nintendo
     /// pad's letters when it goes by them). The game sets it each frame.
     pub pad_glyphs: crate::pad_glyph::Glyphs,
-    /// The pad's focus drives the page: its hidden pointer sits mid-widget, so a tooltip goes
-    /// under the widget instead of beside the pointer.
-    pub pad_driving: bool,
     pub languages: Vec<LanguageInfo>,
     language_choice: Option<String>,
     language_search: ui::EditBox,
@@ -1925,7 +1922,6 @@ impl Default for OptionsUi {
             pending_mod_key: None,
             selected_pad_action: None,
             pad_glyphs: crate::pad_glyph::Glyphs::default(),
-            pad_driving: false,
             languages: Vec::new(),
             language_choice: None,
             language_search: search,
