@@ -930,7 +930,14 @@ impl crate::game::ClientGame<'_> {
         out: &mut Vec<Vertex>,
     ) -> Option<Range<usize>> {
         let view_camera = explicit_view.map_or(render_origin, |v| DVec3::from(v.camera.position));
-        let entity = entity_render_state(mob, id, partial, view_camera);
+        let mut entity = entity_render_state(mob, id, partial, view_camera);
+        let player_model = (&*mob.kind.id == PLAYER).then_some(if mob.slim {
+            PlayerModel::Slim
+        } else {
+            PlayerModel::Wide
+        });
+        let entity_id = (stock_ctx.in_world && id != 0).then_some(id);
+        self.apply_render_state_modifiers(&mob.kind.id, player_model, entity_id, &mut entity);
         let feet = mob.previous.lerp(mob.position, f64::from(partial));
         let feet = DVec3::new(feet.x, feet.y, feet.z);
         let pose = mob_pose(

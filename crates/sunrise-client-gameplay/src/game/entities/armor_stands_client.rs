@@ -680,7 +680,14 @@ impl ClientGame<'_> {
             let pos = a.render_position(f64::from(partial));
             let at = [pos.x, pos.y, pos.z];
             let body_rot = a.render_yaw(partial);
-            let entity_state = armor_stand_render_state(a, at, body_rot, partial, self.common.world.game_time);
+            let mut entity_state =
+                armor_stand_render_state(a, at, body_rot, partial, self.common.world.game_time);
+            self.apply_render_state_modifiers(
+                TYPE_ID,
+                None,
+                (world_partial.is_some() && a.id != 0).then_some(a.id),
+                &mut entity_state,
+            );
             let block = [
                 at[0].floor() as i32,
                 at[1].floor() as i32,

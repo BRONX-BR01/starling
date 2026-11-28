@@ -403,6 +403,8 @@ pub(in crate::game) mod native_dynamic_textures;
 #[cfg(feature = "client")]
 #[path = "modding/native_entity_layers.rs"]
 pub mod native_entity_layers;
+#[path = "modding/native_render_state_modifiers.rs"]
+pub mod native_render_state_modifiers;
 #[path = "modding/native_entity_previous_client.rs"]
 pub(in crate::game) mod native_entity_previous_client;
 #[cfg(all(test, feature = "client"))]

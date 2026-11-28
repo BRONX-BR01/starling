@@ -4,7 +4,8 @@ use mod_api::{
     ClientMiningPrediction, ClientPacket, ClientReloadListeners, ColoredLight,
     EmissiveSpriteRegistration, EntityLayers, EntityRef, FrameModel, FrameModelEdit, GameMode,
     GuiCanvas, GuiLayerRegistrar, HandDrawContext, HandRender, Identifier, InteractionAttempt,
-    InteractionKey, LevelRef, NameTagLine, PanelEvent, PlayerRef, RandomSource, ScreenOpening,
+    InteractionKey, LevelRef, NameTagLine, PanelEvent, PlayerRef, RandomSource,
+    RenderStateModifiers, ScreenOpening,
     ScreenView, ScreenWidgets, ScreenshotImage, SoundPlay, TooltipElement, TriState,
 };
 use std::time::Duration;
