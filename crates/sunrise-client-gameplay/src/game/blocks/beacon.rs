@@ -182,11 +182,13 @@ impl crate::game::ClientGame<'_> {
             .map(|(x, y)| [x + SHIFT, y, 22.0, 22.0])
             .collect()
     }
-    /// Directly activate a beacon button by its bound native action payload, without coordinate
+    /// Directly activate a beacon button by its bound native action, without coordinate
     /// re-hit-testing. Returns `false` when the button's live preconditions fail (declined press).
-    pub(in crate::game) fn beacon_press_child(&mut self, payload: u32) -> bool {
-        let subkind = payload >> 16;
-        let effect = (payload & 0xFFFF) as usize;
+    pub(in crate::game) fn beacon_press_child(
+        &mut self,
+        action: crate::game::client_side::screen_widgets::BeaconAction,
+    ) -> bool {
+        use crate::game::client_side::screen_widgets::BeaconAction;
         let levels = self.beacon_levels();
         let Some((sel, paid)) = self
             .common
@@ -197,9 +199,9 @@ impl crate::game::ClientGame<'_> {
         else {
             return false;
         };
-        match subkind {
-            0 | 1 => {
-                let primary = subkind == 1;
+        match action {
+            BeaconAction::Power { primary, effect } => {
+                let effect = usize::from(effect);
                 if effect >= EFFECTS.len() {
                     return false;
                 }
@@ -229,7 +231,7 @@ impl crate::game::ClientGame<'_> {
                     false
                 }
             }
-            2 => {
+            BeaconAction::Upgrade => {
                 if levels >= 4
                     && let Some(p) = sel[0]
                     && sel[1] != Some(p)
@@ -242,7 +244,7 @@ impl crate::game::ClientGame<'_> {
                     false
                 }
             }
-            3 => {
+            BeaconAction::Confirm => {
                 if paid && sel[0].is_some() {
                     self.play_audio("minecraft:ui.button.click", None, 0.25, 1.0);
                     self.confirm_beacon(sel);
@@ -252,12 +254,11 @@ impl crate::game::ClientGame<'_> {
                     false
                 }
             }
-            4 => {
+            BeaconAction::Cancel => {
                 self.play_audio("minecraft:ui.button.click", None, 0.25, 1.0);
                 self.close_beacon_screen();
                 true
             }
-            _ => false,
         }
     }
     pub(in crate::game::client_side) fn beacon_click(&mut self, local: (f32, f32)) -> bool {
@@ -495,6 +496,7 @@ impl crate::game::ClientGame<'_> {
                 }
             }
         };
+        use crate::game::client_side::screen_widgets::{BeaconAction, InventoryNativeAction};
         for (e, x, y, primary) in buttons {
             let tier = EFFECTS[e].1;
             let active = if primary {
@@ -513,7 +515,11 @@ impl crate::game::ClientGame<'_> {
                 if primary { "primary" } else { "secondary" },
                 EFFECTS[e].0
             );
-            let tag = (2 << 32) | (u64::from(primary) << 16) | (e as u64);
+            let tag = InventoryNativeAction::Beacon(BeaconAction::Power {
+                primary,
+                effect: e as u16,
+            })
+            .encode();
             sunrise_client::widgets::with_native_action(tag, || {
                 button(batch, x, y, active, selected, &icon, &key, None);
             });
@@ -521,7 +527,8 @@ impl crate::game::ClientGame<'_> {
         if let Some(p) = sel[0] {
             let (x, y) = upgrade_button();
             let icon = format!("mob_effect/{}", EFFECTS[p].0);
-            sunrise_client::widgets::with_native_action((2 << 32) | (2 << 16), || {
+            let tag = InventoryNativeAction::Beacon(BeaconAction::Upgrade).encode();
+            sunrise_client::widgets::with_native_action(tag, || {
                 button(
                     batch,
                     x,
@@ -535,7 +542,8 @@ impl crate::game::ClientGame<'_> {
             });
         }
         let confirm_label = Text::translate("gui.done", &[]);
-        sunrise_client::widgets::with_native_action((2 << 32) | (3 << 16), || {
+        let confirm_tag = InventoryNativeAction::Beacon(BeaconAction::Confirm).encode();
+        sunrise_client::widgets::with_native_action(confirm_tag, || {
             button(
                 batch,
                 164.0,
@@ -548,7 +556,8 @@ impl crate::game::ClientGame<'_> {
             );
         });
         let cancel_label = Text::translate("gui.cancel", &[]);
-        sunrise_client::widgets::with_native_action((2 << 32) | (4 << 16), || {
+        let cancel_tag = InventoryNativeAction::Beacon(BeaconAction::Cancel).encode();
+        sunrise_client::widgets::with_native_action(cancel_tag, || {
             button(
                 batch,
                 190.0,

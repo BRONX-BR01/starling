@@ -1184,7 +1184,9 @@ impl crate::game::ClientGame<'_> {
         edit.message = message;
         edit.text_color = u32::MAX;
         edit.max_length = anvil::NAME_CHARS;
-        sunrise_client::widgets::with_native_action(3 << 32, || {
+        let tag =
+            crate::game::client_side::screen_widgets::InventoryNativeAction::AnvilName.encode();
+        sunrise_client::widgets::with_native_action(tag, || {
             edit.draw(batch, &self.client.gui.atlas, None);
         });
     }

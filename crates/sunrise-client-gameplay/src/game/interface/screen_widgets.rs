@@ -35,6 +35,122 @@ use sunrise_gameplay_common::game::api_values::{TryIntoApi, TryIntoEngine};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
+/// Bound action on a beacon screen button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::game) enum BeaconAction {
+    Power { primary: bool, effect: u16 },
+    Upgrade,
+    Confirm,
+    Cancel,
+}
+
+/// Bound action on a recipe book (vanilla or mod-menu) widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::game) enum RecipeBookAction {
+    Toggle,
+    Search,
+    Filter,
+    PageForward,
+    PageBackward,
+    CategoryPageForward,
+    CategoryPageBackward,
+    Tab(u16),
+    Slot(u16),
+    OverlayRecipe(u16),
+}
+
+/// Typed encoding for `Screen::Inventory` `native_action` tags across all four subsystems.
+/// This is the sole owner of the bit layout stored in `EngineChildSlot::native_action`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::game) enum InventoryNativeAction {
+    MerchantTrade(u32),
+    Beacon(BeaconAction),
+    AnvilName,
+    RecipeBook(RecipeBookAction),
+}
+
+impl InventoryNativeAction {
+    pub(in crate::game) fn encode(self) -> u64 {
+        match self {
+            Self::MerchantTrade(row) => (1 << 32) | u64::from(row),
+            Self::Beacon(action) => {
+                let payload: u32 = match action {
+                    BeaconAction::Power { primary, effect } => {
+                        (u32::from(primary) << 16) | u32::from(effect)
+                    }
+                    BeaconAction::Upgrade => 2 << 16,
+                    BeaconAction::Confirm => 3 << 16,
+                    BeaconAction::Cancel => 4 << 16,
+                };
+                (2 << 32) | u64::from(payload)
+            }
+            Self::AnvilName => 3 << 32,
+            Self::RecipeBook(action) => {
+                let payload: u32 = match action {
+                    RecipeBookAction::Toggle => 0,
+                    RecipeBookAction::Search => 1,
+                    RecipeBookAction::Filter => 2,
+                    RecipeBookAction::PageForward => 3,
+                    RecipeBookAction::PageBackward => 4,
+                    RecipeBookAction::CategoryPageForward => 5,
+                    RecipeBookAction::CategoryPageBackward => 6,
+                    RecipeBookAction::Tab(idx) => (1 << 16) | u32::from(idx),
+                    RecipeBookAction::Slot(idx) => (2 << 16) | u32::from(idx),
+                    RecipeBookAction::OverlayRecipe(idx) => (3 << 16) | u32::from(idx),
+                };
+                (4 << 32) | u64::from(payload)
+            }
+        }
+    }
+
+    pub(in crate::game) fn decode(tag: u64) -> Option<Self> {
+        let subsystem = tag >> 32;
+        let payload = (tag & 0xFFFF_FFFF) as u32;
+        match subsystem {
+            1 => Some(Self::MerchantTrade(payload)),
+            2 => {
+                let subkind = payload >> 16;
+                let value = (payload & 0xFFFF) as u16;
+                let action = match subkind {
+                    0 => BeaconAction::Power {
+                        primary: false,
+                        effect: value,
+                    },
+                    1 => BeaconAction::Power {
+                        primary: true,
+                        effect: value,
+                    },
+                    2 => BeaconAction::Upgrade,
+                    3 => BeaconAction::Confirm,
+                    4 => BeaconAction::Cancel,
+                    _ => return None,
+                };
+                Some(Self::Beacon(action))
+            }
+            3 => (payload == 0).then_some(Self::AnvilName),
+            4 => {
+                let subkind = payload >> 16;
+                let value = (payload & 0xFFFF) as u16;
+                let action = match (subkind, value) {
+                    (0, 0) => RecipeBookAction::Toggle,
+                    (0, 1) => RecipeBookAction::Search,
+                    (0, 2) => RecipeBookAction::Filter,
+                    (0, 3) => RecipeBookAction::PageForward,
+                    (0, 4) => RecipeBookAction::PageBackward,
+                    (0, 5) => RecipeBookAction::CategoryPageForward,
+                    (0, 6) => RecipeBookAction::CategoryPageBackward,
+                    (1, idx) => RecipeBookAction::Tab(idx),
+                    (2, idx) => RecipeBookAction::Slot(idx),
+                    (3, idx) => RecipeBookAction::OverlayRecipe(idx),
+                    _ => return None,
+                };
+                Some(Self::RecipeBook(action))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// One engine-drawn widget listed on the active screen instance.
 #[derive(Clone, Debug)]
 pub(in crate::game) struct EngineChildSlot {
@@ -1568,65 +1684,87 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
+    fn finish_container_child_press(&mut self, physical: bool, handled: bool) -> bool {
+        if handled && physical {
+            self.client.inv_clicks.skip_release();
+        }
+        handled
+    }
+
+    fn consume_container_child_release(&mut self, button: MouseButton) -> bool {
+        matches!(button, MouseButton::Left | MouseButton::Right)
+            && self.inventory_mouse_release(button == MouseButton::Right)
+    }
+
     fn inventory_press_child(
         &mut self,
         tag: u64,
         button: MouseButton,
         mapped_cursor: (f32, f32),
         original_rect: [f32; 4],
-        capture_drag: bool,
+        physical: bool,
     ) -> bool {
+        let Some(action) = InventoryNativeAction::decode(tag) else {
+            return false;
+        };
         let left = button == MouseButton::Left;
         let right = button == MouseButton::Right;
-        let subsystem = tag >> 32;
-        let payload = (tag & 0xFFFF_FFFF) as u32;
-        let handled = match subsystem {
-            1 => left && self.merchant_press_child(payload as usize),
-            2 => left && self.beacon_press_child(payload),
-            3 => left && self.anvil_name_press_child(mapped_cursor, original_rect),
-            4 => {
+        let capture_drag = physical && left;
+        let handled = match action {
+            InventoryNativeAction::MerchantTrade(row) => {
+                left && self.merchant_press_child(row as usize)
+            }
+            InventoryNativeAction::Beacon(beacon) => left && self.beacon_press_child(beacon),
+            InventoryNativeAction::AnvilName => {
+                left && self.anvil_name_press_child(mapped_cursor, original_rect)
+            }
+            InventoryNativeAction::RecipeBook(book) => {
                 (left || right)
                     && self.recipe_book_press_child(
-                        payload,
+                        book,
                         right,
                         mapped_cursor,
                         original_rect,
                         capture_drag,
                     )
             }
-            _ => false,
         };
-        if handled {
-            self.client.inv_clicks.skip_release();
-        }
-        handled
+        self.finish_container_child_press(physical, handled)
     }
 
     fn inventory_drag_child(&mut self, tag: u64, mapped_cursor: (f32, f32)) -> bool {
-        let subsystem = tag >> 32;
-        let payload = (tag & 0xFFFF_FFFF) as u32;
-        subsystem == 4 && self.recipe_book_drag_child(payload, mapped_cursor)
+        matches!(
+            InventoryNativeAction::decode(tag),
+            Some(InventoryNativeAction::RecipeBook(book))
+                if self.recipe_book_drag_child(book, mapped_cursor)
+        )
     }
 
-    fn inventory_release_child(&mut self, tag: u64) -> bool {
-        let subsystem = tag >> 32;
-        let payload = (tag & 0xFFFF_FFFF) as u32;
-        subsystem == 4 && self.recipe_book_release_child(payload)
+    fn inventory_release_child(&mut self, tag: u64, button: MouseButton) -> bool {
+        let consumed = self.consume_container_child_release(button);
+        let released = button == MouseButton::Left
+            && matches!(
+                InventoryNativeAction::decode(tag),
+                Some(InventoryNativeAction::RecipeBook(book))
+                    if self.recipe_book_release_child(book)
+            );
+        consumed || released
     }
 
     /// Dispatch a press directly to the selected engine child's native action bound on its
     /// reconciled widget record, without re-entering whole-screen coordinate hit-testing.
-    /// `capture_drag` is true only for a live primary-button pointer press, so a programmatic
-    /// `press(id)` or non-primary press never retargets an in-flight physical drag.
+    /// `physical` is true only for a live pointer press; programmatic `press(id)` passes `false`
+    /// so it never retargets an in-flight physical drag or arms `inv_clicks.skip_release()`.
     fn dispatch_selected_child_press(
         &mut self,
         tag: u64,
         button: MouseButton,
         mapped_cursor: (f32, f32),
         original_rect: [f32; 4],
-        capture_drag: bool,
+        physical: bool,
     ) -> Result<bool> {
         let left = button == MouseButton::Left;
+        let capture_drag = physical && left;
         if self.client.command_prompt.0.is_some() {
             return Ok(left && self.command_prompt_press_child(tag));
         }
@@ -1670,17 +1808,14 @@ impl crate::game::ClientGame<'_> {
         match self.client.screen {
             super::Screen::BlockEditor => Ok(left
                 && self.block_editor_press_child(tag, mapped_cursor, original_rect, capture_drag)),
-            super::Screen::Inventory => Ok(self.inventory_press_child(
-                tag,
-                button,
-                mapped_cursor,
-                original_rect,
-                capture_drag,
-            )),
+            super::Screen::Inventory => {
+                Ok(self.inventory_press_child(tag, button, mapped_cursor, original_rect, physical))
+            }
             super::Screen::Creative => {
                 let right = button == MouseButton::Right;
-                Ok((left || right)
-                    && self.creative_press_child(tag, right, mapped_cursor, original_rect))
+                let handled = (left || right)
+                    && self.creative_press_child(tag, right, mapped_cursor, original_rect);
+                Ok(self.finish_container_child_press(physical, handled))
             }
             super::Screen::Stats => Ok(left && self.stats_press_child(tag)),
             super::Screen::DebugOptions => {
@@ -1743,15 +1878,13 @@ impl crate::game::ClientGame<'_> {
     /// Dispatch a release directly to the captured engine child's bound native action tag.
     fn dispatch_selected_child_release(&mut self, tag: u64, button: MouseButton) -> Result<bool> {
         let left = button == MouseButton::Left;
-        if !left {
-            return Ok(false);
-        }
         if self.dialog_open() {
-            return Ok(self.dialog_release_child(tag));
+            return Ok(left && self.dialog_release_child(tag));
         }
         match self.client.screen {
-            super::Screen::BlockEditor => Ok(self.block_editor_release_child(tag)),
-            super::Screen::Inventory => Ok(self.inventory_release_child(tag)),
+            super::Screen::BlockEditor => Ok(left && self.block_editor_release_child(tag)),
+            super::Screen::Inventory => Ok(self.inventory_release_child(tag, button)),
+            super::Screen::Creative => Ok(self.consume_container_child_release(button)),
             _ => Ok(false),
         }
     }
@@ -1957,6 +2090,14 @@ impl crate::game::ClientGame<'_> {
                 ReleaseTarget::WrongButton => Ok(false),
                 ReleaseTarget::Ineligible => {
                     self.cancel_active_engine_drag();
+                    if self.observed_overlay_now().is_none()
+                        && matches!(
+                            self.client.screen,
+                            super::Screen::Inventory | super::Screen::Creative
+                        )
+                    {
+                        let _ = self.consume_container_child_release(button);
+                    }
                     Ok(false)
                 }
                 ReleaseTarget::Matched(target) => {
@@ -2073,13 +2214,7 @@ impl crate::game::ClientGame<'_> {
                     self.client.cursor
                 };
                 let res = if let Some(tag) = native_action {
-                    self.dispatch_selected_child_press(
-                        tag,
-                        button,
-                        mapped_cursor,
-                        original,
-                        is_primary,
-                    )
+                    self.dispatch_selected_child_press(tag, button, mapped_cursor, original, true)
                 } else {
                     self.dispatch_selected_engine_target(&target, |game| {
                         game.route_screen_button(button, code, true, double_click)

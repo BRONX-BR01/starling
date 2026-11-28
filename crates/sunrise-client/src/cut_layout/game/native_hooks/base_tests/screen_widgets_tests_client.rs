@@ -4334,6 +4334,223 @@ fn press_id_and_mutating_widgets_from_screen_input_hooks_and_lazy_discovery() {
             game.set_screen(Screen::Playing);
             game.observe_screen();
 
+            // 3) Programmatic press(id) on an Inventory widget must not leak skip_release into
+            // a subsequent real slot click/release, and a physical bound widget press/release
+            // consumes its own skip_release on release.
+            game.common.creative = false;
+            game.common.carried = None;
+            game.common.inventory[0] = Some(ItemStack::new("minecraft:stone", 8));
+            game.common.inventory[1] = None;
+            game.common.level.recipe_book.open = [false; 4];
+            game.set_screen(Screen::Inventory);
+            game.observe_screen();
+            let inv_toggle_id = {
+                let widgets = game.screen_widgets().unwrap();
+                widgets
+                    .children()
+                    .iter()
+                    .find(|c| {
+                        c.message.is_none()
+                            && (c.rect[2] - 20.0).abs() < 0.5
+                            && (c.rect[3] - 18.0).abs() < 0.5
+                    })
+                    .expect("Inventory exposes recipe book toggle button")
+                    .id
+            };
+            assert!(game.screen_widgets().unwrap().press(inv_toggle_id));
+            let (inv_filter_id, inv_filter_rect) = {
+                let widgets = game.screen_widgets().unwrap();
+                let filter = widgets
+                    .children()
+                    .iter()
+                    .find(|c| {
+                        c.message
+                            .as_ref()
+                            .is_some_and(|m| format!("{m:?}").contains("toggleRecipes"))
+                    })
+                    .expect("open recipe book exposes craftable filter button");
+                (filter.id, filter.rect)
+            };
+            let inv_batch = sunrise_client::hud::HudBatch::new(
+                [640, 480],
+                game.client.settings.gui_scale_inputs(),
+            );
+            let (inv_ox, inv_oy) = game.inventory_origin(&inv_batch);
+            let (inv_s0x, inv_s0y) = game.slot_position(0);
+            let (inv_s1x, inv_s1y) = game.slot_position(1);
+            move_mouse(
+                game,
+                win_id,
+                f64::from(inv_ox + inv_s0x + 8.0),
+                f64::from(inv_oy + inv_s0y + 8.0),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            send_mouse_button(game, win_id, MouseButton::Left, false);
+            assert_eq!(
+                game.common.inventory[0], None,
+                "real left click/release on slot 0 after press(id) must pick up the stack"
+            );
+            assert_eq!(
+                game.common
+                    .carried
+                    .as_ref()
+                    .map(|s| (s.item.as_ref(), s.count)),
+                Some(("minecraft:stone", 8)),
+                "slot 0 stack must move into carried after press(id)"
+            );
+            // Press slot 1 with a carried stack, invoke programmatic press(filter_id) (no physical
+            // release), then release slot 1: the stack must still place normally.
+            move_mouse(
+                game,
+                win_id,
+                f64::from(inv_ox + inv_s1x + 8.0),
+                f64::from(inv_oy + inv_s1y + 8.0),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            assert!(game.screen_widgets().unwrap().press(inv_filter_id));
+            send_mouse_button(game, win_id, MouseButton::Left, false);
+            assert_eq!(
+                game.common.carried, None,
+                "programmatic press(id) must not leak skip_release into a real slot release"
+            );
+            assert_eq!(
+                game.common.inventory[1]
+                    .as_ref()
+                    .map(|s| (s.item.as_ref(), s.count)),
+                Some(("minecraft:stone", 8)),
+                "slot 1 release must place carried stack normally after programmatic press(id)"
+            );
+            // Physical press + release on a bound inventory widget consumes its own skip_release.
+            move_mouse(
+                game,
+                win_id,
+                f64::from(inv_filter_rect[0] + inv_filter_rect[2] * 0.5),
+                f64::from(inv_filter_rect[1] + inv_filter_rect[3] * 0.5),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            send_mouse_button(game, win_id, MouseButton::Left, false);
+            move_mouse(
+                game,
+                win_id,
+                f64::from(inv_ox + inv_s1x + 8.0),
+                f64::from(inv_oy + inv_s1y + 8.0),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            send_mouse_button(game, win_id, MouseButton::Left, false);
+            assert_eq!(
+                game.common
+                    .carried
+                    .as_ref()
+                    .map(|s| (s.item.as_ref(), s.count)),
+                Some(("minecraft:stone", 8)),
+                "slot click after physical bound widget press/release must work normally"
+            );
+            game.common.carried = None;
+            game.common.inventory[0] = None;
+            game.common.inventory[1] = None;
+            game.common.level.recipe_book.open = [false; 4];
+            game.close_container_client();
+            game.set_screen(Screen::Playing);
+            game.observe_screen();
+
+            // 4) Programmatic press(id) on a Creative page button must not leak skip_release into
+            // a subsequent real slot click/release.
+            game.common.creative = true;
+            game.common.carried = None;
+            game.common.inventory[0] = Some(ItemStack::new("minecraft:diamond", 4));
+            game.common.inventory[1] = None;
+            let added_creative_page_tab = if game.client.creative_screen.0.pages() < 2 {
+                let mut extra_tab = game.client.creative_screen.0.tabs[0].clone();
+                extra_tab.id = "test:page2".into();
+                extra_tab.page = 1;
+                game.client.creative_screen.0.tabs.push(extra_tab);
+                true
+            } else {
+                false
+            };
+            game.client.creative_screen.0.set_page(0);
+            game.set_screen(Screen::Creative);
+            game.observe_screen();
+            let next_page_msg = ApiText::literal(">");
+            let prev_page_msg = ApiText::literal("<");
+            let (next_page_id, prev_page_id) = {
+                let widgets = game.screen_widgets().unwrap();
+                let children = widgets.children();
+                let next = children
+                    .iter()
+                    .find(|c| c.message.as_ref() == Some(&next_page_msg))
+                    .expect("multi-page Creative screen exposes '>' page button")
+                    .id;
+                let prev = children
+                    .iter()
+                    .find(|c| c.message.as_ref() == Some(&prev_page_msg))
+                    .expect("multi-page Creative screen exposes '<' page button")
+                    .id;
+                (next, prev)
+            };
+            assert!(game.screen_widgets().unwrap().press(next_page_id));
+            assert_eq!(game.client.creative_screen.0.page, 1);
+            let creative_batch = sunrise_client::hud::HudBatch::new(
+                [640, 480],
+                game.client.settings.gui_scale_inputs(),
+            );
+            let (cr_ox, cr_oy) = game.inventory_origin(&creative_batch);
+            let (cr_s0x, cr_s0y) = game.slot_position(0);
+            let (cr_s1x, cr_s1y) = game.slot_position(1);
+            move_mouse(
+                game,
+                win_id,
+                f64::from(cr_ox + cr_s0x + 8.0),
+                f64::from(cr_oy + cr_s0y + 8.0),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            send_mouse_button(game, win_id, MouseButton::Left, false);
+            assert_eq!(
+                game.common.inventory[0], None,
+                "real left click/release on Creative slot 0 after press(id) must pick up the stack"
+            );
+            assert_eq!(
+                game.common
+                    .carried
+                    .as_ref()
+                    .map(|s| (s.item.as_ref(), s.count)),
+                Some(("minecraft:diamond", 4)),
+                "Creative slot 0 stack must move into carried after press(id)"
+            );
+            // Press Creative slot 1 while carrying, invoke programmatic press(prev_page_id), then
+            // release slot 1: the carried stack must still place normally.
+            move_mouse(
+                game,
+                win_id,
+                f64::from(cr_ox + cr_s1x + 8.0),
+                f64::from(cr_oy + cr_s1y + 8.0),
+            );
+            send_mouse_button(game, win_id, MouseButton::Left, true);
+            assert!(game.screen_widgets().unwrap().press(prev_page_id));
+            assert_eq!(game.client.creative_screen.0.page, 0);
+            send_mouse_button(game, win_id, MouseButton::Left, false);
+            assert_eq!(
+                game.common.carried, None,
+                "programmatic Creative page press(id) must not leak skip_release into slot release"
+            );
+            assert_eq!(
+                game.common.inventory[1]
+                    .as_ref()
+                    .map(|s| (s.item.as_ref(), s.count)),
+                Some(("minecraft:diamond", 4)),
+                "Creative slot 1 release must place carried stack normally after press(id)"
+            );
+            game.common.carried = None;
+            game.common.inventory[0] = None;
+            game.common.inventory[1] = None;
+            if added_creative_page_tab {
+                game.client.creative_screen.0.tabs.pop();
+            }
+            game.common.creative = false;
+            game.close_container_client();
+            game.set_screen(Screen::Playing);
+            game.observe_screen();
+
             // Moving an engine slider over another engine button routes press, drag, and release
             // exclusively to the moved slider; the button underneath receives none.
             game.open_options(false);

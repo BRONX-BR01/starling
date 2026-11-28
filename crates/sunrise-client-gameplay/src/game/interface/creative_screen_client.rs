@@ -17,8 +17,10 @@ impl crate::game::ClientGame<'_> {
     ) -> bool {
         match tag {
             1 | 2 => {
+                if right {
+                    return false;
+                }
                 let step: i64 = if tag == 1 { -1 } else { 1 };
-                self.client.inv_clicks.skip_release();
                 let page = self.client.creative_screen.0.page as i64 + step;
                 if (0..self.client.creative_screen.0.pages() as i64).contains(&page) {
                     self.play_audio_button_click();
