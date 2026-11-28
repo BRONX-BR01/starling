@@ -299,16 +299,18 @@ pub enum LayerTints {
 }
 impl LayerTints {
     fn at(&self, index: i32) -> u32 {
+        self.at_opt(index).unwrap_or(u32::MAX)
+    }
+
+    /// Resolved ARGB tint for `index` (`>= 0`), or `None` when the quad is untinted or the layer
+    /// carries no tint for that index.
+    pub fn at_opt(&self, index: i32) -> Option<u32> {
+        let idx = usize::try_from(index).ok()?;
         match self {
-            // `getLayerColorSafe`: an untinted quad or a missing palette entry draws white.
-            Self::Owned(tints) => tints
-                .get(index as usize)
-                .map_or(u32::MAX, |&tint| argb(tint)),
-            Self::Special(SpecialModelTints::Uniform(tint)) => *tint,
-            Self::Special(SpecialModelTints::Indexed(tints)) => {
-                tints.get(index as usize).copied().unwrap_or(u32::MAX)
-            }
-            Self::Special(_) => u32::MAX,
+            Self::Owned(tints) => tints.get(idx).map(|&tint| argb(tint)),
+            Self::Special(SpecialModelTints::Uniform(tint)) => Some(*tint),
+            Self::Special(SpecialModelTints::Indexed(tints)) => tints.get(idx).copied(),
+            Self::Special(_) => None,
         }
     }
 }

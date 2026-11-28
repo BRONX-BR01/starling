@@ -224,6 +224,14 @@ pub trait ClientRenderClientHost {
     fn block_sprites(&self, blocks: &[BlockState]) -> Vec<Option<BlockSprites>>;
     /// Side: client.
     /// Published asset/data read: available in Setup, Reloading and World.
+    /// The sprites each item's default model draws with (`ItemModelResolver.updateForTopItem` /
+    /// `ItemStackRenderState` on a default stack): each distinct `(sprite, tint_index)` layer in
+    /// draw order with its resolved default tint (if any), plus its particle sprite. A block item
+    /// gives its model's face sprites. `None` for an unknown item key. Read again when
+    /// [`block_sprites_version`](Self::block_sprites_version) changes.
+    fn item_sprites(&self, items: &[ItemKey]) -> Vec<Option<ItemSprites>>;
+    /// Side: client.
+    /// Published asset/data read: available in Setup, Reloading and World.
     /// For a client mod: each texture's sprite by name (`minecraft:block/stone`, `block/stone`) in the blocks
     /// atlas, none for one it lacks. The blocks atlas holds the sprites block models name and every sprite a
     /// mod's sprite source made in it, though no model names it; a sprite only the items atlas lists is not

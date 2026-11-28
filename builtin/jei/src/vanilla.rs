@@ -82,8 +82,13 @@ pub fn collect_base_ingredients(host: &mut dyn ClientHost) -> Vec<(TypedIngredie
     }
 
     let loaded_mods = host.mods();
+    // #7179 + #7160: resolve default-model item sprites once and sample RGBA pixels for `^color` search.
+    let item_keys: Vec<mod_api::ItemKey> = stacks.iter().map(|(_, s)| s.item()).collect();
+    let resolved_sprites = host.item_sprites(&item_keys);
+    let mut sprite_rgb_cache: HashMap<String, Option<[u8; 3]>> = HashMap::new();
+
     let mut out = Vec::with_capacity(stacks.len());
-    for (resource_id, stack) in stacks {
+    for ((resource_id, stack), item_sprites) in stacks.into_iter().zip(resolved_sprites) {
         let mod_id = crate::api::ingredient::namespace_of(&resource_id).to_owned();
         let mod_name = loaded_mods
             .display_name(&mod_id)
@@ -101,6 +106,11 @@ pub fn collect_base_ingredients(host: &mut dyn ClientHost) -> Vec<(TypedIngredie
             }
         }
 
+        let colors = item_sprites
+            .as_ref()
+            .map(|sprites| dominant_color_names(host, sprites, &mut sprite_rgb_cache))
+            .unwrap_or_default();
+
         let creative_tabs = item_tabs.get(&resource_id).cloned().unwrap_or_default();
         let entry = SearchEntry {
             display_name,
@@ -111,11 +121,94 @@ pub fn collect_base_ingredients(host: &mut dyn ClientHost) -> Vec<(TypedIngredie
             tooltip: String::new(),
             tags,
             creative_tabs,
-            colors: Vec::new(),
+            colors,
         };
         out.push((TypedIngredient::Item(stack), entry));
     }
     out
+}
+
+/// JEI `ColorGetter`: compute nearest JEI colour name(s) from an item's default model sprites
+/// (`ClientHost::item_sprites`) and decoded PNG pixels (`Host::read_resource_image`).
+fn dominant_color_names(
+    host: &dyn ClientHost,
+    sprites: &mod_api::ItemSprites,
+    cache: &mut HashMap<String, Option<[u8; 3]>>,
+) -> Vec<String> {
+    let mut names = Vec::new();
+    for layer in &sprites.layers {
+        let avg = *cache.entry(layer.sprite.to_string()).or_insert_with(|| {
+            let tex_path = format!("textures/{}.png", layer.sprite.path());
+            let tex_id = Identifier::from_parts(layer.sprite.namespace(), &tex_path).ok()?;
+            let img = host
+                .read_resource_image(mod_api::PackType::ClientResources, &tex_id)
+                .ok()??;
+            average_opaque_rgb(&img.rgba)
+        });
+        let Some([mut r, mut g, mut b]) = avg else {
+            continue;
+        };
+        if let Some(tint) = layer.default_tint {
+            let tr = ((tint >> 16) & 0xFF) as u16;
+            let tg = ((tint >> 8) & 0xFF) as u16;
+            let tb = (tint & 0xFF) as u16;
+            r = ((u16::from(r) * tr) / 255) as u8;
+            g = ((u16::from(g) * tg) / 255) as u8;
+            b = ((u16::from(b) * tb) / 255) as u8;
+        }
+        let name = nearest_jei_color_name(r, g, b).to_owned();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+fn average_opaque_rgb(rgba: &[u8]) -> Option<[u8; 3]> {
+    let (mut sr, mut sg, mut sb, mut count) = (0u64, 0u64, 0u64, 0u64);
+    for px in rgba.chunks_exact(4) {
+        if px[3] >= 128 {
+            sr += u64::from(px[0]);
+            sg += u64::from(px[1]);
+            sb += u64::from(px[2]);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    Some([(sr / count) as u8, (sg / count) as u8, (sb / count) as u8])
+}
+
+/// Nearest standard JEI colour name by Euclidean RGB distance (`ColorNamer`).
+fn nearest_jei_color_name(r: u8, g: u8, b: u8) -> &'static str {
+    const PALETTE: &[(&str, [u8; 3])] = &[
+        ("white", [0xEE, 0xEE, 0xEE]),
+        ("light gray", [0x99, 0x99, 0x99]),
+        ("gray", [0x55, 0x55, 0x55]),
+        ("black", [0x19, 0x19, 0x19]),
+        ("red", [0xB0, 0x2E, 0x26]),
+        ("orange", [0xF9, 0x80, 0x1D]),
+        ("yellow", [0xFE, 0xD8, 0x3D]),
+        ("lime", [0x80, 0xC7, 0x1F]),
+        ("green", [0x5E, 0x7C, 0x16]),
+        ("cyan", [0x16, 0x9C, 0x9C]),
+        ("light blue", [0x3A, 0xB3, 0xDA]),
+        ("blue", [0x3C, 0x44, 0xAA]),
+        ("purple", [0x89, 0x32, 0xB8]),
+        ("magenta", [0xC7, 0x4E, 0xBD]),
+        ("pink", [0xF3, 0x8B, 0xAA]),
+        ("brown", [0x83, 0x54, 0x32]),
+    ];
+    PALETTE
+        .iter()
+        .min_by_key(|(_, [pr, pg, pb])| {
+            let dr = i32::from(r) - i32::from(*pr);
+            let dg = i32::from(g) - i32::from(*pg);
+            let db = i32::from(b) - i32::from(*pb);
+            dr * dr + dg * dg + db * db
+        })
+        .map_or("gray", |(name, _)| *name)
 }
 
 /// JEI's built-in Vanilla plugin (`mezz.jei.library.plugins.vanilla.VanillaPlugin`).

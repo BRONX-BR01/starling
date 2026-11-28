@@ -27,6 +27,61 @@ impl std::error::Error for ResourceOpenError {
     }
 }
 
+/// A PNG resource decoded as straight-alpha RGBA8 pixels (`NativeImage.read` /
+/// `NativeImage.Format.RGBA`).
+// no wire: an owned decoded image read locally, never sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ResourceImage {
+    /// Image width in pixels.
+    pub width: u32,
+    /// Image height in pixels.
+    pub height: u32,
+    /// `width * height * 4` bytes of straight-alpha RGBA8, rows from the top, pixels from the left.
+    pub rgba: Vec<u8>,
+}
+
+impl ResourceImage {
+    /// Construct a decoded image from its dimensions and straight-alpha RGBA8 pixel buffer.
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        Self {
+            width,
+            height,
+            rgba,
+        }
+    }
+}
+
+// no wire: native I/O and decode errors stay in the calling process.
+/// Failure to open or decode a PNG resource via [`crate::Host::read_resource_image`].
+/// A missing resource is `Ok(None)`, not an error.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ResourceImageError {
+    /// Opening or reading the underlying resource failed.
+    Open(ResourceOpenError),
+    /// Decoding the resource bytes as a PNG image failed.
+    Decode(String),
+}
+
+impl std::fmt::Display for ResourceImageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Open(error) => error.fmt(f),
+            Self::Decode(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for ResourceImageError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Open(error) => Some(error),
+            Self::Decode(_) => None,
+        }
+    }
+}
+
 /// Which repository is being discovered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

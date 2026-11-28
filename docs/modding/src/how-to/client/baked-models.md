@@ -75,3 +75,8 @@ the top, at the sprite's own size, with no GPU readback. `NoSuchSprite` means th
 no sprite in the published atlas (ask `texture_sprites` again after a reload); `NotReady` means no
 resources are published yet. Call it in `client_setup` or `client_resources_reloaded` to bake a
 lookup texture or a colour table, not each frame.
+
+For item models, `item_sprites(&[ItemKey])` returns each item's default model sprite layers, tint
+indices, default tints, and particle sprite (reusing `block_sprites_version()`), and
+`read_resource_image(PackType::ClientResources, &id)` decodes any merged-pack PNG texture as
+straight-alpha RGBA8 pixels (`NativeImage.read`).

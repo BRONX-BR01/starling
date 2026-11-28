@@ -1,0 +1,3 @@
+[change]
+kind = "added"
+summary = "Add ResourcesHost::read_resource_image (NativeImage.read straight-alpha RGBA8 PNG decoding) and forward open_resource and read_resource_image on ClientReloadHost"

@@ -28,6 +28,21 @@ pub trait ResourcesHost {
     ) -> Result<Option<Box<dyn std::io::Read + '_>>, ResourceOpenError>;
 
     /// Side: both.
+    /// Read and decode a PNG resource from the winning pack as straight-alpha RGBA8 pixels,
+    /// matching vanilla's `NativeImage.read(resource.open())` (`NativeImage.Format.RGBA`).
+    /// Opens `identifier` through the same merged pack view and `filter.block` rules as
+    /// [`open_resource`](Self::open_resource) (e.g. `PackType::ClientResources` with
+    /// `minecraft:textures/item/apple.png`). Returns `Ok(None)` when the resource is absent,
+    /// `Err(ResourceImageError::Open(_))` on lookup/I/O failure, and
+    /// `Err(ResourceImageError::Decode(_))` on malformed or non-PNG bytes. A failure never
+    /// substitutes a lower pack's file.
+    fn read_resource_image(
+        &self,
+        pack_type: PackType,
+        identifier: &Identifier,
+    ) -> Result<Option<ResourceImage>, ResourceImageError>;
+
+    /// Side: both.
     /// Every selected pack's copy of resource `identifier` in `pack_type`'s stack, lowest first
     /// and the highest pack's last, as `ResourceManager.getResourceStack` answers it; empty where
     /// no pack supplies it. The stack and the names are those of the selected packs;
