@@ -127,7 +127,27 @@ class SceneFileTests(unittest.TestCase):
         self.refused(view(dimension="minecraft:overworld"), "dimension")
         self.refused(view(pos=[0, float("nan"), 0]), "pos")
         self.refused(view(pos=[0, 64]), "pos")
-        self.refused(view(pitch=90.5), "pitch")
+        # Where tp may teleport: Level.isInSpawnableBounds of the block the position is in.
+        self.refused(view(pos=[30_000_000.0, 64, 0]), "pos")
+        self.refused(view(pos=[0, -20_000_000.5, 0]), "pos")
+        self.refused(view(pos=[0, 64, -30_000_000.5]), "pos")
+        self.assertEqual(ss.parse_scenes(scene(views=[dict(scene()["views"][0], pos=[29_999_999.5, 19_999_999.5,
+                                                                                    -30_000_000.0])]))
+                         ["views"][0]["pos"], [29_999_999.5, 19_999_999.5, -30_000_000.0])
+        # What a wait can take, and the pinned options the game reads back, at the values its reader keeps.
+        self.refused(scene(settle_seconds=1e300), "settle_seconds")
+        self.refused(scene(load_timeout_seconds=ss.WAIT_LIMIT), "load_timeout_seconds")
+        self.refused(scene(options={"fov": "1.1"}), "options.fov")
+        self.refused(scene(options={"fov": "wide"}), "options.fov")
+        self.refused(scene(options={"fov": "nan"}), "options.fov")
+        self.refused(scene(options={"renderDistance": "129"}), "options.renderDistance")
+        self.refused(scene(options={"renderDistance": "8.0"}), "options.renderDistance")
+        self.refused(scene(options={"simulationDistance": "4"}), "options.simulationDistance")
+        self.assertEqual(ss.settings_expected(ss.parse_scenes(scene(options={
+            "fov": "-1.0", "renderDistance": "128", "simulationDistance": "5"}))),
+            {"render_distance": 128, "simulation_distance": 5, "fov": 30})
+        # (degrees - 70) / 40 read back as an int: 0.0125 is 70.5 degrees, held as 70.
+        self.assertEqual(ss.settings_expected(ss.parse_scenes(scene(options={"fov": "0.0125"}))), {"fov": 70})
         self.refused(view(yaw="90"), "yaw")
         self.refused(view(weather="snow"), "weather")
         self.refused(view(time=-1), "time")
@@ -213,7 +233,24 @@ class CameraTests(unittest.TestCase):
 
     def test_matching_cameras_have_no_problem(self):
         self.assertEqual(ss.camera_problems(self.view, self.camera()), [])
-        self.assertEqual(ss.camera_problems(self.view, self.camera(yaw=-270.0)), [])
+
+    def test_the_angles_are_those_the_game_holds_exactly(self):
+        # Mth.wrapDegrees on f32s, then the pitch clamp: 270 is held as -90, 180 as -180, 100.5 as 90, 0.1 as the
+        # f32 nearest it.
+        for yaw, pitch, held in ((270.0, 10.0, (-90.0, 10.0)), (180.0, -100.5, (-180.0, -90.0)),
+                                 (-540.0, 450.0, (-180.0, 90.0)), (0.1, 0.0, (0.10000000149011612, 0.0))):
+            with self.subTest(yaw=yaw, pitch=pitch):
+                view = dict(self.view, yaw=yaw, pitch=pitch)
+                self.assertEqual(ss.camera_angles(view), held)
+                self.assertEqual(ss.camera_problems(view, self.camera(yaw=held[0], pitch=held[1])), [])
+        self.assertEqual(ss.camera_problems(self.view, self.camera(yaw=-270.0)),
+                         ["yaw -270.0, view asks for 90.0 (held as 90.0)"])
+        self.assertEqual(ss.camera_problems(self.view, self.camera(yaw=90.00001)),
+                         ["yaw 90.00001, view asks for 90.0 (held as 90.0)"])
+
+    def test_the_position_is_the_one_sent_exactly(self):
+        self.assertEqual(ss.camera_problems(self.view, self.camera(pos=[1.5, 64.0001, -2.5])),
+                         ["position [1.5, 64.0001, -2.5], view asks for [1.5, 64.0, -2.5]"])
 
     def test_each_difference_is_named(self):
         self.assertEqual(ss.camera_problems(self.view, None), ["no camera was read back"])
@@ -222,7 +259,7 @@ class CameraTests(unittest.TestCase):
         self.assertEqual(ss.camera_problems(self.view, self.camera(pos=[1.5, 64.0, -2.0])),
                          ["position [1.5, 64.0, -2.0], view asks for [1.5, 64.0, -2.5]"])
         self.assertEqual(ss.camera_problems(self.view, self.camera(yaw=91.0, pitch=None)),
-                         ["yaw 91.0, view asks for 90.0", "pitch None, view asks for 10.0"])
+                         ["yaw 91.0, view asks for 90.0 (held as 90.0)", "pitch None, view asks for 10.0 (held as 10.0)"])
         self.assertEqual(ss.camera_problems(self.view, self.camera(screen="paused")), ["screen paused is open"])
         self.assertEqual(ss.camera_problems(self.view, self.camera(spectator=False)), ["not in spectator mode"])
         self.assertEqual(ss.camera_problems(self.view, self.camera(frozen=None)),

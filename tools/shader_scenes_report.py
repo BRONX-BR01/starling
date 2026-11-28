@@ -423,7 +423,7 @@ def compare(out, scenes, packs=None, jobs=None):
                                               and r["pack"]), key),
                                 "world_id": {side: r.get("world_id") for side, r in pair.items()},
                                 "notes": notes, "rows": rows}
-    workers = max(1, min(jobs or os.cpu_count() or 1, 8))
+    workers = max(1, jobs or os.cpu_count() or 1)
     if len(tasks) > 1 and workers > 1:
         with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(_compare_pair, tasks))

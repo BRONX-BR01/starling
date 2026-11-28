@@ -67,7 +67,10 @@ name), a `dimension` (`overworld`, `the_nether`, `the_end`), the feet position `
 `time` (day ticks) and `weather` (`clear`, `rain`, `thunder`), `setup` commands run in the view's dimension once its
 chunks are loaded (blocks to place, mobs to summon, with their facing given and a variant where it is random),
 and an optional `settle_seconds` of its own. `python3 tools/shader_scenes.py check` validates it and prints every
-command each view sends.
+command each view sends. It refuses what the game would not take as written: a `pos` outside where `tp` may
+teleport (`Level.isInSpawnableBounds`), a pinned `renderDistance`, `simulationDistance` or `fov` the game's
+options reader would not keep (`crates/sunrise-level/src/options_file.rs`), and a wait longer than Python's
+`time.sleep` takes.
 
 A view waits `settle_seconds` after it is loaded, or `move_settle_seconds` when the camera moved from the previous
 view: the server sends the time once a second, and a capture taken while it lands is refused and taken again. With
@@ -86,7 +89,8 @@ first view in the End and any view after an End view in another dimension: End v
   tries again until `load_timeout_seconds`.
 - Before each capture the game reads back the camera (dimension, position, yaw, pitch, open screen, spectator mode,
   frozen: `tick query`), the time and weather, and the drawing settings (render and simulation distance, field of
-  view), which must equal the scene's; the day tick must be the view's `time` exactly (a day later is another
+  view), which must equal the scene's: the position exactly as sent, the angles exactly as the game holds them
+  (`TeleportCommand` wraps both with `Mth.wrapDegrees` and the pitch is clamped to -90..90, on f32s); the day tick must be the view's `time` exactly (a day later is another
   moon), and it is read again after the capture and must not have moved. The capture's reply must name the scene's
   frame count and step, and its last frame's clock must be the one `screenshot-sequence` gives frame FRAMES: counter
   FRAMES, elapsed (FRAMES - 1) x STEP_MS and delta STEP_MS, in seconds, compared exactly as f32s. The

@@ -62,10 +62,19 @@ WEATHERS = ("clear", "rain", "thunder")
 VIEW_KEYS = {"name", "dimension", "pos", "yaw", "pitch", "time", "weather", "setup", "settle_seconds"}
 FILE_KEYS = {"format", "seed", "size", "frames", "step_ms", "settle_seconds", "move_settle_seconds",
              "load_timeout_seconds", "options", "graphics", "gamerules", "views"}
-# Camera read back against the view: tp writes doubles and floats exactly, so these only absorb float32 rounding
-# of the angles (a teleport lands exactly).
-POSITION_EPSILON = 1e-3
-ANGLE_EPSILON = 1e-2
+# Where `tp` may send the camera: Level.isInSpawnableBounds of BlockPos.containing(pos), which
+# TeleportCommand.performTeleport checks (-30000000 <= x, z < 30000000 and -20000000 <= y < 20000000).
+HORIZONTAL_BOUND = 30_000_000
+VERTICAL_BOUND = 20_000_000
+# The longest wait Python's time.sleep and subprocess timeouts take: nanoseconds in C's signed 64-bit PyTime_t
+# (a longer one raises OverflowError). The tool waits up to REPLY_GRACE past load_timeout_seconds for a reply.
+WAIT_LIMIT = (2**63 - 1) / 1e9
+REPLY_GRACE = 600
+# The pinned drawing options the tool reads back, and the values the game's options.txt reader keeps
+# (crates/sunrise-level/src/options_file.rs: renderDistance 2..MAX_RENDER_DISTANCE (128, sim_settings.rs),
+# simulationDistance 5..32, fov stored as (degrees - 70) / 40 and read back as an int of degrees in 30..110).
+PINNED_DISTANCES = {"renderDistance": (2, 128), "simulationDistance": (5, 32)}
+FOV_DEGREES = (30, 110)
 # The largest picture side: wgpu's default max_texture_dimension_2d, the size every adapter gives Sunrise's
 # offscreen target. It also bounds what the report decompresses, since it reads only pictures of the scene's size.
 MAX_SIZE = 8192
@@ -147,15 +156,17 @@ def parse_scenes(data):
         "size": list(size),
         "frames": frames,
         "step_ms": step_ms,
-        "settle_seconds": _number(data.get("settle_seconds", 2), "settle_seconds", 0, 600),
+        "settle_seconds": _number(data.get("settle_seconds", 2), "settle_seconds", 0, WAIT_LIMIT),
         "move_settle_seconds": _number(data.get("move_settle_seconds", data.get("settle_seconds", 2)),
-                                       "move_settle_seconds", 0, 600),
-        "load_timeout_seconds": _number(data.get("load_timeout_seconds", 90), "load_timeout_seconds", 1, 3600),
+                                       "move_settle_seconds", 0, WAIT_LIMIT),
+        "load_timeout_seconds": _number(data.get("load_timeout_seconds", 90), "load_timeout_seconds", 0,
+                                        WAIT_LIMIT - REPLY_GRACE),
         "options": _strings(data.get("options", {}), "options"),
         "graphics": _strings(data.get("graphics", {}), "graphics"),
         "gamerules": _strings(data.get("gamerules", {}), "gamerules"),
         "views": [],
     }
+    out["expected_settings"] = _pinned_settings(out["options"])
     for key in sorted(set(out["options"]) & set(FORCED_OPTIONS)):
         raise SceneError(f"options.{key}: the tool sets it ({FORCED_OPTIONS[key]}): the pack evidence reads the chat")
     if FEEDBACK_RULE in out["gamerules"]:
@@ -184,7 +195,11 @@ def parse_scenes(data):
         pos = view.get("pos")
         if not isinstance(pos, list) or len(pos) != 3:
             raise SceneError(f"{where}.pos: expected [x, y, z]")
-        pos = [_number(v, f"{where}.pos", -3.0e7, 3.0e7) for v in pos]
+        pos = [_number(v, f"{where}.pos") for v in pos]
+        block = [math.floor(v) for v in pos]
+        if (not -HORIZONTAL_BOUND <= block[0] < HORIZONTAL_BOUND or not -VERTICAL_BOUND <= block[1] < VERTICAL_BOUND
+                or not -HORIZONTAL_BOUND <= block[2] < HORIZONTAL_BOUND):
+            raise SceneError(f"{where}.pos: {pos} is outside where tp may teleport (Level.isInSpawnableBounds)")
         weather = view.get("weather")
         if weather is not None and weather not in WEATHERS:
             raise SceneError(f"{where}.weather: expected one of {', '.join(WEATHERS)}, got {weather!r}")
@@ -196,12 +211,12 @@ def parse_scenes(data):
             raise SceneError(f"{where}.setup: expected a list of one-line commands")
         out["views"].append({
             "name": name, "dimension": dimension, "pos": pos,
-            "yaw": _number(view.get("yaw", 0.0), f"{where}.yaw", -360, 360),
-            "pitch": _number(view.get("pitch", 0.0), f"{where}.pitch", -90, 90),
+            "yaw": _number(view.get("yaw", 0.0), f"{where}.yaw"),
+            "pitch": _number(view.get("pitch", 0.0), f"{where}.pitch"),
             "time": day_time, "weather": weather,
             "setup": [c.strip().removeprefix("/") for c in setup],
             "settle_seconds": (None if view.get("settle_seconds") is None
-                               else _number(view["settle_seconds"], f"{where}.settle_seconds", 0, 600)),
+                               else _number(view["settle_seconds"], f"{where}.settle_seconds", 0, WAIT_LIMIT)),
         })
     return out
 
@@ -310,20 +325,54 @@ def options_text(values, extra=None):
     return "".join(f"{k}:{v}\n" for k, v in {**(extra or {}), **values}.items())
 
 
-def _angle_gap(a, b):
-    return abs((a - b + 180.0) % 360.0 - 180.0)
+def _f32(value):
+    """A number as the f32 the game holds it in."""
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def wrap_degrees(angle):
+    """Mth.wrapDegrees(float), on an f32: angle % 360, then into -180..180 (180 itself becomes -180)."""
+    angle = _f32(math.fmod(_f32(angle), 360.0))
+    if angle >= 180.0:
+        angle = _f32(angle - 360.0)
+    if angle < -180.0:
+        angle = _f32(angle + 360.0)
+    return angle
+
+
+def camera_angles(view):
+    """The yaw and pitch the camera holds after the view's `tp`: TeleportCommand.performTeleport wraps both
+    (Mth.wrapDegrees) and the player's setXRot clamps the pitch to -90..90, all on f32s."""
+    return wrap_degrees(view["yaw"]), min(90.0, max(-90.0, wrap_degrees(view["pitch"])))
+
+
+def _pinned_settings(options):
+    """The drawing settings the scene pins, as the game reports them (render and simulation distance in chunks, the
+    field of view in whole degrees), each checked against what the game's options.txt reader keeps
+    (PINNED_DISTANCES, FOV_DEGREES): a value it would not keep is a SceneError."""
+    out = {}
+    for key, name in (("renderDistance", "render_distance"), ("simulationDistance", "simulation_distance")):
+        if key in options:
+            low, high = PINNED_DISTANCES[key]
+            if not re.fullmatch(r"-?\d+", options[key]) or not low <= int(options[key]) <= high:
+                raise SceneError(f"options.{key}: {options[key]!r} is not a whole number in {low}..{high}")
+            out[name] = int(options[key])
+    if "fov" in options:
+        try:
+            stored = float(options["fov"])
+        except ValueError:
+            stored = math.nan
+        degrees = int(stored * 40.0 + 70.0) if math.isfinite(stored) else None
+        low, high = FOV_DEGREES
+        if degrees is None or not low <= degrees <= high:
+            raise SceneError(f"options.fov: {options['fov']!r} is not (degrees - 70) / 40 for {low}..{high} degrees")
+        out["fov"] = degrees
+    return out
 
 
 def settings_expected(scenes):
-    """The drawing settings the scene pins, as the game reports them: render and simulation distance in chunks, and
-    the field of view in degrees (options.txt stores it as (degrees - 70) / 40)."""
-    options, out = scenes["options"], {}
-    for key, name in (("renderDistance", "render_distance"), ("simulationDistance", "simulation_distance")):
-        if key in options:
-            out[name] = int(options[key])
-    if "fov" in options:
-        out["fov"] = round(70 + 40 * float(options["fov"]))
-    return out
+    """The drawing settings the scene pins, as the game reports them (checked when the scene file is read)."""
+    return dict(scenes["expected_settings"])
 
 
 def settings_problems(expected, settings):
@@ -338,7 +387,9 @@ def settings_problems(expected, settings):
 
 
 def camera_problems(view, camera):
-    """What differs between a view and the camera the game read back before its picture (empty: none)."""
+    """What differs between a view and the camera the game read back before its picture (empty: none). The position
+    is the one sent, exactly (tp places the camera at the double it parses), and the angles those camera_angles
+    gives, exactly (the f32s the game holds)."""
     if not camera:
         return ["no camera was read back"]
     problems = []
@@ -347,12 +398,12 @@ def camera_problems(view, camera):
     pos = camera.get("pos")
     if not isinstance(pos, list) or len(pos) != 3:
         problems.append("no position")
-    elif max(abs(a - b) for a, b in zip(pos, view["pos"])) > POSITION_EPSILON:
+    elif pos != view["pos"]:
         problems.append(f"position {pos}, view asks for {view['pos']}")
-    for key in ("yaw", "pitch"):
+    for key, want in zip(("yaw", "pitch"), camera_angles(view)):
         value = camera.get(key)
-        if not isinstance(value, (int, float)) or _angle_gap(value, view[key]) > ANGLE_EPSILON:
-            problems.append(f"{key} {value}, view asks for {view[key]}")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != want:
+            problems.append(f"{key} {value}, view asks for {view[key]} (held as {want})")
     if camera.get("screen") != "playing":
         problems.append(f"screen {camera.get('screen')} is open")
     if camera.get("spectator") is not True:
@@ -760,7 +811,7 @@ def wait_loaded(game, view, limit, moved=True):
         return reply
 
     def near(position):
-        return max(abs(a - b) for a, b in zip(position, view["pos"])) <= POSITION_EPSILON
+        return list(position) == view["pos"]
 
     try:
         distance = game("status", timeout=10).get("render_distance") or 0
@@ -792,7 +843,7 @@ def capture(game, scenes, path, limit, view, now=time.time):
     while True:
         attempts += 1
         reply = game("screenshot-sequence", scenes["frames"], _coordinate(scenes["step_ms"]), path, check=False,
-                     timeout=limit + 600)
+                     timeout=limit + REPLY_GRACE)
         error = str(reply.get("error", ""))
         if LOADING_REFUSAL in error and now() < deadline:
             wait_loaded(game, view, max(1.0, deadline - now()), moved=False)
@@ -801,11 +852,6 @@ def capture(game, scenes, path, limit, view, now=time.time):
             changed += 1
             continue
         return reply, attempts
-
-
-def _f32(value):
-    """A number as the f32 the game holds it in."""
-    return struct.unpack("<f", struct.pack("<f", value))[0]
 
 
 def sequence_clock(frames, step_ms):
@@ -1077,7 +1123,7 @@ class Game:
             if not wait_for_socket(self.ctl, self.proc, limit):
                 raise RuntimeError(f"Sunrise did not open its control socket; see {self.folder / 'game-stdout.log'}")
             self.client_pid = find_descendant(self.proc.pid, self.client)
-            self.ctl("wait-ready", int(limit), timeout=limit + 60)
+            self.ctl("wait-ready", _coordinate(limit), timeout=limit + REPLY_GRACE)
         except BaseException:
             # __exit__ runs only after a successful __enter__: stop the game here.
             self.__exit__(None, None, None)
@@ -1208,8 +1254,7 @@ def run_world(args, scenes, bin_dir):
         raise SystemExit(f"world not published: {error} (see {scratch})") from None
     status = game.proc.returncode
     first = scenes["views"][0]
-    if camera.get("dimension") != dimension_id(first["dimension"]) or max(
-            abs(a - b) for a, b in zip(camera.get("pos") or [math.inf] * 3, first["pos"])) > POSITION_EPSILON:
+    if camera.get("dimension") != dimension_id(first["dimension"]) or camera.get("pos") != first["pos"]:
         problems.append(f"the camera ended at {camera.get('dimension')} {camera.get('pos')}, not the first view")
     if status != 0:
         problems.append(f"the game exited with status {status}")
