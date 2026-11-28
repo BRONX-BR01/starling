@@ -83,15 +83,12 @@ impl FakePlayers {
     }
 
     pub(super) fn handle(&self, uuid: u128) -> Option<PlayerRef> {
-        let player = self.players.get(&uuid)?;
-        Some(PlayerRef {
-            entity: EntityRef::new(WorldEpoch::new(FAKE_EPOCH), player.entity),
-            uuid,
-        })
+        Some(self.get(uuid)?.handle(uuid))
     }
     pub(super) fn resolve(&self, player: PlayerRef) -> Option<&FakePlayer> {
-        (self.handle(player.uuid())? == player).then_some(())?;
-        self.get(player.uuid())
+        let uuid = player.uuid();
+        let online = self.get(uuid)?;
+        (online.handle(uuid) == player).then_some(online)
     }
     pub(super) fn handles(&self) -> Vec<PlayerRef> {
         self.players
@@ -156,6 +153,13 @@ pub struct FakePlayer {
 }
 
 impl FakePlayer {
+    fn handle(&self, uuid: u128) -> PlayerRef {
+        PlayerRef {
+            entity: EntityRef::new(WorldEpoch::new(FAKE_EPOCH), self.entity),
+            uuid,
+        }
+    }
+
     /// Set the fixture's game mode and reset `instabuild` to the mode's default:
     /// true only in creative (`GameType.updatePlayerAbilities`). Leaves permission unchanged.
     pub fn set_game_mode(&mut self, mode: GameMode) {
