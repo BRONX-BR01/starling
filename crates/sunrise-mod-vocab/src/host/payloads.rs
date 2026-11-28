@@ -51,18 +51,17 @@ pub trait PayloadsServerHost {
         bytes: PayloadBytes,
     ) -> u32;
     /// Side: server.
-    /// Queue `bundle` as one vanilla play bundle (`ClientboundBundlePacket`) on each recipient's
-    /// connection in `target`, following [`PlayerRef::send_bundled_payloads`]'s per-connection
+    /// Queue `bundle` as one vanilla play bundle (`ClientboundBundlePacket`) on each of
+    /// `players`' connections, following [`PlayerRef::send_bundled_payloads`]'s per-connection
     /// rules. Validates [`PAYLOAD_BUNDLE_LIMIT`], `Droppable` channel refusal, and all typed
-    /// tokens once at the engine boundary before any recipient lookup runs: a refusal returns
-    /// `Err` without looking up recipients or sending to anyone. Each resolved player whose send
-    /// fails any per-entry or per-connection check is skipped for the whole bundle and not
-    /// counted. A stale level, chunk or entity returns `Ok(0)`; an unavailable tracking read
-    /// returns [`PayloadSendError::Unavailable`]. Publication waits for root commit; abort
-    /// publishes nothing.
+    /// tokens once at the engine boundary before queuing to any player: a refusal returns `Err`
+    /// without sending to anyone. Each player whose send fails any per-entry or per-connection
+    /// check is skipped for the whole bundle and not counted. Returns how many players accepted
+    /// the bundle, which is `Ok(0)` for an empty list after validation succeeds; a player listed
+    /// twice is sent to twice. Publication waits for root commit; abort publishes nothing.
     fn send_bundled_payloads(
         &mut self,
-        target: PayloadTarget<'_>,
+        players: &[PlayerRef],
         bundle: &PayloadBundle,
     ) -> Result<u32, PayloadSendError>;
 }

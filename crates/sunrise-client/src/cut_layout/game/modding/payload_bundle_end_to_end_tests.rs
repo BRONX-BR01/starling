@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use mod_api::{
     ConnectionType, Hooks, IPayloadContext, IPayloadHandler, ModEntry, PayloadAccepted,
-    PayloadBundle, PayloadBytes, PayloadHandleError, PayloadId, PayloadTarget, Registrar,
-    RegistrationContext, ServerHost, ToClient,
+    PayloadBundle, PayloadBytes, PayloadHandleError, PayloadId, Registrar, RegistrationContext,
+    ServerHost, ToClient,
     prelude::{PayloadsClientHost as _, ServicesServerHost as _},
 };
 use sunrise_gameplay_common::game::transactions::TransactionsGameExt as _;
@@ -138,13 +138,7 @@ fn server_bundled_payloads_apply_three_client_handlers_in_one_turn() {
                                 .unwrap();
                             let accepted = server.storage_scope(|server, _| {
                                 let host: &mut dyn ServerHost = server;
-                                (
-                                    host.send_bundled_payloads(
-                                        PayloadTarget::Players(&[player]),
-                                        &bundle,
-                                    ),
-                                    true,
-                                )
+                                (host.send_bundled_payloads(&[player], &bundle), true)
                             });
                             assert_eq!(accepted, Ok(1));
                         });

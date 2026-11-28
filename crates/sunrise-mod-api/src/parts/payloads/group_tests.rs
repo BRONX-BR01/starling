@@ -4,8 +4,7 @@ use super::*;
 use crate::{
     Backend, BackendMut, ChunkRef, DimensionKey, EntityReadError, EntityRef, Host, IPayloadContext,
     LevelReadError, LevelRef, PAYLOAD_BUNDLE_LIMIT, PayloadAccepted, PayloadBundle, PayloadBytes,
-    PayloadSendError, PayloadTarget, PayloadToken, PlayerRef, Players, ServerHost, ToClient, Wire,
-    WorldEpoch,
+    PayloadSendError, PayloadToken, PlayerRef, Players, ServerHost, ToClient, Wire, WorldEpoch,
 };
 use core::ops::ControlFlow;
 use std::collections::HashMap;
@@ -45,8 +44,6 @@ struct Double {
     tracking_unavailable: bool,
     /// Players whose send is refused, as one who left after the list was read.
     refused: Vec<PlayerRef>,
-    /// Counts player/level/chunk/entity recipient lookups to prove malformed bundles fail first.
-    lookups: std::cell::Cell<u32>,
     sent: Vec<(u32, Vec<u8>)>,
     sent_bundles: Vec<(u32, Vec<(String, Vec<u8>)>)>,
 }
@@ -71,7 +68,6 @@ impl ServerHost for Double {
 }
 impl crate::prelude::ServicesServerHost for Double {
     fn players(&self) -> &dyn Players {
-        self.lookups.set(self.lookups.get() + 1);
         assert!(
             !self.tracking_unavailable,
             "looked up and_self after a refusal"
@@ -87,7 +83,6 @@ impl crate::prelude::LevelEntitiesBackend for Double {
         level: LevelRef,
         visit: &mut dyn FnMut(PlayerRef) -> ControlFlow<()>,
     ) -> Result<ControlFlow<()>, LevelReadError> {
-        self.lookups.set(self.lookups.get() + 1);
         Ok(self
             .levels
             .get(&level)
@@ -103,7 +98,6 @@ impl crate::prelude::LevelChunksBackend for Double {
         chunk: ChunkRef,
         visit: &mut dyn FnMut(PlayerRef) -> ControlFlow<()>,
     ) -> Result<ControlFlow<()>, LevelReadError> {
-        self.lookups.set(self.lookups.get() + 1);
         if self.tracking_unavailable {
             return Err(LevelReadError::Unavailable);
         }
@@ -119,7 +113,6 @@ impl crate::prelude::EntityIdentityBackend for Double {
         entity: EntityRef,
         visit: &mut dyn FnMut(PlayerRef) -> ControlFlow<()>,
     ) -> Result<ControlFlow<()>, EntityReadError> {
-        self.lookups.set(self.lookups.get() + 1);
         if self.tracking_unavailable {
             return Err(EntityReadError::Unavailable);
         }
@@ -134,7 +127,6 @@ impl crate::prelude::EntityIdentityBackend for Double {
 }
 impl crate::prelude::EntityPositionBackend for Double {
     fn entity_position(&self, entity: EntityRef) -> Option<[f64; 3]> {
-        self.lookups.set(self.lookups.get() + 1);
         self.positions.get(&entity.id()).copied()
     }
 }
@@ -238,110 +230,12 @@ impl crate::prelude::PayloadsServerHost for Double {
     }
     fn send_bundled_payloads(
         &mut self,
-        target: PayloadTarget<'_>,
+        players: &[PlayerRef],
         bundle: &PayloadBundle,
     ) -> Result<u32, PayloadSendError> {
+        assert!(!self.tracking_unavailable, "tried delivery after a refusal");
         let entries = self.validate_bundle(bundle)?;
-        match target {
-            PayloadTarget::Players(players) => {
-                assert!(!self.tracking_unavailable, "tried delivery after a refusal");
-                Ok(self.deliver_bundle_entries(players, &entries))
-            }
-            PayloadTarget::All => {
-                let players = crate::prelude::ServicesServerHost::players(self).server_players();
-                Ok(self.deliver_bundle_entries(&players, &entries))
-            }
-            PayloadTarget::InLevel(level) => {
-                let mut players = Vec::new();
-                if crate::prelude::LevelEntitiesBackend::level_visit_online_players(
-                    self,
-                    level,
-                    &mut |player| {
-                        players.push(player);
-                        ControlFlow::Continue(())
-                    },
-                )
-                .is_err()
-                {
-                    return Ok(0);
-                }
-                Ok(self.deliver_bundle_entries(&players, &entries))
-            }
-            PayloadTarget::Near {
-                level,
-                pos,
-                radius,
-                except,
-            } => {
-                let mut near = Vec::new();
-                let radius_squared = radius * radius;
-                if crate::prelude::LevelEntitiesBackend::level_visit_online_players(
-                    self,
-                    level,
-                    &mut |player| {
-                        if Some(player) != except
-                            && crate::prelude::EntityPositionBackend::entity_position(
-                                self,
-                                player.entity(),
-                            )
-                            .is_some_and(|at| {
-                                let [dx, dy, dz] = [at[0] - pos[0], at[1] - pos[1], at[2] - pos[2]];
-                                dx * dx + dy * dy + dz * dz < radius_squared
-                            })
-                        {
-                            near.push(player);
-                        }
-                        ControlFlow::Continue(())
-                    },
-                )
-                .is_err()
-                {
-                    return Ok(0);
-                }
-                Ok(self.deliver_bundle_entries(&near, &entries))
-            }
-            PayloadTarget::TrackingChunk(chunk) => {
-                let mut watchers = Vec::new();
-                match crate::prelude::LevelChunksBackend::chunk_visit_watchers(
-                    self,
-                    chunk,
-                    &mut |player| {
-                        watchers.push(player);
-                        ControlFlow::Continue(())
-                    },
-                ) {
-                    Ok(_) => Ok(self.deliver_bundle_entries(&watchers, &entries)),
-                    Err(LevelReadError::Stale) => Ok(0),
-                    Err(LevelReadError::Unavailable) => Err(PayloadSendError::Unavailable),
-                }
-            }
-            PayloadTarget::TrackingEntity { entity, and_self } => {
-                let mut players = Vec::new();
-                match crate::prelude::EntityIdentityBackend::entity_visit_trackers(
-                    self,
-                    entity,
-                    &mut |player| {
-                        players.push(player);
-                        ControlFlow::Continue(())
-                    },
-                ) {
-                    Ok(_) => (),
-                    Err(EntityReadError::Stale) => return Ok(0),
-                    Err(EntityReadError::Unavailable) => return Err(PayloadSendError::Unavailable),
-                }
-                if and_self {
-                    let own = crate::prelude::ServicesServerHost::players(self)
-                        .server_players()
-                        .into_iter()
-                        .find(|player| player.entity() == entity);
-                    if let Some(own) = own.filter(|player| !players.contains(player)) {
-                        players.push(own);
-                    }
-                }
-                Ok(self.deliver_bundle_entries(&players, &entries))
-            }
-            _ => Ok(0),
-        }
+        Ok(self.deliver_bundle_entries(players, &entries))
     }
 }
 
@@ -390,7 +284,6 @@ fn setup() -> (Double, ToClient<Counter>, ToClient<Counter>) {
         trackers: HashMap::from([(2, vec![a, c]), (4, Vec::new()), (9, vec![a, b, c])]),
         tracking_unavailable: false,
         refused: Vec::new(),
-        lookups: std::cell::Cell::new(0),
         sent: Vec::new(),
         sent_bundles: Vec::new(),
     };
@@ -602,7 +495,7 @@ fn payload_bundle_reaches_every_target_and_reuses_staged_entries() {
     assert_eq!(
         crate::prelude::PayloadsServerHost::send_bundled_payloads(
             &mut host,
-            PayloadTarget::Players(&[player(1), player(3), player(1)]),
+            &[player(1), player(3), player(1)],
             &bundle,
         ),
         Ok(3)
@@ -615,11 +508,7 @@ fn payload_bundle_reaches_every_target_and_reuses_staged_entries() {
     );
     host.sent_bundles.clear();
     assert_eq!(
-        crate::prelude::PayloadsServerHost::send_bundled_payloads(
-            &mut host,
-            PayloadTarget::Players(&[]),
-            &bundle,
-        ),
+        crate::prelude::PayloadsServerHost::send_bundled_payloads(&mut host, &[], &bundle),
         Ok(0)
     );
     assert!(host.sent_bundles.is_empty());
@@ -709,24 +598,19 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
         count: 4097,
         limit: 4096,
     };
-    host.lookups.set(0);
     assert_eq!(oversized.send(&mut host, player(1)).unwrap_err(), too_large);
     assert_eq!(
         crate::prelude::PayloadsServerHost::send_bundled_payloads(
             &mut host,
-            PayloadTarget::Players(&[player(1)]),
+            &[player(1)],
             &oversized,
         )
         .unwrap_err(),
         too_large
     );
     assert_eq!(
-        crate::prelude::PayloadsServerHost::send_bundled_payloads(
-            &mut host,
-            PayloadTarget::Players(&[]),
-            &oversized,
-        )
-        .unwrap_err(),
+        crate::prelude::PayloadsServerHost::send_bundled_payloads(&mut host, &[], &oversized,)
+            .unwrap_err(),
         too_large
     );
     assert_eq!(oversized.send_to_all(&mut host).unwrap_err(), too_large);
@@ -740,7 +624,6 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
             .unwrap_err(),
         too_large
     );
-    host.tracking_unavailable = true;
     assert_eq!(
         oversized.send_tracking_chunk(&mut host, chunk).unwrap_err(),
         too_large
@@ -751,19 +634,12 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
             .unwrap_err(),
         too_large
     );
-    assert_eq!(
-        host.lookups.get(),
-        0,
-        "oversized bundle must be refused before any player or tracking lookup"
-    );
     assert!(host.sent_bundles.is_empty());
 
     let mut with_stale = PayloadBundle::new();
     with_stale.push(&down, &Counter { counter: 1 }).unwrap();
     with_stale.push(&stale, &Counter { counter: 2 }).unwrap();
     let stale_err = PayloadSendError::StaleToken(PayloadId("test:stale".into()));
-    host.tracking_unavailable = false;
-    host.lookups.set(0);
     assert_eq!(
         with_stale.send(&mut host, player(1)).unwrap_err(),
         stale_err
@@ -771,7 +647,7 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
     assert_eq!(
         crate::prelude::PayloadsServerHost::send_bundled_payloads(
             &mut host,
-            PayloadTarget::Players(&[player(1)]),
+            &[player(1)],
             &with_stale,
         )
         .unwrap_err(),
@@ -790,7 +666,6 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
             .unwrap_err(),
         stale_err
     );
-    host.tracking_unavailable = true;
     assert_eq!(
         with_stale
             .send_tracking_chunk(&mut host, chunk)
@@ -802,11 +677,6 @@ fn payload_bundle_allows_empty_and_refuses_over_limit_or_stale_token_before_look
             .send_tracking_entity(&mut host, entity, true)
             .unwrap_err(),
         stale_err
-    );
-    assert_eq!(
-        host.lookups.get(),
-        0,
-        "stale token in bundle must be refused before any player or tracking lookup"
     );
     assert!(host.sent_bundles.is_empty());
 }

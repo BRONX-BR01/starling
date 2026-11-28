@@ -1,39 +1,13 @@
 //! Reusable builder for bundled clientbound play payloads (`ClientboundBundlePacket`).
 use super::{
     PayloadAccepted, PayloadBytes, PayloadDirection, PayloadId, PayloadSendError, PayloadToken,
-    ToClient,
+    ToClient, typed,
 };
 use crate::wire::Wire;
 use crate::{ChunkRef, EntityRef, LevelRef, PlayerRef, ServerHost};
 
 /// Vanilla's per-bundle packet limit (`BundlerInfo.BUNDLE_SIZE_LIMIT`).
 pub const PAYLOAD_BUNDLE_LIMIT: usize = 4096;
-
-/// Who receives a server-to-client [`PayloadBundle`] send
-/// ([`ServerHost::send_bundled_payloads`]), mirroring NeoForge's `PacketDistributor` targets.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-// no wire: a server-side recipient selector borrowing caller handles, not wire payload data.
-pub enum PayloadTarget<'a> {
-    /// Each player in the slice, in order; a player listed twice is sent to twice.
-    Players(&'a [PlayerRef]),
-    /// Every online player on the server (`Players::server_players`).
-    All,
-    /// Every online player in `level` (`LevelRef::visit_online_players`).
-    InLevel(LevelRef),
-    /// Players in `level`, other than `except`, strictly inside `radius` of `pos`.
-    Near {
-        level: LevelRef,
-        pos: [f64; 3],
-        radius: f64,
-        except: Option<PlayerRef>,
-    },
-    /// Players watching `chunk` (`ChunkRef::visit_watchers`).
-    TrackingChunk(ChunkRef),
-    /// Players tracking `entity` (`EntityRef::visit_trackers`), plus `entity` itself when
-    /// `and_self` is set and it is a player.
-    TrackingEntity { entity: EntityRef, and_self: bool },
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct BundledEntry {
@@ -131,33 +105,34 @@ impl PayloadBundle {
         player.send_bundled_payloads(host, self)
     }
 
-    /// Send this bundle to every player on the server ([`PayloadTarget::All`]),
+    /// Send this bundle to every player on the server (`host.players().server_players()`),
     /// mirroring [`ToClient::send_to_all`]. Returns how many players accepted the bundle.
     ///
     /// The bundle size limit, droppable-channel check, and all typed tokens are validated once
-    /// at the engine boundary before any recipient lookup runs; a refusal returns `Err` without
-    /// looking up recipients or sending to anyone. Each player is then checked atomically for
-    /// every entry: a player who fails any entry is skipped for the whole bundle and not counted.
+    /// at the engine boundary (`ServerHost::send_bundled_payloads`) before any player is queued;
+    /// a refusal returns `Err` without sending to anyone. Each player is then checked atomically
+    /// for every entry: a player who fails any entry is skipped for the whole bundle and not
+    /// counted.
     pub fn send_to_all(&self, host: &mut dyn ServerHost) -> Result<u32, PayloadSendError> {
-        host.send_bundled_payloads(PayloadTarget::All, self)
+        let players = host.players().server_players();
+        host.send_bundled_payloads(&players, self)
     }
 
-    /// Send this bundle to the players visited by [`LevelRef::visit_online_players`]
-    /// ([`PayloadTarget::InLevel`]), mirroring [`ToClient::send_in_level`]. Returns how many
-    /// players accepted the bundle; a stale or unavailable level returns `Ok(0)` after
-    /// up-front validation succeeds.
+    /// Send this bundle to the players visited by [`LevelRef::visit_online_players`], mirroring
+    /// [`ToClient::send_in_level`]. Returns how many players accepted the bundle; a stale or
+    /// unavailable level sends to no players and returns `Ok(0)` after engine validation succeeds.
     pub fn send_in_level(
         &self,
         host: &mut dyn ServerHost,
         level: LevelRef,
     ) -> Result<u32, PayloadSendError> {
-        host.send_bundled_payloads(PayloadTarget::InLevel(level), self)
+        let players = typed::collect_in_level(host, level).unwrap_or_default();
+        host.send_bundled_payloads(&players, self)
     }
 
     /// Send this bundle to the players in `level`, other than `except`, strictly inside `radius`
-    /// of `pos` ([`PayloadTarget::Near`]), mirroring [`ToClient::send_near`]. Returns how many
-    /// players accepted the bundle; no matches or a stale or unavailable level returns `Ok(0)`
-    /// after up-front validation.
+    /// of `pos`, mirroring [`ToClient::send_near`]. Returns how many players accepted the bundle;
+    /// no matches or a stale or unavailable level returns `Ok(0)` after engine validation.
     pub fn send_near(
         &self,
         host: &mut dyn ServerHost,
@@ -166,33 +141,27 @@ impl PayloadBundle {
         radius: f64,
         except: Option<PlayerRef>,
     ) -> Result<u32, PayloadSendError> {
-        host.send_bundled_payloads(
-            PayloadTarget::Near {
-                level,
-                pos,
-                radius,
-                except,
-            },
-            self,
-        )
+        let players = typed::collect_near(host, level, pos, radius, except).unwrap_or_default();
+        host.send_bundled_payloads(&players, self)
     }
 
-    /// Send this bundle to the players watching `chunk` ([`PayloadTarget::TrackingChunk`]),
-    /// mirroring [`ToClient::send_tracking_chunk`]. Returns how many players accepted the bundle;
-    /// a stale chunk returns `Ok(0)`, and an unavailable watcher read returns
+    /// Send this bundle to the players watching `chunk` ([`ChunkRef::visit_watchers`]), mirroring
+    /// [`ToClient::send_tracking_chunk`]. Returns how many players accepted the bundle; a stale
+    /// chunk returns `Ok(0)` after validation, and an unavailable watcher read returns
     /// [`PayloadSendError::Unavailable`].
     pub fn send_tracking_chunk(
         &self,
         host: &mut dyn ServerHost,
         chunk: ChunkRef,
     ) -> Result<u32, PayloadSendError> {
-        host.send_bundled_payloads(PayloadTarget::TrackingChunk(chunk), self)
+        let watchers = typed::collect_tracking_chunk(host, chunk)?.unwrap_or_default();
+        host.send_bundled_payloads(&watchers, self)
     }
 
-    /// Send this bundle to the players tracking `entity` ([`PayloadTarget::TrackingEntity`]),
-    /// and to `entity` itself when it is a player and `and_self` is set, mirroring
+    /// Send this bundle to the players tracking `entity` ([`EntityRef::visit_trackers`]), and to
+    /// `entity` itself when it is a player and `and_self` is set, mirroring
     /// [`ToClient::send_tracking_entity`]. Returns how many players accepted the bundle; a stale
-    /// entity returns `Ok(0)`, and an unavailable tracker read returns
+    /// entity returns `Ok(0)` after validation, and an unavailable tracker read returns
     /// [`PayloadSendError::Unavailable`].
     pub fn send_tracking_entity(
         &self,
@@ -200,7 +169,8 @@ impl PayloadBundle {
         entity: EntityRef,
         and_self: bool,
     ) -> Result<u32, PayloadSendError> {
-        host.send_bundled_payloads(PayloadTarget::TrackingEntity { entity, and_self }, self)
+        let players = typed::collect_tracking_entity(host, entity, and_self)?.unwrap_or_default();
+        host.send_bundled_payloads(&players, self)
     }
 }
 

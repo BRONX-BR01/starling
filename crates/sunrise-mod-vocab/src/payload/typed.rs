@@ -325,7 +325,7 @@ impl<T: Wire> ToClient<T> {
     }
 }
 
-fn collect_in_level(host: &dyn ServerHost, level: LevelRef) -> Option<Vec<PlayerRef>> {
+pub(super) fn collect_in_level(host: &dyn ServerHost, level: LevelRef) -> Option<Vec<PlayerRef>> {
     let mut players = Vec::new();
     match level.visit_online_players(host, &mut |player| {
         players.push(player);
@@ -336,7 +336,7 @@ fn collect_in_level(host: &dyn ServerHost, level: LevelRef) -> Option<Vec<Player
     }
 }
 
-fn collect_near(
+pub(super) fn collect_near(
     host: &dyn ServerHost,
     level: LevelRef,
     pos: [f64; 3],
@@ -361,7 +361,7 @@ fn collect_near(
     }
 }
 
-fn collect_tracking_chunk(
+pub(super) fn collect_tracking_chunk(
     host: &dyn ServerHost,
     chunk: ChunkRef,
 ) -> Result<Option<Vec<PlayerRef>>, PayloadSendError> {
@@ -376,7 +376,7 @@ fn collect_tracking_chunk(
     }
 }
 
-fn collect_tracking_entity(
+pub(super) fn collect_tracking_entity(
     host: &dyn ServerHost,
     entity: EntityRef,
     and_self: bool,
