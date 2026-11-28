@@ -10,7 +10,9 @@ use super::{
 };
 use crate::game::{
     ServerGame,
-    native_entity_refs::tests::{bind_local_player, with_resident_game},
+    native_entity_refs::tests::{
+        bind_local_player, prepare_entity_ticking_neighborhood, with_game_at,
+    },
 };
 use mod_api::{
     EntityJoinLevelEvent, Flow, GeneralEntityCategory, GeneralSavePolicy, Hooks, ModEntry,
@@ -35,7 +37,7 @@ use sunrise_gameplay_common::game::{
     boats_common::Boat,
     dragon_common::{Breath, Crystal, Dragon, dragon_part_id},
     entity::{EntityHandle, JoinOrderError, entity_lists_of},
-    entity_memory::{OffLevel, RemovedVehicle},
+    entity_memory::{EntityMemory, ExceptionalMembership, OffLevel, RemovedVehicle},
     fireworks::Rocket,
     fishing_common::Hook,
     general::{GeneralEntityRecord, GeneralTypeEnvelope, general_type_catalog, quarantined_kind},
@@ -55,11 +57,11 @@ use sunrise_sim::{
     join_seq::{
         JoinSeq, Joined as _, ListStamp, RestoreOrder,
         residency::{
-            Kind, MembershipOp, Owner, Source,
+            EntitySubtype, IdentityDetails, Kind, MembershipOp, Owner, Source,
             table::{
                 DirectoryRoute, GuestMembership, Location, MembershipAddress,
-                MembershipAvailability, MembershipPolicy, MembershipQualifiers, MembershipState,
-                MembershipStorage, RetainedReason, SaveRoute, TurnRoute,
+                MembershipAvailability, MembershipPolicy, MembershipQualifiers, MembershipRecord,
+                MembershipState, MembershipStorage, RetainedReason, SaveRoute, TurnRoute,
             },
         },
     },
@@ -139,8 +141,53 @@ struct PassiveSnapshot {
     stamps: [ListStamp; 22],
     dragon: Option<(u32, JoinSeq)>,
     journal_ops: Vec<MembershipOp>,
-    join_upcoming: JoinSeq,
+    join_allocations: u64,
     observer: sunrise_sim::join_seq::residency::Journal,
+}
+
+#[inline(always)]
+fn with_resident_game(test: impl FnOnce(&mut ServerGame<'_>)) {
+    let root = crate::prepared_test_root::prepared_root(&[
+        sunrise_core::prepared_test_support::SERVER_INPUTS,
+        sunrise_core::prepared_test_support::WORLDGEN_INPUTS,
+    ]);
+    with_game_at(root, |game| {
+        prepare_entity_ticking_neighborhood(game, sunrise_core::position::ChunkPos::new(0, 0));
+        test(game);
+    });
+}
+
+std::thread_local! {
+    static BATCH_JOIN_PROBE: std::cell::Cell<Option<(u32, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+#[inline(always)]
+pub(super) fn probe_batch_admission(game: &ServerGame<'_>, id: u32) {
+    let Some((expected_id, committing)) = BATCH_JOIN_PROBE.get() else {
+        return;
+    };
+    if expected_id != id {
+        return;
+    }
+    BATCH_JOIN_PROBE.set(None);
+    assert_eq!(!game.common.transactions.committing.is_empty(), committing);
+    assert!(!game.common.native_lifecycle.admitting_joins.contains(&id));
+    let mut scratch = MembershipScratch::default();
+    let entries = project_membership_sources(
+        game,
+        game.common.dim,
+        ProjectionMode::Walk,
+        &mut scratch,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let row = entries
+        .iter()
+        .find(|row| row.member.id == NonZeroU32::new(id))
+        .unwrap();
+    assert_eq!(row.member.location.join, game.common.persist.joined_seq);
+    assert!(row.member.qualifiers.provisional_admission);
+    assert!(!row.member.policy.ordered);
 }
 
 #[inline(always)]
@@ -195,6 +242,7 @@ fn capture_passive(game: &ServerGame<'_>, dim: Dim) -> PassiveSnapshot {
     let mut journal_ops = Vec::new();
     producer.copy_membership_ops_into(&mut journal_ops);
     let observer = producer.observe_structural_events();
+    observer.drain_into(&mut Vec::new());
     PassiveSnapshot {
         dim: game.common.dim,
         next_entity: game.server.next_entity,
@@ -209,7 +257,7 @@ fn capture_passive(game: &ServerGame<'_>, dim: Dim) -> PassiveSnapshot {
             .as_ref()
             .map(|dragon| (dragon.id, dragon.join_seq())),
         journal_ops,
-        join_upcoming: JoinSeq::upcoming(),
+        join_allocations: JoinSeq::thread_allocations(),
         observer,
     }
 }
@@ -272,13 +320,11 @@ fn assert_passive_unchanged(game: &ServerGame<'_>, dim: Dim, before: PassiveSnap
         emitted.is_empty(),
         "walk emitted structural observer events: {emitted:?}"
     );
-    if std::env::var_os("SUNRISE_WALK_ORACLE_CHECK_JOIN_COUNTER").is_some() {
-        assert_eq!(
-            JoinSeq::upcoming(),
-            before.join_upcoming,
-            "walk advanced global JoinSeq counter"
-        );
-    }
+    assert_eq!(
+        JoinSeq::thread_allocations(),
+        before.join_allocations,
+        "walk advanced the join counter"
+    );
 }
 
 #[inline(always)]
@@ -385,7 +431,8 @@ fn qualifiers_for(
     let transaction_removal = id != 0 && transaction_removes(sources, dim, id);
     let provisional_admission = id != 0
         && (sources.native_lifecycle.held_joins.contains(&id)
-            || sources.native_lifecycle.admitting_joins.contains(&id));
+            || sources.native_lifecycle.admitting_joins.contains(&id)
+            || sources.native_lifecycle.membership_admissions.contains(&id));
     MembershipQualifiers {
         mob_removed,
         level_removal,
@@ -1166,7 +1213,16 @@ fn raw_storage_census(
                         id: NonZeroU32::new(pearl.id),
                         storage: MembershipStorage::Transferred,
                     },
-                    state: MembershipState::Transferred { destination: None },
+                    state: MembershipState::Transferred {
+                        destination: Some(Location {
+                            owner: Owner {
+                                dimension: key,
+                                kind: Kind::Projectile,
+                            },
+                            join: pearl.join_seq(),
+                            source: Source::Ordinary,
+                        }),
+                    },
                     availability: MembershipAvailability::MetadataOnly,
                     directory: DirectoryRoute::None,
                     ordered: false,
@@ -1196,8 +1252,8 @@ fn assert_policy_matches(expected: &ExpectedRow, actual: &MembershipPolicy, cont
     match expected.save {
         SaveExpectation::Exact(want) => assert_eq!(actual.save, want, "{context}: save"),
         SaveExpectation::ConditionalEncoder => assert!(
-            matches!(actual.save, SaveRoute::Always | SaveRoute::Conditional),
-            "{context}: expected conditional/always save, got {:?}",
+            actual.save == SaveRoute::Conditional,
+            "{context}: expected conditional save, got {:?}",
             actual.save
         ),
     }
@@ -1228,10 +1284,7 @@ fn assert_entry_matches(expected: &ExpectedRow, entry: &WalkEntry, context: &str
         entry.availability, expected.availability,
         "{context}: availability"
     );
-    match (&expected.state, &entry.member.state) {
-        (MembershipState::Transferred { .. }, MembershipState::Transferred { .. }) => {}
-        (want, got) => assert_eq!(got, want, "{context}: state"),
-    }
+    assert_eq!(entry.member.state, expected.state, "{context}: state");
     assert_eq!(
         entry.member.qualifiers, expected.qualifiers,
         "{context}: qualifiers"
@@ -1249,6 +1302,23 @@ fn assert_oracle_matches(game: &ServerGame<'_>, dim: Dim, expected: &[ExpectedRo
     let projected = {
         let mut visit = |entry: WalkEntry, body: MembershipBody<'_>| {
             let addr = entry.member.address();
+            let known_uuid = match &body {
+                MembershipBody::Hook(hook) => Some(hook.uuid),
+                MembershipBody::Guest(guest) => {
+                    Some(sunrise_sim::lan::playerdata::uuid_ints(guest.uuid))
+                }
+                MembershipBody::Projectile(projectile) => projectile.uuid,
+                MembershipBody::General(row) => Some(row.uuid),
+                MembershipBody::Spawner(row) => Some(row.uuid),
+                _ => None,
+            };
+            if let Some(known_uuid) = known_uuid {
+                assert_eq!(
+                    entry.member.details.known_uuid,
+                    Some(known_uuid),
+                    "{context}: live identity UUID"
+                );
+            }
             let ident = body_identity(body);
             assert!(
                 visited.insert(addr, (entry, ident)).is_none(),
@@ -1278,6 +1348,11 @@ fn assert_oracle_matches(game: &ServerGame<'_>, dim: Dim, expected: &[ExpectedRo
         "{context}: oracle fixture itself has duplicate addresses"
     );
 
+    assert_eq!(
+        visited.len(),
+        expected.iter().filter(|row| row.body.is_some()).count(),
+        "{context}: unexpected visitor addresses"
+    );
     for (addr, want) in &expected_map {
         let got = by_addr
             .get(addr)
@@ -1350,6 +1425,11 @@ fn assert_oracle_matches(game: &ServerGame<'_>, dim: Dim, expected: &[ExpectedRo
     let view = scratch.view();
     assert_eq!(ordered_slice, ordered_copy.as_slice());
     assert_eq!(view.dimension(), Some(dim.key()));
+    assert_eq!(
+        view.records().count(),
+        expected_map.len(),
+        "{context}: point view population"
+    );
 
     let mut want_ordered: Vec<&ExpectedRow> = expected.iter().filter(|r| r.ordered).collect();
     want_ordered.sort_by_key(|r| r.address.location.join);
@@ -1879,7 +1959,7 @@ fn all_bound_families_and_actors_match_raw_storage_oracle() {
         }
 
         // Unbound vectors stay outside membership and consume no JoinSeq.
-        let join_before_vectors = JoinSeq::upcoming();
+        let join_before_vectors = JoinSeq::thread_allocations();
         game.common.potions.thrown.push(ThrownPotion {
             id: 0,
             stack: ItemStack::new("minecraft:splash_potion", 1),
@@ -1897,14 +1977,19 @@ fn all_bound_families_and_actors_match_raw_storage_oracle() {
         game.common
             .end
             .add_remote_eye(0, [1.5, 64.0, 1.5], [0.0; 3]);
-        if std::env::var_os("SUNRISE_WALK_ORACLE_CHECK_JOIN_COUNTER").is_some() {
-            assert_eq!(JoinSeq::upcoming(), join_before_vectors);
-        }
+        assert_eq!(JoinSeq::thread_allocations(), join_before_vectors);
 
         let expected = raw_storage_census(game, Dim::Overworld, &[]);
         // 23 level families + 8 dragon parts + local player + local hook + 2 guests + guest hook = 36 rows.
         assert_eq!(expected.len(), 36);
         assert_oracle_matches(game, Dim::Overworld, &expected, "all_bound_families");
+
+        let next_id_before_assignment = game.server.next_entity;
+        game.lan_assign_ids();
+        assert_eq!(JoinSeq::thread_allocations(), join_before_vectors);
+        assert_eq!(game.server.next_entity - next_id_before_assignment, 2);
+        assert_ne!(game.common.potions.thrown[0].id, 0);
+        assert_ne!(game.common.end.eyes[0].id, 0);
 
         // Contended table borrow must report TableBusy without panicking.
         let _busy = game.common.resident_entities.table.borrow_mut();
@@ -1979,7 +2064,7 @@ fn twelve_family_restriction_matches_legacy_join_order_walk_and_survives_spawns_
             .crystals
             .push(Crystal::new(crystal_id, pos, false, 0));
 
-        let legacy_kind = |handle: EntityHandle| -> (Kind, u32) {
+        let legacy_kind = |game: &ServerGame<'_>, handle: EntityHandle| -> (Kind, u32) {
             match handle {
                 EntityHandle::Mob(i) => (Kind::Mob, game.common.entities.mobs[i].id),
                 EntityHandle::Item(i) => (Kind::Item, game.common.entities.dropped[i].id),
@@ -2020,9 +2105,9 @@ fn twelve_family_restriction_matches_legacy_join_order_walk_and_survives_spawns_
         };
 
         let mut legacy = Vec::new();
-        entity_lists_of(&game.common)
+        entity_lists_of!(&game.common)
             .walk_in_join_order(|handle, join| {
-                let (kind, eid) = legacy_kind(handle);
+                let (kind, eid) = legacy_kind(game, handle);
                 legacy.push((kind, NonZeroU32::new(eid), join));
             })
             .expect("initial twelve families are strictly join-ordered");
@@ -2054,18 +2139,24 @@ fn twelve_family_restriction_matches_legacy_join_order_walk_and_survives_spawns_
         assert!(game.common.entities.mobs[0].join > game.common.entities.mobs[1].join);
 
         let mut prefix = Vec::new();
-        let err = entity_lists_of(&game.common).walk_in_join_order(|handle, join| {
-            let (kind, eid) = legacy_kind(handle);
+        let err = entity_lists_of!(&game.common).walk_in_join_order(|handle, join| {
+            let (kind, eid) = legacy_kind(game, handle);
             prefix.push((kind, NonZeroU32::new(eid), join));
         });
         assert!(
             matches!(err, Err(JoinOrderError::OutOfOrder(EntityHandle::Mob(1)))),
             "expected OutOfOrder on restored mob, got {err:?}"
         );
-        assert!(
-            !prefix.is_empty(),
-            "legacy walk should emit prefix before out-of-order mob"
-        );
+        let mut expected_prefix: Vec<_> = legacy
+            .into_iter()
+            .filter(|tuple| tuple.0 != Kind::Mob)
+            .collect();
+        expected_prefix.push((
+            Kind::Mob,
+            NonZeroU32::new(m2_id),
+            game.common.entities.mobs[0].join_seq(),
+        ));
+        assert_eq!(prefix, expected_prefix);
 
         let expected = raw_storage_census(game, Dim::Overworld, &[]);
         assert_oracle_matches(
@@ -2138,6 +2229,7 @@ fn pending_zero_id_row_stays_ordered_and_promotes_without_duplication() {
             .boats
             .push(Boat::new(anchor_after, Arc::from("oak"), pos, 0.0));
 
+        assert!(!capture_passive(game, Dim::Overworld).journal_ops.is_empty());
         let expected_before = raw_storage_census(game, Dim::Overworld, &[]);
         assert_oracle_matches(game, Dim::Overworld, &expected_before, "pending_zero_ids");
 
@@ -2162,7 +2254,11 @@ fn pending_zero_id_row_stays_ordered_and_promotes_without_duplication() {
             .map(|r| r.address.location.join)
             .collect();
 
+        let allocations_before_assignment = JoinSeq::thread_allocations();
+        let next_id_before_assignment = game.server.next_entity;
         game.lan_assign_ids();
+        assert_eq!(JoinSeq::thread_allocations(), allocations_before_assignment);
+        assert_eq!(game.server.next_entity - next_id_before_assignment, 9);
 
         let expected_after = raw_storage_census(game, Dim::Overworld, &[]);
         assert!(
@@ -2340,7 +2436,8 @@ fn policy_routes_match_production_predicates_across_subtypes_and_states() {
 
         // Local player + all guest states: placed network, placed fake, unplaced, held, respawning, released.
         game.common.player = Some(PlayerMotion::new(game.common.motion, pos));
-        bind_local_player(game, 1, 0xA01);
+        let local_id = game.take_entity_id();
+        bind_local_player(game, local_id, 0xA01);
         start_test_lan_host(game);
         let g_placed_id = game.take_entity_id();
         let g_fake_id = game.take_entity_id();
@@ -2372,7 +2469,6 @@ fn policy_routes_match_production_predicates_across_subtypes_and_states() {
             host.hub.guests.push(unplaced);
 
             let mut held = make_network_guest(13, g_held_id, 0xB04, "held", [4.0, 64.0, 4.0]);
-            held.placed = false;
             held.held = true;
             host.hub.guests.push(held);
 
@@ -2391,6 +2487,15 @@ fn policy_routes_match_production_predicates_across_subtypes_and_states() {
         }
         game.reset_entity_residency();
 
+        let guest_list = &game.server.lan.as_ref().unwrap().hub.guests;
+        assert_eq!(
+            guest_list[guest_list.connection_index(10).unwrap()]
+                .residency
+                .location()
+                .unwrap()
+                .source,
+            Source::Guest(10)
+        );
         let expected = raw_storage_census(game, Dim::Overworld, &[]);
         assert_oracle_matches(
             game,
@@ -2399,10 +2504,25 @@ fn policy_routes_match_production_predicates_across_subtypes_and_states() {
             "policy_subtypes_and_states",
         );
 
+        let idle_guest = &game.server.lan.as_ref().unwrap().hub.guests;
+        assert!(
+            idle_guest[idle_guest.connection_index(10).unwrap()]
+                .motion
+                .is_none()
+        );
+
         // Probe inside a guest swap: local player becomes DisplacedPlayer, guest becomes InPlacePlayer, no alias duplication.
         game.with_guest_swap(10, Dim::Overworld, |game| {
             let expected_swapped = raw_storage_census(game, Dim::Overworld, &[]);
             assert_oracle_matches(game, Dim::Overworld, &expected_swapped, "inside_guest_swap");
+            let frame = &mut game.server.lan_displaced_players.0[0];
+            let original_dim = std::mem::replace(&mut frame.dimension, Dim::Nether);
+            let mut scratch = MembershipScratch::default();
+            assert!(matches!(
+                walk_all(game, Dim::Overworld, &mut scratch),
+                Err(WalkError::Source { error: sunrise_sim::join_seq::residency::table::MembershipSourceError::Mismatch { .. }, .. })
+            ));
+            game.server.lan_displaced_players.0[0].dimension = original_dim;
         })
         .unwrap();
 
@@ -2413,6 +2533,155 @@ fn policy_routes_match_production_predicates_across_subtypes_and_states() {
             &expected_after_swap,
             "after_guest_swap",
         );
+    });
+    with_resident_game(|game| {
+        let pos = Vec3::new(0.5, 64.0, 0.5);
+        game.common.player = Some(PlayerMotion::new(game.common.motion, pos));
+        let local_id = game.take_entity_id();
+        bind_local_player(game, local_id, 0xC01);
+        let local_hook = game.take_entity_id();
+        game.install_fishing_hook(Hook::remote(local_hook, pos, [1, 2, 3, 4]));
+        start_test_lan_host(game);
+        let guest_a = game.take_entity_id();
+        let guest_b = game.take_entity_id();
+        let host = game.server.lan.as_mut().unwrap();
+        for (conn, id, uuid) in [(16, guest_a, 0xC02), (17, guest_b, 0xC03)] {
+            host.hub.guests.push(make_network_guest(
+                conn,
+                id,
+                uuid,
+                "nested",
+                [0.5, 64.0, 0.5],
+            ));
+            host.play.insert(conn, GuestPlay::default());
+        }
+        game.reset_entity_residency();
+        let hook_a = game.take_entity_id();
+        game.with_guest_swap(16, Dim::Overworld, |game| {
+            game.install_fishing_hook(Hook::remote(hook_a, pos, [5, 6, 7, 8]));
+            game.with_guest_swap(17, Dim::Overworld, |game| {
+                let mut scratch = MembershipScratch::default();
+                let mut actors = Vec::new();
+                let rows = project_membership_sources(
+                    game,
+                    Dim::Overworld,
+                    ProjectionMode::Walk,
+                    &mut scratch,
+                    &mut |entry, body| {
+                        if entry.member.location.owner.kind == Kind::Player {
+                            actors.push((entry.member.id.unwrap().get(), body_identity(body).0));
+                        }
+                    },
+                )
+                .unwrap();
+                actors.sort_unstable_by_key(|actor| actor.0);
+                assert_eq!(
+                    actors,
+                    [
+                        (local_id, BodyTag::DisplacedPlayer),
+                        (guest_a, BodyTag::DisplacedPlayer),
+                        (guest_b, BodyTag::InPlacePlayer)
+                    ]
+                );
+                for id in [local_hook, hook_a] {
+                    let hook = rows
+                        .iter()
+                        .find(|row| row.member.id == NonZeroU32::new(id))
+                        .unwrap();
+                    assert_eq!(hook.availability, MembershipAvailability::Taken);
+                    assert_eq!(hook.member.state, MembershipState::ActorOwned);
+                }
+            })
+            .unwrap();
+        })
+        .unwrap();
+
+        let mut scratch = MembershipScratch::default();
+        game.enter_command_level(Dim::Nether).unwrap();
+        assert!(
+            walk_all(game, Dim::Overworld, &mut scratch)
+                .unwrap()
+                .iter()
+                .any(|row| {
+                    row.member.id == NonZeroU32::new(hook_a)
+                        && row.availability == MembershipAvailability::Present
+                })
+        );
+        assert!(
+            !walk_all(game, Dim::Nether, &mut scratch)
+                .unwrap()
+                .iter()
+                .any(|row| row.member.id == NonZeroU32::new(hook_a))
+        );
+        game.enter_command_level(Dim::Overworld).unwrap();
+        let host = game.server.lan.as_mut().unwrap();
+        let index = host.hub.guests.connection_index(17).unwrap();
+        host.hub
+            .guests
+            .update(index, |guest| guest.respawning = true);
+        assert!(
+            !walk_all(game, Dim::Overworld, &mut scratch)
+                .unwrap()
+                .iter()
+                .any(|row| row.member.id == NonZeroU32::new(guest_b))
+        );
+        let host = game.server.lan.as_mut().unwrap();
+        host.hub.guests.update(index, |guest| {
+            guest.respawning = false;
+            guest.released = true;
+        });
+        assert!(
+            !walk_all(game, Dim::Overworld, &mut scratch)
+                .unwrap()
+                .iter()
+                .any(|row| row.member.id == NonZeroU32::new(guest_b))
+        );
+        game.server
+            .lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .guests
+            .update(index, |guest| guest.released = false);
+        assert!(
+            walk_all(game, Dim::Overworld, &mut scratch)
+                .unwrap()
+                .iter()
+                .any(|row| row.member.id == NonZeroU32::new(guest_b))
+        );
+    });
+    with_resident_game(|game| {
+        game.common.options.dedicated = Some(Vec::new());
+        game.common.player = None;
+        game.common.resident_entities.local_player.retire();
+        start_test_lan_host(game);
+        let guest_id = game.take_entity_id();
+        let hook_id = game.take_entity_id();
+        let host = game.server.lan.as_mut().unwrap();
+        host.hub.guests.push(make_network_guest(
+            19,
+            guest_id,
+            0xC04,
+            "dedicated",
+            [0.5, 64.0, 0.5],
+        ));
+        host.play.insert(19, GuestPlay::default());
+        game.reset_entity_residency();
+        game.with_guest_swap(19, Dim::Overworld, |game| {
+            let mut scratch = MembershipScratch::default();
+            game.install_fishing_hook(Hook::remote(hook_id, Vec3::new(0.5, 64.0, 0.5), [1; 4]));
+            let present = |rows: &[WalkEntry]| rows.iter().any(|row| row.member.id == NonZeroU32::new(hook_id));
+            assert!(present(walk_all(game, Dim::Overworld, &mut scratch).unwrap()));
+            let recorded = project_membership_sources(game, Dim::Overworld, ProjectionMode::Recorder, &mut scratch, &mut |_, _| {}).unwrap();
+            assert!(!present(recorded));
+
+            let hook = game.common.hook.as_mut().unwrap();
+            let generation = std::mem::replace(&mut hook.caster_generation, JoinSeq::UNJOINED);
+            assert!(matches!(walk_all(game, Dim::Overworld, &mut scratch), Err(WalkError::Source {
+                error: sunrise_sim::join_seq::residency::table::MembershipSourceError::Mismatch { .. }, ..
+            })));
+            game.common.hook.as_mut().unwrap().caster_generation = generation;
+        }).unwrap();
     });
 }
 
@@ -2463,100 +2732,168 @@ fn callback_vetoed_admission_and_provisional_probe_inside_callback() {
         }),
     );
 
-    with_declared_general_types(Some(mod_entry), |game| {
-        let pos = Vec3::new(0.5, 64.0, 0.5);
+    mod_platform::testing::with_mods(vec![mod_entry].into(), || {
+        with_resident_game(|game| {
+            game.common.options.dedicated = Some(Vec::new());
+            game.native_joins_skip();
+            let pos = Vec3::new(0.5, 64.0, 0.5);
 
-        // 1. Provisional admission probe before and during admitting_joins.
-        let pig_id = game.take_entity_id();
-        game.common.entities.mobs.push(make_pig(game, pig_id, pos));
-        game.common.native_lifecycle.admitting_joins.push(pig_id);
-        let expected_provisional = raw_storage_census(game, Dim::Overworld, &[]);
-        assert_oracle_matches(
-            game,
-            Dim::Overworld,
-            &expected_provisional,
-            "provisional_admitting_join",
-        );
-        game.common.native_lifecycle.admitting_joins.pop();
+            // 1. Provisional admission probe before and during admitting_joins.
+            let pig_id = game.take_entity_id();
+            game.common.entities.mobs.push(make_pig(game, pig_id, pos));
+            game.common.native_lifecycle.admitting_joins.push(pig_id);
+            let expected_provisional = raw_storage_census(game, Dim::Overworld, &[]);
+            assert_oracle_matches(
+                game,
+                Dim::Overworld,
+                &expected_provisional,
+                "provisional_admitting_join",
+            );
+            game.common.native_lifecycle.admitting_joins.pop();
 
-        // 2. Callback-vetoed natural-spawning candidate: stays detached in server.natural_admission.
-        let sheep_id = game.take_entity_id();
-        game.common
-            .entities
-            .mobs
-            .push(make_sheep(game, sheep_id, pos));
-        let sheep_join = game.common.entities.mobs.last().unwrap().join_seq();
-        game.server.natural_admission = Some(NaturalAdmission::Placed {
-            level: Dim::Overworld,
-            id: sheep_id,
-            join: sheep_join,
-        });
+            assert!(game.native_joins_flush(false, pig_id));
+            let cow_id = {
+                let notices = heard.lock().unwrap();
+                assert_eq!(notices.iter().filter(|(_, id)| *id == pig_id).count(), 1);
+                let mut cows = notices.iter().filter(|(kind, _)| kind == "minecraft:cow");
+                let id = cows.next().expect("pig callback did not summon a cow").1;
+                assert!(cows.next().is_none());
+                id
+            };
+            assert!(game.common.entities.mobs.iter().any(|row| row.id == cow_id));
 
-        let before_flush = raw_storage_census(game, Dim::Overworld, &[]);
-        assert_oracle_matches(game, Dim::Overworld, &before_flush, "before_vetoed_flush");
+            // 2. Callback-vetoed natural-spawning candidate: stays detached in server.natural_admission.
+            let sheep_id = game.take_entity_id();
+            game.common
+                .entities
+                .mobs
+                .push(make_sheep(game, sheep_id, pos));
+            let sheep_join = game.common.entities.mobs.last().unwrap().join_seq();
+            game.server.natural_admission = Some(NaturalAdmission::Placed {
+                level: Dim::Overworld,
+                id: sheep_id,
+                join: sheep_join,
+            });
 
-        let kept = game.native_joins_flush(false, sheep_id);
-        assert!(!kept, "sheep join should be vetoed by callback");
-        assert!(
-            matches!(
+            let before_flush = raw_storage_census(game, Dim::Overworld, &[]);
+            assert_oracle_matches(game, Dim::Overworld, &before_flush, "before_vetoed_flush");
+
+            BATCH_JOIN_PROBE.set(Some((sheep_id, false)));
+            let kept = game.native_joins_flush(false, sheep_id);
+            assert!(
+                !kept,
+                "sheep join should be vetoed by callback: {:?}",
+                heard.lock().unwrap()
+            );
+            assert_eq!(BATCH_JOIN_PROBE.get(), None, "batch join was never probed");
+            assert!(
+                matches!(
+                    game.server.natural_admission,
+                    Some(NaturalAdmission::Detached(_))
+                ),
+                "vetoed natural candidate must be detached"
+            );
+            assert!(
+                heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(k, id)| k == "minecraft:sheep" && *id == sheep_id),
+                "callback must have observed vetoed sheep"
+            );
+
+            let mut expected_after_veto = raw_storage_census(game, Dim::Overworld, &[]);
+            expected_after_veto.push(ExpectedRow {
+                address: MembershipAddress {
+                    location: Location {
+                        owner: Owner {
+                            dimension: Dim::Overworld.key(),
+                            kind: Kind::Mob,
+                        },
+                        join: sheep_join,
+                        source: Source::Ordinary,
+                    },
+                    id: NonZeroU32::new(sheep_id),
+                    storage: MembershipStorage::Retained(RetainedReason::DetachedNaturalCandidate),
+                },
+                state: MembershipState::Retained(RetainedReason::DetachedNaturalCandidate),
+                availability: MembershipAvailability::MetadataOnly,
+                directory: DirectoryRoute::None,
+                ordered: false,
+                turn: TurnRoute::None,
+                save: SaveExpectation::Exact(SaveRoute::None),
+                pairing: false,
+                join_hook: false,
+                leave_hook: false,
+                always_ticking: false,
+                freeze_exempt: false,
+                qualifiers: MembershipQualifiers::default(),
+                body: None,
+            });
+            assert_oracle_matches(
+                game,
+                Dim::Overworld,
+                &expected_after_veto,
+                "after_vetoed_flush_with_detached_candidate",
+            );
+
+            // Retiring the detached candidate clears it from membership.
+            game.server.natural_admission = None;
+            let after_retire = raw_storage_census(game, Dim::Overworld, &[]);
+            assert_oracle_matches(
+                game,
+                Dim::Overworld,
+                &after_retire,
+                "after_detached_candidate_retired",
+            );
+            let queued_id = game.take_entity_id();
+            game.common
+                .entities
+                .mobs
+                .push(make_sheep(game, queued_id, pos));
+            let queued_join = game.common.entities.mobs.last().unwrap().join_seq();
+            game.server.natural_admission = Some(NaturalAdmission::Placed {
+                level: Dim::Overworld,
+                id: queued_id,
+                join: queued_join,
+            });
+            BATCH_JOIN_PROBE.set(Some((queued_id, true)));
+            game.storage_scope(|game, _| {
+                assert!(game.native_joins_flush(false, queued_id));
+                assert_eq!(BATCH_JOIN_PROBE.get(), Some((queued_id, true)));
+                let mut scratch = MembershipScratch::default();
+                let entries = project_membership_sources(
+                    game,
+                    Dim::Overworld,
+                    ProjectionMode::Walk,
+                    &mut scratch,
+                    &mut |_, _| {},
+                )
+                .unwrap();
+                let queued = entries
+                    .iter()
+                    .find(|entry| entry.member.id == NonZeroU32::new(queued_id))
+                    .unwrap();
+                assert!(
+                    queued.member.qualifiers.provisional_admission && !queued.member.policy.ordered
+                );
+                ((), true)
+            });
+            assert_eq!(BATCH_JOIN_PROBE.get(), None);
+            assert!(matches!(
                 game.server.natural_admission,
                 Some(NaturalAdmission::Detached(_))
-            ),
-            "vetoed natural candidate must be detached"
-        );
-        assert!(
-            heard
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|(k, id)| k == "minecraft:sheep" && *id == sheep_id),
-            "callback must have observed vetoed sheep"
-        );
-
-        let mut expected_after_veto = raw_storage_census(game, Dim::Overworld, &[]);
-        expected_after_veto.push(ExpectedRow {
-            address: MembershipAddress {
-                location: Location {
-                    owner: Owner {
-                        dimension: Dim::Overworld.key(),
-                        kind: Kind::Mob,
-                    },
-                    join: sheep_join,
-                    source: Source::Ordinary,
-                },
-                id: NonZeroU32::new(sheep_id),
-                storage: MembershipStorage::Retained(RetainedReason::DetachedNaturalCandidate),
-            },
-            state: MembershipState::Retained(RetainedReason::DetachedNaturalCandidate),
-            availability: MembershipAvailability::MetadataOnly,
-            directory: DirectoryRoute::None,
-            ordered: false,
-            turn: TurnRoute::None,
-            save: SaveExpectation::Exact(SaveRoute::None),
-            pairing: false,
-            join_hook: false,
-            leave_hook: false,
-            always_ticking: false,
-            freeze_exempt: false,
-            qualifiers: MembershipQualifiers::default(),
-            body: None,
-        });
-        assert_oracle_matches(
-            game,
-            Dim::Overworld,
-            &expected_after_veto,
-            "after_vetoed_flush_with_detached_candidate",
-        );
-
-        // Retiring the detached candidate clears it from membership.
-        game.server.natural_admission = None;
-        let after_retire = raw_storage_census(game, Dim::Overworld, &[]);
-        assert_oracle_matches(
-            game,
-            Dim::Overworld,
-            &after_retire,
-            "after_detached_candidate_retired",
-        );
+            ));
+            assert_eq!(
+                heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, id)| *id == queued_id)
+                    .count(),
+                1
+            );
+        })
     });
 }
 
@@ -2611,7 +2948,12 @@ fn open_transaction_removal_and_rollback_keep_membership_truthful() {
         });
 
         let after_abort = raw_storage_census(game, Dim::Overworld, &[]);
-        assert_eq!(after_abort.len(), 3);
+        assert_oracle_matches(
+            game,
+            Dim::Overworld,
+            &before,
+            "rollback_restores_original_rows",
+        );
         assert_oracle_matches(game, Dim::Overworld, &after_abort, "after_tx_abort");
 
         // Commit removal of the boat and verify it disappears cleanly.
@@ -2623,6 +2965,21 @@ fn open_transaction_removal_and_rollback_keep_membership_truthful() {
             ((), true)
         });
 
+        let logically_removed = raw_storage_census(game, Dim::Overworld, &[]);
+        assert!(
+            logically_removed
+                .iter()
+                .any(|row| row.address.id == NonZeroU32::new(boat_id)
+                    && row.qualifiers.level_removal
+                    && !row.ordered)
+        );
+        assert_oracle_matches(
+            game,
+            Dim::Overworld,
+            &logically_removed,
+            "after_commit_before_sweep",
+        );
+        game.native_removals_flush();
         let after_commit = raw_storage_census(game, Dim::Overworld, &[]);
         assert!(
             after_commit
@@ -2652,6 +3009,59 @@ fn exceptional_owners_and_passenger_tree_match_oracle() {
             )
             .unwrap();
         assert!(game.common.persist.off_level.contains_key(&refused_id));
+
+        let mut memory = EntityMemory::default();
+        let removed_id = NonZeroU32::new(900).unwrap();
+        let removed_join = JoinSeq::next();
+        memory.insert_removed_vehicle(
+            Dim::Overworld.key(),
+            removed_id.get(),
+            RemovedVehicle::Mob {
+                position: pos,
+                kind: "minecraft:villager".into(),
+            },
+            (Kind::Mob, removed_join, EntitySubtype::Merchant),
+        );
+        memory.uuids.insert(removed_id.get(), [8, 7, 6, 5]);
+        let mut table =
+            sunrise_sim::join_seq::residency::table::EntityTable::new(Default::default());
+        table.reset_with_membership(true);
+        let journal = table.producer();
+        let mut scratch = sunrise_sim::join_seq::residency::table::MembershipSnapshot::default();
+        memory.bind_exceptional_membership(&journal, Dim::Overworld.key());
+        memory.bind_exceptional_membership(&journal, Dim::Nether.key());
+        assert!(
+            table
+                .membership_snapshot(Dim::Overworld.key(), &mut scratch)
+                .by_id(removed_id)
+                .is_none()
+        );
+        let view = table.membership_snapshot(Dim::Nether.key(), &mut scratch);
+        let removed = view.by_id(removed_id).unwrap();
+        assert_eq!(removed.location.join, removed_join);
+        assert_eq!(
+            removed.details,
+            IdentityDetails {
+                known_uuid: Some([8, 7, 6, 5]),
+                subtype: EntitySubtype::Merchant
+            }
+        );
+
+        let mut detached = ExceptionalMembership::publish(
+            None,
+            Some(MembershipRecord::retained(
+                removed.location,
+                NonZeroU32::new(901).unwrap(),
+                removed.details,
+                RetainedReason::DetachedNaturalCandidate,
+            )),
+        );
+        detached.rebind(&journal);
+        let view = table.membership_snapshot(Dim::Nether.key(), &mut scratch);
+        assert_eq!(
+            view.by_id(NonZeroU32::new(901).unwrap()).unwrap().state,
+            MembershipState::Retained(RetainedReason::DetachedNaturalCandidate)
+        );
 
         // 2. Passenger tree + removed vehicle (`persist.removed_vehicles`).
         let boat_id = game.take_entity_id();
@@ -2704,6 +3114,30 @@ fn exceptional_owners_and_passenger_tree_match_oracle() {
             "after_removed_vehicle_released",
         );
 
+        game.remove_vehicle_rows(&[refused_id]);
+        assert!(!game.common.persist.off_level.contains_key(&refused_id));
+        for route in ["logout", "portal", "teleport"] {
+            let root = game.take_entity_id();
+            let refused = game.take_entity_id();
+            game.common
+                .entities
+                .boats
+                .push(Boat::new(root, Arc::from("oak"), pos, 0.0));
+            let mut rider = make_pig(game, refused, pos);
+            rider.extra.mount = Some(root);
+            rider.extra.passenger = true;
+            game.retain_refused_admission(refused, OffLevel::Mob(rider));
+            assert_eq!(game.vehicle_tree_ids(root), [root, refused]);
+            match route {
+                "logout" => game.remove_vehicle_tree(root),
+                "portal" => game.remove_portal_vehicle_tree(root),
+                _ => game.extract_vehicle_rows_for_reconstruction(game.vehicle_tree_ids(root)),
+            }
+            assert!(!game.common.persist.off_level.contains_key(&refused));
+            let after_discard = raw_storage_census(game, Dim::Overworld, &[]);
+            assert_oracle_matches(game, Dim::Overworld, &after_discard, route);
+        }
+
         // 3. Gateway arrival in End: owned pearl (`Transferred`) vs `Arriving::Live` reference (one resident row).
         game.enter_command_level(Dim::End).unwrap();
         let end_mob_id = game.take_entity_id();
@@ -2722,6 +3156,38 @@ fn exceptional_owners_and_passenger_tree_match_oracle() {
         game.send_through_gateway(end_mob_id, far_gateway);
         assert_eq!(game.common.end.arrivals.len(), 2);
         assert!(game.common.entities.projectiles.is_empty());
+
+        let pearl_arrival = game
+            .common
+            .end
+            .arrivals
+            .iter()
+            .find(|arrival| {
+                matches!(
+                    arrival.traveller,
+                    sunrise_gameplay_common::game::end_state::Arriving::Pearl(_)
+                )
+            })
+            .unwrap()
+            .clone();
+        let mut cloned = pearl_arrival;
+        let mut table =
+            sunrise_sim::join_seq::residency::table::EntityTable::new(Default::default());
+        table.reset_with_membership(true);
+        cloned.bind_membership(&table.producer());
+        let address = raw_storage_census(game, Dim::End, &[])
+            .into_iter()
+            .find(|row| row.address.id == NonZeroU32::new(pearl_id))
+            .unwrap()
+            .address;
+        let mut scratch = sunrise_sim::join_seq::residency::table::MembershipSnapshot::default();
+        let view = table.membership_snapshot(Dim::End.key(), &mut scratch);
+        assert_eq!(
+            view.get(address).unwrap().state,
+            MembershipState::Transferred {
+                destination: Some(address.location)
+            }
+        );
 
         let expected_end = raw_storage_census(game, Dim::End, &[]);
         assert_oracle_matches(
@@ -2916,6 +3382,30 @@ fn recorded_ticks_of_small_scene_match_oracle_every_tick() {
         let _knot_id = game.tie_knot([1, 64, 1]);
         game.add_ominous_item_spawner(ItemStack::new("minecraft:stone", 1), [0.5, 66.0, 0.5], 120);
 
+        use sunrise_sim::ticket_levels::{FULL, PortalTicket, Sources};
+        game.server
+            .chunk_ticking
+            .tickets
+            .restore_portal(vec![PortalTicket {
+                chunk: (32, 32),
+                level: i32::from(FULL),
+                ticks_left: 100,
+            }]);
+        game.server.chunk_ticking.tickets.update(Some(Sources {
+            players: vec![(0, 0)],
+            view_distance: 2,
+            simulation_distance: 2,
+            ..Sources::default()
+        }));
+        assert!(game.common.world.chunks.contains_key(&(32, 32)));
+        assert!(
+            !game
+                .server
+                .chunk_ticking
+                .tickets
+                .levels()
+                .entity_ticking_at(512, 512)
+        );
         for tick in 0..5 {
             let before = raw_storage_census(game, Dim::Overworld, &[]);
             assert_oracle_matches(

@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Run and verify the resident-walk oracle suite against raw entity storage.
 
-Runs every in-crate witness in `resident_walk_tests` with `--test-threads=1` and
-`SUNRISE_WALK_ORACLE_CHECK_JOIN_COUNTER=1` so the global JoinSeq counter check
-runs without cross-test interference, and verifies that every declared witness
-actually ran and passed. `--verify-manifest` checks source, daily policy rows
+Runs the in-crate witnesses in `resident_walk_tests` serially and verifies that each selected witness
+ran and passed. `--verify-manifest` checks source, daily policy rows
 and the manifest without invoking Cargo or prepared resources.
 """
 
@@ -19,7 +17,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 MODULE_PREFIX = "game::server_side::resident_walk_tests::"
 TESTS_FILE = ROOT / "crates/sunrise-gameplay/src/game/entities/resident_walk_tests.rs"
-DAILY_FILE = ROOT / "tools/ci/ignored-tests/resident-walk.txt"
+DAILY_FILE = ROOT / "tools/ci/ignored-tests/daily-sunrise-gameplay-resident-walk.txt"
 
 WITNESSES = (
     (
@@ -129,24 +127,17 @@ def verify_manifest() -> int:
     return 0
 
 
-def resolve_resources(explicit: str | None) -> Path:
+def resolve_resources(explicit: str | None) -> Path | None:
     candidate = explicit or os.environ.get("SUNRISE_TEST_RESOURCES")
-    if candidate:
-        root = Path(candidate)
-    else:
-        default_dir = ROOT / ".local/sunrise-client"
-        versions = sorted(default_dir.glob("*")) if default_dir.is_dir() else []
-        if not versions:
-            raise SystemExit(
-                "Set SUNRISE_TEST_RESOURCES or pass --resources pointing to prepared vanilla data"
-            )
-        root = versions[-1]
+    if not candidate:
+        return None
+    root = Path(candidate).expanduser().resolve()
     if not root.is_dir():
         raise SystemExit(f"Prepared resource directory not found: {root}")
     return root
 
 
-def run_suite(cargo_cmd: list[str], resources: Path, only: str | None) -> int:
+def run_suite(cargo_cmd: list[str], resources: Path | None, only: str | None) -> int:
     selected = [
         name for name, _ in WITNESSES if only is None or only in name
     ]
@@ -154,21 +145,21 @@ def run_suite(cargo_cmd: list[str], resources: Path, only: str | None) -> int:
         raise SystemExit(f"No witness matched --only {only!r}")
 
     env = os.environ.copy()
-    env["SUNRISE_TEST_RESOURCES"] = str(resources)
-    env["SUNRISE_WALK_ORACLE_CHECK_JOIN_COUNTER"] = "1"
+    if resources is not None:
+        env["SUNRISE_TEST_RESOURCES"] = str(resources)
 
-    filter_arg = f"{MODULE_PREFIX}{only}" if only else MODULE_PREFIX
+    filters = [f"{MODULE_PREFIX}{name}" for name in selected]
     command = [
         *cargo_cmd,
         "test",
         "-p",
         "sunrise-gameplay",
         "--lib",
-        filter_arg,
         "--",
+        *filters,
+        "--exact",
         "--ignored",
         "--test-threads=1",
-        "--nocapture",
     ]
     result = subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)
     sys.stdout.write(result.stdout)
@@ -207,7 +198,9 @@ def main() -> int:
         help="Check source tests, daily rows, and runner manifest without invoking Cargo",
     )
     parser.add_argument("--resources", help="Prepared vanilla resource root (overrides SUNRISE_TEST_RESOURCES)")
-    parser.add_argument("--cargo", default="cargo", help="Cargo command (e.g. '/home/umceko/hz-dev/hz cargo')")
+    hz = Path.home() / "hz-dev/hz"
+    default_cargo = f"{shlex.quote(str(hz))} cargo" if hz.is_file() else "cargo"
+    parser.add_argument("--cargo", default=default_cargo, help="Cargo command (e.g. '/home/umceko/hz-dev/hz cargo')")
     parser.add_argument("--only", help="Substring filter over witness names")
     args = parser.parse_args()
 
