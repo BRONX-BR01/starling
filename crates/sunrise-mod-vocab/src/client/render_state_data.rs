@@ -1,7 +1,13 @@
 //! Typed render-state data attached after vanilla extraction and read during host-less
 //! submission (NeoForge's `RegisterRenderStateModifiersEvent` and `ContextKey<T>`).
 use crate::{ClientHost, EntityRef, EntityRenderState, Identifier, LayerTarget};
-use std::{any::Any, collections::BTreeMap, fmt, marker::PhantomData, sync::Arc};
+use std::{
+    any::Any,
+    collections::BTreeMap,
+    fmt,
+    marker::PhantomData,
+    sync::Arc,
+};
 
 // no wire: process-local typed key for render-state data.
 /// A typed key for data attached to an [`EntityRenderState`] during extraction and read during
@@ -71,7 +77,10 @@ impl RenderStateData {
 
     /// Look up the typed value stored under `key`, if present and matching `T`.
     pub fn get<T: Send + Sync + 'static>(&self, key: &RenderDataKey<T>) -> Option<&T> {
-        self.entries.as_ref()?.get(&key.id)?.downcast_ref::<T>()
+        self.entries
+            .as_ref()?
+            .get(&key.id)?
+            .downcast_ref::<T>()
     }
 
     /// Returns `true` if a value of type `T` is stored under `key`.

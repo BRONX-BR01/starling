@@ -411,15 +411,8 @@ impl crate::game::ClientGame<'_> {
         out: &mut Vec<Vertex>,
     ) -> bool {
         let pose = Mat4::from_translation(at.as_vec3());
-        let mut modified;
-        let entity = if super::native_render_state_modifiers::any_registered() {
-            modified = entity.clone();
-            let entity_id = (world_origin.is_some() && modified.id != 0).then_some(modified.id);
-            self.apply_render_state_modifiers(entity_type, None, entity_id, &mut modified);
-            &modified
-        } else {
-            entity
-        };
+        let entity_id = (world_origin.is_some() && entity.id != 0).then_some(entity.id);
+        let entity = self.project_render_state(entity_type, None, entity_id, entity);
         self.guarded_entity_draw(
             resolved.owner.as_ref(),
             "entity renderer",
@@ -433,7 +426,7 @@ impl crate::game::ClientGame<'_> {
             camera,
             explicit_view,
             out,
-            |draw| resolved.renderer.submit(entity, draw),
+            |draw| resolved.renderer.submit(&entity, draw),
         )
     }
 

@@ -49,8 +49,42 @@ static MODIFIER_OWNERS: LazyLock<Mutex<ModifierOwners>> =
 static ANY: AtomicBool = AtomicBool::new(false);
 
 /// Fast check: whether any render-state modifier is registered for this resource load.
+#[allow(dead_code)]
 pub(in crate::game) fn any_registered() -> bool {
     ANY.load(Ordering::Relaxed)
+}
+
+/// Look up enabled render-state modifiers for a single entity kind (or player model).
+/// Returns `None` without touching `TABLE` when no modifiers are registered, and `None`
+/// for unmodified kinds so they stay on the cached projection path.
+pub(in crate::game) fn modifiers_for(
+    entity_type: &str,
+    player_model: Option<PlayerModel>,
+) -> Option<Modifiers> {
+    if !ANY.load(Ordering::Relaxed) {
+        return None;
+    }
+    TABLE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .and_then(|t| t.of(entity_type, player_model))
+}
+
+/// Project `cached` through `modifiers`: unmodified kinds (`None`) keep `Cow::Borrowed(cached)`
+/// with zero clone; modified kinds (`Some`) clone into `Cow::Owned` and run their modifiers.
+fn project_with_modifiers<'a>(
+    modifiers: Option<&Modifiers>,
+    host: &dyn ClientHost,
+    entity: Option<EntityRef>,
+    cached: &'a EntityRenderState,
+) -> std::borrow::Cow<'a, EntityRenderState> {
+    let Some(modifiers) = modifiers else {
+        return std::borrow::Cow::Borrowed(cached);
+    };
+    let mut owned = cached.clone();
+    run_modifiers(modifiers, host, entity, &mut owned);
+    std::borrow::Cow::Owned(owned)
 }
 static TABLE: RwLock<Option<ModifierTable>> = RwLock::new(None);
 
@@ -251,14 +285,7 @@ impl ClientGame<'_> {
         entity_id: Option<u32>,
         state: &mut EntityRenderState,
     ) {
-        if !ANY.load(Ordering::Relaxed) {
-            return;
-        }
-        let modifiers = {
-            let table = TABLE.read().unwrap_or_else(PoisonError::into_inner);
-            table.as_ref().and_then(|t| t.of(entity_type, player_model))
-        };
-        let Some(modifiers) = modifiers else {
+        let Some(modifiers) = modifiers_for(entity_type, player_model) else {
             return;
         };
         let entity = entity_id.and_then(|id| {
@@ -268,6 +295,28 @@ impl ClientGame<'_> {
                 .map(|epoch| EntityRef::new(epoch, id))
         });
         run_modifiers(&modifiers, self, entity, state);
+    }
+
+    /// Project a cached [`EntityRenderState`] for `entity_type`: unmodified kinds stay on
+    /// `Cow::Borrowed(cached)` without cloning; only kinds with registered modifiers clone
+    /// and run their modifiers.
+    pub(in crate::game) fn project_render_state<'a>(
+        &self,
+        entity_type: &str,
+        player_model: Option<PlayerModel>,
+        entity_id: Option<u32>,
+        cached: &'a EntityRenderState,
+    ) -> std::borrow::Cow<'a, EntityRenderState> {
+        let modifiers = modifiers_for(entity_type, player_model);
+        let entity = modifiers.as_ref().and_then(|_| {
+            entity_id.and_then(|id| {
+                self.common
+                    .native_lifecycle
+                    .epoch()
+                    .map(|epoch| EntityRef::new(epoch, id))
+            })
+        });
+        project_with_modifiers(modifiers.as_ref(), self, entity, cached)
     }
 }
 
@@ -372,5 +421,88 @@ mod tests {
         assert_eq!(a2.render_data(&key), Some(&2101));
         assert_eq!(b2.render_data(&key), None);
         assert!(!b2.has_render_data(&key));
+    }
+
+    /// Proves that registering a render-state modifier for one entity kind (`minecraft:zombie`)
+    /// leaves unmodified kinds (`minecraft:cow`, `minecraft:player`) on the cached projection
+    /// (`Cow::Borrowed`, pointer-identical, zero modifier calls).
+    #[test]
+    fn unmodified_entity_kind_keeps_cached_projection() {
+        let key: RenderDataKey<u32> =
+            RenderDataKey::new(Identifier::parse("test:kind_tag").unwrap());
+        let calls = Arc::new(AtomicU64::new(0));
+
+        struct CountingModifier {
+            key: RenderDataKey<u32>,
+            calls: Arc<AtomicU64>,
+        }
+        impl EntityRenderStateModifier for CountingModifier {
+            fn modify(
+                &self,
+                _host: &dyn ClientHost,
+                _entity: Option<EntityRef>,
+                state: &mut EntityRenderState,
+            ) {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                state.set_render_data(&self.key, state.id);
+            }
+        }
+
+        let rows = EntityTypeRows::parse(
+            br#"{"minecraft:zombie":{"attributes":{}},"minecraft:cow":{"attributes":{}}}"#,
+        );
+        let mut reg = ModifierRegistration::new(&rows);
+        reg.register(
+            LayerTarget::Entity("minecraft:zombie".into()),
+            Arc::new(CountingModifier {
+                key: key.clone(),
+                calls: Arc::clone(&calls),
+            }),
+        )
+        .unwrap();
+
+        let owners = Mutex::default();
+        let table = ModifierTable::resolve(reg, &owners);
+        let host = mod_api::testing::FakeHost::new();
+        let epoch = mod_api::WorldEpoch::new(1);
+
+        // Unmodified kinds stay on the cached projection without cloning or calling any modifier.
+        let cached_cow = blank_state(11);
+        let cow_proj = project_with_modifiers(
+            table.of("minecraft:cow", None).as_ref(),
+            &host,
+            Some(EntityRef::new(epoch, 11)),
+            &cached_cow,
+        );
+        assert!(matches!(cow_proj, std::borrow::Cow::Borrowed(_)));
+        assert!(std::ptr::eq(cow_proj.as_ref(), &cached_cow));
+        assert_eq!(cow_proj.render_data(&key), None);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        let cached_player = blank_state(12);
+        let player_proj = project_with_modifiers(
+            table
+                .of("minecraft:player", Some(PlayerModel::Wide))
+                .as_ref(),
+            &host,
+            Some(EntityRef::new(epoch, 12)),
+            &cached_player,
+        );
+        assert!(matches!(player_proj, std::borrow::Cow::Borrowed(_)));
+        assert!(std::ptr::eq(player_proj.as_ref(), &cached_player));
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        // The modified kind leaves the cached projection and receives its typed render data.
+        let cached_zombie = blank_state(13);
+        let zombie_proj = project_with_modifiers(
+            table.of("minecraft:zombie", None).as_ref(),
+            &host,
+            Some(EntityRef::new(epoch, 13)),
+            &cached_zombie,
+        );
+        assert!(matches!(zombie_proj, std::borrow::Cow::Owned(_)));
+        assert_eq!(zombie_proj.render_data(&key), Some(&13));
+        assert_eq!(cached_zombie.render_data(&key), None);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 }
