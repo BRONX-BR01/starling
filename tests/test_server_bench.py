@@ -219,7 +219,9 @@ class ScriptedServer:
     def console(self, line):
         self.typed.append(line)
         if line in self.refuse:
-            self.lines.append(f'[10:00:00] [Server thread/INFO]: System chat: {self.refuse[line]}')
+            reply = self.refuse[line]
+            for msg in (reply if isinstance(reply, (list, tuple)) else (reply,)):
+                self.lines.append(f'[10:00:00] [Server thread/INFO]: System chat: {msg}')
             return
         if line == 'tick freeze':
             self.lines.append('[10:00:00] [Server thread/INFO]: System chat: The game is frozen')
@@ -320,14 +322,43 @@ class ServerBenchSpawnPlanTests(unittest.TestCase):
             plan = parse_spawn_plan(self._write_plan(folder, plan_text))
             args = SimpleNamespace(join_every=0.1, simulation_distance=10, warmup=10)
             refused = ScriptedServer(refuse={'summon minecraft:pig ~2 ~0 ~6 {NoAI:1b}': 'Unable to summon entity'})
-            with self.assertRaisesRegex(RuntimeError, 'refused'):
+            with self.assertRaisesRegex(RuntimeError, r'command 2.*summon minecraft:pig ~2 ~0 ~6'):
                 apply_spawn_plan(refused, Path(folder), 'vanilla', 0, args, plan)
+            syntax_err = ScriptedServer(refuse={
+                'summon minecraft:pig ~2 ~0 ~6 {NoAI:1b}': [
+                    "Can't find element 'minecraft:pig' of type 'minecraft:entity_type'",
+                    '...craft:pig ~2 ~0 ~6 {NoAI:1b}<--[HERE]',
+                ],
+            })
+            with self.assertRaisesRegex(RuntimeError, r"command 2.*summon minecraft:pig ~2 ~0 ~6.*<--\[HERE\]"):
+                apply_spawn_plan(syntax_err, Path(folder), 'vanilla', 0, args, plan)
             dropped = ScriptedServer(drop_summon_at=2)
             with self.assertRaisesRegex(RuntimeError, 'admitted 1 of 2'):
                 apply_spawn_plan(dropped, Path(folder), 'vanilla', 0, args, plan)
             bad_pos = ScriptedServer(bounds_overrides={'minecraft:pig': 0})
             with self.assertRaisesRegex(RuntimeError, 'position check failed'):
                 apply_spawn_plan(bad_pos, Path(folder), 'vanilla', 0, args, plan)
+
+    def test_apply_spawn_plan_waits_for_fresh_status_sample(self):
+        plan_text = 'summon minecraft:shulker ~0 ~0 ~6 {NoAI:1b}\n'
+        calls = []
+
+        def status(_dir):
+            calls.append(1)
+            entities = 0 if len(calls) < 3 else 1
+            return {
+                'chunks': 625,
+                'levels': [{'dimension': 'minecraft:overworld', 'chunks': 625, 'entities': entities}],
+                'players': [{'name': 'Bot0', 'position': [0.5, -60.0, 0.5]}],
+            }
+
+        with tempfile.TemporaryDirectory() as folder:
+            plan = parse_spawn_plan(self._write_plan(folder, plan_text))
+            server = ScriptedServer()
+            args = SimpleNamespace(join_every=0.1, simulation_distance=10, warmup=5)
+            rec = apply_spawn_plan(server, Path(folder), 'sunrise', 1, args, plan, status_fn=status)
+        self.assertGreaterEqual(len(calls), 3)
+        self.assertEqual(rec['admitted_alternation']['mobs'], 1)
 
     def test_spawn_plan_equal_checks_workload_fields(self):
         base_run = {
@@ -336,6 +367,7 @@ class ServerBenchSpawnPlanTests(unittest.TestCase):
                 'admitted_count': 1500,
                 'admitted_by_name': {'Armor Stand': 500, 'Pig': 999, 'Shulker': 1},
                 'admitted_order_sha256': 'ord',
+                'admitted_alternation': {'mid_pass_stand_cuts': 500, 'mobs': 1000, 'armor_stands': 500},
                 'alternation': {'mid_pass_stand_cuts': 500, 'mobs': 1000, 'armor_stands': 500},
                 'counts_after_plan': {'minecraft:pig': 999, 'minecraft:shulker': 1, 'minecraft:armor_stand': 500},
                 'counts_in_bounds': {'minecraft:pig': 999, 'minecraft:shulker': 1, 'minecraft:armor_stand': 500},

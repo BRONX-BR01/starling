@@ -204,8 +204,8 @@ TICK_RUNNING = re.compile(LOG_MSG + r'The game is running normally\s*$')
 CONSOLE_REFUSAL = re.compile(
     r'<--\[HERE\]|\[Server thread/ERROR\]:|'
     + LOG_MSG
-    + r'(?:Unknown or incomplete command|Incorrect argument for command|'
-    r'Unable to summon entity|Invalid position for summon|Can\'t summon entity|'
+    + r'(?:Unknown |Incorrect argument for command|Expected |Invalid |'
+    r'Unable to summon entity|Can\'t |'
     r'Monsters cannot be summoned|No entity was found|No player was found|'
     r'No blocks were filled|Test failed|Could not |Cannot |Failed to )'
 )
@@ -493,7 +493,7 @@ def populate(server, spec, seed):
 def entity_load_status(directory):
     """Read the server's own TPS, tick timings and per-player latency."""
     result = subprocess.run([BIN / f'sunrise-server{EXE}', '--dir', directory, 'status', '--json'],
-                            check=True, capture_output=True, text=True, timeout=5)
+                            check=True, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
     return (json.loads(result.stdout).get('sample') or {}).get('game') or {}
 
 
@@ -722,10 +722,23 @@ def apply_spawn_plan(server, directory, kind, bots, args, plan, status_fn=entity
         marker = f'spawn-plan-batch-{batch_idx}'
         server.console(f'say {marker}')
         lines = wait_lines_since(server, batch_start, re.escape(marker), 180)[:-1]
-        for line in lines:
+        prior_replies = 0
+        for idx, line in enumerate(lines):
             if CONSOLE_REFUSAL.search(line):
+                # A syntax_failure prints an error line before `<--[HERE]`; back up if only the latter matched.
+                if '<--[HERE]' in line and idx > 0:
+                    local_idx = min(max(prior_replies - 1, 0), len(batch) - 1)
+                    detail = f'{lines[idx - 1]} | {line}'
+                else:
+                    local_idx = min(prior_replies, len(batch) - 1)
+                    detail = line
+                    if idx + 1 < len(lines) and '<--[HERE]' in lines[idx + 1]:
+                        detail = f'{line} | {lines[idx + 1]}'
                 raise RuntimeError(
-                    f'spawn plan refused in batch {batch_idx} (commands {offset + 1}..{offset + len(batch)}): {line}')
+                    f'spawn plan refused at command {offset + local_idx + 1} '
+                    f'({batch[local_idx]!r}): {detail}')
+            if re.search(LOG_MSG, line):
+                prior_replies += 1
         batch_summons = [summons_by_index[offset + i] for i in range(len(batch)) if (offset + i) in summons_by_index]
         batch_admitted = [m.group(1) for line in lines if (m := SUMMONED_LINE.search(line))]
         if len(batch_admitted) != len(batch_summons):
@@ -766,17 +779,28 @@ def apply_spawn_plan(server, directory, kind, bots, args, plan, status_fn=entity
 
     loaded_after_plan = None
     if kind == 'sunrise':
-        status = status_fn(directory)
-        loaded_after_plan = status.get('chunks')
-        total_entities = sum(level.get('entities', 0) for level in status.get('levels', []))
-        if not loaded_after_plan or total_entities < plan['summon_count']:
-            raise RuntimeError(
-                f'spawn plan status check failed: chunks={loaded_after_plan}, entities={total_entities}')
+        # The supervisor refreshes `status --json` once per second; wait for a post-plan sample.
+        status_deadline = time.monotonic() + 10.0
+        total_entities = 0
+        while True:
+            try:
+                status = status_fn(directory)
+            except (subprocess.SubprocessError, OSError, ValueError):
+                status = {}
+            loaded_after_plan = status.get('chunks')
+            total_entities = sum(level.get('entities', 0) for level in status.get('levels', []))
+            if loaded_after_plan and total_entities >= plan['summon_count']:
+                break
+            if time.monotonic() >= status_deadline:
+                raise RuntimeError(
+                    f'spawn plan status check failed: chunks={loaded_after_plan}, entities={total_entities}')
+            time.sleep(0.25)
 
     unfreeze_start = server.count()
     server.console('tick unfreeze')
     wait_lines_since(server, unfreeze_start, TICK_RUNNING.pattern, 30)
 
+    admitted_types = [f'minecraft:{name.lower().replace(" ", "_")}' for name in admitted_sequence]
     return {
         'path': plan['path'],
         'sha256': plan['sha256'],
@@ -787,6 +811,7 @@ def apply_spawn_plan(server, directory, kind, bots, args, plan, status_fn=entity
         'admitted_count': len(admitted_sequence),
         'admitted_by_name': dict(sorted(admitted_by_name.items())),
         'admitted_order_sha256': hashlib.sha256('\n'.join(admitted_sequence).encode('utf-8')).hexdigest(),
+        'admitted_alternation': plan_alternation(admitted_types),
         'alternation': plan['alternation'],
         'active_chunks': {
             'planned_chunk_offsets': plan['chunk_offsets'],
@@ -809,8 +834,9 @@ def spawn_plan_equal(left, right):
     lp, rp = left.get('spawn_plan'), right.get('spawn_plan')
     if not isinstance(lp, dict) or not isinstance(rp, dict):
         return False, ['missing spawn_plan record']
-    for key in ('sha256', 'admitted_count', 'admitted_by_name', 'admitted_order_sha256', 'alternation',
-                'counts_after_plan', 'counts_in_bounds', 'counts_before_measure', 'counts_after_measure'):
+    for key in ('sha256', 'admitted_count', 'admitted_by_name', 'admitted_order_sha256', 'admitted_alternation',
+                'alternation', 'counts_after_plan', 'counts_in_bounds', 'counts_before_measure',
+                'counts_after_measure'):
         if lp.get(key) != rp.get(key):
             mismatches.append(f'{key}: {lp.get(key)!r} != {rp.get(key)!r}')
     lc, rc = lp.get('active_chunks') or {}, rp.get('active_chunks') or {}
@@ -935,7 +961,7 @@ def run_once(kind, bots, behaviour, args, out):
              *(['--explore-speed', str(args.explore_speed)] if args.explore_speed else []),
              *(['--height', '0', '--ground'] if args.ground else []),
              *(['--capture', str(args.capture)] if args.capture else [])],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         bot_lines = []
         threading.Thread(target=lambda: bot_lines.extend(bot_process.stdout), daemon=True).start()
         # All bots in, then the warm-up.
@@ -1250,6 +1276,8 @@ def main():
                 f'{w["waited_ticks_per_second"]}' for server, w in row['servers'].items())
             print(f'{row["behaviour"]:8} {row["bots"]:>4}  {"equal" if row["equal"] else "NOT EQUAL"}  {cells}')
     print(f'\nWrote {path}')
+    if args.spawn_plan is not None and any('error' in r for r in runs):
+        return 1
 
 
 if __name__ == '__main__':
