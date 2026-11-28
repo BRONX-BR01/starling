@@ -1987,16 +1987,21 @@ fn login_and_configure(
         }
     }
     // Synced registry data maps negotiation (`RegistryDataMapNegotiation.run:36-66`):
-    // require both directions of the configuration exchange to be negotiated on the payload
-    // transport; otherwise refuse when mandatory maps exist or skip on optional-only servers.
+    // require both directions of the configuration exchange and the play sync channel to be
+    // negotiated on the payload transport; otherwise refuse when mandatory maps exist or skip
+    // on optional-only servers so a peer never negotiates a required map without play delivery.
     let has_data_map_negotiation = payload_transport.epoch().is_some_and(|epoch| {
-        let phase = sunrise_protocol::payload_negotiation::Phase::Configuration;
+        let config = sunrise_protocol::payload_negotiation::Phase::Configuration;
+        let play = sunrise_protocol::payload_negotiation::Phase::Play;
         epoch
             .peer
-            .engine_sends(phase, crate::data_map_net::KNOWN_CHANNEL)
+            .engine_sends(config, crate::data_map_net::KNOWN_CHANNEL)
             && epoch
                 .peer
-                .engine_receives(phase, crate::data_map_net::KNOWN_REPLY_CHANNEL)
+                .engine_receives(config, crate::data_map_net::KNOWN_REPLY_CHANNEL)
+            && epoch
+                .peer
+                .engine_sends(play, crate::data_map_net::SYNC_CHANNEL)
     });
     if !has_data_map_negotiation {
         if let Some(text) = crate::data_map_net::refuse_vanilla_reason(&shared.data_maps_known) {

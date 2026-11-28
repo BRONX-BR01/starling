@@ -291,6 +291,39 @@ fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_nei
             assert_eq!(after.damage, 0);
         })
         .unwrap();
+
+        // 5. Off-hand break: an iron axe in the off hand with 1 durability left breaks on
+        //    transform, clearing offhand and leaving main-hand slot 0 untouched.
+        game.world.set(0, 64, 0, state("minecraft:dirt")).unwrap();
+        let max_damage = game
+            .common
+            .server_items
+            .as_deref()
+            .unwrap()
+            .stack_max_damage(&ItemStack::new("minecraft:iron_axe", 1));
+        let mut worn_axe = ItemStack::new("minecraft:iron_axe", 1);
+        worn_axe.damage = max_damage.saturating_sub(1);
+        game.server.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+            g.inventory[0] = Some(ItemStack::new("minecraft:stick", 2));
+            g.offhand = Some(worn_axe.clone());
+        });
+        game.as_guest(12, |game| {
+            let prev_hand = game.common.hand;
+            game.common.hand = Hand::Off;
+            let held = game.common.offhand.clone().unwrap();
+            assert!(
+                game.use_block_transformer(&held, &hit_on([0, 64, 0]))
+                    .unwrap()
+            );
+            game.common.hand = prev_hand;
+            assert!(game.common.offhand.is_none(), "off-hand axe must break");
+            assert_eq!(
+                game.common.inventory[0].as_ref().map(|s| s.count),
+                Some(2),
+                "main-hand stack must remain untouched"
+            );
+        })
+        .unwrap();
     });
 }
 

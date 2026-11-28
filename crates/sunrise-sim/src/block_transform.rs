@@ -4,9 +4,13 @@
 //! `tools/test_block_transformer_parity.py` compares every block state with
 //! vanilla.
 use crate::items::Items;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use sunrise_core::{identifier::Identifier, nbt::Tag, random::LegacyRandom};
+use sunrise_core::{
+    identifier::Identifier,
+    nbt::{Compound, Tag},
+    random::{LegacyRandom, RandomSource},
+};
 use sunrise_world::{
     chunk::BlockState,
     heightmap::HeightmapType,
@@ -23,7 +27,7 @@ use sunrise_world::{
 #[derive(Clone)]
 pub struct Transform {
     provider: BlockStateProvider,
-    provider_json: Value,
+    provider_tag: Tag,
     pub disallowed_faces: Vec<String>,
     pub sound: String,
     pub particle: String,
@@ -35,10 +39,18 @@ pub struct Transform {
     pub damage: u32,
 }
 
-/// Load-time hint for whether a transformer can act on a block, avoiding per-frame
-/// provider/predicate traversal during HUD draw.
+/// Load-time O(1) hint for whether a transformer can act on a block, avoiding per-frame
+/// provider/predicate/tag traversal during HUD draw.
 #[derive(Clone, Default)]
 enum GuideHint {
+    #[default]
+    Empty,
+    Any,
+    Specific(HashSet<String>),
+}
+
+#[derive(Default)]
+enum GuideHintBuilder {
     #[default]
     Empty,
     Any,
@@ -48,26 +60,40 @@ enum GuideHint {
     },
 }
 
-impl GuideHint {
+fn tag_str(tag: &Tag) -> Option<String> {
+    match tag {
+        Tag::String(s) => s.to_string().ok(),
+        _ => None,
+    }
+}
+
+fn tag_ident(tag: &Tag) -> Option<String> {
+    tag_str(tag).and_then(|s| Identifier::parse(&s).ok().map(|id| id.to_string()))
+}
+
+fn tag_is_zero_int(tag: &Tag) -> bool {
+    matches!(
+        tag,
+        Tag::Byte(0) | Tag::Short(0) | Tag::Int(0) | Tag::Long(0)
+    )
+}
+
+impl GuideHintBuilder {
     fn absorb_transform(&mut self, t: &Transform) {
         if matches!(self, Self::Any) {
             return;
         }
-        Self::absorb_provider(self, &t.provider_json);
+        self.absorb_provider(&t.provider_tag);
     }
 
-    fn absorb_provider(&mut self, value: &Value) {
-        let Some(obj) = value.as_object() else {
+    fn absorb_provider(&mut self, tag: &Tag) {
+        if !matches!(tag, Tag::Compound(_)) {
             *self = Self::Any;
             return;
-        };
-        let kind = obj
-            .get("type")
-            .and_then(Value::as_str)
-            .and_then(|s| Identifier::parse(s).ok())
-            .map(|id| id.to_string());
-        if kind.as_deref() == Some("minecraft:rule_based") && obj.get("fallback").is_none() {
-            let Some(rules) = obj.get("rules").and_then(Value::as_array) else {
+        }
+        let kind = tag.get("type").and_then(tag_ident);
+        if kind.as_deref() == Some("minecraft:rule_based") && tag.get("fallback").is_none() {
+            let Some(Tag::List(rules)) = tag.get("rules") else {
                 *self = Self::Any;
                 return;
             };
@@ -87,10 +113,11 @@ impl GuideHint {
         *self = Self::Any;
     }
 
-    fn is_zero_offset(obj: &serde_json::Map<String, Value>) -> bool {
-        match obj.get("offset") {
+    fn is_zero_offset(tag: &Tag) -> bool {
+        match tag.get("offset") {
             None => true,
-            Some(Value::Array(arr)) if arr.len() == 3 => arr.iter().all(|v| v.as_i64() == Some(0)),
+            Some(Tag::List(arr)) if arr.len() == 3 => arr.iter().all(tag_is_zero_int),
+            Some(Tag::IntArray(arr)) if arr.len() == 3 => arr.iter().all(|v| *v == 0),
             Some(_) => false,
         }
     }
@@ -117,41 +144,39 @@ impl GuideHint {
         }
     }
 
-    fn absorb_predicate(&mut self, value: &Value) {
-        let Some(obj) = value.as_object() else {
+    fn absorb_predicate(&mut self, tag: &Tag) {
+        if !matches!(tag, Tag::Compound(_)) {
             *self = Self::Any;
             return;
-        };
-        let kind = obj
-            .get("type")
-            .and_then(Value::as_str)
-            .and_then(|s| Identifier::parse(s).ok())
-            .map(|id| id.to_string());
+        }
+        let kind = tag.get("type").and_then(tag_ident);
         match kind.as_deref() {
-            Some("minecraft:matching_blocks") if Self::is_zero_offset(obj) => {
-                match obj.get("blocks") {
-                    Some(Value::String(s)) => self.insert_block_or_tag(s),
-                    Some(Value::Array(arr)) => {
+            Some("minecraft:matching_blocks") if Self::is_zero_offset(tag) => {
+                match tag.get("blocks") {
+                    Some(Tag::String(_)) => {
+                        if let Some(s) = tag.get("blocks").and_then(tag_str) {
+                            self.insert_block_or_tag(&s);
+                        }
+                    }
+                    Some(Tag::List(arr)) => {
                         for entry in arr {
-                            if let Some(s) = entry.as_str() {
-                                self.insert_block_or_tag(s);
+                            if let Some(s) = tag_str(entry) {
+                                self.insert_block_or_tag(&s);
                             }
                         }
                     }
                     _ => *self = Self::Any,
                 }
             }
-            Some("minecraft:matching_block_tag") if Self::is_zero_offset(obj) => {
-                if let Some(tag) = obj.get("tag").and_then(Value::as_str) {
-                    if let Ok(canon) = Identifier::parse(tag) {
-                        self.insert_block_or_tag(&format!("#{canon}"));
-                    }
+            Some("minecraft:matching_block_tag") if Self::is_zero_offset(tag) => {
+                if let Some(canon) = tag.get("tag").and_then(tag_ident) {
+                    self.insert_block_or_tag(&format!("#{canon}"));
                 } else {
                     *self = Self::Any;
                 }
             }
             Some("minecraft:all_of") => {
-                let Some(preds) = obj.get("predicates").and_then(Value::as_array) else {
+                let Some(Tag::List(preds)) = tag.get("predicates") else {
                     *self = Self::Any;
                     return;
                 };
@@ -183,7 +208,7 @@ impl GuideHint {
                 }
             }
             Some("minecraft:any_of") => {
-                let Some(preds) = obj.get("predicates").and_then(Value::as_array) else {
+                let Some(Tag::List(preds)) = tag.get("predicates") else {
                     *self = Self::Any;
                     return;
                 };
@@ -198,19 +223,37 @@ impl GuideHint {
         }
     }
 
-    fn matches(&self, block_name: &str, items: &Items) -> bool {
+    fn finish(self, block_tags: Option<&HashMap<String, HashSet<String>>>) -> GuideHint {
+        match self {
+            Self::Empty => GuideHint::Empty,
+            Self::Any => GuideHint::Any,
+            Self::Specific { mut blocks, tags } => {
+                if !tags.is_empty() {
+                    let Some(block_tags) = block_tags else {
+                        return GuideHint::Any;
+                    };
+                    for tag in tags {
+                        if let Some(members) = block_tags.get(&tag) {
+                            blocks.extend(members.iter().cloned());
+                        }
+                    }
+                }
+                if blocks.is_empty() {
+                    GuideHint::Empty
+                } else {
+                    GuideHint::Specific(blocks)
+                }
+            }
+        }
+    }
+}
+
+impl GuideHint {
+    fn matches(&self, block_name: &str) -> bool {
         match self {
             Self::Empty => false,
             Self::Any => true,
-            Self::Specific { blocks, tags } => {
-                blocks.contains(block_name)
-                    || tags.iter().any(|tag| {
-                        items
-                            .block_tags
-                            .get(tag)
-                            .is_some_and(|members| members.contains(block_name))
-                    })
-            }
+            Self::Specific(blocks) => blocks.contains(block_name),
         }
     }
 }
@@ -224,9 +267,15 @@ pub struct Transformers {
 }
 
 /// What the transformer reads of the world: the block state at an offset from
-/// the clicked position.
+/// the clicked position, along with the clicked world origin and dimension bounds.
 pub trait Around {
     fn state(&self, offset: [i32; 3]) -> BlockState;
+    fn origin(&self) -> [i32; 3] {
+        [0, 0, 0]
+    }
+    fn bounds(&self) -> (i32, u32, i32) {
+        (-64, 384, 63)
+    }
 }
 
 /// Build `StateProviderBindings` once per transformer load or sync batch.
@@ -367,6 +416,67 @@ fn inline_named_providers<'providers>(
         _ => {}
     }
     Value::Object(out)
+}
+
+/// Project a validated `BlockStateProvider` JSON tree into NBT once at decode time, inlining
+/// named provider references and omitting any ignored JSON `null` values so `Transform::to_tag`
+/// never performs a second fallible conversion.
+fn project_provider_to_tag<'providers>(
+    value: &Value,
+    named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
+) -> std::result::Result<Tag, String> {
+    let inlined = inline_named_providers(value, named_providers);
+    json_value_to_tag(&inlined, 0)
+        .map_err(|e| format!("block_state_provider: {e}"))?
+        .ok_or_else(|| "block_state_provider: cannot be null".to_owned())
+}
+
+fn json_value_to_tag(value: &Value, depth: usize) -> std::result::Result<Option<Tag>, String> {
+    const MAX_NBT_DEPTH: usize = 512;
+    match value {
+        Value::Null => Ok(None),
+        Value::Bool(b) => Ok(Some(Tag::Byte(i8::from(*b)))),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                if let Ok(v) = i32::try_from(i) {
+                    Ok(Some(Tag::Int(v)))
+                } else {
+                    Ok(Some(Tag::Long(i)))
+                }
+            } else if let Some(u) = n.as_u64() {
+                Ok(Some(Tag::Long(u as i64)))
+            } else if let Some(f) = n.as_f64().filter(|f| f.is_finite()) {
+                Ok(Some(Tag::Double(f.to_bits())))
+            } else {
+                Err("non-finite number".into())
+            }
+        }
+        Value::String(s) => Ok(Some(Tag::String(s.as_str().into()))),
+        Value::Array(arr) => {
+            if depth + 1 > MAX_NBT_DEPTH {
+                return Err("NBT nesting exceeds 512 containers".into());
+            }
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                if let Some(tag) = json_value_to_tag(item, depth + 1)? {
+                    out.push(tag);
+                }
+            }
+            Ok(Some(Tag::List(out)))
+        }
+        Value::Object(map) => {
+            if depth + 1 > MAX_NBT_DEPTH {
+                return Err("NBT nesting exceeds 512 containers".into());
+            }
+            let mut out = Compound::new();
+            for (k, v) in map {
+                if let Some(tag) = json_value_to_tag(v, depth + 1)? {
+                    out.insert(k.as_str().into(), tag);
+                }
+            }
+            Ok(Some(Tag::Compound(out)))
+        }
+    }
 }
 
 /// Validate predicate offsets in a raw provider JSON before a `BlockRegistry` is available
@@ -554,10 +664,10 @@ pub fn parse_transform_bound<'providers>(
     let provider = catalog
         .provider(&provider_str, bindings)
         .map_err(|e| format!("block_state_provider: {e}"))?;
-    let provider_json = inline_named_providers(raw_provider, named_providers);
+    let provider_tag = project_provider_to_tag(raw_provider, named_providers)?;
     Ok(Transform {
         provider,
-        provider_json,
+        provider_tag,
         disallowed_faces: env.disallowed_faces,
         sound: env.sound,
         particle: env.particle,
@@ -628,13 +738,11 @@ fn with_properties_of(
 }
 
 impl Transform {
-    /// Encode this validated `BlockTransformData` into canonical NeoForge NBT form so
-    /// `DataMaps` publication and client sync preserve the full `BlockStateProvider` tree.
+    /// Encode this validated `BlockTransformData` into canonical NeoForge NBT form using the
+    /// provider `Tag` projected at decode time (no fallible re-conversion).
     pub fn to_tag(&self) -> Tag {
-        let provider_tag = sunrise_core::json_nbt::json_to_tag(&self.provider_json)
-            .expect("validated BlockStateProvider JSON encodes to NBT");
         let mut fields = vec![
-            ("block_state_provider", provider_tag),
+            ("block_state_provider", self.provider_tag.clone()),
             ("sound", Tag::String(self.sound.as_str().into())),
             ("particle", Tag::String(self.particle.as_str().into())),
             (
@@ -679,7 +787,7 @@ pub fn generated_axe_transform(
     particle: &str,
     bindings: &StateProviderBindings<'_>,
 ) -> Option<Transform> {
-    let provider_json = json!({
+    let provider_json = serde_json::json!({
         "type": "minecraft:rule_based",
         "rules": [{
             "if_true": {
@@ -691,9 +799,25 @@ pub fn generated_axe_transform(
     });
     let provider_str = serde_json::to_string(&provider_json).ok()?;
     let provider = BlockStateProvider::from_json(&provider_str, bindings).ok()?;
+    let provider_tag = Tag::compound([
+        ("type", Tag::String("minecraft:rule_based".into())),
+        (
+            "rules",
+            Tag::List(vec![Tag::compound([
+                (
+                    "if_true",
+                    Tag::compound([
+                        ("type", Tag::String("minecraft:matching_blocks".into())),
+                        ("blocks", Tag::String(from.into())),
+                    ]),
+                ),
+                ("then", Tag::compound([("id", Tag::String(to.into()))])),
+            ])]),
+        ),
+    ]);
     Some(Transform {
         provider,
-        provider_json,
+        provider_tag,
         disallowed_faces: Vec::new(),
         sound: sound.to_owned(),
         particle: particle.to_owned(),
@@ -779,9 +903,10 @@ pub fn build_extra_from_synced_maps(
     waxables: Option<&[(String, Tag)]>,
     transformables: Option<&[(String, Tag)]>,
     registry: &BlockRegistry,
+    block_tags: Option<&HashMap<String, HashSet<String>>>,
     rank: impl Fn(&str) -> u32,
 ) -> std::result::Result<HashMap<String, Vec<Transform>>, String> {
-    let bindings = provider_bindings(registry, None)?;
+    let bindings = provider_bindings(registry, block_tags)?;
     let mut decoded_appenders: Vec<(String, Vec<Transform>)> = Vec::new();
     if let Some(rows) = appenders {
         for (transformer_id, tag) in rows {
@@ -871,12 +996,21 @@ struct AroundWorld<'a> {
     items: &'a Items,
     registry: &'a BlockRegistry,
     around: &'a dyn Around,
+    origin: [i32; 3],
+    bounds: (i32, u32, i32),
     air: BlockStateId,
 }
 
 impl AroundWorld<'_> {
-    fn state_id(&self, offset: [i32; 3]) -> BlockStateId {
-        let state = self.around.state(offset);
+    fn offset(&self, position: [i32; 3]) -> [i32; 3] {
+        [
+            position[0].saturating_sub(self.origin[0]),
+            position[1].saturating_sub(self.origin[1]),
+            position[2].saturating_sub(self.origin[2]),
+        ]
+    }
+    fn state_id(&self, position: [i32; 3]) -> BlockStateId {
+        let state = self.around.state(self.offset(position));
         self.registry.resolve(&state).unwrap_or(self.air)
     }
 }
@@ -893,10 +1027,10 @@ impl FeatureWorld for AroundWorld<'_> {
 
 impl PlacementContext for AroundWorld<'_> {
     fn generation(&self) -> WorldGenerationContext {
-        WorldGenerationContext::new(-64, 384, 63)
+        WorldGenerationContext::new(self.bounds.0, self.bounds.1, self.bounds.2)
     }
     fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
-        Ok(-64)
+        Ok(self.bounds.0)
     }
     fn height(&mut self, _: HeightmapType, _: i32, _: i32) -> Result<i32, PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
@@ -909,7 +1043,7 @@ impl PlacementContext for AroundWorld<'_> {
         position: [i32; 3],
         tag: &str,
     ) -> Result<bool, PlacementQueryError> {
-        let state = self.around.state(position);
+        let state = self.around.state(self.offset(position));
         Ok(self
             .items
             .block_tags
@@ -926,57 +1060,41 @@ fn extract_wax_pairs(transformers: &HashMap<String, Vec<Transform>>) -> Vec<(Vec
         .flatten()
         .filter(|t| t.particle == "wax_off")
     {
-        let Some(rules) = transform
-            .provider_json
-            .get("rules")
-            .and_then(Value::as_array)
-        else {
+        let Some(Tag::List(rules)) = transform.provider_tag.get("rules") else {
             continue;
         };
         for rule in rules {
-            let Some(pred) = rule.get("if_true").and_then(Value::as_object) else {
+            let Some(pred) = rule.get("if_true") else {
                 continue;
             };
-            let is_matching_blocks = pred
-                .get("type")
-                .and_then(Value::as_str)
-                .and_then(|s| Identifier::parse(s).ok())
-                .is_some_and(|id| id.to_string() == "minecraft:matching_blocks");
+            let is_matching_blocks = pred.get("type").and_then(tag_ident).as_deref()
+                == Some("minecraft:matching_blocks");
             if !is_matching_blocks {
                 continue;
             }
             let names: Vec<String> = match pred.get("blocks") {
-                Some(Value::String(s)) => Identifier::parse(s)
-                    .ok()
-                    .map(|id| vec![id.to_string()])
+                Some(Tag::String(_)) => pred
+                    .get("blocks")
+                    .and_then(tag_ident)
+                    .map(|id| vec![id])
                     .unwrap_or_default(),
-                Some(Value::Array(arr)) => arr
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .filter_map(|s| Identifier::parse(s).ok().map(|id| id.to_string()))
-                    .collect(),
+                Some(Tag::List(arr)) => arr.iter().filter_map(tag_ident).collect(),
                 _ => continue,
             };
-            let Some(then_obj) = rule.get("then").and_then(Value::as_object) else {
+            let Some(then_obj) = rule.get("then") else {
                 continue;
             };
-            let is_copy = then_obj
-                .get("type")
-                .and_then(Value::as_str)
-                .and_then(|s| Identifier::parse(s).ok())
-                .is_some_and(|id| id.to_string() == "minecraft:copy_properties");
+            let is_copy = then_obj.get("type").and_then(tag_ident).as_deref()
+                == Some("minecraft:copy_properties");
             if !is_copy {
                 continue;
             }
-            let unwaxed = then_obj
-                .get("source")
-                .and_then(|s| {
-                    s.get("id")
-                        .or_else(|| s.get("state").and_then(|st| st.get("id")))
-                        .or_else(|| s.get("state"))
-                        .and_then(Value::as_str)
-                })
-                .and_then(|s| Identifier::parse(s).ok().map(|id| id.to_string()));
+            let unwaxed = then_obj.get("source").and_then(|s| {
+                s.get("id")
+                    .or_else(|| s.get("state").and_then(|st| st.get("id")))
+                    .or_else(|| s.get("state"))
+                    .and_then(tag_ident)
+            });
             if !names.is_empty()
                 && let Some(unwaxed) = unwaxed
             {
@@ -990,15 +1108,19 @@ fn extract_wax_pairs(transformers: &HashMap<String, Vec<Transform>>) -> Vec<(Vec
 fn build_guide_hints(
     transformers: &HashMap<String, Vec<Transform>>,
     extra: &HashMap<String, Vec<Transform>>,
+    block_tags: Option<&HashMap<String, HashSet<String>>>,
 ) -> HashMap<String, GuideHint> {
-    let mut hints: HashMap<String, GuideHint> = HashMap::new();
+    let mut builders: HashMap<String, GuideHintBuilder> = HashMap::new();
     for (id, list) in transformers.iter().chain(extra.iter()) {
-        let hint = hints.entry(id.clone()).or_default();
+        let hint = builders.entry(id.clone()).or_default();
         for t in list {
             hint.absorb_transform(t);
         }
     }
-    hints
+    builders
+        .into_iter()
+        .map(|(id, builder)| (id, builder.finish(block_tags)))
+        .collect()
 }
 
 impl Transformers {
@@ -1041,7 +1163,7 @@ impl Transformers {
             transformers.insert(id.to_owned(), list);
         }
         let wax_pairs = extract_wax_pairs(&transformers);
-        let guide_hints = build_guide_hints(&transformers, &HashMap::new());
+        let guide_hints = build_guide_hints(&transformers, &HashMap::new(), None);
         Ok(Self {
             transformers,
             extra: HashMap::new(),
@@ -1052,31 +1174,36 @@ impl Transformers {
 
     /// Attach data-map appended transforms (`neoforge:block_transform_appenders` -> generated
     /// oxidizables/waxables -> `neoforge:transformables`) evaluated after each transformer's
-    /// base list, and refresh the load-time HUD hint table.
-    pub fn with_extra(mut self, extra: HashMap<String, Vec<Transform>>) -> Self {
+    /// base list, and resolve tag-backed HUD hints into the load-time table.
+    pub fn with_extra(
+        mut self,
+        extra: HashMap<String, Vec<Transform>>,
+        block_tags: Option<&HashMap<String, HashSet<String>>>,
+    ) -> Self {
         self.extra = extra;
-        self.guide_hints = build_guide_hints(&self.transformers, &self.extra);
+        self.guide_hints = build_guide_hints(&self.transformers, &self.extra, block_tags);
         self
     }
 
     /// Fast O(1) load-time hint for HUD prompts: whether `id` has any rule that may act on
-    /// `block_name`, without walking transformer lists or predicates during draw.
-    pub fn may_transform_hint(&self, id: &str, block_name: &str, items: &Items) -> bool {
+    /// `block_name`, without walking transformer lists, predicates, or block tags during draw.
+    pub fn may_transform_hint(&self, id: &str, block_name: &str) -> bool {
         self.guide_hints
             .get(id)
-            .is_some_and(|hint| hint.matches(block_name, items))
+            .is_some_and(|hint| hint.matches(block_name))
     }
 
     /// `BlockTransformer.transformBlock` without the world writes: the first
     /// transform that allows the clicked face and provides a state, with its
-    /// index.
-    pub fn apply<'a>(
+    /// index, evaluated against the caller's RNG and clicked world origin.
+    pub fn apply_with_random<'a, R: RandomSource>(
         &'a self,
         items: &Items,
         registry: &BlockRegistry,
         id: &str,
         face: &str,
         around: &dyn Around,
+        rng: &mut R,
     ) -> Option<(usize, &'a Transform, BlockState)> {
         let base = self.transformers.get(id).map(Vec::as_slice).unwrap_or(&[]);
         let extra = self.extra.get(id).map(Vec::as_slice).unwrap_or(&[]);
@@ -1086,13 +1213,15 @@ impl Transformers {
         let air = registry
             .default_state("minecraft:air")
             .unwrap_or(BlockStateId(0));
+        let origin = around.origin();
         let mut world = AroundWorld {
             items,
             registry,
             around,
+            origin,
+            bounds: around.bounds(),
             air,
         };
-        let mut rng = LegacyRandom::new(0);
         base.iter()
             .chain(extra.iter())
             .enumerate()
@@ -1100,11 +1229,24 @@ impl Transformers {
             .find_map(|(i, t)| {
                 let state_id = t
                     .provider
-                    .get_optional_state(&mut world, &mut rng, [0, 0, 0])
+                    .get_optional_state(&mut world, rng, origin)
                     .ok()??;
                 let state = registry.state(state_id)?.clone();
                 Some((i, t, state))
             })
+    }
+
+    /// Convenience wrapper for unit tests without a live level random.
+    pub fn apply<'a>(
+        &'a self,
+        items: &Items,
+        registry: &BlockRegistry,
+        id: &str,
+        face: &str,
+        around: &dyn Around,
+    ) -> Option<(usize, &'a Transform, BlockState)> {
+        let mut rng = LegacyRandom::new(0);
+        self.apply_with_random(items, registry, id, face, around, &mut rng)
     }
 
     /// `HoneycombItem.getWaxed`: the waxed twin of a copper block, found from
@@ -1197,16 +1339,8 @@ mod tests {
         assert_eq!(transform.loot.as_deref(), Some("test:hammer_drops"));
         assert_eq!(transform.drop_strategy, "clicked_face");
         assert_eq!(transform.damage, 3);
-        assert!(transformers.may_transform_hint(
-            "test:hammer",
-            "minecraft:stone",
-            &Items::default()
-        ));
-        assert!(!transformers.may_transform_hint(
-            "test:hammer",
-            "minecraft:dirt",
-            &Items::default()
-        ));
+        assert!(transformers.may_transform_hint("test:hammer", "minecraft:stone"));
+        assert!(!transformers.may_transform_hint("test:hammer", "minecraft:dirt"));
         assert!(
             transformers
                 .apply(&Items::default(), &registry, "minecraft:axe", "up", &Stone)
@@ -1264,10 +1398,13 @@ mod tests {
             parse_transform(&fallback_json, &registry, &|_| None, &|_| true).unwrap();
         let projected_tag = parsed_fallback.to_tag();
         let round_tripped = parse_transform_tag(&projected_tag, &registry).unwrap();
-        let transformers = Transformers::default().with_extra(HashMap::from([
-            ("test:fallback".to_owned(), vec![round_tripped]),
-            ("test:weighted".to_owned(), vec![parsed_weighted]),
-        ]));
+        let transformers = Transformers::default().with_extra(
+            HashMap::from([
+                ("test:fallback".to_owned(), vec![round_tripped]),
+                ("test:weighted".to_owned(), vec![parsed_weighted]),
+            ]),
+            None,
+        );
         let (_, _, state) = transformers
             .apply(&Items::default(), &registry, "test:fallback", "up", &Stone)
             .expect("rule exhaustion must fall through to fallback after NBT projection");
@@ -1377,7 +1514,7 @@ mod tests {
             Tag::compound([("next_oxidation_stage", Tag::String(bad_utf16.clone()))]),
         )];
         assert!(
-            build_extra_from_synced_maps(None, Some(&bad_ox), None, None, &registry, |_| 0)
+            build_extra_from_synced_maps(None, Some(&bad_ox), None, None, &registry, None, |_| 0)
                 .is_err()
         );
 
@@ -1395,6 +1532,7 @@ mod tests {
                 None,
                 Some(&bad_single_transformable),
                 &registry,
+                None,
                 |_| 0
             )
             .is_err()
@@ -1414,6 +1552,7 @@ mod tests {
                 None,
                 Some(&bad_map_transformable),
                 &registry,
+                None,
                 |_| 0
             )
             .is_err()

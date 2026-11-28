@@ -3139,7 +3139,7 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 &*fallback
             }
         };
-        transformers.may_transform_hint(id, block_name, self.items())
+        transformers.may_transform_hint(id, block_name)
     }
 
     /// What `BlockTransformer.transformBlock` would do with a held axe, hoe
@@ -3159,12 +3159,32 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         String,
         TransformKind,
     )> {
+        let mut random = self.world.random.clone();
+        self.block_transform_with_random(stack, hit, sneaking, &mut random)
+    }
+
+    /// Like [`Self::block_transform`], drawing from `random` so authoritative
+    /// actions advance the level's own `LevelRandom`.
+    fn block_transform_with_random(
+        &self,
+        stack: &ItemStack,
+        hit: &Hit,
+        sneaking: bool,
+        random: &mut sunrise_core::random::LevelRandom,
+    ) -> Option<(
+        BlockStateId,
+        String,
+        Option<String>,
+        u32,
+        String,
+        TransformKind,
+    )> {
         let blocking = self
             .offhand
             .as_ref()
             .is_some_and(|s| self.blocks_attacks(s).is_some())
             && !sneaking;
-        self.block_transform_in(
+        self.block_transform_in_with_random(
             stack,
             hit,
             TransformContext {
@@ -3174,6 +3194,7 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 blocking,
                 simulated: false,
             },
+            random,
         )
     }
 
@@ -3182,6 +3203,24 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         stack: &ItemStack,
         hit: &Hit,
         context: TransformContext<'_>,
+    ) -> Option<(
+        BlockStateId,
+        String,
+        Option<String>,
+        u32,
+        String,
+        TransformKind,
+    )> {
+        let mut random = context.world.random.clone();
+        self.block_transform_in_with_random(stack, hit, context, &mut random)
+    }
+
+    fn block_transform_in_with_random(
+        &self,
+        stack: &ItemStack,
+        hit: &Hit,
+        context: TransformContext<'_>,
+        random: &mut sunrise_core::random::LevelRandom,
     ) -> Option<(
         BlockStateId,
         String,
@@ -3203,6 +3242,7 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             world: &'w World,
             registry: &'w sunrise_world::registry::BlockRegistry,
             pos: [i32; 3],
+            sea_level: i32,
         }
         impl Around for Column<'_> {
             fn state(&self, o: [i32; 3]) -> sunrise_world::chunk::BlockState {
@@ -3219,6 +3259,13 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 };
                 let id = self.world.block(x, y, z);
                 self.registry.state(id).cloned().unwrap_or_else(air)
+            }
+            fn origin(&self) -> [i32; 3] {
+                self.pos
+            }
+            fn bounds(&self) -> (i32, u32, i32) {
+                let layout = self.world.layout();
+                (layout.min_y(), layout.height() as u32, self.sea_level)
             }
         }
         let id = self
@@ -3244,6 +3291,7 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             world,
             registry,
             pos,
+            sea_level: self.dim.sea_level(),
         };
         let fallback;
         let transformers = match self.side_transformers() {
@@ -3254,7 +3302,7 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             }
         };
         let vanilla = transformers
-            .apply(self.items(), registry, &id, face_name, &around)
+            .apply_with_random(self.items(), registry, &id, face_name, &around, random)
             .and_then(|(_, t, state)| Some((registry.resolve(&state).ok()?, t)));
         let result = |new, t: &sunrise_sim::block_transform::Transform| {
             (

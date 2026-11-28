@@ -36,49 +36,53 @@ pub struct BuiltinMap {
     pub registry: &'static str,
     pub kind: Kind,
 }
+
+const fn mob_map(id: &'static str, directory: &'static str, kind: Kind) -> BuiltinMap {
+    let spec = mod_api::__private::builtin_data_map(id);
+    BuiltinMap {
+        id: spec.id,
+        directory,
+        registry: spec.registry,
+        kind,
+    }
+}
+
 pub const MAPS: [BuiltinMap; 7] = [
-    BuiltinMap {
-        id: "neoforge:acceptable_villager_distances",
-        directory: "entity_type",
-        registry: "minecraft:entity_type",
-        kind: Kind::VillagerDistances,
-    },
-    BuiltinMap {
-        id: "neoforge:monster_room_mobs",
-        directory: "entity_type",
-        registry: "minecraft:entity_type",
-        kind: Kind::MonsterRoomMobs,
-    },
-    BuiltinMap {
-        id: "neoforge:parrot_imitations",
-        directory: "entity_type",
-        registry: "minecraft:entity_type",
-        kind: Kind::ParrotImitations,
-    },
-    BuiltinMap {
-        id: "neoforge:villager_types",
-        directory: "worldgen/biome",
-        registry: "minecraft:worldgen/biome",
-        kind: Kind::VillagerTypes,
-    },
-    BuiltinMap {
-        id: "neoforge:raid_hero_gifts",
-        directory: "villager_profession",
-        registry: "minecraft:villager_profession",
-        kind: Kind::RaidHeroGifts,
-    },
-    BuiltinMap {
-        id: "neoforge:vibration_frequencies",
-        directory: "game_event",
-        registry: "minecraft:game_event",
-        kind: Kind::VibrationFrequencies,
-    },
-    BuiltinMap {
-        id: "neoforge:villager_compostables",
-        directory: "item",
-        registry: "minecraft:item",
-        kind: Kind::VillagerCompostables,
-    },
+    mob_map(
+        "neoforge:acceptable_villager_distances",
+        "entity_type",
+        Kind::VillagerDistances,
+    ),
+    mob_map(
+        "neoforge:monster_room_mobs",
+        "entity_type",
+        Kind::MonsterRoomMobs,
+    ),
+    mob_map(
+        "neoforge:parrot_imitations",
+        "entity_type",
+        Kind::ParrotImitations,
+    ),
+    mob_map(
+        "neoforge:villager_types",
+        "worldgen/biome",
+        Kind::VillagerTypes,
+    ),
+    mob_map(
+        "neoforge:raid_hero_gifts",
+        "villager_profession",
+        Kind::RaidHeroGifts,
+    ),
+    mob_map(
+        "neoforge:vibration_frequencies",
+        "game_event",
+        Kind::VibrationFrequencies,
+    ),
+    mob_map(
+        "neoforge:villager_compostables",
+        "item",
+        Kind::VillagerCompostables,
+    ),
 ];
 /// The professions with a hero gift (`GiveGiftToHero.GIFTS`).
 const GIFT_PROFESSIONS: [&str; 13] = [

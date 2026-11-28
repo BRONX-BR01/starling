@@ -1031,11 +1031,14 @@ impl crate::game::ServerGame<'_> {
             &overlay,
             &registries,
             self.common.pack.assets.registry,
+            Some(&items.block_tags),
             block_maps.as_deref(),
             &|id| named_providers.get(id).copied(),
             &sound_exists,
         );
-        let transformers = Arc::new(transformers.with_extra(transform_maps.extra_transformers));
+        let transformers = Arc::new(
+            transformers.with_extra(transform_maps.extra_transformers, Some(&items.block_tags)),
+        );
         let data_maps = DataMaps::load(
             mod_api::__private::installed_data_maps(),
             &overlay,

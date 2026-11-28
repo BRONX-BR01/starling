@@ -4,7 +4,7 @@
 //! from the world's data packs and mods' files as a mod's own data maps are.
 use crate::game::ServerGame;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use sunrise_core::{identifier::Identifier, nbt::Tag};
 use sunrise_gameplay_common::game::native_data_maps_common::{MapRegistries, load_maps};
@@ -16,15 +16,19 @@ use sunrise_world::{
     registry::BlockRegistry,
 };
 
-/// The three block-behaviour maps' ids, all on `minecraft:block`.
-const MAPS: [&str; 3] = [
-    "neoforge:flammable",
-    "neoforge:oxidizables",
-    "neoforge:waxables",
+/// The three block-behaviour maps, derived from the single built-in inventory.
+const MAPS: [mod_api::__private::BuiltinDataMapSpec; 3] = [
+    mod_api::__private::builtin_data_map("neoforge:flammable"),
+    mod_api::__private::builtin_data_map("neoforge:oxidizables"),
+    mod_api::__private::builtin_data_map("neoforge:waxables"),
 ];
 
-const TRANSFORMABLES_ID: &str = "neoforge:transformables";
-const BLOCK_TRANSFORM_APPENDERS_ID: &str = "neoforge:block_transform_appenders";
+const TRANSFORMABLES_SPEC: mod_api::__private::BuiltinDataMapSpec =
+    mod_api::__private::builtin_data_map("neoforge:transformables");
+const BLOCK_TRANSFORM_APPENDERS_SPEC: mod_api::__private::BuiltinDataMapSpec =
+    mod_api::__private::builtin_data_map("neoforge:block_transform_appenders");
+const TRANSFORMABLES_ID: &str = TRANSFORMABLES_SPEC.id;
+const BLOCK_TRANSFORM_APPENDERS_ID: &str = BLOCK_TRANSFORM_APPENDERS_SPEC.id;
 
 #[derive(Clone)]
 enum TransformMapValue {
@@ -47,34 +51,44 @@ pub(in crate::game::server_side) fn load_transform_maps<'providers>(
     overlay: &sunrise_world::loot::PackOverlay<'_>,
     registries: &dyn MapRegistries,
     block_registry: &BlockRegistry,
+    block_tags: Option<&HashMap<String, HashSet<String>>>,
     block_maps: Option<&BlockMaps>,
     named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
     sound_exists: &dyn Fn(&str) -> bool,
 ) -> LoadedTransformMaps {
-    let block_reg = Identifier::parse_namespaced("minecraft:block").unwrap();
-    let transformer_reg = Identifier::parse_namespaced("minecraft:block_transformer").unwrap();
+    let block_reg = Identifier::parse_namespaced(TRANSFORMABLES_SPEC.registry).unwrap();
+    let transformer_reg =
+        Identifier::parse_namespaced(BLOCK_TRANSFORM_APPENDERS_SPEC.registry).unwrap();
     let types = vec![
         Arc::new(mod_api::__private::RegisteredDataMap::from_raw(
             "neoforge",
             block_reg,
-            Identifier::parse_namespaced(TRANSFORMABLES_ID).unwrap(),
-            mod_api::RawDataMap::new("minecraft:block", TRANSFORMABLES_ID).supports_tags(false),
+            Identifier::parse_namespaced(TRANSFORMABLES_SPEC.id).unwrap(),
+            mod_api::RawDataMap::new(TRANSFORMABLES_SPEC.registry, TRANSFORMABLES_SPEC.id)
+                .supports_tags(false),
         )),
         Arc::new(mod_api::__private::RegisteredDataMap::from_raw(
             "neoforge",
             transformer_reg,
-            Identifier::parse_namespaced(BLOCK_TRANSFORM_APPENDERS_ID).unwrap(),
-            mod_api::RawDataMap::new("minecraft:block_transformer", BLOCK_TRANSFORM_APPENDERS_ID),
+            Identifier::parse_namespaced(BLOCK_TRANSFORM_APPENDERS_SPEC.id).unwrap(),
+            mod_api::RawDataMap::new(
+                BLOCK_TRANSFORM_APPENDERS_SPEC.registry,
+                BLOCK_TRANSFORM_APPENDERS_SPEC.id,
+            ),
         )),
     ];
 
-    let Ok(bindings) = provider_bindings(block_registry, None) else {
+    let Ok(bindings) = provider_bindings(block_registry, block_tags) else {
         return LoadedTransformMaps {
             values: vec![
-                ("minecraft:block", TRANSFORMABLES_ID, Vec::new()),
                 (
-                    "minecraft:block_transformer",
-                    BLOCK_TRANSFORM_APPENDERS_ID,
+                    TRANSFORMABLES_SPEC.registry,
+                    TRANSFORMABLES_SPEC.id,
+                    Vec::new(),
+                ),
+                (
+                    BLOCK_TRANSFORM_APPENDERS_SPEC.registry,
+                    BLOCK_TRANSFORM_APPENDERS_SPEC.id,
                     Vec::new(),
                 ),
             ],
@@ -254,15 +268,14 @@ pub(in crate::game) fn load(
     registries: &dyn MapRegistries,
     block_id: impl Fn(&str) -> Option<u32>,
 ) -> Option<Arc<BlockMaps>> {
-    let block_registry = Identifier::parse_namespaced("minecraft:block").unwrap();
     let types: Vec<_> = MAPS
         .into_iter()
-        .map(|id| {
+        .map(|spec| {
             Arc::new(mod_api::__private::RegisteredDataMap::from_raw(
                 "neoforge",
-                block_registry.clone(),
-                Identifier::parse_namespaced(id).unwrap(),
-                mod_api::RawDataMap::new("minecraft:block", id),
+                Identifier::parse_namespaced(spec.registry).unwrap(),
+                Identifier::parse_namespaced(spec.id).unwrap(),
+                mod_api::RawDataMap::new(spec.registry, spec.id),
             ))
         })
         .collect();
@@ -785,8 +798,15 @@ mod tests {
             &overlay,
         );
 
-        let loaded =
-            load_transform_maps(&overlay, &registries, &registry, None, &|_| None, &|_| true);
+        let loaded = load_transform_maps(
+            &overlay,
+            &registries,
+            &registry,
+            None,
+            None,
+            &|_| None,
+            &|_| true,
+        );
 
         // Published neoforge:transformables rows directly reflect merge + partial removal + no-tag refusal.
         let (_, _, transformable_rows) = loaded
@@ -829,7 +849,7 @@ mod tests {
         )]);
         let transformers = Transformers::build([("minecraft:axe", &base_axe)], &registry)
             .unwrap()
-            .with_extra(loaded.extra_transformers);
+            .with_extra(loaded.extra_transformers, None);
 
         // Base transformer rule precedes appender on overlapping stone input.
         let (_, t, state) = transformers
@@ -1005,8 +1025,15 @@ mod tests {
             std::path::Path::new(""),
             &overlay,
         );
-        let loaded =
-            load_transform_maps(&overlay, &registries, &registry, None, &|_| None, &|_| true);
+        let loaded = load_transform_maps(
+            &overlay,
+            &registries,
+            &registry,
+            None,
+            None,
+            &|_| None,
+            &|_| true,
+        );
         struct SingleBlock(&'static str);
         impl Around for SingleBlock {
             fn state(&self, _offset: [i32; 3]) -> BlockState {
@@ -1016,7 +1043,7 @@ mod tests {
                 }
             }
         }
-        let transformers = Transformers::default().with_extra(loaded.extra_transformers);
+        let transformers = Transformers::default().with_extra(loaded.extra_transformers, None);
         let (_, _, state) = transformers
             .apply(
                 &items,
@@ -1162,6 +1189,7 @@ mod tests {
             &registries,
             &registry,
             None,
+            None,
             &named_providers,
             &sound_exists,
         );
@@ -1174,7 +1202,7 @@ mod tests {
                 }
             }
         }
-        let transformers = Transformers::default().with_extra(loaded.extra_transformers);
+        let transformers = Transformers::default().with_extra(loaded.extra_transformers, None);
         let (_, t, state) = transformers
             .apply(
                 &items,
@@ -1282,6 +1310,7 @@ mod tests {
             &overlay,
             &registries,
             &registry,
+            None,
             Some(&block_maps),
             &|_| None,
             &|_| true,
@@ -1295,7 +1324,7 @@ mod tests {
                 }
             }
         }
-        let transformers = Transformers::default().with_extra(loaded.extra_transformers);
+        let transformers = Transformers::default().with_extra(loaded.extra_transformers, None);
 
         // 1. generate_block_transform=false does NOT scrape with an axe.
         assert!(
@@ -1356,11 +1385,12 @@ mod tests {
             &overlay2,
             &registries,
             &registry,
+            None,
             Some(&block_maps),
             &|_| None,
             &|_| true,
         );
-        let transformers2 = Transformers::default().with_extra(loaded2.extra_transformers);
+        let transformers2 = Transformers::default().with_extra(loaded2.extra_transformers, None);
         let (_, _, state) = transformers2
             .apply(
                 &items,
@@ -1371,5 +1401,115 @@ mod tests {
             )
             .expect("appender must precede generated rule");
         assert_eq!(state.name, "test:appender_win");
+    }
+
+    #[test]
+    fn nested_ignored_null_inside_provider_projects_and_applies_without_panicking() {
+        use sunrise_sim::block_transform::{Around, Transformers, parse_transform_tag};
+        use sunrise_world::chunk::BlockState;
+        use sunrise_world::registry::BlockRegistry;
+
+        let names = ["minecraft:air", "minecraft:stone", "minecraft:dirt"];
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(sunrise_core::version::DATA_VERSION)),
+            (
+                "states",
+                Tag::List(
+                    names
+                        .iter()
+                        .map(|name| Tag::compound([("id", Tag::String((*name).into()))]))
+                        .collect(),
+                ),
+            ),
+            (
+                "defaults",
+                Tag::compound(
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, name)| (*name, Tag::Int(i as i32))),
+                ),
+            ),
+        ]))
+        .unwrap();
+        let files = vec![(
+            "data_maps/neoforge:block_transformer/block_transform_appenders".to_owned(),
+            vec![
+                serde_json::to_vec(&json!({
+                    "values": {
+                        "minecraft:shovel": [{
+                            "block_state_provider": {
+                                "type": "minecraft:rule_based",
+                                "ignored_top": null,
+                                "rules": [{
+                                    "ignored_rule": [null],
+                                    "if_true": {
+                                        "type": "minecraft:matching_blocks",
+                                        "blocks": "minecraft:stone",
+                                        "ignored_pred": {"nested": null}
+                                    },
+                                    "then": { "id": "minecraft:dirt", "ignored_state": null }
+                                }]
+                            },
+                            "sound": "minecraft:item.shovel.flatten"
+                        }]
+                    }
+                }))
+                .unwrap(),
+            ],
+        )];
+        let overlay = sunrise_world::loot::PackOverlay {
+            files: &files,
+            ..sunrise_world::loot::PackOverlay::default()
+        };
+        let blocks = ["minecraft:stone", "minecraft:dirt"].map(String::from);
+        let transformers_ids = ["minecraft:shovel"].map(String::from);
+        let items = sunrise_items::items::Items::empty();
+        let registries = WorldRegistries::new(
+            [
+                ("minecraft:block", blocks.as_slice()),
+                ("minecraft:block_transformer", transformers_ids.as_slice()),
+            ],
+            None,
+            &items,
+            std::path::Path::new(""),
+            &overlay,
+        );
+        let loaded = load_transform_maps(
+            &overlay,
+            &registries,
+            &registry,
+            None,
+            None,
+            &|_| None,
+            &|_| true,
+        );
+        let (_, _, appender_rows) = loaded
+            .values
+            .iter()
+            .find(|(_, id, _)| *id == BLOCK_TRANSFORM_APPENDERS_ID)
+            .expect("published appender rows");
+        assert_eq!(appender_rows.len(), 1);
+        let Tag::List(ref projected) = appender_rows[0].1 else {
+            panic!("expected list tag");
+        };
+        let round_tripped = parse_transform_tag(&projected[0], &registry).unwrap();
+        struct Stone;
+        impl Around for Stone {
+            fn state(&self, _: [i32; 3]) -> BlockState {
+                BlockState {
+                    name: "minecraft:stone".into(),
+                    properties: Default::default(),
+                }
+            }
+        }
+        let transformers = Transformers::default().with_extra(
+            HashMap::from([("minecraft:shovel".into(), vec![round_tripped])]),
+            None,
+        );
+        let (_, _, state) = transformers
+            .apply(&items, &registry, "minecraft:shovel", "up", &Stone)
+            .expect("nested-null provider must round-trip and apply");
+        assert_eq!(state.name, "minecraft:dirt");
     }
 }

@@ -35,15 +35,13 @@ struct Loader<'a, 'p> {
     snapshot: &'a mut NeoForgeMobMaps,
 }
 impl Loader<'_, '_> {
-    fn install_and_encode<T>(
-        &mut self,
-        values: BTreeMap<String, T>,
-        applied: bool,
-        install: impl FnOnce(&mut NeoForgeMobMaps, BTreeMap<String, T>),
+    fn encode_values<T>(
+        &self,
+        values: &BTreeMap<String, T>,
         encode: impl Fn(&T) -> Tag,
     ) -> BTreeMap<String, Tag> {
         let field = self.definition.kind.field();
-        let encoded = values
+        values
             .iter()
             .map(|(id, value)| {
                 let tag = if matches!(self.definition.kind, Kind::MonsterRoomMobs) {
@@ -55,7 +53,16 @@ impl Loader<'_, '_> {
                 };
                 (id.clone(), tag)
             })
-            .collect();
+            .collect()
+    }
+    fn install_and_encode<T>(
+        &mut self,
+        values: BTreeMap<String, T>,
+        applied: bool,
+        install: impl FnOnce(&mut NeoForgeMobMaps, BTreeMap<String, T>),
+        encode: impl Fn(&T) -> Tag,
+    ) -> BTreeMap<String, Tag> {
+        let encoded = self.encode_values(&values, encode);
         if applied {
             install(self.snapshot, values);
         }
@@ -125,19 +132,7 @@ impl Loader<'_, '_> {
         } else {
             applied
         };
-        let encoded = values
-            .iter()
-            .map(|(id, value)| {
-                let tag = if matches!(self.definition.kind, Kind::MonsterRoomMobs) {
-                    // NeoForge `MonsterRoomMob.WEIGHT_CODEC` encodes the scalar int weight
-                    // directly for both stored and synced representations.
-                    encode(value)
-                } else {
-                    Tag::compound([(field, encode(value))])
-                };
-                (id.clone(), tag)
-            })
-            .collect();
+        let encoded = self.encode_values(&values, encode);
         if should_install {
             install(self.snapshot, values)?;
         }

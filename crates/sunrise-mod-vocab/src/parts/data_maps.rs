@@ -114,6 +114,32 @@ pub const BUILTIN_DATA_MAPS: &[BuiltinDataMapSpec] = &[
     },
 ];
 
+/// Look up one built-in NeoForge data map specification from [`BUILTIN_DATA_MAPS`] at compile time.
+pub const fn builtin_data_map(id: &str) -> BuiltinDataMapSpec {
+    let mut i = 0;
+    while i < BUILTIN_DATA_MAPS.len() {
+        let spec = BUILTIN_DATA_MAPS[i];
+        let a = spec.id.as_bytes();
+        let b = id.as_bytes();
+        if a.len() == b.len() {
+            let mut j = 0;
+            let mut eq = true;
+            while j < a.len() {
+                if a[j] != b[j] {
+                    eq = false;
+                    break;
+                }
+                j += 1;
+            }
+            if eq {
+                return spec;
+            }
+        }
+        i += 1;
+    }
+    panic!("unknown built-in data map ID")
+}
+
 /// All startup-frozen data maps in the current installed epoch (`TEST_PARTS` first, then
 /// the process-wide `INSTALLED`).
 pub fn installed_data_maps() -> &'static [Arc<RegisteredDataMap>] {

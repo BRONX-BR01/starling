@@ -805,6 +805,7 @@ impl crate::game::ClientGame<'_> {
         lookup: impl Fn(&str, &str) -> Option<&'rows [(String, sunrise_core::nbt::Tag)]>,
     ) -> Result<Arc<sunrise_sim::block_transform::Transformers>> {
         let block_table = &self.common.res.behaviours().table;
+        let block_tags = &self.common.items().block_tags;
         let extra = sunrise_sim::block_transform::build_extra_from_synced_maps(
             lookup(
                 "minecraft:block_transformer",
@@ -814,6 +815,7 @@ impl crate::game::ClientGame<'_> {
             lookup("minecraft:block", "neoforge:waxables"),
             lookup("minecraft:block", "neoforge:transformables"),
             self.common.pack.assets.registry,
+            Some(block_tags),
             |name| {
                 block_table
                     .block_by_name(name)
@@ -821,7 +823,9 @@ impl crate::game::ClientGame<'_> {
             },
         )
         .map_err(DetailedPacketError)?;
-        Ok(Arc::new((**base).clone().with_extra(extra)))
+        Ok(Arc::new(
+            (**base).clone().with_extra(extra, Some(block_tags)),
+        ))
     }
     /// One vanilla active cache: `(2 * (max(2, client_view_distance) + 3) + 1)^2` columns
     /// (`ClientChunkCache.calculateStorageRange`), times the active dimension's sections,

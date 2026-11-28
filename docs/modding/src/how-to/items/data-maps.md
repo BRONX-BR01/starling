@@ -144,7 +144,7 @@ When the merged `neoforge:monster_room_mobs` map equals vanilla's starting entri
 draw for worldgen RNG parity. Any other merged table must have a positive total weight within
 `i32::MAX` (`WeightedRandom.getTotalWeight`): empty, all-zero, or overflowing tables are refused
 at load (keeping the previous valid generation on reload). Non-vanilla overrides draw from the
-weighted list in entity registry ID order (Sunrise does not claim bit-exact mob choices against
+weighted list in lexicographic order by qualified entity identifier (Sunrise does not claim bit-exact mob choices against
 NeoForge's iteration order for overridden tables).
 Sound and villager-type values must name registered sounds and supported villager types;
 loot tables are resource identifiers. Compostability is boolean.
