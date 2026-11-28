@@ -111,7 +111,8 @@ fn predicate(value: &Value) -> std::result::Result<Predicate, String> {
         let at = |i: usize| {
             list.and_then(|l| l[i].as_i64())
                 .and_then(|v| i32::try_from(v).ok())
-                .ok_or("offset: three ints are required".to_owned())
+                .filter(|v| (-16..=16).contains(v))
+                .ok_or_else(|| "offset: three ints in -16..=16 are required".to_owned())
         };
         Ok([at(0)?, at(1)?, at(2)?])
     };
@@ -583,5 +584,25 @@ mod tests {
                 .contains("drop_strategy")
         );
         assert!(Transformers::validate(&json!([]), &|_| true).is_err());
+
+        // Vec3i.offsetCodec(16): -16..=16 accepted; out-of-range offsets refused.
+        let mut edge = hammer("test:hammer_drops");
+        edge[0]["block_state_provider"]["rules"][0]["if_true"]["offset"] = json!([-16, 0, 16]);
+        assert!(Transformers::validate(&edge, &|_| true).is_ok());
+
+        for bad_offset in [
+            json!([17, 0, 0]),
+            json!([0, -17, 0]),
+            json!([i32::MAX, 0, 0]),
+        ] {
+            let mut invalid = hammer("test:hammer_drops");
+            invalid[0]["block_state_provider"]["rules"][0]["if_true"]["offset"] = bad_offset;
+            assert!(
+                Transformers::validate(&invalid, &|_| true)
+                    .unwrap_err()
+                    .contains("offset"),
+                "expected offset range refusal"
+            );
+        }
     }
 }

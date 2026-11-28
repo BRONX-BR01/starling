@@ -3150,15 +3150,19 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         }
         impl Around for Column<'_> {
             fn state(&self, o: [i32; 3]) -> sunrise_world::chunk::BlockState {
-                let id =
-                    self.world
-                        .block(self.pos[0] + o[0], self.pos[1] + o[1], self.pos[2] + o[2]);
-                self.registry.state(id).cloned().unwrap_or_else(|| {
-                    sunrise_world::chunk::BlockState {
-                        name: "minecraft:air".into(),
-                        properties: Default::default(),
-                    }
-                })
+                let air = || sunrise_world::chunk::BlockState {
+                    name: "minecraft:air".into(),
+                    properties: Default::default(),
+                };
+                let (Some(x), Some(y), Some(z)) = (
+                    self.pos[0].checked_add(o[0]),
+                    self.pos[1].checked_add(o[1]),
+                    self.pos[2].checked_add(o[2]),
+                ) else {
+                    return air();
+                };
+                let id = self.world.block(x, y, z);
+                self.registry.state(id).cloned().unwrap_or_else(air)
             }
         }
         let id = self

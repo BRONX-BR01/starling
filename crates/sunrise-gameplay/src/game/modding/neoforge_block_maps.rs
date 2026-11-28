@@ -808,4 +808,125 @@ mod tests {
             .expect("second shovel appender layer applies");
         assert_eq!(state.name, "minecraft:cobblestone");
     }
+
+    #[test]
+    fn out_of_range_predicate_offset_in_upper_layer_preserves_valid_lower_layer() {
+        use sunrise_sim::block_transform::{Around, Transformers};
+        use sunrise_world::chunk::BlockState;
+        use sunrise_world::registry::BlockRegistry;
+
+        let names = [
+            "minecraft:air",
+            "minecraft:andesite",
+            "minecraft:cobblestone",
+        ];
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(sunrise_core::version::DATA_VERSION)),
+            (
+                "states",
+                Tag::List(
+                    names
+                        .iter()
+                        .map(|name| Tag::compound([("id", Tag::String((*name).into()))]))
+                        .collect(),
+                ),
+            ),
+            (
+                "defaults",
+                Tag::compound(
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, name)| (*name, Tag::Int(i as i32))),
+                ),
+            ),
+        ]))
+        .unwrap();
+        let layers = |values: &[serde_json::Value]| {
+            values
+                .iter()
+                .map(|value| serde_json::to_vec(value).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let files = vec![(
+            "data_maps/neoforge:block_transformer/block_transform_appenders".to_owned(),
+            layers(&[
+                json!({
+                    "values": {
+                        "minecraft:shovel": [{
+                            "block_state_provider": {
+                                "type": "minecraft:rule_based",
+                                "rules": [{
+                                    "if_true": {
+                                        "type": "minecraft:matching_blocks",
+                                        "blocks": "minecraft:andesite",
+                                        "offset": [0, 0, 0]
+                                    },
+                                    "then": { "id": "minecraft:cobblestone" }
+                                }]
+                            },
+                            "sound": "minecraft:item.shovel.flatten"
+                        }]
+                    }
+                }),
+                json!({
+                    "replace": true,
+                    "values": {
+                        "minecraft:shovel": [{
+                            "block_state_provider": {
+                                "type": "minecraft:rule_based",
+                                "rules": [{
+                                    "if_true": {
+                                        "type": "minecraft:matching_blocks",
+                                        "blocks": "minecraft:andesite",
+                                        "offset": [17, 0, 0]
+                                    },
+                                    "then": { "id": "minecraft:air" }
+                                }]
+                            },
+                            "sound": "minecraft:item.shovel.flatten"
+                        }]
+                    }
+                }),
+            ]),
+        )];
+        let overlay = sunrise_world::loot::PackOverlay {
+            files: &files,
+            ..sunrise_world::loot::PackOverlay::default()
+        };
+        let blocks = names.map(String::from);
+        let transformer_ids = ["minecraft:shovel"].map(String::from);
+        let items = sunrise_items::items::Items::empty();
+        let registries = WorldRegistries::new(
+            [
+                ("minecraft:block", blocks.as_slice()),
+                ("minecraft:block_transformer", transformer_ids.as_slice()),
+            ],
+            None,
+            &items,
+            std::path::Path::new(""),
+            &overlay,
+        );
+        let loaded = load_transform_maps(&overlay, &registries, &registry);
+        struct SingleBlock(&'static str);
+        impl Around for SingleBlock {
+            fn state(&self, _offset: [i32; 3]) -> BlockState {
+                BlockState {
+                    name: self.0.to_owned(),
+                    properties: Default::default(),
+                }
+            }
+        }
+        let transformers = Transformers::default().with_extra(loaded.extra_transformers);
+        let (_, _, state) = transformers
+            .apply(
+                &items,
+                &registry,
+                "minecraft:shovel",
+                "up",
+                &SingleBlock("minecraft:andesite"),
+            )
+            .expect("valid lower layer must survive refused upper layer with out-of-range offset");
+        assert_eq!(state.name, "minecraft:cobblestone");
+    }
 }
