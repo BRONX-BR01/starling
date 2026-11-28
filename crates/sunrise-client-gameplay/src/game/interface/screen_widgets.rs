@@ -1326,16 +1326,22 @@ impl crate::game::ClientGame<'_> {
                 self.draw_debug_options(&mut batch);
             } else if self.client.screen == super::Screen::Mod && self.client.title.0.is_some() {
                 // Mod-owned screens have no built-in engine widgets.
-            } else if let Some(title) = &self.client.title.0 {
-                title.draw_with_items(
-                    &self.client.gui.atlas,
-                    Some(&self.client.client_pack.item_renderer),
-                    &mut batch,
-                    self.client.cursor,
-                    self.client.settings.file.bool("hideSplashTexts"),
-                    self.client.settings.file.bool("hideServerAddress"),
-                    &mut |_, _| {},
-                );
+            } else if self.client.title.0.is_some() {
+                let mods = self.client.settings.mods.title_count();
+                if let Some(title) = &mut self.client.title.0 {
+                    title.mods = mods;
+                }
+                if let Some(title) = &self.client.title.0 {
+                    title.draw_with_items(
+                        &self.client.gui.atlas,
+                        Some(&self.client.client_pack.item_renderer),
+                        &mut batch,
+                        self.client.cursor,
+                        self.client.settings.file.bool("hideSplashTexts"),
+                        self.client.settings.file.bool("hideServerAddress"),
+                        &mut |_, _| {},
+                    );
+                }
             } else if self.remote_loading() {
                 let _ = self.remote_overlay(&mut batch);
             } else {
@@ -2292,9 +2298,9 @@ impl crate::game::ClientGame<'_> {
                 self.client.screen_state.0.widgets.clear_links_for(new_idx);
             } else if let Some(t) = widget_target {
                 self.clear_screen_click_focus();
-                self.client.pad.0.menu.origin = Some(t.rect);
-                if self.client.pad.0.menu.keyboard {
-                    self.client.pad.0.menu.focus = Some(t);
+                self.client.menu_focus.origin = Some(t.rect);
+                if self.client.menu_focus.active {
+                    self.client.menu_focus.focus = Some(t);
                 }
             }
         }
@@ -2742,22 +2748,6 @@ impl crate::game::ClientGame<'_> {
         double_click: bool,
     ) -> bool {
         self.mounted_widget_click(None, mouse, button, modifiers, double_click)
-    }
-
-    /// Controller focus names the child; coincident bounds are only a pointer concern.
-    pub(in crate::game::client_side) fn activate_mounted_widget(
-        &mut self,
-        id: ScreenWidgetId,
-        (x, y): (f32, f32),
-    ) -> bool {
-        let generation = self.client.screen_state.0.widgets.generation();
-        let mouse = [x, y];
-        let modifiers = crate::game::client_side::key_codes::glfw_modifiers(self.client.modifiers);
-        let handled = self.mounted_widget_click(Some(id), mouse, 0, modifiers, false);
-        if handled && self.client.screen_state.0.widgets.generation() == generation {
-            self.mounted_widget_mouse_released(mouse, 0, modifiers);
-        }
-        handled
     }
 
     pub(in crate::game) fn mounted_widget_click(

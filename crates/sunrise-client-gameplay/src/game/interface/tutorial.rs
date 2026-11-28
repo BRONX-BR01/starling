@@ -116,7 +116,7 @@ impl crate::game::ClientGame<'_> {
                 .save(&sunrise_gameplay_common::game::options_path());
         }
         if self.client.screen == super::Screen::Playing
-            && ([
+            && [
                 Action::Forward,
                 Action::Left,
                 Action::Back,
@@ -125,9 +125,6 @@ impl crate::game::ClientGame<'_> {
             ]
             .into_iter()
             .any(|action| self.held_mapping(action))
-                || self
-                    .input_move()
-                    .is_some_and(|[left, forward]| left.abs() > 0.3 || forward.abs() > 0.3))
         {
             self.client.tutorial.input();
         }

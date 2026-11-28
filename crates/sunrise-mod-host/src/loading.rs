@@ -1,6 +1,10 @@
 //! Installed native code loading.
-use mod_api::__private::game::Fields;
-use std::path::Path;
+use crate::builtins::BuiltInMod;
+use mod_api::__private::{game::Fields, native::BuiltMod};
+use std::{
+    collections::{BTreeSet, HashSet},
+    path::Path,
+};
 use sunrise_mod_package::{
     Manifest,
     dependencies::{Overrides, Resolution, resolve_manifests},
@@ -19,11 +23,61 @@ fn resolve_startup(
     resolve_manifests(manifests, side, &overrides).map_err(|error| error.to_string())
 }
 
+fn runs_on_side(declared: Side, installation: Side) -> bool {
+    match declared {
+        Side::Both => true,
+        Side::Client => installation == Side::Client,
+        Side::Server => installation == Side::Server,
+        _ => false,
+    }
+}
+
+/// Filter statically linked built-ins before `Runtime::load`: any built-in switched off in
+/// `sunrise-mods.txt` (`mod.<id>:false`) or targeting the other side is omitted without calling
+/// its hook factory, so it allocates nothing and never enters `native.built()`, the join list,
+/// `code_ids`, or `level_mods`. Duplicate built-in ids are refused unconditionally.
+fn select_active_builtins(
+    builtins: &[BuiltInMod],
+    disabled: &BTreeSet<String>,
+    installation: Side,
+) -> Result<(Vec<mod_api::ModEntry>, Vec<BuiltMod>), String> {
+    let mut seen = HashSet::with_capacity(builtins.len());
+    for builtin in builtins {
+        if !seen.insert(builtin.id) {
+            return Err(format!("duplicate built-in mod id {}", builtin.id));
+        }
+    }
+    let mut entries = Vec::new();
+    let mut metas = Vec::new();
+    for builtin in builtins {
+        if disabled.contains(builtin.id) || !runs_on_side(builtin.side, installation) {
+            continue;
+        }
+        metas.push(builtin.built_mod());
+        entries.push(mod_api::ModEntry::new(builtin.id, (builtin.hooks)()));
+    }
+    Ok((entries, metas))
+}
+
+/// Whether `manifest` enters `level_mods::set_loaded` (`fml.LoadingModList`).
+///
+/// NeoForge 26.3 (`CommonHooks.writeAdditionalLevelSaveData`) writes every loaded mod into
+/// `fml.LoadingModList` because FML has no manifest-level client-only side, and its reader only
+/// posts `ModMismatchEvent`. Sunrise also uses `fml.LoadingModList` to drive the Missing Mods
+/// confirmation screen, and `Side::Client` is an explicit local-only manifest contract that puts
+/// nothing into a saved world; omitting every `Side::Client` mod (third-party or built-in) keeps
+/// vanilla worlds without an `fml` tag and avoids false Missing Mods prompts when one is toggled
+/// off.
+fn record_in_level_mods(manifest: &Manifest) -> bool {
+    manifest.side != Side::Client
+}
+
 /// Load installed native code, register its dependency-ordered entries,
 /// and start the engine. Keep the validated startup lease alive for the whole run.
 pub fn main_with(
-    mods: Vec<mod_api::ModEntry>,
-    built: &'static [mod_api::__private::native::BuiltMod],
+    mut mods: Vec<mod_api::ModEntry>,
+    built: &'static [BuiltMod],
+    builtins: &[BuiltInMod],
     startup: sunrise_client::entry::Startup,
 ) {
     // The title screen's Mods button: every game that loads mods has it, before the game seals
@@ -56,12 +110,28 @@ pub fn main_with(
         eprintln!("Sunrise: {error}");
         std::process::exit(1);
     }
+    let startup_settings = mod_list::ModList::load(&startup.launch().context.game_dir);
+    let (builtin_entries, builtin_built) = match select_active_builtins(
+        builtins,
+        &startup_settings.disabled,
+        startup.launch().installation_side(),
+    ) {
+        Ok(selected) => selected,
+        Err(error) => {
+            eprintln!("Sunrise: {error}");
+            std::process::exit(1);
+        }
+    };
+    let mut all_built = Vec::with_capacity(built.len() + builtin_built.len());
+    all_built.extend_from_slice(built);
+    all_built.extend(builtin_built);
+    mods.extend(builtin_entries);
     let exe = std::env::current_exe();
     let native: Result<_, Box<dyn std::error::Error + Send + Sync>> = exe
         .as_ref()
         .map_err(|e| e.to_string().into())
         .and_then(|exe| {
-            sunrise_mod_package::runtime::Runtime::load(exe, built).map_err(Into::into)
+            sunrise_mod_package::runtime::Runtime::load(exe, &all_built).map_err(Into::into)
         });
     let native = match native {
         Ok(native) => native,
@@ -117,7 +187,10 @@ pub fn main_with(
                 order
                     .order
                     .iter()
-                    .filter(|&&i| code_ids.contains(manifests[i].id.as_str()))
+                    .filter(|&&i| {
+                        let manifest = manifests[i];
+                        code_ids.contains(manifest.id.as_str()) && record_in_level_mods(manifest)
+                    })
                     .map(|&i| sunrise_client::save::level_mods::ModRecord {
                         id: manifests[i].id.clone(),
                         version: manifests[i].version.to_string(),
@@ -158,11 +231,13 @@ mod tests {
                 id: "addon",
                 version: "1.0.0",
                 side: Side::Both,
+                builtin: false,
             },
             BuiltMod {
                 id: "data",
                 version: "1.0.0",
                 side: Side::Both,
+                builtin: false,
             },
         ];
         struct Scratch(PathBuf);
@@ -207,5 +282,87 @@ mod tests {
         let error = Runtime::load(&executable, BUILT).unwrap_err();
         assert_eq!(error.refused.len(), 1);
         assert!(error.to_string().contains("data 1.0.0:"), "{error}");
+    }
+
+    #[test]
+    fn select_active_builtins_omits_disabled_and_wrong_side_without_calling_factory() {
+        struct Dummy;
+        impl mod_api::Hooks for Dummy {
+            fn subscribed(&self) -> &'static [Option<mod_api::HookId>] {
+                &[]
+            }
+        }
+        fn active_hooks() -> Box<dyn mod_api::Hooks> {
+            Box::new(Dummy)
+        }
+        fn never_called() -> Box<dyn mod_api::Hooks> {
+            panic!("disabled or wrong-side built-in factory must not run")
+        }
+        let builtins = [
+            BuiltInMod {
+                id: "sunrise_on",
+                version: "0.1.0",
+                side: Side::Client,
+                hooks: active_hooks,
+            },
+            BuiltInMod {
+                id: "sunrise_off",
+                version: "0.1.0",
+                side: Side::Client,
+                hooks: never_called,
+            },
+            BuiltInMod {
+                id: "sunrise_server_only",
+                version: "0.1.0",
+                side: Side::Server,
+                hooks: never_called,
+            },
+        ];
+        let disabled = BTreeSet::from(["sunrise_off".to_owned()]);
+        let (entries, metas) = select_active_builtins(&builtins, &disabled, Side::Client).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].fields().id, "sunrise_on");
+        assert_eq!(metas.len(), 1);
+        assert_eq!(metas[0].id, "sunrise_on");
+        assert!(metas[0].builtin);
+
+        // Duplicate built-in ids are refused even if one would be filtered out.
+        let dup = [builtins[0], builtins[0]];
+        assert!(
+            select_active_builtins(&dup, &disabled, Side::Client)
+                .is_err_and(|err| err.contains("duplicate built-in"))
+        );
+    }
+
+    #[test]
+    fn record_in_level_mods_omits_all_client_only_mods() {
+        let client_builtin = Manifest::parse(
+            "id='sunrise_probe'\nname='Probe'\nversion='0.1.0'\nside='client'\nbuiltin=true\n",
+        )
+        .unwrap();
+        let both_builtin = Manifest::parse(
+            "id='sunrise_both'\nname='Both'\nversion='0.1.0'\nside='both'\nbuiltin=true\n",
+        )
+        .unwrap();
+        let third_party_client = Manifest::parse(&format!(
+            "id='third_client'\nname='Third Client'\nversion='0.1.0'\nside='client'\n[native]\ngame='26.3'\nsunrise='{}'\n",
+            "a".repeat(40)
+        ))
+        .unwrap();
+        let third_party_both = Manifest::parse(&format!(
+            "id='third_both'\nname='Third Both'\nversion='0.1.0'\nside='both'\n[native]\ngame='26.3'\nsunrise='{}'\n",
+            "a".repeat(40)
+        ))
+        .unwrap();
+        let third_party_server = Manifest::parse(&format!(
+            "id='third_server'\nname='Third Server'\nversion='0.1.0'\nside='server'\n[native]\ngame='26.3'\nsunrise='{}'\n",
+            "a".repeat(40)
+        ))
+        .unwrap();
+        assert!(!record_in_level_mods(&client_builtin));
+        assert!(!record_in_level_mods(&third_party_client));
+        assert!(record_in_level_mods(&both_builtin));
+        assert!(record_in_level_mods(&third_party_both));
+        assert!(record_in_level_mods(&third_party_server));
     }
 }

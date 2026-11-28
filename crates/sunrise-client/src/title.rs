@@ -451,6 +451,8 @@ pub struct Title {
     pack_validation: Option<(Vec<String>, PackScreen)>,
     /// The screen the failed selection came from, for the confirm's answer.
     pack_validation_from: PackScreen,
+    /// Last mouse click on a world row (`WorldListEntry.mouseClicked` 250 ms double-click).
+    last_world_click: Option<(usize, std::time::Instant)>,
 }
 /// The screen whose Done started a selection change: `onAbort` reopens it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -688,6 +690,7 @@ impl Title {
     pub fn activate_mode(&mut self, mode: Mode) {
         self.mode = mode;
         self.mode_activation = self.mode_activation.wrapping_add(1);
+        self.last_world_click = None;
     }
     /// Which activation is shown, independent of the screen's layout or id.
     pub fn mode_activation(&self) -> u64 {
@@ -821,6 +824,7 @@ impl Title {
             reopen_selected: None,
             pack_validation: None,
             pack_validation_from: PackScreen::DataPacks,
+            last_world_click: None,
         }
     }
     /// Retain additional repository sources across world-creation screens.
@@ -2168,6 +2172,25 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         }
         changed
     }
+    /// Whether the active title screen hosts a vanilla `TabNavigationBar`
+    /// (`CreateWorldScreen`, `RealmsConfigureWorldScreen`), whose `Ctrl+Tab`
+    /// runs before `Screen.keyPressed`'s focus Tab navigation.
+    pub fn has_tab_bar(&self) -> bool {
+        !self.preparing
+            && self.rules.borrow().is_none()
+            && self.experiments.borrow().is_none()
+            && self.confirm_experiments.borrow().is_none()
+            && matches!(self.mode, Mode::Create { .. } | Mode::Realms(_))
+    }
+    /// Whether the multiplayer server list (`JoinMultiplayerScreen` /
+    /// `ServerSelectionList`) is open, where `Shift+ArrowUp`/`Shift+ArrowDown`
+    /// reorders saved servers before focus arrow navigation.
+    pub fn is_multiplayer_list(&self) -> bool {
+        matches!(
+            self.mode,
+            Mode::Multiplayer(crate::multiplayer::Screen::List { .. })
+        )
+    }
     /// `TabNavigationBar.keyPressed`: with Ctrl held, a digit picks a tab and
     /// Tab steps to the next one, or to the previous with Shift. `None` for a
     /// key the bar leaves alone, so a digit still reaches the field; otherwise
@@ -2644,15 +2667,25 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                     });
                 if let Some((index, world, (rx, ry))) = chosen {
                     *handled = true;
-                    // WorldListEntry.mouseClicked: the icon joins at once.
+                    // WorldListEntry.mouseClicked: the icon joins at once; clicking the
+                    // rest of an already-selected row joins only on a double click (250 ms),
+                    // not on a single click after keyboard/controller focus selected it.
                     let on_icon = (0.0..32.0).contains(&rx) && (0.0..32.0).contains(&ry);
+                    let double_click = *selected == Some(index)
+                        && self.last_world_click.is_some_and(|(last, at)| {
+                            last == index && at.elapsed() < std::time::Duration::from_millis(250)
+                        });
                     // WorldListEntry.canInteract: only a world that can be played joins.
-                    if (on_icon || *selected == Some(index)) && world.can_play() {
+                    if (on_icon || double_click) && world.can_play() {
+                        self.last_world_click = None;
                         return self.play(world);
                     }
+                    self.last_world_click = Some((index, std::time::Instant::now()));
                     if let Mode::Select { selected, .. } = &mut self.mode {
                         *selected = Some(index);
                     }
+                } else {
+                    self.last_world_click = None;
                 }
                 Action::None
             }
@@ -2836,6 +2869,23 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             _ => Action::None,
         }
     }
+    /// Whether a text field currently has focus on the title screen or any of
+    /// its subscreens (read-only equivalent of `has_caret_field() || focused_field().is_some()`).
+    pub fn has_text_field_focused(&self) -> bool {
+        if let Some(rules) = self.rules.borrow().as_ref() {
+            return rules.typing();
+        }
+        match &self.mode {
+            Mode::Select { .. } => self.search_focused,
+            Mode::Edit { focused: true, .. } => true,
+            Mode::Create { focus, .. } => matches!(*focus, 0 | 1),
+            Mode::Multiplayer(screen) => screen.has_focused_text(),
+            Mode::Realms(screen) => screen.has_focused_text(),
+            Mode::CreateFlat { flat, .. } => flat.page == flat::Page::Presets && flat.share_focused,
+            Mode::CreateBuffet { buffet, .. } => buffet.query_focused,
+            _ => false,
+        }
+    }
     /// The focused text field, its id and maximum length (copy and paste).
     pub fn focused_field(&mut self) -> Option<(crate::clipboard::FieldId, &mut String, usize)> {
         if self.rules.get_mut().is_some() {
@@ -2909,7 +2959,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         });
     }
     /// The focused field's box on screen.
-    fn focused_rect(&self, (w, h): (f32, f32)) -> Option<[f32; 4]> {
+    pub fn focused_rect(&self, (w, h): (f32, f32)) -> Option<[f32; 4]> {
         let x = (w / 2.0).floor() - 100.0;
         match &self.mode {
             Mode::Select { .. } if self.search_focused => Some([x, 21.0, 200.0, 20.0]),
@@ -3407,6 +3457,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             return false;
         };
         self.search_focused = false;
+        self.last_world_click = None;
         if let Mode::Select { selected, .. } = &mut self.mode {
             *selected = Some(index);
         }
@@ -3447,10 +3498,14 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     /// The keyboard's focus left a text field for another widget: the field
     /// loses the keys (`EditBox.setFocused(false)`).
     pub fn blur_field(&mut self) {
+        if let Some(rules) = self.rules.get_mut().as_mut() {
+            rules.blur_fields();
+        }
         match &mut self.mode {
             Mode::Select { .. } => self.search_focused = false,
             Mode::Edit { focused, .. } => *focused = false,
             Mode::Create { focus, .. } => *focus = 2,
+            Mode::CreateBuffet { buffet, .. } => buffet.query_focused = false,
             _ => {}
         }
     }

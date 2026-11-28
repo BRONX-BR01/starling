@@ -281,7 +281,7 @@ pub fn validate_served_by(manifests: &[&crate::Manifest]) -> Result<(), Error> {
         let Some(target_id) = manifest.served_by.as_deref() else {
             continue;
         };
-        if manifest.native.is_some() {
+        if manifest.is_code() {
             return Err(Error::InvalidServer {
                 owner: manifest.id.clone(),
                 target: target_id.to_owned(),
@@ -354,7 +354,7 @@ pub fn resolve_manifests(
         .map(|(manifest, dependencies)| Mod {
             id: &manifest.id,
             version: &manifest.version,
-            code: manifest.native.is_some(),
+            code: manifest.is_code(),
             dependencies,
         })
         .collect();
@@ -1550,5 +1550,23 @@ mod tests {
             resolve_manifests(&[&runes, &cyclic_host], Side::Client, &Overrides::default()),
             Err(Error::Cycle { .. })
         ));
+    }
+
+    #[test]
+    fn third_party_mod_may_depend_on_builtin_and_fails_when_absent() {
+        let builtin = manifest("sunrise_probe", "builtin=true\nside='client'\n");
+        let consumer = manifest("consumer", "[dependencies]\nsunrise_probe='^1'\n");
+        let resolved =
+            resolve_manifests(&[&consumer, &builtin], Side::Client, &Overrides::default()).unwrap();
+        assert_eq!(resolved.order, [1, 0]);
+        assert!(resolved.effective.permits("consumer", "sunrise_probe"));
+
+        // Turning off the built-in removes it from the active set, failing a required dependent.
+        let missing =
+            resolve_manifests(&[&consumer], Side::Client, &Overrides::default()).unwrap_err();
+        assert!(
+            matches!(&missing, Error::Missing { owner, target, .. } if owner == "consumer" && target == "sunrise_probe"),
+            "{missing}"
+        );
     }
 }

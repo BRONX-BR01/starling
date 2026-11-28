@@ -97,6 +97,9 @@ READERS = {
         "crates/sunrise-render-shaderpack/src",
         "tools/light_storage_scenario.txt", "tools/light_storage_witness.txt",
     ],
+    "sunrise-controllers": [
+        "crates/sunrise-official/sunrise-native-mods/sunrise_controllers",
+    ],
     # The daily Character comparator reads the original public-JDK API helper.
     "sunrise-core": ["tools/JavaCharacterTables.java"],
     "sunrise-game": ["packaging/windows/exe.rs", "packaging/macos/exe.rs"],
@@ -146,7 +149,8 @@ READERS = {
     "sunrise-world": ["crates/sunrise-core/src/prepared_test_root.rs"],
     # Commands (tokens, icons, package), not tests: listed so the scan finds nothing unexplained.
     "xtask": [
-        "crates/sunrise-client/src", "crates/sunrise-mod-vocab/src/hooks", "crates/sunrise-perf/web",
+        "crates/sunrise-client/src", "crates/sunrise-mod-vocab/src/hooks",
+        "crates/sunrise-official/sunrise-native-mods", "crates/sunrise-perf/web",
         "crates/sunrise-prepare", "crates/sunrise-theme", "docs/media/brand", "mods/sunrise/src/test/java", "packaging",
         "research-lock.json", "tools", "LICENSES/MIT-Horizon.txt",
     ],

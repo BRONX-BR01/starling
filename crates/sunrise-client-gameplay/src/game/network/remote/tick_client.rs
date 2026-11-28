@@ -216,9 +216,8 @@ impl crate::game::ClientGame<'_> {
             .as_ref()
             .is_some_and(|r| r.level_load.is_active());
         let playing = self.client.screen == Screen::Playing && !loading && !self.dialog_open();
-        let stick = self.pad_move();
         let mut keys = if playing {
-            self.sample_movement_keys(stick)
+            self.sample_movement_keys(None)
         } else {
             Keys::default()
         };

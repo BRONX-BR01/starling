@@ -503,7 +503,7 @@ impl crate::game::ClientGame<'_> {
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Foreground);
         let screen = self.client.block_editor.0.as_ref().unwrap();
         // The focus navigator's pointer is hidden, not an actual mouse hover.
-        let navigation_focus = self.pad_focus_rect();
+        let navigation_focus = self.screen_focus_rect();
         let focus = navigation_focus.map_or(screen.focus, |rect| {
             items.iter().find_map(|item| match item {
                 Item::Edit { index, x, y, w } if [*x, *y, *w, 20.0] == rect => Some(*index),
