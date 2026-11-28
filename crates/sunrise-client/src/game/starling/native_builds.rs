@@ -100,6 +100,9 @@ struct Shared {
     building_since: Option<Instant>,
     /// The mods the last compile left out (`<mod>: <why>`): the others play without them.
     left_out: Vec<String>,
+    /// Native mods' switches worked out off the game's thread (`native_mod_toggled`): each one's
+    /// turn, whether the libraries of the next start changed, and the Mods page's game then.
+    toggled: Vec<(u64, bool, Option<NativeGame>)>,
 }
 
 #[derive(Default)]
@@ -118,7 +121,13 @@ pub(super) struct NativeBuilds {
     compile_failed: bool,
     /// The last compile asked for GitHub's machines: Try again asks for them too.
     on_github: bool,
+    /// Native mods' switches so far: the Mods page shows the last one's result.
+    toggles: u64,
 }
+
+/// One switch's work at a time: the libraries of the next start are files that two at once
+/// would both rewrite.
+static SWITCHING: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, PartialEq)]
 enum Act {
@@ -1017,6 +1026,145 @@ fn native_libs_mods() -> Option<BTreeSet<String>> {
     )
 }
 
+/// Whether the Mods page lists a native mod.
+fn native_rows(mods: &sunrise_client::mod_list::ModList) -> bool {
+    mods.installed
+        .iter()
+        .any(|m| m.native.is_some() && !m.id.is_empty())
+}
+
+/// The Mods page's game with native mods (`Game::native_game`), from files alone, so a thread can
+/// work it out: this APK's `version`, whether the page lists a native mod, the mods turned off,
+/// and whether a compile is under way.
+fn native_game_for(
+    version: &str,
+    native_rows: bool,
+    disabled: &BTreeSet<String>,
+    compiling: bool,
+) -> Option<NativeGame> {
+    let version = version.to_owned();
+    let now = running();
+    let next = chosen();
+    if now.is_none() && next.is_none() && !native_rows {
+        return None;
+    }
+    let wanted = folder_mods_on(disabled);
+    let mut game = NativeGame::default();
+    let running_build = now.as_deref().map(on_phone);
+    // Compile v2's: the mods this start opened from their own libraries.
+    let opened: BTreeSet<String> = sunrise_client::android::native_libs_opened()
+        .iter()
+        .map(|id| (*id).to_owned())
+        .collect();
+    let said = match &running_build {
+        Some(b) => tr(
+            "starling.mods.native.now_build",
+            &[&version, &b.label(), &b.ago()],
+        ),
+        None if !opened.is_empty() => tr(
+            "starling.mods.native.now_libs",
+            &[&version, &listed(&opened)],
+        ),
+        None => tr("starling.mods.native.now_apk", &[&version]),
+    };
+    game.lines.push((said, false));
+    // The next start's: the chosen build when it loads (NativeMods.chosen), else the APK's with
+    // the libraries of Compile v2, if any.
+    let next_loads = next.clone().filter(|name| loads(name, &version));
+    let next_build = next_loads.as_deref().map(on_phone);
+    let next_libs = match next_build {
+        Some(_) => BTreeSet::new(),
+        None => native_libs_mods().unwrap_or_default(),
+    };
+    if next_loads != now || next_libs != opened {
+        let said = match &next_build {
+            Some(b) => tr("starling.mods.native.next_build", &[&b.label(), &b.ago()]),
+            None if !next_libs.is_empty() => {
+                tr("starling.mods.native.next_libs", &[&listed(&next_libs)])
+            }
+            None => tr("starling.mods.native.next_apk", &[]),
+        };
+        game.lines.push((said, false));
+    }
+    let old = next.as_deref().filter(|_| next_loads.is_none());
+    if let Some(name) = old {
+        let said = tr(
+            "starling.mods.native.out_of_date",
+            &[&on_phone(name).label()],
+        );
+        game.lines.push((said, true));
+    }
+    // The next start's build is current only for the mods as they are now: one replaced under
+    // the same id needs a new Compile (`mod_list::native_build_current`).
+    let request = (!wanted.is_empty()).then(request_digest).flatten();
+    // Or, with no build chosen, the libraries the next start opens (Compile v2).
+    let next_current = next_build
+        .as_ref()
+        .is_some_and(|b| b.current_for(&wanted, request.as_deref()))
+        || (next.is_none() && native_libs_current(&wanted, request.as_deref()));
+    if compiling {
+        game.lines
+            .push((tr("starling.mods.native.compiling", &[]), false));
+        game.buttons.push((
+            tr("starling.mods.native.show_compile", &[]),
+            NativeGameAct::ShowCompile,
+        ));
+    } else if !wanted.is_empty() && (old.is_some() || !next_current) {
+        if old.is_none() {
+            let key = if next_loads.is_some() {
+                "starling.mods.native.differs"
+            } else {
+                "starling.mods.native.not_in_game"
+            };
+            game.lines.push((tr(key, &[]), false));
+        }
+        // One Compile for every native mod chosen below; its card offers GitHub and the build
+        // server.
+        game.buttons.push((
+            tr("starling.mods.native.compile", &[]),
+            NativeGameAct::Compile,
+        ));
+    }
+    if next_loads != now {
+        game.buttons.push((
+            tr("starling.mods.native.restart", &[]),
+            NativeGameAct::Restart,
+        ));
+    }
+    if next.is_some() {
+        game.buttons.push((
+            tr("starling.mods.native.play_without", &[]),
+            NativeGameAct::PlayWithout,
+        ));
+    }
+    Some(game)
+}
+
+/// What a native mod's switch changes for the next start: the libraries follow the mods on, and
+/// the chosen build is the one the phone has of them, if any. True when the libraries the next
+/// start opens changed. It reads, packs and hashes every native mod and copies libraries: a
+/// thread's work, not the game's (`native_mod_toggled`).
+fn follow_switch(any_on: bool, disabled: &BTreeSet<String>, version: Option<&str>) -> bool {
+    let before = native_libs_mods();
+    native_libs_follow();
+    let changed = native_libs_mods().unwrap_or_default() != before.unwrap_or_default();
+    if !any_on {
+        let _ = std::fs::remove_file(dir().join("current"));
+        let _ = std::fs::remove_file(dir().join("starts"));
+    } else if let Some(version) = version
+        && let Some(name) = build_with(
+            &folder_mods_on(disabled),
+            request_digest().as_deref(),
+            version,
+        )
+        && chosen().as_deref() != Some(name.as_str())
+    {
+        let _ = std::fs::write(dir().join("current"), name);
+        let _ = std::fs::remove_file(dir().join("starts"));
+    }
+    changed
+}
+
 /// Mod ids as a line of the Mods page lists them.
 fn listed(ids: &BTreeSet<String>) -> String {
     ids.iter()
@@ -1843,111 +1991,13 @@ impl Game<'_> {
         }
         let (version, _) = crate::android::app_version()?;
         let mods = &self.settings.mods;
-        let now = running();
-        let next = chosen();
-        let native_rows = mods
-            .installed
-            .iter()
-            .any(|m| m.native.is_some() && !m.id.is_empty());
-        if now.is_none() && next.is_none() && !native_rows {
-            return None;
-        }
-        let wanted = folder_mods_on(&mods.disabled);
         let compiling = self
             .native_builds
             .shared
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .compiling;
-        let mut game = NativeGame::default();
-        let running_build = now.as_deref().map(on_phone);
-        // Compile v2's: the mods this start opened from their own libraries.
-        let opened: BTreeSet<String> = sunrise_client::android::native_libs_opened()
-            .iter()
-            .map(|id| (*id).to_owned())
-            .collect();
-        let said = match &running_build {
-            Some(b) => tr(
-                "starling.mods.native.now_build",
-                &[&version, &b.label(), &b.ago()],
-            ),
-            None if !opened.is_empty() => tr(
-                "starling.mods.native.now_libs",
-                &[&version, &listed(&opened)],
-            ),
-            None => tr("starling.mods.native.now_apk", &[&version]),
-        };
-        game.lines.push((said, false));
-        // The next start's: the chosen build when it loads (NativeMods.chosen), else the APK's with
-        // the libraries of Compile v2, if any.
-        let next_loads = next.clone().filter(|name| loads(name, &version));
-        let next_build = next_loads.as_deref().map(on_phone);
-        let next_libs = match next_build {
-            Some(_) => BTreeSet::new(),
-            None => native_libs_mods().unwrap_or_default(),
-        };
-        if next_loads != now || next_libs != opened {
-            let said = match &next_build {
-                Some(b) => tr("starling.mods.native.next_build", &[&b.label(), &b.ago()]),
-                None if !next_libs.is_empty() => {
-                    tr("starling.mods.native.next_libs", &[&listed(&next_libs)])
-                }
-                None => tr("starling.mods.native.next_apk", &[]),
-            };
-            game.lines.push((said, false));
-        }
-        let old = next.as_deref().filter(|_| next_loads.is_none());
-        if let Some(name) = old {
-            let said = tr(
-                "starling.mods.native.out_of_date",
-                &[&on_phone(name).label()],
-            );
-            game.lines.push((said, true));
-        }
-        // The next start's build is current only for the mods as they are now: one replaced under
-        // the same id needs a new Compile (`mod_list::native_build_current`).
-        let request = (!wanted.is_empty()).then(request_digest).flatten();
-        // Or, with no build chosen, the libraries the next start opens (Compile v2).
-        let next_current = next_build
-            .as_ref()
-            .is_some_and(|b| b.current_for(&wanted, request.as_deref()))
-            || (next.is_none() && native_libs_current(&wanted, request.as_deref()));
-        if compiling {
-            game.lines
-                .push((tr("starling.mods.native.compiling", &[]), false));
-            game.buttons.push((
-                tr("starling.mods.native.show_compile", &[]),
-                NativeGameAct::ShowCompile,
-            ));
-        } else if !wanted.is_empty() && (old.is_some() || !next_current) {
-            if old.is_none() {
-                let key = if next_loads.is_some() {
-                    "starling.mods.native.differs"
-                } else {
-                    "starling.mods.native.not_in_game"
-                };
-                game.lines.push((tr(key, &[]), false));
-            }
-            // One Compile for every native mod chosen below; its card offers GitHub and the build
-            // server.
-            game.buttons.push((
-                tr("starling.mods.native.compile", &[]),
-                NativeGameAct::Compile,
-            ));
-        }
-        if next_loads != now {
-            game.buttons.push((
-                tr("starling.mods.native.restart", &[]),
-                NativeGameAct::Restart,
-            ));
-        }
-        if next.is_some() {
-            game.buttons.push((
-                tr("starling.mods.native.play_without", &[]),
-                NativeGameAct::PlayWithout,
-            ));
-        }
-        Some(game)
+        native_game_for(&version, native_rows(mods), &mods.disabled, compiling)
     }
 
     fn refresh_native_game(&mut self) {
@@ -1967,32 +2017,40 @@ impl Game<'_> {
             .iter()
             .enumerate()
             .any(|(j, m)| m.native.is_some() && !m.id.is_empty() && mods.is_on(j));
-        // The libraries the next start opens follow the mods on, from those already here.
-        let before = native_libs_mods();
-        native_libs_follow();
-        // Starling: a mod turned off (or one on whose library is here) changed what the next start
-        // opens without a Compile: say so, with Restart now. Players turned a mod off and saw it
-        // keep running, since the game opened its libraries at start.
-        // Libraries of another build open nothing, as none do: made again for this one with no
-        // mod in them is no change to announce.
-        if native_libs_mods().unwrap_or_default() != before.unwrap_or_default() {
-            self.native_builds.stage = Some(Stage::Chosen(NATIVE_LIBS.to_owned()));
+        let rows = native_rows(mods);
+        let disabled = mods.disabled.clone();
+        let version = crate::android::app_version().map(|(version, _)| version);
+        let card = &mut self.native_builds;
+        card.toggles += 1;
+        let turn = card.toggles;
+        let shared = card.shared.clone();
+        // Off the game's thread: on it, each switch froze the game a moment (28/11).
+        let spawned = std::thread::Builder::new()
+            .name("native mod switch".into())
+            .spawn(move || {
+                let _one = SWITCHING.lock().unwrap_or_else(PoisonError::into_inner);
+                let changed = follow_switch(any_on, &disabled, version.as_deref());
+                let compiling = shared
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .compiling;
+                let game = version
+                    .as_deref()
+                    .and_then(|v| native_game_for(v, rows, &disabled, compiling));
+                shared
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .toggled
+                    .push((turn, changed, game));
+            });
+        if spawned.is_err() {
+            let version = crate::android::app_version().map(|(version, _)| version);
+            let mods = &self.settings.mods;
+            if follow_switch(any_on, &mods.disabled, version.as_deref()) {
+                self.native_builds.stage = Some(Stage::Chosen(NATIVE_LIBS.to_owned()));
+            }
+            self.refresh_native_game();
         }
-        if !any_on {
-            let _ = std::fs::remove_file(dir().join("current"));
-            let _ = std::fs::remove_file(dir().join("starts"));
-        } else if let Some((version, _)) = crate::android::app_version()
-            && let Some(name) = build_with(
-                &folder_mods_on(&mods.disabled),
-                request_digest().as_deref(),
-                &version,
-            )
-            && chosen().as_deref() != Some(name.as_str())
-        {
-            let _ = std::fs::write(dir().join("current"), name);
-            let _ = std::fs::remove_file(dir().join("starts"));
-        }
-        self.refresh_native_game();
     }
 
     /// A button of the Mods page's game with native mods.
@@ -2055,6 +2113,26 @@ impl Game<'_> {
 
     /// The activity's notice, once: a build it set aside (NativeMods.java), on the title screen.
     pub(super) fn poll_native_builds(&mut self) {
+        let toggled = std::mem::take(
+            &mut self
+                .native_builds
+                .shared
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .toggled,
+        );
+        for (turn, changed, game) in toggled {
+            // Starling: a mod turned off (or one on whose library is here) changed what the next
+            // start opens without a Compile: say so, with Restart now. Players turned a mod off
+            // and saw it keep running, since the game opened its libraries at start.
+            if changed {
+                self.native_builds.stage = Some(Stage::Chosen(NATIVE_LIBS.to_owned()));
+            }
+            // The page shows the last switch's: an earlier one's, done later, is out of date.
+            if turn == self.native_builds.toggles {
+                self.settings.mods.native_game = game;
+            }
+        }
         if self.native_builds.stage == Some(Stage::Compiling) {
             self.native_builds.fishing.update(Instant::now());
             let [w, h] = self.touch_size();

@@ -540,31 +540,13 @@ pub fn open_login_url(url: &str) -> Result<(), String> {
                 "(Ljava/lang/String;Landroid/net/Uri;)V",
                 &[JValue::Object(&action), JValue::Object(&uri)],
             )?;
-            // The documented Custom Tabs intent protocol uses a nullable session
-            // binder. Unsupported browsers fall back to ordinary ACTION_VIEW.
-            let extras = env.new_object("android/os/Bundle", "()V", &[])?;
-            let session =
-                JObject::from(env.new_string("android.support.customtabs.extra.SESSION")?);
-            let null = JObject::null();
-            env.call_method(
-                &extras,
-                "putBinder",
-                "(Ljava/lang/String;Landroid/os/IBinder;)V",
-                &[JValue::Object(&session), JValue::Object(&null)],
-            )?;
+            // The browser itself, as the game opens links (StarlingActivity.openLink), not a
+            // Custom Tab over the launcher.
             env.call_method(
                 &intent,
-                "putExtras",
-                "(Landroid/os/Bundle;)Landroid/content/Intent;",
-                &[JValue::Object(&extras)],
-            )?;
-            let title =
-                JObject::from(env.new_string("android.support.customtabs.extra.TITLE_VISIBILITY")?);
-            env.call_method(
-                &intent,
-                "putExtra",
-                "(Ljava/lang/String;I)Landroid/content/Intent;",
-                &[JValue::Object(&title), JValue::Int(1)],
+                "addFlags",
+                "(I)Landroid/content/Intent;",
+                &[JValue::Int(0x1000_0000)], // FLAG_ACTIVITY_NEW_TASK
             )?;
             let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
             env.call_method(
