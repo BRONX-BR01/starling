@@ -474,7 +474,19 @@ pub fn on_screen_init_post(
         ),
         Err(_) => return,
     };
-    let (right, left) = compute_layouts(host, screen, last_size);
+    // Infer the true GUI viewport size from a centered container panel before the first frame draws.
+    let gui_size = if matches!(screen.id, "inventory" | "creative")
+        && screen.rect[0] > 0.0
+        && screen.rect[1] > 0.0
+    {
+        [
+            screen.rect[0] * 2.0 + screen.rect[2],
+            screen.rect[1] * 2.0 + screen.rect[3],
+        ]
+    } else {
+        last_size
+    };
+    let (right, left) = compute_layouts(host, screen, gui_size);
     let sr = right.search_box;
     if sr.width <= 0 || sr.height <= 0 {
         return;
