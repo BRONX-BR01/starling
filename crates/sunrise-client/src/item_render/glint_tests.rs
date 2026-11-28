@@ -106,6 +106,7 @@ fn state(sprite: &str, foil: FoilType, display: DisplayContext) -> ItemRenderSta
         hdr_tier: 0,
         hdr_light: 0,
         held_tint: None,
+        outline_pass: false,
     }
 }
 
@@ -1774,55 +1775,10 @@ fn eid_83245_pose() -> Mat4 {
     p.to_glam()
 }
 
-/// A custom render type's `TextureTransform` moves a quad's UVs as vanilla's matrix does
-/// (`RenderSetup` follow-up of #5682): `Offset` adds, the glint transforms scroll with the
-/// frame's clock and scale by 8, 0.5 and 0.16, `Default` leaves them.
-#[test]
-fn a_render_types_texture_transform_moves_the_quads_uvs() {
-    use mod_api::TextureTransform as T;
-    let quad = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-    let frame = |millis| GlintFrame {
-        millis,
-        speed: 0.5,
-        alpha: 0.75,
-        sprite: true,
-    };
-    assert_eq!(transform_uv(T::Default, frame(7), quad), quad);
-    assert_eq!(
-        transform_uv(T::Offset([0.25, -0.5]), frame(7), quad)[2],
-        [1.25, 0.5]
-    );
-    // At clock zero the glint transform is rotate by 10 degrees and scale: the unit x
-    // axis lands at (cos 10, sin 10) times the scale, the origin stays.
-    let (sin, cos) = 10.0_f32.to_radians().sin_cos();
-    for (transform, scale) in [
-        (T::Glint, 8.0),
-        (T::EntityGlint, 0.5),
-        (T::ArmorEntityGlint, 0.16),
-    ] {
-        let uv = transform_uv(transform, frame(0), quad);
-        assert_eq!(uv[0], [0.0, 0.0], "{transform:?}");
-        assert!((uv[1][0] - cos * scale).abs() < 1e-4, "{transform:?}");
-        assert!((uv[1][1] - sin * scale).abs() < 1e-4, "{transform:?}");
-    }
-    // `Util.getMillis() * glintSpeed * 8` is 4000 ticks at 1000 ms and speed 0.5: the origin
-    // moves to (-4000 / 110000, 4000 / 30000).
-    let origin = transform_uv(T::Glint, frame(1000), quad)[0];
-    assert!((origin[0] + 4000.0 / 110_000.0).abs() < 1e-6, "{origin:?}");
-    assert!((origin[1] - 4000.0 / 30_000.0).abs() < 1e-6, "{origin:?}");
-}
-
-/// A custom render type's `RenderSetup` reaches the quads an item draws (#5786): a layer
-/// without `useLightmap` draws at `LightCoordsUtil.FULL_BRIGHT`, a layer whose render type names
-/// a mod pipeline is handed to that pipeline by a world sink that can draw it (and drawn with
-/// the item shaders by one that can't), and the outline is drawn from the layers whose
-/// `OutlineProperty` is not `NONE`.
-#[test]
-fn a_custom_render_types_lightmap_pipeline_and_outline_reach_the_item_draw() {
-    use mod_api::{Identifier, OutlineProperty, RenderSetup};
-    use sunrise_client_render::mod_pipelines::ResolvedRenderType;
-
-    let root = fixture("render-setup");
+/// A renderer over the glint fixture and the `item/book` sprite at `[0.25, 0.5]..[0.5, 0.75]`
+/// of the atlas, for the custom render type tests (#5786).
+fn render_setup_fixture(name: &str) -> (ItemRenderer, HashMap<String, Rect>) {
+    let root = fixture(name);
     let data = crate::test_resources::item_data(
         &root,
         sunrise_world::native_load_context::DataLoadOrigin::ClientPreload,
@@ -1834,117 +1790,318 @@ fn a_custom_render_types_lightmap_pipeline_and_outline_reach_the_item_draw() {
     )
     .unwrap();
     fs::remove_dir_all(root).unwrap();
-    let sprite = "item/book";
     let sprites = HashMap::from([(
-        sprite.into(),
+        "item/book".into(),
         Rect {
-            u0: 0.0,
-            v0: 0.0,
-            u1: 1.0,
-            v1: 1.0,
+            u0: 0.25,
+            v0: 0.5,
+            u1: 0.5,
+            v1: 0.75,
             w: 8,
             h: 16,
         },
     )]);
-    let id = |text: &str| Identifier::parse(text).unwrap();
-    let setup = || RenderSetup::new(id("test:render_type"), id("test:pipeline"));
-    let custom = |setup: RenderSetup, mod_pipeline_slot| {
-        let setup: &'static RenderSetup = Box::leak(Box::new(setup));
-        Some(ResolvedRenderType::Custom {
-            slot: 0,
-            setup,
-            mod_pipeline_slot,
-        })
-    };
-    let mut state = state(sprite, FoilType::None, DisplayContext::Ground);
-    let plain = state.layers[0].clone();
-    // An unlit layer outside the outline, a lit outlined one on mod pipeline 3, a plain one.
-    state.layers = vec![
-        LayerRender {
-            render_type: custom(setup(), None),
-            ..plain.clone()
-        },
-        LayerRender {
-            render_type: custom(
-                setup()
+    (renderer, sprites)
+}
+
+/// A layer of `state`'s one quad drawn with `setup`, moved `x` blocks so its quads say which
+/// layer they are.
+fn custom_layer(plain: &LayerRender, setup: Option<mod_api::RenderSetup>, x: f32) -> LayerRender {
+    use sunrise_client_render::mod_pipelines::ResolvedRenderType;
+    LayerRender {
+        matrix: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
+        render_type: setup.map(|setup| {
+            let setup: &'static mod_api::RenderSetup = Box::leak(Box::new(setup));
+            ResolvedRenderType::Custom {
+                slot: 0,
+                setup,
+                mod_pipeline_slot: None,
+            }
+        }),
+        ..plain.clone()
+    }
+}
+
+fn render_setup() -> mod_api::RenderSetup {
+    let id = |text: &str| mod_api::Identifier::parse(text).unwrap();
+    mod_api::RenderSetup::new(id("test:render_type"), id("test:pipeline"))
+}
+
+/// The atlas UVs of the fixture's `item/book` quad (model UVs `[0, 0]`, `[0, 1]`, `[1, 1]`,
+/// `[1, 0]`).
+const BOOK_UV: [[f32; 2]; 4] = [[0.25, 0.5], [0.25, 0.75], [0.5, 0.75], [0.5, 0.5]];
+const BOOK_MODEL_UV: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+
+/// Every `TextureTransform` a custom render type can name maps to the matrix `RenderType.draw`
+/// sets (#5786): the three glint transforms at vanilla's scales 8, 0.5 and 0.16.
+#[test]
+fn every_texture_transform_maps_to_its_item_draw() {
+    use mod_api::TextureTransform as T;
+    assert_eq!(
+        item_texture_transform(T::Default),
+        Some(ItemTextureTransform::Default)
+    );
+    assert_eq!(
+        item_texture_transform(T::Offset([0.125, -0.25])),
+        Some(ItemTextureTransform::Offset([0.125, -0.25]))
+    );
+    assert_eq!(
+        item_texture_transform(T::Glint),
+        Some(ItemTextureTransform::Glint(8.0))
+    );
+    assert_eq!(
+        item_texture_transform(T::EntityGlint),
+        Some(ItemTextureTransform::Glint(0.5))
+    );
+    assert_eq!(
+        item_texture_transform(T::ArmorEntityGlint),
+        Some(ItemTextureTransform::Glint(0.16))
+    );
+}
+
+/// A custom render type's texture matrix reaches the submitted quads exactly (#5786): `Offset`
+/// moves the atlas UVs; a glint transform draws a glint-only pass whose atlas UVs are untouched
+/// and whose glint texture is sampled at `TextureTransform.setupGlintTexturing` of the model's own
+/// UVs at the transform's scale, in the world and in the GUI.
+#[test]
+fn a_render_types_texture_transform_reaches_the_submitted_quads() {
+    use mod_api::TextureTransform as T;
+    let (renderer, sprites) = render_setup_fixture("render-setup-transform");
+    let plain = state("item/book", FoilType::None, DisplayContext::Ground).layers[0].clone();
+    let submitted = |transform: T| {
+        let mut state = state("item/book", FoilType::None, DisplayContext::Ground);
+        state.layers = vec![custom_layer(
+            &plain,
+            Some(
+                render_setup()
                     .use_lightmap(true)
-                    .outline(OutlineProperty::AffectsOutline { texture: None }),
-                Some(3),
+                    .texture_transform(transform),
             ),
-            ..plain.clone()
-        },
-        plain,
+            0.0,
+        )];
+        let mut quads: Vec<ItemQuad> = Vec::new();
+        state.submit(&renderer, &sprites, &NoHost, Mat4::IDENTITY, &mut quads);
+        assert_eq!(quads.len(), 1, "{transform:?}");
+        quads[0]
+    };
+
+    let default = submitted(T::Default);
+    assert_eq!(
+        (default.uv, default.foil, default.glint_scale),
+        (BOOK_UV, Foil::None, None)
+    );
+    let offset = submitted(T::Offset([0.125, -0.25]));
+    assert_eq!(
+        (offset.uv, offset.foil, offset.glint_scale),
+        (
+            [[0.375, 0.25], [0.375, 0.5], [0.625, 0.5], [0.625, 0.25]],
+            Foil::None,
+            None
+        )
+    );
+
+    let frame = Glint {
+        speed: 0.5,
+        alpha: 0.75,
+        millis: 55_000,
+        scale: Glint::ITEM_SCALE,
+    };
+    for (transform, scale) in [
+        (T::Glint, Glint::ITEM_SCALE),
+        (T::EntityGlint, Glint::ENTITY_SCALE),
+        (T::ArmorEntityGlint, Glint::ARMOR_SCALE),
+    ] {
+        let quad = submitted(transform);
+        assert_eq!(
+            (quad.uv, quad.foil_uv, quad.gui_glint_uv, quad.foil),
+            (BOOK_UV, BOOK_MODEL_UV, None, Foil::GlintOnly),
+            "{transform:?}"
+        );
+        assert_eq!(quad.glint_scale, Some(scale), "{transform:?}");
+        let expected = Glint { scale, ..frame };
+        assert_eq!(frame.for_item_quad(&quad).scale, scale, "{transform:?}");
+
+        let mut vertices = Vec::new();
+        let mut sink = WorldSink {
+            out: &mut vertices,
+            light: 0x20 | 0x30 << 8,
+            lights: None,
+            glint: Some(frame),
+            tier: 0,
+        };
+        sink.quad(quad);
+        assert_eq!(vertices.len(), 4, "{transform:?}");
+        for (i, vertex) in vertices.iter().enumerate() {
+            assert_eq!(
+                vertex.layer,
+                crate::gfx::GLINT_ONLY_OVERLAY,
+                "{transform:?}"
+            );
+            assert_eq!(vertex.uv, BOOK_UV[i], "{transform:?}");
+            assert_eq!(
+                vertex.glint_uv,
+                expected.uv(BOOK_MODEL_UV[i]),
+                "{transform:?} corner {i}"
+            );
+        }
+    }
+}
+
+/// `RenderSetup.useLightmap` reaches the submitted quads (#5786): without it the quad is marked
+/// as binding no lightmap and keeps the submission's packed light, and a world draw gives it the
+/// unlit `NO_LIGHTMAP` light instead of lightmap coordinates; with it the packed light is used
+/// as given, and a plain layer keeps the draw's light.
+#[test]
+fn a_render_type_without_a_lightmap_draws_its_quads_unlit() {
+    let (renderer, sprites) = render_setup_fixture("render-setup-lightmap");
+    let mut state = state("item/book", FoilType::None, DisplayContext::Ground);
+    let packed = 0x00A0_0050;
+    let plain = state.layers[0].clone();
+    let with_light = |layer: LayerRender| LayerRender {
+        submit_options: mod_api::SpecialModelSubmitOptions::default().with_packed_light(packed),
+        ..layer
+    };
+    state.layers = vec![
+        with_light(custom_layer(&plain, Some(render_setup()), 0.0)),
+        with_light(custom_layer(
+            &plain,
+            Some(render_setup().use_lightmap(true)),
+            1.0,
+        )),
+        custom_layer(&plain, None, 2.0),
     ];
 
     let mut quads: Vec<ItemQuad> = Vec::new();
     state.submit(&renderer, &sprites, &NoHost, Mat4::IDENTITY, &mut quads);
     assert_eq!(
-        quads.iter().map(|q| q.packed_light).collect::<Vec<_>>(),
-        [Some(0x00F0_00F0), None, None]
-    );
-    assert_eq!(
-        quads.iter().map(|q| q.mod_pipeline).collect::<Vec<_>>(),
-        [None, Some(3), None]
+        quads
+            .iter()
+            .map(|q| (q.no_lightmap, q.packed_light))
+            .collect::<Vec<_>>(),
+        [(true, Some(packed)), (false, Some(packed)), (false, None)]
     );
 
     let draw_light = 0x20 | 0x30 << 8;
-    for (takes_pipeline, drawn) in [(true, 8), (false, 12)] {
-        let mut vertices = Vec::new();
-        let mut routed = Vec::new();
-        let routes = move |slot: u32| takes_pipeline && slot == 3;
-        let mut sink = PipelineRouting {
-            world: WorldSink {
-                out: &mut vertices,
-                light: draw_light,
-                lights: None,
-                glint: None,
-                tier: 0,
-            },
-            routes: &routes,
-            routed: &mut routed,
-        };
-        state.submit(&renderer, &sprites, &NoHost, Mat4::IDENTITY, &mut sink);
-        assert_eq!(
-            vertices.len(),
-            drawn,
-            "takes the pipeline: {takes_pipeline}"
-        );
-        // The unlit layer: full bright, both coordinates as given (`light.z = 1`).
-        assert_eq!(vertices[0].light, 0xF0 | 0xF0 << 8 | 1 << 16);
-        assert_eq!(vertices[drawn - 4].light, draw_light);
-        if takes_pipeline {
-            assert_eq!(
-                routed,
-                [PipelineItemQuad {
-                    slot: 3,
-                    pos: quads[1].pos,
-                    uv: quads[1].uv,
-                    color: quads[1].color,
-                }]
-            );
-        } else {
-            assert!(routed.is_empty());
-            assert_eq!(vertices[4].light, draw_light);
-        }
-    }
+    let mut vertices = Vec::new();
+    let mut sink = WorldSink {
+        out: &mut vertices,
+        light: draw_light,
+        lights: None,
+        glint: None,
+        tier: 0,
+    };
+    state.submit(&renderer, &sprites, &NoHost, Mat4::IDENTITY, &mut sink);
+    // Packed `0x00A0_0050` is block 0x50 and sky 0xA0: sky in the low byte, block in the next,
+    // and `light.z = 1` for exact coordinates.
+    let exact = 0xA0 | 0x50 << 8 | 1 << 16;
+    assert_eq!(
+        vertices.iter().map(|v| v.light).collect::<Vec<_>>(),
+        [[NO_LIGHTMAP; 4], [exact; 4], [draw_light; 4]].concat()
+    );
+}
 
-    // The unlit layer is `NONE` and the pipeline layer is not among the item vertices: the
-    // outline is drawn again from the two layers that affect it.
+/// A glowing item's outline follows `RenderType.isOutline` and `RenderType.outline()` (#5786):
+/// a `NONE` layer, an `AFFECTS_OUTLINE` layer without its named texture bound, and one masked by
+/// a texture that is not the atlas add nothing; an `IS_OUTLINE` layer is drawn only into the
+/// outline; an `AFFECTS_OUTLINE` layer masked by an atlas sprite is outlined at its untransformed
+/// UVs; and when every layer is outlined as drawn the drawn vertices are the silhouette.
+#[test]
+fn a_glowing_items_outline_follows_each_layers_render_type() {
+    use mod_api::{OutlineProperty, RenderTypeTextureSource, SamplerAddress, SamplerFilter};
+    let (renderer, sprites) = render_setup_fixture("render-setup-outline");
+    let id = |text: &str| mod_api::Identifier::parse(text).unwrap();
+    let bound = |setup: mod_api::RenderSetup, name: &str, source: RenderTypeTextureSource| {
+        setup.with_texture(
+            name,
+            source,
+            SamplerFilter::Nearest,
+            SamplerAddress::ClampToEdge,
+        )
+    };
+    let atlas = || RenderTypeTextureSource::AtlasSprite(id("minecraft:item/book"));
+    let affects = |texture: Option<&str>| OutlineProperty::AffectsOutline {
+        texture: texture.map(String::from),
+    };
+    let mut state = state("item/book", FoilType::None, DisplayContext::Ground);
+    let plain = state.layers[0].clone();
+    state.layers = vec![
+        // 0: `NONE`.
+        custom_layer(&plain, Some(render_setup()), 0.0),
+        // 1: `IS_OUTLINE`.
+        custom_layer(
+            &plain,
+            Some(render_setup().outline(OutlineProperty::IsOutline)),
+            1.0,
+        ),
+        // 2: masked by the atlas.
+        custom_layer(
+            &plain,
+            Some(bound(render_setup(), "Sampler0", atlas()).outline(affects(None))),
+            2.0,
+        ),
+        // 3: no `Sampler0` bound.
+        custom_layer(&plain, Some(render_setup().outline(affects(None))), 3.0),
+        // 4: masked by a standalone texture.
+        custom_layer(
+            &plain,
+            Some(
+                bound(
+                    render_setup(),
+                    "Mask",
+                    RenderTypeTextureSource::StandaloneTexture(id("test:mask")),
+                )
+                .outline(affects(Some("Mask"))),
+            ),
+            4.0,
+        ),
+        // 5: no custom render type.
+        custom_layer(&plain, None, 5.0),
+        // 6: masked by the atlas, with a UV offset.
+        custom_layer(
+            &plain,
+            Some(
+                bound(render_setup(), "Sampler0", atlas())
+                    .outline(affects(None))
+                    .texture_transform(mod_api::TextureTransform::Offset([0.125, 0.0])),
+            ),
+            6.0,
+        ),
+    ];
+    // The layer a quad came from (its corners start at `x - 0.5`) and its UVs.
+    let drawn = |state: &ItemRenderState| {
+        let mut quads: Vec<ItemQuad> = Vec::new();
+        state.submit(&renderer, &sprites, &NoHost, Mat4::IDENTITY, &mut quads);
+        quads
+            .iter()
+            .map(|q| ((q.pos[0].x + 0.5) as u32, q.uv))
+            .collect::<Vec<_>>()
+    };
+    let moved = [[0.375, 0.5], [0.375, 0.75], [0.625, 0.75], [0.625, 0.5]];
+    assert_eq!(
+        drawn(&state),
+        [
+            (0, BOOK_UV),
+            (2, BOOK_UV),
+            (3, BOOK_UV),
+            (4, BOOK_UV),
+            (5, BOOK_UV),
+            (6, moved)
+        ],
+        "the colour draw leaves out the IS_OUTLINE layer"
+    );
     let outlined = state
         .outline_layers()
         .expect("not every layer is outlined as drawn");
-    assert_eq!(outlined.layers.len(), 2);
     assert_eq!(
-        outlined.layers[0]
-            .render_type
-            .and_then(|resolved| resolved.mod_pipeline_slot()),
-        Some(3)
+        drawn(&outlined),
+        [(1, BOOK_UV), (2, BOOK_UV), (5, BOOK_UV), (6, BOOK_UV)],
+        "the outline: IS_OUTLINE and the atlas-masked layers, untransformed"
     );
-    assert!(outlined.layers[1].render_type.is_none());
-    state.layers.retain(|layer| layer.render_type.is_none());
+
+    state.layers = vec![state.layers[2].clone(), state.layers[5].clone()];
     assert!(
         state.outline_layers().is_none(),
-        "plain layers are their own outline"
+        "atlas-masked layers are their own silhouette"
     );
 }
 

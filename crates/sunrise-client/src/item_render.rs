@@ -103,11 +103,20 @@ pub struct ItemQuad {
     /// Explicit item render type override (`ItemCutout` / `ItemTranslucent`), using vanilla's
     /// `0.1` alpha cutoff in GUI draws and sorting cutout quads before translucent ones.
     pub explicit_alpha_cutoff: bool,
-    /// The registered mod pipeline the quad's custom render type names (`RenderSetup.pipeline`,
-    /// which `RenderType.draw` draws with): a world draw that can hand it on draws the quad with
-    /// that `RenderPipeline`; every other sink draws it with the item shaders.
-    pub mod_pipeline: Option<u32>,
+    /// The quad's custom render type has no `RenderSetup.useLightmap`: `RenderType.draw` binds
+    /// no lightmap, so the quad is not lit by it. A world draw marks it `light.z = 2`
+    /// ([`NO_LIGHTMAP`]), which `entity.wgsl` leaves unlit; a GUI draw never samples the
+    /// lightmap for it, whatever `packed_light` says.
+    pub no_lightmap: bool,
+    /// The scale of the quad's custom render type's glint `TextureTransform` (`GLINT_TEXTURING`
+    /// 8, `ENTITY_GLINT_TEXTURING` 0.5, `ARMOR_ENTITY_GLINT_TEXTURING` 0.16), which replaces
+    /// [`Self::entity_glint`]'s choice for its glint-only pass.
+    pub glint_scale: Option<f32>,
 }
+/// The world vertex light of a quad whose render type binds no lightmap
+/// ([`ItemQuad::no_lightmap`]): `light.z = 2`, which `entity.wgsl`'s `entity_vertex` reads as
+/// unlit (no lightmap sample, no dynamic or coloured light).
+pub const NO_LIGHTMAP: u32 = 2 << 16;
 /// `TextureTransform.setupGlintTexturing`'s inputs.
 #[derive(Clone, Copy, Debug)]
 pub struct Glint {
@@ -136,6 +145,14 @@ impl Glint {
                 Self::ITEM_SCALE
             },
             ..self
+        }
+    }
+    /// The texturing scale of `quad`'s glint: its custom render type's glint transform, else
+    /// [`Self::for_quad`]'s.
+    pub fn for_item_quad(self, quad: &ItemQuad) -> Self {
+        match quad.glint_scale {
+            Some(scale) => Self { scale, ..self },
+            None => self.for_quad(quad.entity_glint),
         }
     }
     /// `Util.getMillis() * glintSpeed * 8.0` as vanilla's long.
@@ -199,31 +216,33 @@ impl GlintFrame {
         Glint::scroll_ticks(self.millis, self.speed)
     }
 }
-/// A custom render type's `TextureTransform` applied to a quad's atlas UVs
-/// (`TextureTransform.createMatrix`, which the item shaders multiply UV0 by): `Offset` moves
-/// them, the three glint transforms scroll and scale them as `setupGlintTexturing` does for the
-/// frame's clock (`Glint::uv`, the transform the glint passes are checked against), `Default`
-/// leaves them.
-fn transform_uv(
+/// A custom render type's `TextureTransform` as an item draw applies it: the texture matrix
+/// `RenderType.draw` sets for the render type's own textures (`TextureTransform.createMatrix`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ItemTextureTransform {
+    /// `DEFAULT_TEXTURING`: the UVs as they are.
+    Default,
+    /// `OffsetTextureTransform`: the atlas UVs moved by the offset.
+    Offset([f32; 2]),
+    /// `GLINT_TEXTURING`, `ENTITY_GLINT_TEXTURING` or `ARMOR_ENTITY_GLINT_TEXTURING` at this
+    /// scale: the glint texture, sampled at the matrix times the model's own UVs (the glint
+    /// texture's UV space, repeating), drawn as a glint-only pass, as the item glint is.
+    Glint(f32),
+}
+/// `transform` as an item draw applies it; `None` for a transform this renderer does not draw,
+/// which refuses the layer when it is submitted rather than drawing it untransformed.
+pub(crate) fn item_texture_transform(
     transform: mod_api::TextureTransform,
-    frame: GlintFrame,
-    uv: [[f32; 2]; 4],
-) -> [[f32; 2]; 4] {
+) -> Option<ItemTextureTransform> {
     use mod_api::TextureTransform as T;
-    let scale = match transform {
-        T::Offset([u, v]) => return uv.map(|[x, y]| [x + u, y + v]),
-        T::Glint => Glint::ITEM_SCALE,
-        T::EntityGlint => Glint::ENTITY_SCALE,
-        T::ArmorEntityGlint => Glint::ARMOR_SCALE,
-        _ => return uv,
-    };
-    let glint = Glint {
-        speed: frame.speed,
-        alpha: frame.alpha,
-        millis: frame.millis,
-        scale,
-    };
-    uv.map(|point| glint.uv(point))
+    Some(match transform {
+        T::Default => ItemTextureTransform::Default,
+        T::Offset(offset) => ItemTextureTransform::Offset(offset),
+        T::Glint => ItemTextureTransform::Glint(Glint::ITEM_SCALE),
+        T::EntityGlint => ItemTextureTransform::Glint(Glint::ENTITY_SCALE),
+        T::ArmorEntityGlint => ItemTextureTransform::Glint(Glint::ARMOR_SCALE),
+        _ => return None,
+    })
 }
 /// Which glint render type a quad uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -381,6 +400,10 @@ pub struct ItemRenderState {
     pub hdr_light: u8,
     /// A third-person held-item submission's opaque ARGB multiplier, never cached with the model.
     held_tint: Option<u32>,
+    /// This state draws a glowing entity's outline ([`Self::outline_layers`]): `IS_OUTLINE`
+    /// layers are drawn, and no layer's texture transform applies (`RenderTypes.outline` has
+    /// `DEFAULT_TEXTURING`).
+    outline_pass: bool,
 }
 
 #[derive(Default)]
@@ -397,26 +420,40 @@ impl ItemRenderState {
     pub fn is_empty(&self) -> bool {
         self.layers.is_empty()
     }
-    /// The layers a glowing entity's outline is drawn from, when they are not all of the
-    /// drawn ones: `OutlineBufferSource.getBuffer` gives a render type with
-    /// `RenderSetup.OutlineProperty.NONE` no outline buffer, and a layer drawn by a mod
-    /// pipeline is not among the item vertices. `None` when the drawn vertices are the
-    /// silhouette as they are.
+    /// The layers a glowing entity's outline is drawn from, when the drawn vertices are not the
+    /// silhouette as they are (`OutlineBufferSource.getBuffer`): a layer of a custom render type
+    /// adds to it only by `RenderType.isOutline` (an `IS_OUTLINE` layer, drawn only here) or
+    /// `RenderType.outline()` (an `AFFECTS_OUTLINE` layer with its named texture bound). The
+    /// outline samples the item atlas at the quads' untransformed UVs, so a mask bound to an
+    /// atlas sprite is the quads' own texture; a mask on another texture is not drawn (render
+    /// type texture bindings are #5992). `None` when every layer is outlined as drawn.
     pub fn outline_layers(&self) -> Option<Self> {
-        let drawn_as_outlined = |layer: &LayerRender| {
-            layer.render_type.is_none_or(|resolved| {
-                resolved.affects_outline() && resolved.mod_pipeline_slot().is_none()
-            })
+        use sunrise_client_render::mod_pipelines::RenderTypeOutline as O;
+        let outline = |layer: &LayerRender| layer.render_type.map(|resolved| resolved.outline());
+        // Masked by the atlas the quads sample: the default (a built-in or no render type), or
+        // an atlas sprite binding.
+        let atlas_masked = |layer: &LayerRender| {
+            matches!(
+                outline(layer),
+                None | Some(O::Masked(
+                    None | Some(mod_api::RenderTypeTextureSource::AtlasSprite(_))
+                ))
+            )
         };
-        if self.layers.iter().all(drawn_as_outlined) {
+        let as_drawn = |layer: &LayerRender| {
+            atlas_masked(layer)
+                && layer.render_type.is_none_or(|resolved| {
+                    resolved.texture_transform() == mod_api::TextureTransform::Default
+                })
+        };
+        if self.layers.iter().all(as_drawn) {
             return None;
         }
         let mut outlined = self.clone();
-        outlined.layers.retain(|layer| {
-            layer
-                .render_type
-                .is_none_or(|resolved| resolved.affects_outline())
-        });
+        outlined.outline_pass = true;
+        outlined
+            .layers
+            .retain(|layer| atlas_masked(layer) || outline(layer) == Some(O::Itself));
         Some(outlined)
     }
     /// `usesBlockLight` of the first layer (GUI lighting choice).
@@ -486,7 +523,7 @@ impl ItemRenderState {
             let m = pose * layer.matrix;
             match &layer.geometry {
                 LayerGeometry::Quads(baked) => {
-                    submit_quads(renderer, baked, layer, m, sprites, sink);
+                    submit_quads(renderer, baked, layer, m, sprites, self.outline_pass, sink);
                 }
                 LayerGeometry::Special { model, argument } => special::submit(
                     renderer,
@@ -522,7 +559,15 @@ impl ItemRenderState {
             let m_joml = pose.mul_affine(&crate::camera::joml::Mat4::affine(layer.matrix));
             match &layer.geometry {
                 LayerGeometry::Quads(baked) => {
-                    submit_quads_joml(renderer, baked, layer, m_joml, sprites, sink);
+                    submit_quads_joml(
+                        renderer,
+                        baked,
+                        layer,
+                        m_joml,
+                        sprites,
+                        self.outline_pass,
+                        sink,
+                    );
                 }
                 LayerGeometry::Special { model, argument } => special::submit(
                     renderer,
@@ -1001,6 +1046,7 @@ fn submit_quads(
     layer: &LayerRender,
     m: Mat4,
     sprites: &HashMap<String, Rect>,
+    outline_pass: bool,
     sink: &mut dyn ItemSink,
 ) {
     // Non-foil quads keep glam `transform_point3` to match `entity_skin::expand` on the GPU.
@@ -1015,6 +1061,7 @@ fn submit_quads(
             None => m.transform_point3(Vec3::from(p)),
         },
         sprites,
+        outline_pass,
         sink,
     );
 }
@@ -1025,6 +1072,7 @@ fn submit_quads_joml(
     layer: &LayerRender,
     m: crate::camera::joml::Mat4,
     sprites: &HashMap<String, Rect>,
+    outline_pass: bool,
     sink: &mut dyn ItemSink,
 ) {
     submit_quads_with(
@@ -1034,13 +1082,12 @@ fn submit_quads_joml(
         m.to_glam(),
         |p| Vec3::from_array(m.transform_position(p)),
         sprites,
+        outline_pass,
         sink,
     );
 }
 
-/// `LightCoordsUtil.FULL_BRIGHT` in [`ItemQuad::packed_light`]'s layout: block and sky 15.
-const FULL_BRIGHT: u32 = 0x00F0_00F0;
-
+#[allow(clippy::too_many_arguments)]
 fn submit_quads_with(
     renderer: &ItemRenderer,
     baked: &BakedItemModel,
@@ -1048,12 +1095,39 @@ fn submit_quads_with(
     m: Mat4,
     transform_pos: impl Fn([f32; 3]) -> Vec3,
     sprites: &HashMap<String, Rect>,
+    outline_pass: bool,
     sink: &mut dyn ItemSink,
 ) {
-    let foil = match layer.foil {
-        FoilType::None => Foil::None,
-        FoilType::Standard => Foil::Standard,
-        FoilType::Special => Foil::Special,
+    // `RenderType.isOutline`: an `IS_OUTLINE` render type is an outline pass, drawn only into a
+    // glowing entity's outline, never as colour.
+    if !outline_pass
+        && layer.render_type.is_some_and(|resolved| {
+            resolved.outline() == sunrise_client_render::mod_pipelines::RenderTypeOutline::Itself
+        })
+    {
+        return;
+    }
+    // A custom render type's texture matrix, once per layer. The outline pass draws with
+    // `RenderTypes.outline`, whose texturing is the default. A transform this renderer does not
+    // know was refused at submission.
+    let texture_transform = match layer.render_type {
+        Some(_) if outline_pass => ItemTextureTransform::Default,
+        Some(resolved) => match item_texture_transform(resolved.texture_transform()) {
+            Some(transform) => transform,
+            None => return,
+        },
+        None => ItemTextureTransform::Default,
+    };
+    let glint_scale = match texture_transform {
+        ItemTextureTransform::Glint(scale) => Some(scale),
+        _ => None,
+    };
+    let foil = match (glint_scale, layer.foil) {
+        // The glint transform's render type draws the glint texture only.
+        (Some(_), _) => Foil::GlintOnly,
+        (None, FoilType::None) => Foil::None,
+        (None, FoilType::Standard) => Foil::Standard,
+        (None, FoilType::Special) => Foil::Special,
     };
     let (item_atlas, block_atlas) = if foil == Foil::Standard {
         (
@@ -1082,36 +1156,11 @@ fn submit_quads_with(
         })
         .flatten();
     let mut normals = FaceNormals::new(m);
-    // A custom render type's texture transform, once per layer; the glint clock is read only
-    // when it is one of the glint transforms.
-    let texture_transform = layer
-        .render_type
-        .map(|resolved| resolved.texture_transform())
-        .filter(|transform| *transform != mod_api::TextureTransform::Default);
-    let glint_frame = match texture_transform {
-        Some(
-            mod_api::TextureTransform::Glint
-            | mod_api::TextureTransform::EntityGlint
-            | mod_api::TextureTransform::ArmorEntityGlint,
-        ) => *renderer
-            .glint_frame
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        _ => GlintFrame::default(),
-    };
-    // A render type without `RenderSetup.useLightmap` has no lightmap bound, so its quads are
-    // not darkened by it: drawn at `LightCoordsUtil.FULL_BRIGHT`.
-    let packed_light = if layer
-        .render_type
-        .is_none_or(|resolved| resolved.uses_lightmap())
-    {
-        layer.submit_options.packed_light
-    } else {
-        Some(FULL_BRIGHT)
-    };
-    let mod_pipeline = layer
-        .render_type
-        .and_then(|resolved| resolved.mod_pipeline_slot());
+    // `RenderSetup.useLightmap`: without it `RenderType.draw` binds no lightmap.
+    let no_lightmap = !outline_pass
+        && layer
+            .render_type
+            .is_some_and(|resolved| !resolved.uses_lightmap());
     // Quads of one layer mostly share a sprite: look its rect and its
     // translucency up once.
     let mut last: Option<(&str, bool)> = None;
@@ -1167,8 +1216,8 @@ fn submit_quads_with(
             _ => (translucent || q.material.force_translucent, false),
         };
         let uv = match texture_transform {
-            Some(transform) => transform_uv(transform, glint_frame, uv),
-            None => uv,
+            ItemTextureTransform::Offset([u, v]) => uv.map(|[x, y]| [x + u, y + v]),
+            ItemTextureTransform::Default | ItemTextureTransform::Glint(_) => uv,
         };
         let lightmap_only = matches!(
             layer.submit_options.lighting,
@@ -1212,10 +1261,11 @@ fn submit_quads_with(
             translucent,
             oit: false,
             banner_pattern: false,
-            packed_light,
+            packed_light: layer.submit_options.packed_light,
             lightmap_only,
             explicit_alpha_cutoff,
-            mod_pipeline,
+            no_lightmap,
+            glint_scale,
         });
     }
 }
@@ -1370,9 +1420,6 @@ pub struct ItemRenderer {
     glint_atlas: Mutex<glint_atlas::GlintAtlas>,
     block_glint_atlas: Mutex<glint_atlas::GlintAtlas>,
     shield_glint_atlas: Mutex<glint_atlas::GlintAtlas>,
-    /// The frame's glint clock and options, which a custom render type's glint
-    /// `TextureTransform` scrolls by (set once per frame by [`Self::set_glint_frame`]).
-    glint_frame: Mutex<GlintFrame>,
 }
 
 /// Every winning `items/**/*.json` client item definition, by identifier. An error or panic
@@ -1463,17 +1510,7 @@ impl ItemRenderer {
             glint_atlas: Mutex::default(),
             block_glint_atlas: Mutex::default(),
             shield_glint_atlas: Mutex::default(),
-            glint_frame: Mutex::default(),
         })
-    }
-
-    /// Publish this frame's glint clock and options for the glint `TextureTransform`s of custom
-    /// render types. Call once per frame, as `Game` captures its `GlintFrame`.
-    pub fn set_glint_frame(&self, frame: GlintFrame) {
-        *self
-            .glint_frame
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = frame;
     }
 
     /// Prepare item/block/shield glint atlases after the device exists, defaulting `mipmapLevels`
@@ -1646,7 +1683,6 @@ impl ItemRenderer {
             glint_atlas: Mutex::default(),
             block_glint_atlas: Mutex::default(),
             shield_glint_atlas: Mutex::default(),
-            glint_frame: Mutex::default(),
             item_ids,
             models: Arc::new(ItemModels {
                 definitions: BTreeMap::new(),
@@ -1810,6 +1846,7 @@ impl ItemRenderer {
             hdr_tier: 0,
             hdr_light: 0,
             held_tint: None,
+            outline_pass: false,
         }
     }
 
@@ -2010,7 +2047,9 @@ impl ItemSink for WorldSink<'_> {
     fn quad(&mut self, q: ItemQuad) {
         let lights = if q.lightmap_only { None } else { self.lights };
         let color = shaded(q.color, q.normal, lights);
-        let light = if let Some(packed) = q.packed_light {
+        let light = if q.no_lightmap {
+            NO_LIGHTMAP
+        } else if let Some(packed) = q.packed_light {
             // Vanilla `LightCoordsUtil` layout: block byte in bits 0..8, sky byte in bits 16..24.
             // Convert to entity vertex order (sky in bits 0..8, block in bits 8..16) and set
             // `light.z = 1` (bit 16) so `entity.wgsl` bypasses dynamic block light boosts and
@@ -2030,7 +2069,7 @@ impl ItemSink for WorldSink<'_> {
         let glint = (q.foil != Foil::None)
             .then_some(self.glint)
             .flatten()
-            .map(|g| g.for_quad(q.entity_glint));
+            .map(|g| g.for_item_quad(&q));
         if q.foil == Foil::GlintOnly {
             let Some(glint) = glint else {
                 return;
@@ -2077,39 +2116,6 @@ impl ItemSink for WorldSink<'_> {
                 light,
                 glint_uv,
             });
-        }
-    }
-}
-
-/// A quad a world draw hands to the mod pipeline its custom render type names
-/// ([`ItemQuad::mod_pipeline`]): the pipeline's slot, the corners in the sink's camera-relative
-/// space, the atlas UVs and the ARGB colour (the `PositionTexColor` attributes).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PipelineItemQuad {
-    pub slot: u32,
-    pub pos: [Vec3; 4],
-    pub uv: [[f32; 2]; 4],
-    pub color: u32,
-}
-
-/// An item sink that hands each quad whose render type names a mod pipeline `routes` accepts to
-/// `routed`, to be drawn by that `RenderPipeline` as `RenderType.draw` would, and gives the rest
-/// to `world`.
-pub struct PipelineRouting<'a, S> {
-    pub world: S,
-    pub routes: &'a dyn Fn(u32) -> bool,
-    pub routed: &'a mut Vec<PipelineItemQuad>,
-}
-impl<S: ItemSink> ItemSink for PipelineRouting<'_, S> {
-    fn quad(&mut self, quad: ItemQuad) {
-        match quad.mod_pipeline.filter(|&slot| (self.routes)(slot)) {
-            Some(slot) => self.routed.push(PipelineItemQuad {
-                slot,
-                pos: quad.pos,
-                uv: quad.uv,
-                color: quad.color,
-            }),
-            None => self.world.quad(quad),
         }
     }
 }
@@ -2577,6 +2583,7 @@ mod tests {
             hdr_tier: 0,
             hdr_light: 0,
             held_tint: None,
+            outline_pass: false,
         };
         let poses = [
             Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0)),

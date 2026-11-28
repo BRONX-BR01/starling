@@ -114,10 +114,13 @@ pub fn lit_color(q: &ItemQuad, lights: (Vec3, Vec3)) -> u32 {
 }
 
 /// Encode `ItemQuad`'s explicit lightmap coordinates and item alpha-cutoff flag into
-/// [`crate::hud::HudVertex::light`]. Returns `0` for ordinary HUD quads.
+/// [`crate::hud::HudVertex::light`]. Returns `0` for ordinary HUD quads. A quad whose render
+/// type binds no lightmap ([`ItemQuad::no_lightmap`]) never samples it.
 fn hud_light_word(q: &ItemQuad) -> u32 {
     let mut word = 0u32;
-    if let Some(packed) = q.packed_light {
+    if let Some(packed) = q.packed_light
+        && !q.no_lightmap
+    {
         let block = packed & 0xFF;
         let sky = (packed >> 16) & 0xFF;
         word |= 0x0100_0000 | block | (sky << 8);
@@ -789,22 +792,21 @@ pub fn draw_posed(
                     light,
                 );
             }
-            if q.foil != Foil::None && glint.is_some() {
-                foil.push((q.entity_glint, corners));
+            if q.foil != Foil::None
+                && let Some(glint) = glint
+            {
+                foil.push((glint.for_item_quad(q), corners));
             }
         }
     }
     let glint_start = batch.vertices.len();
-    if let Some(glint) = glint {
-        for (entity_glint, corners) in foil {
-            let glint = glint.for_quad(entity_glint);
-            batch.quad_3d_glint(
-                corners.map(|c| c.pos.to_array()),
-                corners.map(|c| c.uv),
-                corners.map(|c| glint.uv(c.glint_uv)),
-                false,
-            );
-        }
+    for (glint, corners) in foil {
+        batch.quad_3d_glint(
+            corners.map(|c| c.pos.to_array()),
+            corners.map(|c| c.uv),
+            corners.map(|c| glint.uv(c.glint_uv)),
+            false,
+        );
     }
     if batch.vertices.len() > start {
         batch.depth_glint_over(start, glint_start, lo, hi);
@@ -873,7 +875,7 @@ fn draw_quads_with(
                 }
             }
             if q.foil != Foil::None {
-                let quad_glint = glint.map(|g| g.for_quad(q.entity_glint));
+                let quad_glint = glint.map(|g| g.for_item_quad(q));
                 emit(batch, &fan, |_| color, 0, quad_glint.as_ref());
             }
         }
@@ -1053,8 +1055,31 @@ mod tests {
             packed_light: None,
             lightmap_only: false,
             explicit_alpha_cutoff: false,
-            mod_pipeline: None,
+            no_lightmap: false,
+            glint_scale: None,
         }
+    }
+
+    /// A GUI quad whose render type binds no lightmap (`RenderSetup.useLightmap` false) never
+    /// samples it, even with explicit packed light; one that binds it samples those coordinates
+    /// (#5786).
+    #[test]
+    fn a_gui_quad_without_a_lightmap_never_samples_it() {
+        let lit = ItemQuad {
+            packed_light: Some(0x00A0_0050),
+            ..face(0.0, 1.0, |_| 0.0, u32::MAX)
+        };
+        assert_eq!(hud_light_word(&lit), 0x0100_0000 | 0x50 | 0xA0 << 8);
+        let unlit = ItemQuad {
+            no_lightmap: true,
+            ..lit
+        };
+        assert_eq!(hud_light_word(&unlit), 0);
+        let cutout = ItemQuad {
+            explicit_alpha_cutoff: true,
+            ..unlit
+        };
+        assert_eq!(hud_light_word(&cutout), 0x0200_0000);
     }
 
     // Sample the emitted triangles in draw order, using opaque test faces.

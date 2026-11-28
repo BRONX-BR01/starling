@@ -1294,12 +1294,7 @@ impl ClientGame<'_> {
                     let mut item_pose = pose;
                     item_pose.rotate_y(std::f32::consts::PI);
                     translucent.scratch.clear();
-                    self.submit_item_world_joml_routed(
-                        &state,
-                        item_pose,
-                        light,
-                        &mut translucent.scratch,
-                    );
+                    self.submit_item_world_joml(&state, item_pose, light, &mut translucent.scratch);
                     if let Some(rgb) = outline {
                         match state.outline_layers() {
                             None if !translucent.scratch.is_empty() => {

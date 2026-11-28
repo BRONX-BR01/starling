@@ -4426,17 +4426,12 @@ pub struct RenderSetup {
     owner: String,
     /// Unique namespaced identifier for this render type (for example `mymod:glowing_cutout`).
     pub id: Identifier,
-    /// Registered mod or built-in vanilla [`RenderPipeline`] identifier. A mod pipeline that
-    /// takes the default `PositionTexColor` vertex format and quads draws the item quads of a
-    /// dropped item or an item display submitted with this render type (`RenderType.draw`), with
-    /// the custom geometry; elsewhere (the GUI, a held item, another format) they are drawn with
-    /// the item shaders.
+    /// Registered mod or built-in vanilla [`RenderPipeline`] identifier.
     pub pipeline: Identifier,
     /// Named texture bindings (`RenderSetup.textures`), e.g. `"Sampler0"`.
     pub textures: Vec<RenderTypeTexture>,
     /// Bind the engine lightmap texture to `Sampler2` (`RenderSetup.useLightmap`). Item quads
-    /// of a render type without it are not darkened by the lightmap: they draw at
-    /// `LightCoordsUtil.FULL_BRIGHT`.
+    /// of a render type without it are not lit by the lightmap at all.
     pub use_lightmap: bool,
     /// Bind the hurt/white-flash overlay texture to `Sampler1` (`RenderSetup.useOverlay`).
     pub use_overlay: bool,
@@ -4450,12 +4445,14 @@ pub struct RenderSetup {
     pub force_solid_model_phase: bool,
     /// Model-view Z layering offset (`RenderSetup.layeringTransform`).
     pub layering: LayeringTransform,
-    /// Texture-coordinate matrix transform (`RenderSetup.textureTransform`), applied to the
-    /// item quads' UVs; the glint transforms scroll with the frame's glint clock.
+    /// Texture-coordinate matrix transform (`RenderSetup.textureTransform`). On item quads,
+    /// `Offset` moves the atlas UVs, and a glint transform draws a glint-only pass whose glint
+    /// texture scrolls over the model's own UVs at the transform's scale.
     pub texture_transform: TextureTransform,
     /// Entity outline pass participation (`RenderSetup.outlineProperty` + `outlineTextureName`).
-    /// A glowing dropped item or item display outlines only its layers whose render type is not
-    /// [`OutlineProperty::None`] (`OutlineBufferSource.getBuffer`).
+    /// A glowing dropped item or item display outlines an `IsOutline` layer (drawn only into
+    /// the outline, never as colour) and an `AffectsOutline` layer whose named texture binding
+    /// exists (`RenderType.outline()`); a [`OutlineProperty::None`] layer adds nothing.
     pub outline: OutlineProperty,
 }
 
