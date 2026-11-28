@@ -112,7 +112,7 @@ impl crate::game::ServerGame<'_> {
             collision: Some(self.common.collision),
             border: &self.common.border,
             streaming: Some(&self.server.streaming),
-            ticking: Some(self.server.tickets.0.levels()),
+            ticking: Some(self.server.chunk_ticking.tickets.levels()),
         };
         host.hub.viewed_pass(&mut ctx);
     }
@@ -254,6 +254,7 @@ pub mod tests {
                 dim,
                 at,
                 rotation: None,
+                motion: crate::teleport_transition::TeleportMotion::Stop,
                 vehicle: None,
             });
         game.run_level_teleports();
