@@ -19,20 +19,6 @@ pub(in crate::game) type Pos = (i32, i32, i32);
 /// `Screen.extractRenderState`'s grey for the labels: `-6250336`.
 pub(in crate::game) const LABEL: u32 = 0xFFA0_A0A0;
 
-/// The job of an edit screen's footer button `id`, given the ids of its Done and Cancel.
-pub(in crate::game) fn footer_action(
-    id: u8,
-    done: u8,
-    cancel: u8,
-) -> Option<sunrise_client::widgets::Action> {
-    use sunrise_client::widgets::Action;
-    match id {
-        _ if id == done => Some(Action::Done),
-        _ if id == cancel => Some(Action::Cancel),
-        _ => None,
-    }
-}
-
 /// A widget of an edit screen at GUI pixels.
 pub(in crate::game) enum Item {
     Label {
@@ -59,8 +45,6 @@ pub(in crate::game) enum Item {
         w: f32,
         label: Text,
         active: bool,
-        /// Its job on the screen, for the controller.
-        action: Option<sunrise_client::widgets::Action>,
     },
     /// A multi-line message (`FittingMultiLineTextWidget`), wrapped to `w`
     /// and cut to what fits `h`.
@@ -284,7 +268,6 @@ impl crate::game::ClientGame<'_> {
                         w: 80.0,
                         label: Text::literal("Alpha"),
                         active: true,
-                        action: None,
                     },
                     Item::Button {
                         id: 2,
@@ -293,7 +276,6 @@ impl crate::game::ClientGame<'_> {
                         w: 80.0,
                         label: Text::literal("Beta"),
                         active: true,
-                        action: None,
                     },
                     Item::Slider {
                         id: 3,
@@ -424,13 +406,9 @@ impl crate::game::ClientGame<'_> {
                 w: bw,
                 label,
                 active,
-                action,
             } = item
             {
                 let hover = ui::hovered(cursor, *x, *y, *bw, 20.0);
-                if let Some(action) = *action {
-                    sunrise_client::widgets::declare_action(action, [*x, *y, *bw, 20.0], *active);
-                }
                 sunrise_client::widgets::with_native_action(u64::from(*id), || {
                     ui::button(batch, atlas, *x, *y, *bw, 20.0, label, *active, hover);
                 });

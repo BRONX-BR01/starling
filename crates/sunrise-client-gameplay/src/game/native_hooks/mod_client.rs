@@ -1287,7 +1287,9 @@ impl crate::game::ClientGame<'_> {
         receiver: Option<&ObservedScreen>,
         c: char,
     ) -> bool {
-        if !mod_api::__private::listened(mod_api::HookId::ScreenCharTypedPre) {
+        if self.client.synthetic_input.get()
+            || !mod_api::__private::listened(mod_api::HookId::ScreenCharTypedPre)
+        {
             return false;
         }
         let Some(receiver) = receiver else {
@@ -1340,7 +1342,9 @@ impl crate::game::ClientGame<'_> {
     /// `ScreenEvent.CharacterTyped.Post` for a character that neither mounted
     /// widgets nor any text box took, on the captured receiving screen.
     pub(crate) fn screen_chars_post_on(&mut self, receiver: Option<&ObservedScreen>, c: char) {
-        if !mod_api::__private::listened(mod_api::HookId::ScreenCharTypedPost) {
+        if self.client.synthetic_input.get()
+            || !mod_api::__private::listened(mod_api::HookId::ScreenCharTypedPost)
+        {
             return;
         }
         let Some(receiver) = receiver else {
@@ -1469,6 +1473,9 @@ impl crate::game::ClientGame<'_> {
         pressed: bool,
         repeat: bool,
     ) -> bool {
+        if self.client.synthetic_input.get() {
+            return false;
+        }
         let hook = if pressed {
             mod_api::HookId::ScreenKeyPressedPost
         } else {
@@ -1500,6 +1507,9 @@ impl crate::game::ClientGame<'_> {
         key: KeyCode,
         repeat: bool,
     ) -> bool {
+        if self.client.synthetic_input.get() {
+            return false;
+        }
         let (Some(name), Some(receiver)) = (keybinds::key_name(key), receiver) else {
             return false;
         };
@@ -1518,6 +1528,9 @@ impl crate::game::ClientGame<'_> {
         receiver: Option<&ObservedScreen>,
         key: KeyCode,
     ) -> bool {
+        if self.client.synthetic_input.get() {
+            return false;
+        }
         let (Some(name), Some(receiver)) = (keybinds::key_name(key), receiver) else {
             return false;
         };
@@ -1531,7 +1544,10 @@ impl crate::game::ClientGame<'_> {
         canceled
     }
     pub(in crate::game) fn screen_mouse_dragged(&mut self, delta: [f32; 2]) -> ScreenMousePre {
-        if self.menu_focus_synthetic_pointer() || delta == [0.0; 2] {
+        if self.menu_focus_synthetic_pointer()
+            || self.client.synthetic_input.get()
+            || delta == [0.0; 2]
+        {
             return ScreenMousePre::NotFired;
         }
         let Some(button) = self
@@ -2107,6 +2123,9 @@ impl crate::game::ClientGame<'_> {
         double_click: bool,
         handled: bool,
     ) -> bool {
+        if self.client.synthetic_input.get() {
+            return handled;
+        }
         let screen = receiver.view();
         let mut result = TriState::Default;
         if pressed {
@@ -2131,7 +2150,7 @@ impl crate::game::ClientGame<'_> {
     }
     /// Unhandled scroll/drag notices go to the receiver captured before handling.
     pub(in crate::game) fn screen_mouse_post(&mut self, post: ScreenMousePost) {
-        if post.handled {
+        if post.handled || self.client.synthetic_input.get() {
             return;
         }
         let screen = post.receiver.view();

@@ -617,8 +617,7 @@ impl ClientGame<'_> {
                     widgets::join_for_narration(&[&title.plain(), &message.plain()]),
                 )
             });
-            let mut confirm = Confirm::new(&atlas.font, (w, h), &title, &message);
-            confirm.declare_no();
+            let confirm = Confirm::new(&atlas.font, (w, h), &title, &message);
             confirm.draw(batch, atlas, cursor, [&disconnect, &back]);
             self.draw_overlay_mounted_widgets(batch, "dialog");
             return;
@@ -643,18 +642,7 @@ impl ClientGame<'_> {
                 let (bx, by) = (((w - 200.0) / 2.0).trunc(), top + 33.0);
                 let hover = ui::hovered(cursor, bx, by, 200.0, 20.0);
                 widgets::with_native_action(1 << 32, || {
-                    ui::action_button(
-                        batch,
-                        atlas,
-                        widgets::Action::Back,
-                        bx,
-                        by,
-                        200.0,
-                        20.0,
-                        &label,
-                        active,
-                        hover,
-                    );
+                    ui::button(batch, atlas, bx, by, 200.0, 20.0, &label, active, hover);
                 });
             }
             self.draw_overlay_mounted_widgets(batch, "dialog");
@@ -1040,14 +1028,7 @@ impl ClientGame<'_> {
                         (!clipped || in_area(cursor.1)) && ui::hovered(cursor, x, y, bw, bh);
                     let b = buttons[index];
                     widgets::with_native_action((7 << 32) | (index as u64), || {
-                        if open.dialog.escape_button() == Some(index) {
-                            let action = widgets::Action::Cancel;
-                            ui::action_button(
-                                batch, atlas, action, x, y, bw, bh, &b.label, true, hover,
-                            );
-                        } else {
-                            ui::button(batch, atlas, x, y, bw, bh, &b.label, true, hover);
-                        }
+                        ui::button(batch, atlas, x, y, bw, bh, &b.label, true, hover);
                     });
                     if let Some(t) = &b.tooltip {
                         widgets::last_narratable(|n| n.hint = Some(t.plain()));

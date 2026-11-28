@@ -1352,91 +1352,6 @@ impl InputType {
 }
 
 /// Semantic kind of a focusable or clickable screen target
-/// (`GuiEventListener`, `AbstractWidget`, `EditBox`, `AbstractSliderButton`,
-/// `TabButton`, `Slot`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-// no wire: local client UI target kind.
-pub enum ScreenTargetKind {
-    /// A regular button or clickable control (`AbstractButton`).
-    Button,
-    /// A horizontal slider (`AbstractSliderButton`).
-    Slider,
-    /// A text input box (`EditBox`).
-    Field,
-    /// A selectable row inside a list (`AbstractSelectionList.Entry`).
-    Row,
-    /// A container or creative inventory slot (`Slot`).
-    Slot,
-    /// A screen or sidebar tab (`TabButton`), carrying whether it is selected.
-    Tab {
-        /// Whether this tab is the currently active tab.
-        selected: bool,
-    },
-}
-
-/// One focusable or clickable target rectangle on the open screen.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-// no wire: local client UI target geometry.
-pub struct ScreenTargetRect {
-    /// Bounding rectangle `[x, y, width, height]` in GUI pixels (`ScreenRectangle`).
-    pub rect: [f32; 4],
-    /// Semantic kind of the target.
-    pub kind: ScreenTargetKind,
-}
-
-impl ScreenTargetRect {
-    /// Construct a target-rectangle snapshot.
-    pub fn new(rect: [f32; 4], kind: ScreenTargetKind) -> Self {
-        Self { rect, kind }
-    }
-}
-
-/// Semantic role of a standard screen footer or navigation button declared by
-/// the active screen (for button hints and shortcut activation).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-// no wire: local client UI declared action role.
-pub enum ScreenActionRole {
-    /// Confirms or closes the screen ("Done", "Back to Game", ...).
-    Done,
-    /// Returns to the parent screen without applying pending changes.
-    Back,
-    /// Cancels a prompt or editing screen.
-    Cancel,
-    /// Applies pending changes without closing ("Apply", "Undo", ...).
-    Apply,
-    /// Opens the Options screen from the title or pause screen.
-    Options,
-    /// Exits the game or disconnects ("Quit Game", "Save and Quit", ...).
-    Exit,
-}
-
-/// One declared standard action button on the open screen.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-// no wire: local client UI declared action button.
-pub struct ScreenAction {
-    /// Semantic role of the button.
-    pub role: ScreenActionRole,
-    /// Bounding rectangle `[x, y, width, height]` in GUI pixels.
-    pub rect: [f32; 4],
-    /// Whether the button is currently interactive (`active`).
-    pub enabled: bool,
-}
-
-impl ScreenAction {
-    /// Construct a declared-action snapshot.
-    pub fn new(role: ScreenActionRole, rect: [f32; 4], enabled: bool) -> Self {
-        Self {
-            role,
-            rect,
-            enabled,
-        }
-    }
-}
-
 /// The currently focused widget on the open screen
 /// (`ContainerEventHandler.getCurrentFocusPath()` + `AbstractSliderButton.canChangeValue`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1445,19 +1360,16 @@ impl ScreenAction {
 pub struct ScreenFocus {
     /// Bounding rectangle `[x, y, width, height]` in GUI pixels (`ScreenRectangle`).
     pub rect: [f32; 4],
-    /// Semantic kind of the focused target.
-    pub kind: ScreenTargetKind,
     /// Whether the focused widget is a slider currently taking horizontal arrow edits
     /// (`AbstractSliderButton.canChangeValue`).
     pub slider_editing: bool,
 }
 
 impl ScreenFocus {
-    /// Construct a focus snapshot from its GUI rectangle, target kind, and slider-edit state.
-    pub fn new(rect: [f32; 4], kind: ScreenTargetKind, slider_editing: bool) -> Self {
+    /// Construct a focus snapshot from its GUI rectangle and slider-edit state.
+    pub fn new(rect: [f32; 4], slider_editing: bool) -> Self {
         Self {
             rect,
-            kind,
             slider_editing,
         }
     }
@@ -1485,46 +1397,34 @@ impl ScreenScrollArea {
             max_scroll_amount,
         }
     }
-    /// Whether this area can still scroll upward toward `0.0`.
+    /// Whether this area can still scroll upward toward `0.0` (`AbstractScrollArea.scrollAmount`).
     pub fn can_scroll_up(&self) -> bool {
-        self.scroll_amount > 0.5
+        self.scroll_amount > 0.0
     }
-    /// Whether this area can still scroll downward toward `max_scroll_amount`.
+    /// Whether this area can still scroll downward toward `max_scroll_amount` (`AbstractScrollArea`).
     pub fn can_scroll_down(&self) -> bool {
-        self.scroll_amount < self.max_scroll_amount - 0.5
+        self.scroll_amount < self.max_scroll_amount
     }
 }
 
-/// Interactive geometry and declared standard actions on the open screen:
-/// container slots (`AbstractContainerMenu.slots`), focusable targets,
-/// scrollable areas (`AbstractScrollArea`), and declared action buttons.
+/// Container slots (`AbstractContainerMenu.slots`) and scrollable regions
+/// (`AbstractScrollArea`) drawn on the open screen.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 // no wire: local client UI target geometry.
 pub struct ScreenTargets {
     /// Container or creative inventory slot rectangles `[x, y, width, height]` in GUI pixels.
     pub slots: Vec<[f32; 4]>,
-    /// All focusable and clickable targets visible on the current screen, with kinds.
-    pub targets: Vec<ScreenTargetRect>,
     /// Scrollable regions on the current screen.
     pub scroll_areas: Vec<ScreenScrollArea>,
-    /// Declared standard action buttons on the current screen.
-    pub actions: Vec<ScreenAction>,
 }
 
 impl ScreenTargets {
     /// Construct a targets snapshot.
-    pub fn new(
-        slots: Vec<[f32; 4]>,
-        targets: Vec<ScreenTargetRect>,
-        scroll_areas: Vec<ScreenScrollArea>,
-        actions: Vec<ScreenAction>,
-    ) -> Self {
+    pub fn new(slots: Vec<[f32; 4]>, scroll_areas: Vec<ScreenScrollArea>) -> Self {
         Self {
             slots,
-            targets,
             scroll_areas,
-            actions,
         }
     }
 }

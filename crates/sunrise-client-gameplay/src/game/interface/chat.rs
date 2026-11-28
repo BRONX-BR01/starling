@@ -1129,8 +1129,7 @@ impl crate::game::ClientGame<'_> {
         let (w, h) = (batch.width, batch.height);
         sunrise_client::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
         let labels = prompt.button_keys().map(|key| Text::translate(key, &[]));
-        let mut layout = self.link_prompt_layout(prompt, (w, h));
-        layout.declare_no(2);
+        let layout = self.link_prompt_layout(prompt, (w, h));
         layout.draw(batch, atlas, self.client.cursor, &labels);
         self.draw_overlay_mounted_widgets(batch, "link_prompt");
     }
