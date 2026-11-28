@@ -25,9 +25,8 @@ fn resolve_startup(
 
 fn runs_on_side(declared: Side, installation: Side) -> bool {
     match declared {
-        Side::Both => true,
+        Side::Both | Side::Server => true,
         Side::Client => installation == Side::Client,
-        Side::Server => installation == Side::Server,
         _ => false,
     }
 }
@@ -385,7 +384,7 @@ mod tests {
             },
             BuiltInMod {
                 manifest_toml: "id='sunrise_server_only'\nname='Server'\nversion='0.1.0'\nside='server'\nbuiltin=true\n",
-                hooks: never_called,
+                hooks: active_hooks,
             },
             BuiltInMod {
                 manifest_toml: "id='distantsunrises'\nname='DS'\nversion='0.1.0'\nside='client'\nbuiltin=true\ndefault_enabled=false\n",
@@ -394,13 +393,33 @@ mod tests {
         ];
         let disabled = BTreeSet::from(["sunrise_off".to_owned()]);
         let empty = BTreeSet::new();
+        // On a client build, both client built-ins and server built-ins (for single-player
+        // integrated server) are selected; disabled and default-off built-ins stay omitted.
         let (entries, metas) =
             select_active_builtins(&builtins, &empty, &disabled, &empty, Side::Client).unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].fields().id, "sunrise_on");
-        assert_eq!(metas.len(), 1);
-        assert_eq!(metas[0].id, "sunrise_on");
-        assert!(metas[0].builtin);
+        let ids: Vec<_> = entries.iter().map(|e| e.fields().id).collect();
+        assert_eq!(ids, ["sunrise_on", "sunrise_server_only"]);
+        assert_eq!(metas.len(), 2);
+        assert!(metas.iter().all(|m| m.builtin));
+
+        // On a dedicated server build, `side = "server"` built-ins load and `side = "client"`
+        // built-ins are omitted without calling their hooks factory.
+        let server_builtins = [
+            BuiltInMod {
+                manifest_toml: "id='sunrise_client_only'\nname='Client'\nversion='0.1.0'\nside='client'\nbuiltin=true\n",
+                hooks: never_called,
+            },
+            BuiltInMod {
+                manifest_toml: "id='sunrise_server_only'\nname='Server'\nversion='0.1.0'\nside='server'\nbuiltin=true\n",
+                hooks: active_hooks,
+            },
+        ];
+        let (srv_entries, srv_metas) =
+            select_active_builtins(&server_builtins, &empty, &empty, &empty, Side::Server).unwrap();
+        assert_eq!(srv_entries.len(), 1);
+        assert_eq!(srv_entries[0].fields().id, "sunrise_server_only");
+        assert_eq!(srv_metas.len(), 1);
+        assert_eq!(srv_metas[0].id, "sunrise_server_only");
 
         // Explicit `mod.distantsunrises:true` turns on a `default_enabled = false` built-in.
         let ds_builtin = [BuiltInMod {
