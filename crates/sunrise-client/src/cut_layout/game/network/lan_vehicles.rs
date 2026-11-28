@@ -226,42 +226,84 @@ pub(crate) mod controller_tests {
             "a cobweb resets the fall of a boat its guest drives"
         );
 
-        // This game's own player sits in the same order. In first, it drives, and a guest
-        // getting in after it keeps its seat behind it.
+        // This game's own player sits in the same order, and a guest's own turn, which holds it
+        // out of place (`lan_displaced_players`), still sees it in every seat lookup. In first,
+        // it drives, and a guest that gets in after it (its interact packet) sits behind it.
         let host = game.server.lan.as_mut().unwrap();
         for g in 0..host.hub.guests.len() {
-            host.hub.guests.update(g, |g| g.vehicle = None);
+            host.hub.guests.update(g, |g| {
+                g.vehicle = None;
+                g.vehicle_order = 0;
+            });
         }
-        game.player = Some(
-            sunrise_sim::motion::PlayerMotion::new(game.motion, game.boats[0].position),
-        );
-        game.start_riding(boat);
-        let host = game.server.lan.as_mut().unwrap();
         let driver_at = host.hub.guests.iter().position(|g| g.conn == 3).unwrap();
+        let mut me = sunrise_sim::motion::PlayerMotion::new(game.motion, game.boats[0].position);
+        me.entity_id = 900;
+        game.player = Some(me);
+        game.start_riding(boat);
+        // A guest's interact packet reaches the boat through the entity handles, which an open
+        // world's lifecycle gives (`Entity.startRiding`'s target lookup).
+        game.native_lifecycle.begin_open(None);
+        let interact = |id: u32| {
+            play::Serverbound::Interact(play::Interact {
+                id: id as i32,
+                hand: 0,
+                location: [0.0; 3],
+                secondary: false,
+            })
+        };
+        game.lan_guest_packet(3, interact(boat));
+        // Its client accepts the seat teleport boarding sent it (`handleAcceptTeleportPacket`);
+        // until then the server ignores its vehicle moves.
+        let host = game.server.lan.as_mut().unwrap();
         host.hub.guests.update(driver_at, |g| {
-            (g.vehicle, g.vehicle_order) = (Some(boat), 1);
+            if let Some((_, seat)) = g.awaiting_teleport.take() {
+                g.position = seat;
+            }
         });
-        game.guest_boarded(3, None);
-        let guest_vehicle = |game: &sunrise_gameplay::game::ServerGame<'_>| {
-            game.server.lan.as_ref().unwrap().hub.guests[driver_at].vehicle
+        let order = |game: &sunrise_gameplay::game::ServerGame<'_>, vehicle: u32| -> Vec<u32> {
+            game.seated_passengers(vehicle)
+                .into_iter()
+                .map(|(_, id, _)| id)
+                .collect()
         };
         assert_eq!(
-            guest_vehicle(&game),
-            Some(boat),
+            order(&game, boat),
+            [900, driver_id as u32],
             "the guest gets in behind this game's player"
         );
         let at = game.boats[0].position;
+        assert_eq!(
+            game.boats[0].yaw, 0.0,
+            "the seats below are for a boat facing south"
+        );
         game.guest_move_vehicle(3, &move_to(at.x + 0.3));
         assert_eq!(
             game.boats[0].position, at,
             "behind this game's player, the guest moves nothing"
         );
+        // Its rider tick (`positionRider`) puts it on the back seat: -0.6 along the boat's facing
+        // (`getPassengerAttachmentPoint`), not in the middle as a lone rider.
+        let guest_at = |game: &sunrise_gameplay::game::ServerGame<'_>| {
+            let p = game.server.lan.as_ref().unwrap().hub.guests[driver_at].position;
+            [p[0], p[2]]
+        };
+        game.guest_vehicle_tick(3);
+        assert_eq!(
+            guest_at(&game),
+            [at.x, at.z + f64::from(-0.6_f32)],
+            "the guest's rider tick seats it behind this game's player"
+        );
 
-        // In second, behind a guest that got in first, it doesn't drive: the guest does.
-        game.riding = None;
-        let host = game.server.lan.as_mut().unwrap();
-        host.hub.guests.update(driver_at, |g| g.vehicle_order = 0);
+        // In second, behind a guest that got in first, it doesn't drive: the guest does, from the
+        // front seat.
+        game.stop_riding();
         game.start_riding(boat);
+        assert_eq!(
+            order(&game, boat),
+            [driver_id as u32, 900],
+            "this game's player gets back in behind the guest"
+        );
         // An accepted move puts the boat exactly where the packet says (`handleMoveVehicle`'s
         // `absSnapTo`).
         let request = move_to(at.x + 0.3);
@@ -271,6 +313,30 @@ pub(crate) mod controller_tests {
             [moved.x, moved.y, moved.z],
             request.position,
             "the guest in first drives with this game's player behind it"
+        );
+        game.guest_vehicle_tick(3);
+        assert_eq!(
+            guest_at(&game),
+            [moved.x, moved.z + f64::from(0.2_f32)],
+            "the guest's rider tick seats it in front"
+        );
+
+        // A chest boat seats one (`ChestBoat.getMaxPassengers`): with this game's player in it,
+        // the guest's interact finds it full and doesn't get in.
+        game.stop_riding();
+        let host = game.server.lan.as_mut().unwrap();
+        host.hub.guests.update(driver_at, |g| {
+            g.vehicle = None;
+            g.vehicle_order = 0;
+        });
+        assert!(game.run_command("summon minecraft:oak_chest_boat 4.5 200 6.5"));
+        let chest = game.boats.iter().find(|b| b.chest).unwrap().id;
+        game.start_riding(chest);
+        game.lan_guest_packet(3, interact(chest));
+        assert_eq!(
+            order(&game, chest),
+            [900],
+            "a guest stays out of the chest boat this game's player fills"
         );
     }
 

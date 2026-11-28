@@ -17,9 +17,11 @@ BOAT facing YAW, and the clients get in with a right click, as a player does (`S
   one who left hears who still rides, `ServerPlayer.removeVehicle`, before the tracker's own list), whether the one
   left sits at the boat's own x and z, and then its
   forward key: the boat moves now, under the one rider left;
-- for A then B only, `portal`: both board again and a Nether portal is lit around the boat. The boat and both riders
-  arrive in the Nether together (`Entity.teleportCrossDimension`), and the passenger list each client was sent
-  there keeps their order.
+- for A then B only, `portal`: both board again and a Nether portal is lit around the boat. Both clients must reach
+  the Nether, and each must have been sent, after its own change of level, a boat with both riders on it, the same
+  boat for both (`Entity.teleportCrossDimension`); a side where that wasn't seen fails the run instead of giving a
+  report. The exit portal around the boat is then cleared, the same on both servers, so the boat takes no second
+  trip before the report: those riders in order and which rider's forward key moves the boat.
 
 Each of these is compared between the two servers as it stands: positions as the doubles the server prints, passenger
 lists as player names (each client's entity id comes from its own login packet). Positions after a paddle depend on
@@ -69,8 +71,15 @@ def varint(data, at):
 class Side:
     """One server and its two clients."""
 
-    def __init__(self, label, command, build, bins, resources):
+    def __init__(self, label):
         self.label = label
+        # What to stop, each registered as it starts, so a failure anywhere in setup still stops
+        # what came up before it (`close`).
+        self.cleanups = []
+        self.captures, self.games = {}, {}
+
+    def start(self, command, build, bins, resources):
+        label = self.label
         self.work = Path(tempfile.mkdtemp(prefix=f'hz-{NAME}-{label}-', dir=build))
         directory = self.work / 'server'
         directory.mkdir()
@@ -84,14 +93,15 @@ class Side:
                                                      encoding='iso-8859-1')
         (directory / 'eula.txt').write_text('eula=true\n')
         self.server = Server(command, directory, 'server')
+        self.cleanups.append(('server', self.server.stop))
         self.server.wait_for(r'Done \(', timeout=300)
-        self.captures, self.games, self.stops = {}, {}, []
         for name in PLAYERS:
             listen = free_port()
             self.captures[name] = build / f'{label}-{name}.jsonl'
-            self.stops.append(net_capture.start_background(listen, f'127.0.0.1:{self.port}', self.captures[name],
-                                                           full=True))
+            stop = net_capture.start_background(listen, f'127.0.0.1:{self.port}', self.captures[name], full=True)
+            self.cleanups.append((f'{name} proxy', stop.set))
             game = Game(bins, resources, self.work / f'game-{name}')
+            self.cleanups.append((f'{name} client', game.quit))
             game('connect', f'127.0.0.1:{listen}', name)
             game('wait-for', 'loaded', '--timeout', 180)
             self.games[name] = game
@@ -121,8 +131,8 @@ class Side:
             time.sleep(0.1)
         raise AssertionError(f'{self.label}: no answer matching {pattern!r} to {command!r}: {self.server.lines[mark:]}')
 
-    def boat_pos(self):
-        m = self.say('data get entity @e[type=minecraft:oak_boat,limit=1] Pos',
+    def boat_pos(self, dimension='minecraft:overworld'):
+        m = self.say(f'execute in {dimension} run data get entity @e[type=minecraft:oak_boat,limit=1] Pos',
                      r'entity data: (\[-?[\d.E-]+d, -?[\d.E-]+d, -?[\d.E-]+d\])')
         return m.group(1)
 
@@ -136,12 +146,11 @@ class Side:
         self.server.console(f'kill @e[type=minecraft:marker,tag={tag}]')
         return m.group(1)
 
-    def passengers_seen(self, name, since, every=False):
-        """The last passenger list `name`'s client was sent for a boat a player rides, since packet `since` of its
-        capture: the riders' names in order (an unknown id stays a number). A vehicle counts once a list has named a
-        player on it, so another vehicle nearby (a strider and its rider in the Nether) never does, and the empty list
-        of a boat everyone left still does. With `every`, each list in the order they came: the one the player who got
-        out is sent itself (`ServerPlayer.removeVehicle`) and the tracker's after it."""
+    def boat_lists(self, name, since):
+        """Every passenger list `name`'s client was sent for a boat a player rides, since packet `since` of its
+        capture: (vehicle id, the riders' names in order; an unknown id stays a number). A vehicle counts once a list
+        has named a player on it, so another vehicle nearby (a strider and its rider in the Nether) never does, and
+        the empty list of a boat everyone left still does."""
         names = {v: k for k, v in self.ids.items()}
         boats, seen = set(), []
         for index, e in enumerate(net_capture.load(self.captures[name])):
@@ -159,8 +168,24 @@ class Side:
             if any(r in self.ids for r in riders):
                 boats.add(vehicle)
             if index >= since and vehicle in boats:
-                seen.append(riders)
+                seen.append((vehicle, riders))
+        return seen
+
+    def passengers_seen(self, name, since, every=False):
+        """The last passenger list `name`'s client was sent for a boat a player rides, since packet `since` of its
+        capture: the riders' names in order (an unknown id stays a number). A vehicle counts once a list has named a
+        player on it, so another vehicle nearby (a strider and its rider in the Nether) never does, and the empty list
+        of a boat everyone left still does. With `every`, each list in the order they came: the one the player who got
+        out is sent itself (`ServerPlayer.removeVehicle`) and the tracker's after it."""
+        seen = [riders for _, riders in self.boat_lists(name, since)]
         return seen if every else (seen[-1] if seen else None)
+
+    def level_change(self, name, since):
+        """The packet index of the first level change (`respawn`) `name`'s client was sent since packet `since`."""
+        for index, e in enumerate(net_capture.load(self.captures[name])):
+            if index >= since and e.get('dir') == 's2c' and e.get('name') == 'respawn':
+                return index
+        return None
 
     def mark(self):
         return {name: len(net_capture.load(self.captures[name])) for name in PLAYERS}
@@ -187,15 +212,15 @@ class Side:
         if riding is None:
             raise AssertionError(f'{self.label}: {name} right-clicked the boat and rides nothing')
 
-    def paddle(self, name):
-        """Whether the server's boat moves while `name` holds forward for 20 ticks."""
-        before = self.boat_pos()
+    def paddle(self, name, dimension='minecraft:overworld'):
+        """Whether the server's boat (in `dimension`) moves while `name` holds forward for 20 ticks."""
+        before = self.boat_pos(dimension)
         game = self.games[name]
         game('key', 'w', 'down', ok=False)
         game('wait', 20)
         game('key', 'w', 'up', ok=False)
         self.wait(20)
-        return self.boat_pos() != before
+        return self.boat_pos(dimension) != before
 
     def leave(self, name):
         game = self.games[name]
@@ -249,18 +274,42 @@ class Side:
                       f'{x - 1} {y} {z} {x - 1} {y + 2} {z}', f'{x + 2} {y} {z} {x + 2} {y + 2} {z}'):
             self.server.console(f'fill {frame} minecraft:obsidian')
         self.server.console(f'fill {x} {y} {z} {x + 1} {y + 2} {z} minecraft:nether_portal[axis=x]')
-        arrived = False
-        for _ in range(60):
-            self.wait(10)
+        nether = 'minecraft:the_nether'
+        states = []
+        for _ in range(120):
+            self.wait(5)
             states = [self.games[n]('state', ok=False).get('dimension') for n in PLAYERS]
-            if all(s == 'minecraft:the_nether' for s in states):
-                arrived = True
+            if all(s == nether for s in states):
                 break
-        self.wait(60)
-        out = {'arrived': arrived,
-               'passengers': {n: self.passengers_seen(n, mark[n]) for n in PLAYERS},
-               'riding': [self.games[n]('status', ok=False).get('riding') is not None for n in PLAYERS]}
-        return out
+        else:
+            raise AssertionError(f'{self.label}: the riders never both reached the Nether: {states}')
+        # The boat lands in the exit portal and could take another trip from there before control is checked: the
+        # console clears that portal, the same on both servers.
+        bx, by, bz = (int(float(v.rstrip('d')) // 1) for v in self.boat_pos(nether).strip('[]').split(', '))
+        self.server.console(f'execute in {nether} run fill {bx - 3} {by - 2} {bz - 3} {bx + 3} {by + 4} {bz + 3} '
+                            'minecraft:air replace minecraft:nether_portal')
+        self.wait(40)
+        # Each client's arrival, from its own capture: the first boat it was sent with both riders on after its own
+        # change of level (the respawn packet), so a list from before the trip never counts.
+        arrivals = {}
+        for n in PLAYERS:
+            changed = self.level_change(n, mark[n])
+            lists = [] if changed is None else [(vehicle, riders) for vehicle, riders in self.boat_lists(n, changed)
+                                                if set(riders) == set(PLAYERS)]
+            if not lists:
+                raise AssertionError(f'{self.label}: {n} was sent no boat with both riders in the Nether '
+                                     f'(level change at packet {changed}): {self.boat_lists(n, mark[n])}')
+            arrivals[n] = lists[0]
+        vehicles = {vehicle for vehicle, _ in arrivals.values()}
+        if len(vehicles) != 1:
+            raise AssertionError(f'{self.label}: the clients saw the riders on different boats: {arrivals}')
+        riding = {n: self.games[n]('status', ok=False).get('riding') for n in PLAYERS}
+        if any(r is None for r in riding.values()):
+            raise AssertionError(f'{self.label}: a rider rides nothing in the Nether: {riding}')
+        return {'passengers': {n: riders for n, (_, riders) in arrivals.items()},
+                # Control on arrival: the second rider's forward key moves nothing, the first's moves the boat.
+                'back paddles': self.paddle(second, nether),
+                'front paddles': self.paddle(first, nether)}
 
     def run(self):
         report = {}
@@ -270,11 +319,19 @@ class Side:
         return report
 
     def close(self):
-        for game in self.games.values():
-            game.quit()
-        for stop in self.stops:
-            stop.set()
-        self.server.stop()
+        """Stops everything that started, the clients first and the server last. One that fails to stop doesn't
+        keep the rest running: each is tried, and the first failure is raised once all have been."""
+        failures = []
+        for what, stop in reversed(self.cleanups):
+            try:
+                stop()
+            except Exception as error:  # noqa: BLE001 - every resource must still be released
+                failures.append((what, error))
+        self.cleanups.clear()
+        if failures:
+            what, error = failures[0]
+            raise RuntimeError(f'{self.label}: stopping the {what} failed: {error!r} '
+                               f'({len(failures)} of the stops failed)') from error
 
 
 def differences(vanilla, sunrise, path=''):
@@ -305,8 +362,9 @@ def main():
                             '--nogui']}
     reports = {}
     for label, command in commands.items():
-        side = Side(label, command, build, fast, lab.RESOURCES)
+        side = Side(label)
         try:
+            side.start(command, build, fast, lab.RESOURCES)
             reports[label] = side.run()
         finally:
             side.close()

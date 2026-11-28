@@ -191,17 +191,15 @@ impl crate::game::ServerGame<'_> {
         near.iter()
             .any(|&k| reach.may_meet(m, self.common.carts[k as usize].bounds()))
     }
-    /// The players in boat `id`: the window's player (or the server player
-    /// acting as it) and the server's other players.
+    /// The players in boat `id`, every one the seat lookup lists (the acting one, the server's
+    /// other players and this game's own, in place or held out by a guest's turn).
     pub(in crate::game) fn boat_players(&self, id: u32) -> usize {
-        let guests = self.server.lan.as_ref().map_or(0, |h| {
-            h.hub
-                .guests
-                .iter()
-                .filter(|g| Some(g.conn) != self.server.lan_acting && g.vehicle == Some(id))
-                .count()
+        let mut players = 0;
+        self.any_player_passenger_seat(id, |_, _| {
+            players += 1;
+            false
         });
-        usize::from(self.common.riding == Some(id)) + guests
+        players
     }
     /// The mobs in boat `id`, in their seat order after the players
     /// (`Entity.addPassenger` puts a player first).
