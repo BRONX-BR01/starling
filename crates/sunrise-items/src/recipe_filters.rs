@@ -78,6 +78,9 @@ impl RecipeFilters {
                 continue;
             }
             for (i, f) in v["filters"].as_array().into_iter().flatten().enumerate() {
+                if !conditions.allows_id(f, "recipe_filter", &format!("{file}#{i}")) {
+                    continue;
+                }
                 match parse_filter(f) {
                     Ok(f) => filters.push(f),
                     Err(e) => log::warn!("Sunrise: recipe filter {file} #{i} skipped: {e}"),
@@ -156,6 +159,8 @@ fn parse_filter(v: &Value) -> Result<RecipeFilter, String> {
                 | "remove"
                 | "replace_input"
                 | "replace_output"
+                | "neoforge:conditions"
+                | "fabric:load_conditions"
         ) {
             return Err(format!("unknown key `{k}`"));
         }
@@ -506,5 +511,72 @@ mod tests {
             "guarded filter must be omitted when chemlib is absent"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recipe_filter_list_elements_evaluate_conditions_and_report_unknown_ids() {
+        let files = vec![(
+            "recipe_filter/mymod:elements".to_owned(),
+            vec![
+                json!({
+                    "filters": [
+                        {
+                            "neoforge:conditions": [{"type": "neoforge:mod_loaded", "modid": "chemlib"}],
+                            "id": "minecraft:stick",
+                            "remove": true
+                        },
+                        {
+                            "neoforge:conditions": [{"type": "neoforge:mod_loaded", "modid": "absent"}],
+                            "id": "minecraft:bowl",
+                            "remove": true
+                        }
+                    ]
+                })
+                .to_string()
+                .into_bytes(),
+            ],
+        )];
+        let root = std::env::temp_dir().join(format!(
+            "sunrise-recipe-filter-elements-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let cond = sunrise_world::conditions::LoadConditions::new(["chemlib"]);
+        let overlay = PackOverlay {
+            conditions: &cond,
+            files: &files,
+            ..PackOverlay::default()
+        };
+        let loaded = RecipeFilters::load(&root, &overlay);
+        assert!(cond.check_errors().is_ok());
+        assert!(!loaded.apply("minecraft:stick", &mut json!({})));
+        assert!(loaded.apply("minecraft:bowl", &mut json!({})));
+
+        let bad_files = vec![(
+            "recipe_filter/mymod:bad_element".to_owned(),
+            vec![
+                json!({
+                    "filters": [{
+                        "neoforge:conditions": [{"type": "unknown:elem_cond"}],
+                        "id": "minecraft:stick",
+                        "remove": true
+                    }]
+                })
+                .to_string()
+                .into_bytes(),
+            ],
+        )];
+        let bad_cond = sunrise_world::conditions::LoadConditions::new(["chemlib"]);
+        let bad_overlay = PackOverlay {
+            conditions: &bad_cond,
+            files: &bad_files,
+            ..PackOverlay::default()
+        };
+        let _ = RecipeFilters::load(&root, &bad_overlay);
+        let err = bad_cond.check_errors().unwrap_err();
+        assert!(
+            err.contains("mymod:bad_element#0") && err.contains("unknown:elem_cond"),
+            "{err}"
+        );
     }
 }

@@ -72,8 +72,14 @@ impl mod_api::Hooks for Boiler {
         let c_builtin_recipe = has_recipe("boiler:c_builtin_tag_recipe");
         let c_mod_recipe = has_recipe("boiler:c_mod_tag_recipe");
         let content_feature = has_entry("minecraft:worldgen/feature", "boiler:chem_feature");
+        let content_custom_tag_feature =
+            has_entry("minecraft:worldgen/feature", "boiler:content_custom_tag_feature");
+        let content_c_tag_feature =
+            has_entry("minecraft:worldgen/feature", "boiler:content_c_tag_feature");
         let pack_feature = has_entry("minecraft:worldgen/feature", "boiler:pack_chem_feature");
         let pack_tag_feature = has_entry("minecraft:worldgen/feature", "boiler:pack_tag_feature");
+        let pack_entity_tag_feature =
+            has_entry("minecraft:worldgen/feature", "boiler:pack_entity_tag_feature");
         let pack_custom_reg_feature =
             has_entry("minecraft:worldgen/feature", "boiler:pack_custom_reg_feature");
         let pack_custom_tag_feature =
@@ -81,6 +87,7 @@ impl mod_api::Hooks for Boiler {
         let pack_c_tag_feature =
             has_entry("minecraft:worldgen/feature", "boiler:pack_c_tag_feature");
         let false_feature = has_entry("minecraft:worldgen/feature", "boiler:never_feature");
+        let pack_chem_dimension = has_entry("minecraft:dimension", "boiler:pack_chem_dimension");
         let false_dimension = has_entry("minecraft:dimension", "boiler:never_dimension");
         let trade = has_entry("minecraft:villager_trade", "boiler:chem_trade");
         let trade_set = has_entry("minecraft:trade_set", "boiler:chem_set");
@@ -89,7 +96,7 @@ impl mod_api::Hooks for Boiler {
         let slot_source = has_entry("minecraft:slot_source", "boiler:chem_slots");
 
         println!(
-            "m2m_load_conditions chemlib_custom={chemlib_custom} boiler_recipe={boiler_recipe} filtered_out={filtered_out} gas_reg_recipe={gas_reg_recipe} gas_tag_recipe={gas_tag_recipe} c_builtin_recipe={c_builtin_recipe} c_mod_recipe={c_mod_recipe} content_feature={content_feature} pack_feature={pack_feature} pack_tag_feature={pack_tag_feature} pack_custom_reg_feature={pack_custom_reg_feature} pack_custom_tag_feature={pack_custom_tag_feature} pack_c_tag_feature={pack_c_tag_feature} false_feature={false_feature} false_dimension={false_dimension} trade={trade} trade_set={trade_set} predicate={predicate} item_mod={item_mod} slot_source={slot_source}"
+            "m2m_load_conditions chemlib_custom={chemlib_custom} boiler_recipe={boiler_recipe} filtered_out={filtered_out} gas_reg_recipe={gas_reg_recipe} gas_tag_recipe={gas_tag_recipe} c_builtin_recipe={c_builtin_recipe} c_mod_recipe={c_mod_recipe} content_feature={content_feature} content_custom_tag_feature={content_custom_tag_feature} content_c_tag_feature={content_c_tag_feature} pack_feature={pack_feature} pack_tag_feature={pack_tag_feature} pack_entity_tag_feature={pack_entity_tag_feature} pack_custom_reg_feature={pack_custom_reg_feature} pack_custom_tag_feature={pack_custom_tag_feature} pack_c_tag_feature={pack_c_tag_feature} false_feature={false_feature} pack_chem_dimension={pack_chem_dimension} false_dimension={false_dimension} trade={trade} trade_set={trade_set} predicate={predicate} item_mod={item_mod} slot_source={slot_source}"
         );
         std::process::exit(0);
     }
@@ -174,6 +181,16 @@ fn write_world_datapack(game_dir: &Path) {
     write_file(
         &pack.join("data/boiler/worldgen/feature/pack_c_tag_feature.json"),
         r#"{"neoforge:conditions":[{"type":"neoforge:not","value":{"type":"neoforge:tag_empty","registry":"minecraft:item","tag":"c:ingots/iron"}}],"type":"minecraft:no_op","config":{}}"#,
+    );
+    // Pack worldgen feature guarded by nonempty entity_type tag minecraft:undead.
+    write_file(
+        &pack.join("data/boiler/worldgen/feature/pack_entity_tag_feature.json"),
+        r#"{"neoforge:conditions":[{"type":"neoforge:not","value":{"type":"neoforge:tag_empty","registry":"minecraft:entity_type","tag":"minecraft:undead"}}],"type":"minecraft:no_op","config":{}}"#,
+    );
+    // Positive dimension gate on custom static registry chemlib:gas.
+    write_file(
+        &pack.join("data/boiler/dimension/pack_chem_dimension.json"),
+        r#"{"neoforge:conditions":[{"type":"neoforge:registered","registry":"chemlib:gas","value":"chemlib:oxygen"}],"type":"minecraft:overworld","generator":{"type":"minecraft:flat","settings":{"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1}]}}}"#,
     );
     // Sibling guarded by neoforge:never must stay omitted in both runs.
     write_file(
@@ -323,10 +340,20 @@ fn two_separately_built_mods_gate_all_data_loaders_with_load_conditions() {
         &boiler.join("data/boiler/recipe/c_mod_tag_recipe.json"),
         r#"{"neoforge:conditions":[{"type":"neoforge:not","value":{"type":"neoforge:tag_empty","tag":"c:chemlib_catalysts"}}],"type":"minecraft:crafting_shapeless","ingredients":["minecraft:gold_ingot"],"result":{"id":"minecraft:gold_nugget","count":9}}"#,
     );
-    // Content-mod worldgen feature guarded by mod_loaded("chemlib").
+    // Content-mod worldgen features guarded by mod_loaded("chemlib"), chemlib's custom tag,
+    // and chemlib's c: convention tag (proving enabled mods' tag layers bind before content
+    // worldgen selection).
     write_file(
         &boiler.join("data/boiler/worldgen/feature/chem_feature.json"),
         r#"{"neoforge:conditions":[{"type":"neoforge:mod_loaded","modid":"chemlib"}],"type":"minecraft:no_op","config":{}}"#,
+    );
+    write_file(
+        &boiler.join("data/boiler/worldgen/feature/content_custom_tag_feature.json"),
+        r#"{"neoforge:conditions":[{"type":"neoforge:not","value":{"type":"neoforge:tag_empty","registry":"chemlib:gas","tag":"chemlib:breathable"}}],"type":"minecraft:no_op","config":{}}"#,
+    );
+    write_file(
+        &boiler.join("data/boiler/worldgen/feature/content_c_tag_feature.json"),
+        r#"{"neoforge:conditions":[{"type":"neoforge:not","value":{"type":"neoforge:tag_empty","registry":"minecraft:item","tag":"c:chemlib_catalysts"}}],"type":"minecraft:no_op","config":{}}"#,
     );
     // Villager trade + trade set guarded by mod_loaded("chemlib").
     write_file(
@@ -422,7 +449,7 @@ fn two_separately_built_mods_gate_all_data_loaders_with_load_conditions() {
 
     // Run 1: chemlib + boiler together.
     let stdout_both = start_dedicated(&combined, "game-both");
-    let expected_both = "m2m_load_conditions chemlib_custom=true boiler_recipe=true filtered_out=false gas_reg_recipe=true gas_tag_recipe=true c_builtin_recipe=true c_mod_recipe=true content_feature=true pack_feature=true pack_tag_feature=true pack_custom_reg_feature=true pack_custom_tag_feature=true pack_c_tag_feature=true false_feature=false false_dimension=false trade=true trade_set=true predicate=true item_mod=true slot_source=true";
+    let expected_both = "m2m_load_conditions chemlib_custom=true boiler_recipe=true filtered_out=false gas_reg_recipe=true gas_tag_recipe=true c_builtin_recipe=true c_mod_recipe=true content_feature=true content_custom_tag_feature=true content_c_tag_feature=true pack_feature=true pack_tag_feature=true pack_entity_tag_feature=true pack_custom_reg_feature=true pack_custom_tag_feature=true pack_c_tag_feature=true false_feature=false pack_chem_dimension=true false_dimension=false trade=true trade_set=true predicate=true item_mod=true slot_source=true";
     assert!(
         stdout_both.lines().any(|line| line == expected_both),
         "expected `{expected_both}` in Run 1 output:\n{stdout_both}"
@@ -430,22 +457,31 @@ fn two_separately_built_mods_gate_all_data_loaders_with_load_conditions() {
 
     // Run 2: boiler alone (optional chemlib absent).
     let stdout_alone = start_dedicated(&boiler_app, "game-alone");
-    let expected_alone = "m2m_load_conditions chemlib_custom=false boiler_recipe=false filtered_out=true gas_reg_recipe=false gas_tag_recipe=false c_builtin_recipe=true c_mod_recipe=false content_feature=false pack_feature=false pack_tag_feature=true pack_custom_reg_feature=false pack_custom_tag_feature=false pack_c_tag_feature=true false_feature=false false_dimension=false trade=false trade_set=false predicate=false item_mod=false slot_source=false";
+    let expected_alone = "m2m_load_conditions chemlib_custom=false boiler_recipe=false filtered_out=true gas_reg_recipe=false gas_tag_recipe=false c_builtin_recipe=true c_mod_recipe=false content_feature=false content_custom_tag_feature=false content_c_tag_feature=false pack_feature=false pack_tag_feature=true pack_entity_tag_feature=true pack_custom_reg_feature=false pack_custom_tag_feature=false pack_c_tag_feature=true false_feature=false pack_chem_dimension=false false_dimension=false trade=false trade_set=false predicate=false item_mod=false slot_source=false";
     assert!(
         stdout_alone.lines().any(|line| line == expected_alone),
         "expected `{expected_alone}` in Run 2 output:\n{stdout_alone}"
     );
 
     // Run 3: an unknown condition type on a worldgen file and on a dimension file fails the
-    // whole registry load (`ConditionalOps` decode error), naming each file and the type.
+    // whole registry load (`ConditionalOps` decode error), naming pack, file, and condition ID
+    // on each file's own diagnostic line.
     let bad_game = root.join("game-unknown-condition");
-    for file in [
-        "data/boiler/worldgen/feature/unknown_condition.json",
-        "data/boiler/dimension/unknown_condition.json",
+    for (file, cond_id) in [
+        (
+            "data/boiler/worldgen/feature/unknown_condition.json",
+            "unknown:bad_feature",
+        ),
+        (
+            "data/boiler/dimension/unknown_condition.json",
+            "unknown:bad_dimension",
+        ),
     ] {
         write_file(
             &bad_game.join("world/datapacks/m2m_cond_pack").join(file),
-            r#"{"neoforge:conditions":[{"type":"unknown:bogus"}],"type":"minecraft:no_op","config":{}}"#,
+            &format!(
+                r#"{{"neoforge:conditions":[{{"type":"{cond_id}"}}],"type":"minecraft:no_op","config":{{}}}}"#
+            ),
         );
     }
     let refused = run_dedicated(&boiler_app, "game-unknown-condition");
@@ -455,13 +491,21 @@ fn two_separately_built_mods_gate_all_data_loaders_with_load_conditions() {
         String::from_utf8_lossy(&refused.stderr)
     );
     assert!(!refused.status.success(), "the load must fail:\n{log}");
-    for file in [
-        "data/boiler/worldgen/feature/unknown_condition.json",
-        "data/boiler/dimension/unknown_condition.json",
+    for (file, cond_id) in [
+        (
+            "data/boiler/worldgen/feature/unknown_condition.json",
+            "unknown:bad_feature",
+        ),
+        (
+            "data/boiler/dimension/unknown_condition.json",
+            "unknown:bad_dimension",
+        ),
     ] {
         assert!(
-            log.contains(file) && log.contains("unknown:bogus"),
-            "expected `{file}` and `unknown:bogus` in the refusal:\n{log}"
+            log.lines().any(|line| {
+                line.contains("m2m_cond_pack") && line.contains(file) && line.contains(cond_id)
+            }),
+            "expected a diagnostic line naming pack `m2m_cond_pack`, `{file}`, and `{cond_id}`:\n{log}"
         );
     }
 }

@@ -526,7 +526,7 @@ pub fn worldgen_overrides_in_world(
         base_conditions,
         resources,
         &enabled,
-    );
+    )?;
     worldgen_overrides_of(&stack.data_packs(Vec::new()), &conditions)
 }
 
@@ -1377,7 +1377,8 @@ mod tests {
                     &base_conditions,
                     &game.options.resources,
                     &enabled,
-                );
+                )
+                .unwrap();
             let (overrides, _) = worldgen_overrides_of(&data, &conditions).unwrap();
             let packed: Vec<(String, serde_json::Value)> = overrides
                 .entries("biomes")
@@ -1574,7 +1575,8 @@ mod tests {
                     &base_conditions,
                     &game.options.resources,
                     &enabled,
-                );
+                )
+                .unwrap();
             let (overrides, _) = worldgen_overrides_of(&data, &conditions).unwrap();
             let settings = tempfile::tempdir().unwrap();
             let preset = if debug {

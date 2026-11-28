@@ -1170,7 +1170,8 @@ fn worldgen_load_conditions_binds_static_layer_tags_and_vanilla_features() {
         &sunrise_world::conditions::LoadConditions::vanilla(),
         &resources,
         &[&pack],
-    );
+    )
+    .unwrap();
     let (overrides, _) = worldgen_overrides(
         &sunrise_level::datapack::DataPacks::new(&[&pack]),
         &conditions,
@@ -1344,6 +1345,9 @@ fn worldgen_load_conditions_wires_custom_registries_custom_tags_and_c_tags() {
             let scratch = tempfile::tempdir().unwrap();
             let resources = scratch.path().join("resources");
             std::fs::create_dir_all(resources.join("data/chemlib/tags/chemlib/gas")).unwrap();
+            std::fs::create_dir_all(resources.join("data/minecraft/tags/point_of_interest_type"))
+                .unwrap();
+            std::fs::create_dir_all(resources.join("data/minecraft/tags/entity_type")).unwrap();
             std::fs::write(
                 resources.join("registries.json"),
                 json!({
@@ -1351,9 +1355,30 @@ fn worldgen_load_conditions_wires_custom_registries_custom_tags_and_c_tags() {
                         "entries": {
                             "minecraft:iron_ingot": {"protocol_id": 0}
                         }
+                    },
+                    "minecraft:point_of_interest_type": {
+                        "entries": {
+                            "minecraft:farmer": {"protocol_id": 0}
+                        }
+                    },
+                    "minecraft:entity_type": {
+                        "entries": {
+                            "minecraft:zombie": {"protocol_id": 0}
+                        }
                     }
                 })
                 .to_string(),
+            )
+            .unwrap();
+            std::fs::write(
+                resources
+                    .join("data/minecraft/tags/point_of_interest_type/acquirable_job_site.json"),
+                json!({"values": ["minecraft:farmer"]}).to_string(),
+            )
+            .unwrap();
+            std::fs::write(
+                resources.join("data/minecraft/tags/entity_type/undead.json"),
+                json!({"values": ["minecraft:zombie"]}).to_string(),
             )
             .unwrap();
             std::fs::write(
@@ -1371,6 +1396,7 @@ fn worldgen_load_conditions_wires_custom_registries_custom_tags_and_c_tags() {
             std::fs::create_dir_all(pack_dir.join("data/boiler/tags/chemlib/gas")).unwrap();
             std::fs::create_dir_all(pack_dir.join("data/c/tags/item/ingots")).unwrap();
             std::fs::create_dir_all(pack_dir.join("data/demo/worldgen/feature")).unwrap();
+            std::fs::create_dir_all(pack_dir.join("data/demo/dimension")).unwrap();
             std::fs::write(
                 pack_dir.join("data/boiler/tags/chemlib/gas/pack_hot.json"),
                 json!({"values": ["chemlib:oxygen"]}).to_string(),
@@ -1472,6 +1498,61 @@ fn worldgen_load_conditions_wires_custom_registries_custom_tags_and_c_tags() {
                 "c_absent_tag_empty",
                 json!({"type": "neoforge:tag_empty", "registry": "minecraft:item", "tag": "c:ingots/platinum"}),
             );
+            // Discovered static registry outside the old 7-entry list: point_of_interest_type.
+            write_neoforge(
+                "poi_tag_present",
+                json!({
+                    "type": "neoforge:not",
+                    "value": {
+                        "type": "neoforge:tag_empty",
+                        "registry": "minecraft:point_of_interest_type",
+                        "tag": "minecraft:acquirable_job_site"
+                    }
+                }),
+            );
+            write_neoforge(
+                "entity_tag_present",
+                json!({
+                    "type": "neoforge:not",
+                    "value": {
+                        "type": "neoforge:tag_empty",
+                        "registry": "minecraft:entity_type",
+                        "tag": "minecraft:undead"
+                    }
+                }),
+            );
+            // Positive and negative dimension gates on discovered static registries/tags.
+            std::fs::write(
+                pack_dir.join("data/demo/dimension/dim_present.json"),
+                json!({
+                    "neoforge:conditions": [{
+                        "type": "neoforge:not",
+                        "value": {
+                            "type": "neoforge:tag_empty",
+                            "registry": "minecraft:point_of_interest_type",
+                            "tag": "minecraft:acquirable_job_site"
+                        }
+                    }],
+                    "type": "minecraft:overworld",
+                    "generator": {"type": "minecraft:flat", "settings": {}}
+                })
+                .to_string(),
+            )
+            .unwrap();
+            std::fs::write(
+                pack_dir.join("data/demo/dimension/dim_absent.json"),
+                json!({
+                    "neoforge:conditions": [{
+                        "type": "neoforge:registered",
+                        "registry": "chemlib:gas",
+                        "value": "chemlib:helium"
+                    }],
+                    "type": "minecraft:overworld",
+                    "generator": {"type": "minecraft:flat", "settings": {}}
+                })
+                .to_string(),
+            )
+            .unwrap();
 
             let pack =
                 DataPack::from_source("file/demo".into(), ResourceSource::directory(pack_dir));
@@ -1480,9 +1561,11 @@ fn worldgen_load_conditions_wires_custom_registries_custom_tags_and_c_tags() {
                     &sunrise_world::conditions::LoadConditions::vanilla(),
                     &resources,
                     &[&pack],
-                );
+                )
+                .unwrap();
             let (overrides, _) = worldgen_overrides(&DataPacks::new(&[&pack]), &conditions);
             let features: Vec<&str> = overrides.entries("features").map(|(id, _)| id).collect();
+            let dimensions: Vec<&str> = overrides.entries("dimensions").map(|(id, _)| id).collect();
             assert!(
                 features.contains(&"demo:custom_reg_present"),
                 "{features:?}"
@@ -1527,6 +1610,13 @@ fn worldgen_load_conditions_wires_custom_registries_custom_tags_and_c_tags() {
                 features.contains(&"demo:c_absent_tag_empty"),
                 "{features:?}"
             );
+            assert!(features.contains(&"demo:poi_tag_present"), "{features:?}");
+            assert!(
+                features.contains(&"demo:entity_tag_present"),
+                "{features:?}"
+            );
+            assert!(dimensions.contains(&"demo:dim_present"), "{dimensions:?}");
+            assert!(!dimensions.contains(&"demo:dim_absent"), "{dimensions:?}");
         },
     );
 }
