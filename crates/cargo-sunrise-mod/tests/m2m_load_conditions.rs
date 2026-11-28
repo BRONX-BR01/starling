@@ -76,6 +76,8 @@ impl mod_api::Hooks for Boiler {
             has_entry("minecraft:worldgen/feature", "boiler:content_custom_tag_feature");
         let content_c_tag_feature =
             has_entry("minecraft:worldgen/feature", "boiler:content_c_tag_feature");
+        let content_mod_item_tag_feature =
+            has_entry("minecraft:worldgen/feature", "boiler:content_mod_item_tag_feature");
         let pack_feature = has_entry("minecraft:worldgen/feature", "boiler:pack_chem_feature");
         let pack_tag_feature = has_entry("minecraft:worldgen/feature", "boiler:pack_tag_feature");
         let pack_entity_tag_feature =
@@ -96,7 +98,7 @@ impl mod_api::Hooks for Boiler {
         let slot_source = has_entry("minecraft:slot_source", "boiler:chem_slots");
 
         println!(
-            "m2m_load_conditions chemlib_custom={chemlib_custom} boiler_recipe={boiler_recipe} filtered_out={filtered_out} gas_reg_recipe={gas_reg_recipe} gas_tag_recipe={gas_tag_recipe} c_builtin_recipe={c_builtin_recipe} c_mod_recipe={c_mod_recipe} content_feature={content_feature} content_custom_tag_feature={content_custom_tag_feature} content_c_tag_feature={content_c_tag_feature} pack_feature={pack_feature} pack_tag_feature={pack_tag_feature} pack_entity_tag_feature={pack_entity_tag_feature} pack_custom_reg_feature={pack_custom_reg_feature} pack_custom_tag_feature={pack_custom_tag_feature} pack_c_tag_feature={pack_c_tag_feature} false_feature={false_feature} pack_chem_dimension={pack_chem_dimension} false_dimension={false_dimension} trade={trade} trade_set={trade_set} predicate={predicate} item_mod={item_mod} slot_source={slot_source}"
+            "m2m_load_conditions chemlib_custom={chemlib_custom} boiler_recipe={boiler_recipe} filtered_out={filtered_out} gas_reg_recipe={gas_reg_recipe} gas_tag_recipe={gas_tag_recipe} c_builtin_recipe={c_builtin_recipe} c_mod_recipe={c_mod_recipe} content_feature={content_feature} content_custom_tag_feature={content_custom_tag_feature} content_c_tag_feature={content_c_tag_feature} content_mod_item_tag_feature={content_mod_item_tag_feature} pack_feature={pack_feature} pack_tag_feature={pack_tag_feature} pack_entity_tag_feature={pack_entity_tag_feature} pack_custom_reg_feature={pack_custom_reg_feature} pack_custom_tag_feature={pack_custom_tag_feature} pack_c_tag_feature={pack_c_tag_feature} false_feature={false_feature} pack_chem_dimension={pack_chem_dimension} false_dimension={false_dimension} trade={trade} trade_set={trade_set} predicate={predicate} item_mod={item_mod} slot_source={slot_source}"
         );
         std::process::exit(0);
     }
@@ -260,8 +262,16 @@ fn two_separately_built_mods_gate_all_data_loaders_with_load_conditions() {
         r#"{"values":["chemlib:oxygen"]}"#,
     );
     write_file(
+        &chemlib.join("data/chemlib/sunrise/item/catalyst.json"),
+        r#"{"template":"minecraft:iron_ingot"}"#,
+    );
+    write_file(
         &chemlib.join("data/c/tags/item/chemlib_catalysts.json"),
         r#"{"values":["minecraft:iron_ingot"]}"#,
+    );
+    write_file(
+        &chemlib.join("data/c/tags/item/chemlib_mod_items.json"),
+        r#"{"values":["chemlib:catalyst"]}"#,
     );
 
     let stage = |name: &str, project: &Path| -> PathBuf {
@@ -354,6 +364,10 @@ fn two_separately_built_mods_gate_all_data_loaders_with_load_conditions() {
     write_file(
         &boiler.join("data/boiler/worldgen/feature/content_c_tag_feature.json"),
         r#"{"neoforge:conditions":[{"type":"neoforge:not","value":{"type":"neoforge:tag_empty","registry":"minecraft:item","tag":"c:chemlib_catalysts"}}],"type":"minecraft:no_op","config":{}}"#,
+    );
+    write_file(
+        &boiler.join("data/boiler/worldgen/feature/content_mod_item_tag_feature.json"),
+        r#"{"neoforge:conditions":[{"type":"neoforge:not","value":{"type":"neoforge:tag_empty","registry":"minecraft:item","tag":"c:chemlib_mod_items"}}],"type":"minecraft:no_op","config":{}}"#,
     );
     // Villager trade + trade set guarded by mod_loaded("chemlib").
     write_file(
@@ -449,7 +463,7 @@ fn two_separately_built_mods_gate_all_data_loaders_with_load_conditions() {
 
     // Run 1: chemlib + boiler together.
     let stdout_both = start_dedicated(&combined, "game-both");
-    let expected_both = "m2m_load_conditions chemlib_custom=true boiler_recipe=true filtered_out=false gas_reg_recipe=true gas_tag_recipe=true c_builtin_recipe=true c_mod_recipe=true content_feature=true content_custom_tag_feature=true content_c_tag_feature=true pack_feature=true pack_tag_feature=true pack_entity_tag_feature=true pack_custom_reg_feature=true pack_custom_tag_feature=true pack_c_tag_feature=true false_feature=false pack_chem_dimension=true false_dimension=false trade=true trade_set=true predicate=true item_mod=true slot_source=true";
+    let expected_both = "m2m_load_conditions chemlib_custom=true boiler_recipe=true filtered_out=false gas_reg_recipe=true gas_tag_recipe=true c_builtin_recipe=true c_mod_recipe=true content_feature=true content_custom_tag_feature=true content_c_tag_feature=true content_mod_item_tag_feature=true pack_feature=true pack_tag_feature=true pack_entity_tag_feature=true pack_custom_reg_feature=true pack_custom_tag_feature=true pack_c_tag_feature=true false_feature=false pack_chem_dimension=true false_dimension=false trade=true trade_set=true predicate=true item_mod=true slot_source=true";
     assert!(
         stdout_both.lines().any(|line| line == expected_both),
         "expected `{expected_both}` in Run 1 output:\n{stdout_both}"
@@ -457,7 +471,7 @@ fn two_separately_built_mods_gate_all_data_loaders_with_load_conditions() {
 
     // Run 2: boiler alone (optional chemlib absent).
     let stdout_alone = start_dedicated(&boiler_app, "game-alone");
-    let expected_alone = "m2m_load_conditions chemlib_custom=false boiler_recipe=false filtered_out=true gas_reg_recipe=false gas_tag_recipe=false c_builtin_recipe=true c_mod_recipe=false content_feature=false content_custom_tag_feature=false content_c_tag_feature=false pack_feature=false pack_tag_feature=true pack_entity_tag_feature=true pack_custom_reg_feature=false pack_custom_tag_feature=false pack_c_tag_feature=true false_feature=false pack_chem_dimension=false false_dimension=false trade=false trade_set=false predicate=false item_mod=false slot_source=false";
+    let expected_alone = "m2m_load_conditions chemlib_custom=false boiler_recipe=false filtered_out=true gas_reg_recipe=false gas_tag_recipe=false c_builtin_recipe=true c_mod_recipe=false content_feature=false content_custom_tag_feature=false content_c_tag_feature=false content_mod_item_tag_feature=false pack_feature=false pack_tag_feature=true pack_entity_tag_feature=true pack_custom_reg_feature=false pack_custom_tag_feature=false pack_c_tag_feature=true false_feature=false pack_chem_dimension=false false_dimension=false trade=false trade_set=false predicate=false item_mod=false slot_source=false";
     assert!(
         stdout_alone.lines().any(|line| line == expected_alone),
         "expected `{expected_alone}` in Run 2 output:\n{stdout_alone}"

@@ -314,7 +314,7 @@ pub fn build_with_conditions(
         ..sunrise_world::loot::PackOverlay::default()
     };
     let static_view = crate::lan::data::bind_static_layer(
-        root,
+        &tables_root,
         &mod_tag_overlay,
         &std::collections::HashSet::new(),
     )?;
