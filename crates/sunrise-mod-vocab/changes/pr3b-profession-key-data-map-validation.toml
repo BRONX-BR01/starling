@@ -1,7 +1,4 @@
-ids = [
-    "handle:ProfessionKey::data",
-    "method:ReloadContext::profession_key_id",
-]
+ids = ["method:ReloadContext::profession_key_id"]
 why = """
 Validate ProfessionKey against the active villager profession registry during data-map reads
 instead of formatting the key's identifier unchecked. Matches NeoForge's BaseMappedRegistry.getData

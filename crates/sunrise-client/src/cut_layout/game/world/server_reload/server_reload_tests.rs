@@ -1240,7 +1240,6 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
         Tag,
     };
     use std::sync::atomic::AtomicUsize;
-    use sunrise_gameplay_common::game::GameGameExt1;
 
     fn number(value: &Tag) -> Option<i64> {
         match value {
@@ -1435,6 +1434,8 @@ fn data_maps_updated_fires_for_each_registry_on_first_open_and_every_reload() {
         // through typed keys and `DataMapsUpdateCause::ClientSync`, while `ServerOnly` maps stay absent.
         #[cfg(feature = "client")]
         crate::game::server_side::native_entity_refs::tests::with_client_game(|client| {
+            use sunrise_gameplay_common::game::GameGameExt1;
+
             assert_eq!(
                 sunrise_gameplay_common::game::tables::WorldTablesExt::data_map_value(
                     client,
