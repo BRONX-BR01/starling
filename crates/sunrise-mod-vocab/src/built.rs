@@ -491,6 +491,7 @@ impl From<EntityRenderState> for super::EntityRenderState {
             painting: painting.map(Into::into),
             item_frame: item_frame.map(Into::into),
             attachments,
+            render_data: crate::RenderStateData::default(),
         }
     }
 }

@@ -357,6 +357,7 @@ impl crate::game::ClientGame<'_> {
         ANY_ITEM_FRAME.store(any_item_frame, Ordering::Relaxed);
         ANY_GENERAL.store(any_general, Ordering::Relaxed);
         self.resolve_entity_layers(&rows, registered);
+        self.resolve_render_state_modifiers(&rows);
     }
 
     /// Draws `entity` with `resolved`'s renderer at `at` relative to the camera, with
@@ -410,6 +411,8 @@ impl crate::game::ClientGame<'_> {
         out: &mut Vec<Vertex>,
     ) -> bool {
         let pose = Mat4::from_translation(at.as_vec3());
+        let entity_id = (world_origin.is_some() && entity.id != 0).then_some(entity.id);
+        let entity = self.project_render_state(entity_type, None, entity_id, entity);
         self.guarded_entity_draw(
             resolved.owner.as_ref(),
             "entity renderer",
@@ -423,7 +426,7 @@ impl crate::game::ClientGame<'_> {
             camera,
             explicit_view,
             out,
-            |draw| resolved.renderer.submit(entity, draw),
+            |draw| resolved.renderer.submit(&entity, draw),
         )
     }
 
