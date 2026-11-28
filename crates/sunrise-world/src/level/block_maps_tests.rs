@@ -108,11 +108,17 @@ fn the_block_maps_drive_fire_weathering_waxing_and_scraping_until_a_reload_remov
             ),
             (
                 "minecraft:exposed_cut_copper_slab",
-                BlockMapValue::Oxidizable("minecraft:oxidized_cut_copper_slab".into()),
+                BlockMapValue::Oxidizable {
+                    next_oxidation_stage: "minecraft:oxidized_cut_copper_slab".into(),
+                    generate_block_transform: true,
+                },
             ),
             (
                 "minecraft:stone_brick_stairs",
-                BlockMapValue::Waxable("minecraft:mossy_stone_brick_stairs".into()),
+                BlockMapValue::Waxable {
+                    waxed: "minecraft:mossy_stone_brick_stairs".into(),
+                    generate_block_transform: true,
+                },
             ),
         ],
         rank,

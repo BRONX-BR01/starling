@@ -315,7 +315,10 @@ pub(crate) mod tests {
                     let maps = BlockMaps::from_values(
                         [(
                             "minecraft:copper_block",
-                            BlockMapValue::Oxidizable("minecraft:oxidized_copper".into()),
+                            BlockMapValue::Oxidizable {
+                                next_oxidation_stage: "minecraft:oxidized_copper".into(),
+                                generate_block_transform: true,
+                            },
                         )],
                         |_| 0,
                     );

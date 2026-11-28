@@ -193,14 +193,20 @@ back to a block it already passed. Lightning's waxed check, the carved pumpkin a
 keep vanilla's own lists. A block the maps don't name keeps vanilla's behaviour.
 
 Oxidation and waxing targets must be registered blocks. If `generate_block_transform` is present,
-it must be a boolean. An invalid target or flag skips the whole file layer, even with `replace`.
-Sunrise still derives its axe steps from the inverse maps, not from `generate_block_transform`.
+it must be a boolean (default `true`). An invalid target or flag skips the whole file layer, even
+with `replace`. Following NeoForge's `DataMapHooks.onDataMapsUpdated`, each `neoforge:oxidizables`
+or `neoforge:waxables` entry with `generate_block_transform` true adds a generated axe transform
+(target default state, `minecraft:item.axe.scrape` / `minecraft:item.axe.wax_off`, `scrape` /
+`wax_off` particle, `consume_on_use = true`, `item_damage_per_use = 1`) into `minecraft:axe`
+between `neoforge:block_transform_appenders` and `neoforge:transformables` (oxidizables before
+waxables, in block-id order). Setting `generate_block_transform` to `false` opts out of the
+generated axe rule while keeping random-tick oxidation, honeycomb waxing, and lightning.
 
 The game also reads `neoforge:transformables` (`data/neoforge/data_maps/block/transformables.json`)
 and `neoforge:block_transform_appenders`
 (`data/neoforge/data_maps/block_transformer/block_transform_appenders.json`) and appends their
-entries to each `minecraft:block_transformer` after its base transforms (`block_transform_appenders`
-first, then `transformables`):
+entries to each `minecraft:block_transformer` after its base transforms (`block_transform_appenders`,
+then generated oxidizable/waxable axe rules, then `transformables`):
 
 - `neoforge:transformables` attaches `{ "transformer": "<id>", "transform_data": ... }` or
   `{ "transformers": { "<id>": ... } }` to individual blocks (`supports_tags = false`; `#tag`

@@ -45,6 +45,7 @@ pub(in crate::game::server_side) fn load_transform_maps(
     overlay: &sunrise_world::loot::PackOverlay<'_>,
     registries: &dyn MapRegistries,
     block_registry: &BlockRegistry,
+    block_maps: Option<&BlockMaps>,
     named_providers: &dyn Fn(&str) -> Option<&Value>,
     sound_exists: &dyn Fn(&str) -> bool,
 ) -> LoadedTransformMaps {
@@ -187,6 +188,16 @@ pub(in crate::game::server_side) fn load_transform_maps(
         }
     }
 
+    if let Some(block_maps) = block_maps {
+        let (oxidizables, waxables) = block_maps.generated_axe_transforms();
+        sunrise_sim::block_transform::append_generated_axe_transforms(
+            &mut extra_transformers,
+            oxidizables,
+            waxables,
+            block_registry,
+        );
+    }
+
     let mut transformable_tags = Vec::new();
     if let Some(mut by_map) = loaded.remove("minecraft:block")
         && let Some(entries) = by_map.remove(TRANSFORMABLES_ID)
@@ -254,7 +265,7 @@ pub(in crate::game) fn load(
         overlay,
         registries,
         |id, value| {
-            let (field, transform): (&str, fn(String) -> BlockMapValue) = match id {
+            let (field, is_oxidizable) = match id {
                 "neoforge:flammable" => {
                     let read_odds = |field| {
                         value
@@ -268,18 +279,15 @@ pub(in crate::game) fn load(
                         burn_odds: read_odds("burn_odds")?,
                     });
                 }
-                "neoforge:oxidizables" => ("next_oxidation_stage", BlockMapValue::Oxidizable),
-                "neoforge:waxables" => ("waxed", BlockMapValue::Waxable),
+                "neoforge:oxidizables" => ("next_oxidation_stage", true),
+                "neoforge:waxables" => ("waxed", false),
                 _ => unreachable!("only the built-in block map types are registered here"),
             };
-            // NeoForge reads this flag for its generated block transformers, which Sunrise does
-            // not install. An invalid flag still makes the value undecodable.
-            if !matches!(
-                value.get("generate_block_transform"),
-                None | Some(Value::Bool(_))
-            ) {
-                return Err("expected a boolean in generate_block_transform".into());
-            }
+            let generate_block_transform = match value.get("generate_block_transform") {
+                None => true,
+                Some(Value::Bool(flag)) => *flag,
+                Some(_) => return Err("expected a boolean in generate_block_transform".into()),
+            };
             let target = value
                 .get(field)
                 .and_then(Value::as_str)
@@ -290,7 +298,17 @@ pub(in crate::game) fn load(
             if block_id(&name).is_none() {
                 return Err(format!("{field}: unknown block {name}"));
             }
-            Ok(transform(name))
+            Ok(if is_oxidizable {
+                BlockMapValue::Oxidizable {
+                    next_oxidation_stage: name,
+                    generate_block_transform,
+                }
+            } else {
+                BlockMapValue::Waxable {
+                    waxed: name,
+                    generate_block_transform,
+                }
+            })
         },
         |_, _| Err("data map does not support partial removers".into()),
         |_, _, _, incoming| Ok(incoming.clone()),
@@ -734,7 +752,8 @@ mod tests {
             &overlay,
         );
 
-        let loaded = load_transform_maps(&overlay, &registries, &registry, &|_| None, &|_| true);
+        let loaded =
+            load_transform_maps(&overlay, &registries, &registry, None, &|_| None, &|_| true);
 
         struct SingleBlock(&'static str);
         impl Around for SingleBlock {
@@ -897,7 +916,8 @@ mod tests {
             std::path::Path::new(""),
             &overlay,
         );
-        let loaded = load_transform_maps(&overlay, &registries, &registry, &|_| None, &|_| true);
+        let loaded =
+            load_transform_maps(&overlay, &registries, &registry, None, &|_| None, &|_| true);
         struct SingleBlock(&'static str);
         impl Around for SingleBlock {
             fn state(&self, _offset: [i32; 3]) -> BlockState {
@@ -1038,6 +1058,7 @@ mod tests {
             &overlay,
             &registries,
             &registry,
+            None,
             &named_providers,
             &sound_exists,
         );
@@ -1062,5 +1083,192 @@ mod tests {
             .expect("named provider transform must survive refused bad-block/bad-sound layers");
         assert_eq!(state.name, "minecraft:cobblestone");
         assert_eq!(t.sound, "minecraft:item.shovel.flatten");
+    }
+
+    #[test]
+    fn generate_block_transform_flag_and_order_between_appenders_and_transformables() {
+        use sunrise_sim::block_transform::{Around, Transformers};
+        use sunrise_world::chunk::BlockState;
+        use sunrise_world::registry::BlockRegistry;
+
+        let names = [
+            "minecraft:air",
+            "test:tin",
+            "test:weathered_tin",
+            "test:no_gen_tin",
+            "test:weathered_no_gen_tin",
+            "test:appender_win",
+            "test:transformable_lose",
+        ];
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(sunrise_core::version::DATA_VERSION)),
+            (
+                "states",
+                Tag::List(
+                    names
+                        .iter()
+                        .map(|name| Tag::compound([("id", Tag::String((*name).into()))]))
+                        .collect(),
+                ),
+            ),
+            (
+                "defaults",
+                Tag::compound(
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, name)| (*name, Tag::Int(i as i32))),
+                ),
+            ),
+        ]))
+        .unwrap();
+        let file = |v: serde_json::Value| vec![serde_json::to_vec(&v).unwrap()];
+        let files = vec![
+            (
+                "data_maps/neoforge:block/oxidizables".to_owned(),
+                file(json!({
+                    "values": {
+                        "test:tin": { "next_oxidation_stage": "test:weathered_tin" },
+                        "test:no_gen_tin": {
+                            "next_oxidation_stage": "test:weathered_no_gen_tin",
+                            "generate_block_transform": false
+                        }
+                    }
+                })),
+            ),
+            (
+                "data_maps/neoforge:block/transformables".to_owned(),
+                file(json!({
+                    "values": {
+                        "test:weathered_tin": {
+                            "transformer": "minecraft:axe",
+                            "transform_data": {
+                                "block_state_provider": {
+                                    "type": "minecraft:rule_based",
+                                    "rules": [{
+                                        "if_true": {
+                                            "type": "minecraft:matching_blocks",
+                                            "blocks": "test:weathered_tin"
+                                        },
+                                        "then": { "id": "test:transformable_lose" }
+                                    }]
+                                },
+                                "sound": "minecraft:item.axe.strip"
+                            }
+                        }
+                    }
+                })),
+            ),
+        ];
+        let overlay = sunrise_world::loot::PackOverlay {
+            files: &files,
+            ..sunrise_world::loot::PackOverlay::default()
+        };
+        let blocks = names.map(String::from);
+        let transformer_ids = ["minecraft:axe"].map(String::from);
+        let items = sunrise_items::items::Items::empty();
+        let registries = WorldRegistries::new(
+            [
+                ("minecraft:block", blocks.as_slice()),
+                ("minecraft:block_transformer", transformer_ids.as_slice()),
+            ],
+            None,
+            &items,
+            std::path::Path::new(""),
+            &overlay,
+        );
+        let block_id = |name: &str| blocks.iter().position(|id| id == name).map(|i| i as u32);
+        let block_maps = load(&overlay, &registries, block_id).unwrap();
+        let loaded = load_transform_maps(
+            &overlay,
+            &registries,
+            &registry,
+            Some(&block_maps),
+            &|_| None,
+            &|_| true,
+        );
+        struct SingleBlock(&'static str);
+        impl Around for SingleBlock {
+            fn state(&self, _: [i32; 3]) -> BlockState {
+                BlockState {
+                    name: self.0.to_owned(),
+                    properties: Default::default(),
+                }
+            }
+        }
+        let transformers = Transformers::default().with_extra(loaded.extra_transformers);
+
+        // 1. generate_block_transform=false does NOT scrape with an axe.
+        assert!(
+            transformers
+                .apply(
+                    &items,
+                    &registry,
+                    "minecraft:axe",
+                    "up",
+                    &SingleBlock("test:weathered_no_gen_tin"),
+                )
+                .is_none()
+        );
+
+        // 2. Generated rule precedes neoforge:transformables on test:weathered_tin.
+        let (_, t, state) = transformers
+            .apply(
+                &items,
+                &registry,
+                "minecraft:axe",
+                "up",
+                &SingleBlock("test:weathered_tin"),
+            )
+            .expect("generated rule applies before transformables");
+        assert_eq!(state.name, "test:tin");
+        assert_eq!(t.particle, "scrape");
+        assert_eq!(t.damage, 1);
+
+        // 3. Adding an appender on minecraft:axe precedes the generated rule.
+        let mut with_appender = files;
+        with_appender.push((
+            "data_maps/neoforge:block_transformer/block_transform_appenders".to_owned(),
+            file(json!({
+                "values": {
+                    "minecraft:axe": [{
+                        "block_state_provider": {
+                            "type": "minecraft:rule_based",
+                            "rules": [{
+                                "if_true": {
+                                    "type": "minecraft:matching_blocks",
+                                    "blocks": "test:weathered_tin"
+                                },
+                                "then": { "id": "test:appender_win" }
+                            }]
+                        },
+                        "sound": "minecraft:item.axe.strip"
+                    }]
+                }
+            })),
+        ));
+        let overlay2 = sunrise_world::loot::PackOverlay {
+            files: &with_appender,
+            ..sunrise_world::loot::PackOverlay::default()
+        };
+        let loaded2 = load_transform_maps(
+            &overlay2,
+            &registries,
+            &registry,
+            Some(&block_maps),
+            &|_| None,
+            &|_| true,
+        );
+        let transformers2 = Transformers::default().with_extra(loaded2.extra_transformers);
+        let (_, _, state) = transformers2
+            .apply(
+                &items,
+                &registry,
+                "minecraft:axe",
+                "up",
+                &SingleBlock("test:weathered_tin"),
+            )
+            .expect("appender must precede generated rule");
+        assert_eq!(state.name, "test:appender_win");
     }
 }

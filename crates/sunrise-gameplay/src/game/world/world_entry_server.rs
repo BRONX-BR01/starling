@@ -1031,6 +1031,7 @@ impl crate::game::ServerGame<'_> {
             &overlay,
             &registries,
             self.common.pack.assets.registry,
+            block_maps.as_deref(),
             &|id| named_providers.get(id).copied(),
             &sound_exists,
         );

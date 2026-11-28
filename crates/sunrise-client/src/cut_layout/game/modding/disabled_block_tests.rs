@@ -642,15 +642,27 @@ pub(crate) mod tests {
                 let replacement = registry
                     .default_state("minecraft:stripped_oak_log")
                     .unwrap();
+                let block_maps = Arc::new(BlockMaps::from_values(
+                    [(
+                        "minecraft:observer",
+                        BlockMapValue::Waxable {
+                            waxed: "inert_test:machine".into(),
+                            generate_block_transform: true,
+                        },
+                    )],
+                    |_| 0,
+                ));
                 game.res
                     .behaviours()
-                    .set_block_maps(Some(Arc::new(BlockMaps::from_values(
-                        [(
-                            "minecraft:observer",
-                            BlockMapValue::Waxable("inert_test:machine".into()),
-                        )],
-                        |_| 0,
-                    ))));
+                    .set_block_maps(Some(block_maps.clone()));
+                let mut extra = std::collections::HashMap::new();
+                let (ox, wax) = block_maps.generated_axe_transforms();
+                sunrise_sim::block_transform::append_generated_axe_transforms(
+                    &mut extra, ox, wax, registry,
+                );
+                game.res.set_transformers(Arc::new(
+                    sunrise_sim::block_transform::Transformers::default().with_extra(extra),
+                ));
                 let hit = Hit {
                     pos: [POS.x, POS.y, POS.z],
                     face: [0, 1, 0],

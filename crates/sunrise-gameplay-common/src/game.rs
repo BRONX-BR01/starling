@@ -3230,11 +3230,7 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 },
             )
         };
-        let mapped = self.axe_mapped(&id, block);
         if mod_api::__private::mods().is_empty() {
-            if let Some((new, ability)) = mapped {
-                return Some(waxing_common::tool_ability_result(new, ability));
-            }
             let (new, t) = vanilla?;
             return Some(result(new, t));
         }
@@ -3246,13 +3242,10 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             _ => return vanilla.map(|(new, t)| result(new, t)),
         };
         for &ability in actions {
-            let mut state = match mapped {
-                Some((new, from)) => (from == ability).then_some(new),
-                None => vanilla
-                    .as_ref()
-                    .and_then(|(state, t)| vanilla_tool_state(&id, &t.particle, ability, *state)),
-            };
-            let matches_vanilla = state.is_some() && mapped.is_none();
+            let mut state = vanilla
+                .as_ref()
+                .and_then(|(state, t)| vanilla_tool_state(&id, &t.particle, ability, *state));
+            let matches_vanilla = state.is_some();
             let mut cancel = false;
             let tool = mod_api::ToolUse::from(mod_api::__private::built::ToolUse {
                 player,

@@ -572,6 +572,66 @@ impl Transform {
     }
 }
 
+/// Build one NeoForge `DataMapHooks.onDataMapsUpdated` generated axe transform (`from` -> default
+/// state of `to`, no property copy, `damage = 1`, `consume_on_use = true`, `update_from_neighbors = true`).
+pub fn generated_axe_transform(
+    from: &str,
+    to: &str,
+    sound: &str,
+    particle: &str,
+    registry: &BlockRegistry,
+) -> Option<Transform> {
+    let default_id = registry.default_state(to)?;
+    let target = registry.state(default_id)?.clone();
+    Some(Transform {
+        provider: Provider::Rules(vec![(
+            Predicate::Blocks {
+                names: vec![from.to_owned()],
+                offset: [0, 0, 0],
+            },
+            Provider::State(target),
+        )]),
+        disallowed_faces: Vec::new(),
+        sound: sound.to_owned(),
+        particle: particle.to_owned(),
+        loot: None,
+        drop_strategy: "from_middle".to_owned(),
+        update_from_neighbors: true,
+        transform_type: "single_block".to_owned(),
+        consume_on_use: true,
+        damage: 1,
+    })
+}
+
+/// Append NeoForge's generated axe rules (`neoforge:oxidizables` before `neoforge:waxables`,
+/// each in block-id order) to `extra["minecraft:axe"]`, placed between appenders and
+/// transformables (`DataMapHooks.onDataMapsUpdated`).
+pub fn append_generated_axe_transforms(
+    extra: &mut HashMap<String, Vec<Transform>>,
+    oxidizables: &[(String, String)],
+    waxables: &[(String, String)],
+    registry: &BlockRegistry,
+) {
+    if oxidizables.is_empty() && waxables.is_empty() {
+        return;
+    }
+    let axe = extra.entry("minecraft:axe".to_owned()).or_default();
+    for (from, to) in oxidizables {
+        if let Some(t) =
+            generated_axe_transform(from, to, "minecraft:item.axe.scrape", "scrape", registry)
+        {
+            axe.push(t);
+        }
+    }
+    for (from, to) in waxables {
+        if let Some(t) =
+            generated_axe_transform(from, to, "minecraft:item.axe.wax_off", "wax_off", registry)
+        {
+            axe.push(t);
+        }
+    }
+}
+
 impl Provider {
     fn state(
         &self,
