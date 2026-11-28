@@ -216,6 +216,32 @@ fn sprite_name(resource: &str) -> String {
     }
 }
 
+/// The sides, as a `Direction`-ordinal mask, of the block at `offset` from the drawn block that
+/// face the drawn block: for each axis the offset moves along, the side toward it. A diagonal
+/// offset has two; the drawn block itself none.
+fn faces_toward_origin([x, y, z]: [i32; 3]) -> u8 {
+    let toward = |offset: i32, negative: Face, positive: Face| match offset.signum() {
+        -1 => negative.bit(),
+        1 => positive.bit(),
+        _ => 0,
+    };
+    // The block at +x faces the origin by its west side, and so on.
+    toward(x, Face::East, Face::West)
+        | toward(y, Face::Up, Face::Down)
+        | toward(z, Face::South, Face::North)
+}
+
+/// The state a connected texture reads for the neighbour at `offset` from the drawn block: its
+/// published appearance `(state, faces)` in place of its own `state` when a side that faces the
+/// drawn block is in `faces`. NeoForge's `BlockState.getAppearance` as data; only connected
+/// textures read it.
+pub fn presented_state(state: u32, offset: [i32; 3], appearance: Option<(u32, u8)>) -> u32 {
+    match appearance {
+        Some((presented, faces)) if faces & faces_toward_origin(offset) != 0 => presented,
+        _ => state,
+    }
+}
+
 /// Lazy, statically dispatched samples for a face at the block's origin.
 pub struct FaceNeighbours<State, Group, FullFaces, Biome, Texture> {
     /// State at the given relative offset.
@@ -881,8 +907,7 @@ impl ConnectedTextures {
         if rule.connect_group == ConnectGroup::Required && own_group.is_none() {
             return None;
         }
-        let joins = |offset: [i32; 3]| {
-            let other = neighbour(offset);
+        let joins_state = |offset: [i32; 3], other: u32| {
             let base = if join.any() {
                 // An overlay joins the blocks it is drawn beside.
                 join.states.binary_search(&other).is_ok()
@@ -900,19 +925,17 @@ impl ConnectedTextures {
                     Connect::Entries => masks.faces(rule_index, other) & face.bit() != 0,
                     Connect::Height(h) => {
                         let own = self.height(state);
-                        let at = |cell: [i32; 3]| {
-                            let above = self.height(neighbour([cell[0], cell[1] + 1, cell[2]]));
-                            (self.height(neighbour(cell)), above)
-                        };
-                        let (height, above) = at(offset);
+                        let height_above =
+                            |[x, y, z]: [i32; 3]| self.height(neighbour([x, y + 1, z]));
+                        let above = height_above(offset);
                         let listed = r.rule.connect_blocks.is_empty()
                             || r.listed.binary_search(&other).is_ok();
-                        h.joins(own, height, above, listed)
+                        h.joins(own, self.height(other), above, listed)
                             || (h.side
                                 && geometry::beside(face.normal(), offset).is_some_and(|beside| {
                                     beside.into_iter().any(|cell| {
-                                        let (height, above) = at(cell);
-                                        h.joins_beside(own, height, above)
+                                        let above = height_above(cell);
+                                        h.joins_beside(own, self.height(neighbour(cell)), above)
                                     })
                                 }))
                     }
@@ -937,6 +960,7 @@ impl ConnectedTextures {
             }
             true
         };
+        let joins = |offset| joins_state(offset, neighbour(offset));
         let axes = |face| match (rule.orient, info.axis) {
             (Orient::StateAxis, Some(axis)) => Axes::column(face, axis),
             // The quad's own texture directions, whatever face `symmetry` stands it for.
@@ -993,12 +1017,12 @@ impl ConnectedTextures {
                     if tested & bit == 0 || !joins(offset) {
                         continue;
                     }
-                    let front = [0, 1, 2].map(|k| offset[k] + normal[k]);
-                    if sheet.table.cover()
-                        && joins(front)
-                        && full_faces(neighbour(front)) & toward != 0
-                    {
-                        continue;
+                    if sheet.table.cover() {
+                        let front = [0, 1, 2].map(|k| offset[k] + normal[k]);
+                        let other = neighbour(front);
+                        if joins_state(front, other) && full_faces(other) & toward != 0 {
+                            continue;
+                        }
                     }
                     mask |= bit;
                 }
@@ -2719,5 +2743,105 @@ mod tests {
             tile(100)
         );
         assert!(required.has_group_rules());
+    }
+
+    #[test]
+    fn a_published_appearance_joins_as_that_state_only_toward_its_faces() {
+        use std::sync::Arc;
+        use sunrise_connected::{L, R, Rule, Table, TableSheet};
+
+        let none = BlockProperties::default();
+        let states = [
+            ("minecraft:air", &none),
+            ("demo:tank", &none),
+            ("demo:copycat", &none),
+        ];
+        let table = Table::new(vec![L, R], false, (4, 1), vec![0, 1, 2, 3]).unwrap();
+        let mut rule = Rule::table(
+            "assets/demo/sunrise/connected/tank.json".into(),
+            TableSheet {
+                sprite: "demo:block/tank_sheet".into(),
+                table: Arc::new(table),
+            },
+        );
+        rule.match_blocks = vec![sunrise_connected::BlockSel {
+            id: "demo:tank".into(),
+            states: Vec::new(),
+        }];
+        let cells = (0u16..4)
+            .map(|i| {
+                Some(TileLayer::Layer {
+                    layer: 100 + i,
+                    translucent: false,
+                    opaque: false,
+                })
+            })
+            .collect();
+        let ctm = ConnectedTextures::build(
+            vec![LoadedRule {
+                rule,
+                tiles: Vec::new(),
+                cells,
+                listed: Vec::new(),
+                keys: Vec::new(),
+                chain: Vec::new(),
+                overlay: OverlayJoin::default(),
+            }],
+            states.iter().map(|&s| Some(s)),
+            |_| None,
+        );
+        // The tank is drawn on its up face; a copycat (state 2) sits at its left, [-1, 0, 0],
+        // and presents the tank's state (1) toward `faces`. On the up face, left is bit 0 of the
+        // table, right bit 1: tile 100 + 1 when only the left joins.
+        let pick_with = |appearance: Option<(u32, u8)>| {
+            ctm.pick(
+                1,
+                0,
+                Face::Up,
+                [0, 64, 0],
+                FaceNeighbours {
+                    state: |o| {
+                        let own = if o == [-1, 0, 0] { 2 } else { 0 };
+                        presented_state(own, o, appearance.filter(|_| o == [-1, 0, 0]))
+                    },
+                    group: |_| None,
+                    full_faces: |_| 0,
+                    biome: || None,
+                    texture: || None,
+                },
+                |_| {},
+            )
+        };
+        // No appearance: the copycat is another block and joins nothing.
+        assert_eq!(pick_with(None), tile(100));
+        // The copycat's east side faces the drawn block at its right: it is presented as the tank.
+        assert_eq!(pick_with(Some((1, Face::East.bit()))), tile(101));
+        assert_eq!(
+            pick_with(Some((1, Face::East.bit() | Face::Up.bit()))),
+            tile(101)
+        );
+        // Presented toward any other side, or toward none, it stays the copycat.
+        assert_eq!(pick_with(Some((1, Face::West.bit()))), tile(100));
+        assert_eq!(
+            pick_with(Some((1, Face::Down.bit() | Face::Up.bit()))),
+            tile(100)
+        );
+        assert_eq!(pick_with(Some((1, 0))), tile(100));
+    }
+
+    #[test]
+    fn the_sides_toward_the_drawn_block_follow_each_axis_of_the_offset() {
+        let mask = |faces: &[Face]| faces.iter().fold(0, |mask, face| mask | face.bit());
+        assert_eq!(faces_toward_origin([0, 0, 0]), 0);
+        assert_eq!(faces_toward_origin([1, 0, 0]), mask(&[Face::West]));
+        assert_eq!(faces_toward_origin([-1, 0, 0]), mask(&[Face::East]));
+        assert_eq!(faces_toward_origin([0, 1, 0]), mask(&[Face::Down]));
+        assert_eq!(faces_toward_origin([0, -1, 0]), mask(&[Face::Up]));
+        assert_eq!(faces_toward_origin([0, 0, 1]), mask(&[Face::North]));
+        assert_eq!(faces_toward_origin([0, 0, -1]), mask(&[Face::South]));
+        assert_eq!(
+            faces_toward_origin([-1, 1, 0]),
+            mask(&[Face::East, Face::Down])
+        );
     }
 }

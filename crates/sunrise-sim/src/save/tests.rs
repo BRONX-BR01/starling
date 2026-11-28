@@ -2780,6 +2780,43 @@ fn both_light_pads_survive_full_chunk_save_and_reload() {
 
 #[test]
 #[ignore = "daily"]
+fn a_published_connection_cell_is_not_saved() {
+    let root = PathBuf::from(std::env::var_os("SUNRISE_TEST_RESOURCES").unwrap());
+    let facts = std::fs::read(root.join("facts.json")).unwrap();
+    let (registry, _) =
+        sunrise_world::registry::BlockRegistry::from_facts_json_bytes(&facts).unwrap();
+    let biomes = Biomes::load_vanilla_for_server(
+        &sunrise_assets::resource_source::ResourceRoot::directory(root),
+    )
+    .unwrap();
+    let stone = registry.default_state("minecraft:stone").unwrap();
+    let mut chunk = Chunk::empty(0, 0);
+    chunk.set(1, 64, 2, stone.0);
+    let saved = encode(&chunk, &registry, &biomes, &Default::default());
+    assert_eq!(
+        chunk.set_connection_cell(
+            1,
+            64,
+            2,
+            crate::chunk::ConnectionCell {
+                group: Some(7),
+                appearance: Some(crate::chunk::CellAppearance {
+                    state: stone.0,
+                    faces: 0b11_1111,
+                }),
+            },
+        ),
+        Some(true)
+    );
+    assert_eq!(
+        encode(&chunk, &registry, &biomes, &Default::default()).tag,
+        saved.tag,
+        "the saved chunk carries no group or appearance"
+    );
+}
+
+#[test]
+#[ignore = "daily"]
 fn saved_light_matches_reference_for_layers_and_metadata() {
     let section = |y: Tag, sky: Option<Tag>, block: Option<Tag>| {
         let mut entries = vec![("Y", y)];

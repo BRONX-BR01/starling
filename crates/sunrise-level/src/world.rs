@@ -1,7 +1,7 @@
 //! Resident client world: streamed chunk columns plus the bookkeeping the game
 //! loop needs to relight and remesh after edits.
 use crate::{
-    chunk::{Chunk, ColumnLayout, LevelShape},
+    chunk::{CellEdit, Chunk, ColumnLayout, ConnectionCell, LevelShape},
     fast_hash::{FxHashMap, FxHashSet},
     section_mask::SectionMask,
 };
@@ -194,11 +194,11 @@ pub struct World {
     /// Writes of this tick's block events and block entities, held out of
     /// the log while it is sent: they go out with the next tick's.
     pub block_log_held: Vec<(i32, i32, i32)>,
-    /// Positions whose group changed or was cleared since publication. Kept only while
+    /// Positions whose connection cell changed or was cleared since publication. Kept only while
     /// the world is open to the network, alongside the vanilla block log.
     pub connection_group_log: Option<FxHashSet<(i32, i32, i32)>>,
-    /// Only an authoritative world expires groups on storage replacement. Client group data
-    /// comes with the verified block from the server.
+    /// Only an authoritative world expires connection cells on storage replacement. Client cells
+    /// come with the verified block from the server.
     group_lifetime: Option<Arc<sunrise_world::level::Behaviours>>,
     /// Every write since the mobs last ticked (position, old and new state),
     /// for `ServerLevel.sendBlockUpdated`'s path recomputing; kept only while
@@ -648,25 +648,35 @@ impl World {
             );
         }
     }
+    /// Read the mod-published connection cell at `(x, y, z)`: the empty cell if unset, unloaded
+    /// or out of height.
+    #[inline]
+    pub fn connection_cell(&self, x: i32, y: i32, z: i32) -> ConnectionCell {
+        self.chunks
+            .get(&(x >> 4, z >> 4))
+            .map(|chunk| chunk.connection_cell(x & 15, y, z & 15))
+            .unwrap_or_default()
+    }
     /// Read the mod-published connection group at `(x, y, z)`, or `None` if unset / unloaded /
     /// out of height.
     #[inline]
     pub fn connection_group(&self, x: i32, y: i32, z: i32) -> Option<u64> {
-        self.chunks
-            .get(&(x >> 4, z >> 4))?
-            .connection_group(x & 15, y, z & 15)
+        self.connection_cell(x, y, z).group
     }
-    /// Write or clear the connection group in resident storage only: no log or remesh
-    /// for speculative writes. Returns `false` if the chunk is unloaded, `y` is out of
-    /// height, or the group was unchanged.
-    pub fn set_connection_group_stored(
+    /// Replace the whole connection cell in resident storage only, without logging or remeshing.
+    pub fn set_connection_cell_stored(
         &mut self,
         x: i32,
         y: i32,
         z: i32,
-        group: Option<u64>,
+        cell: ConnectionCell,
     ) -> bool {
-        self.write_connection_group((x, y, z), group, false)
+        self.write_connection_cell((x, y, z), CellEdit::Cell(cell), false)
+    }
+
+    /// Apply one edit of the cell in resident storage only, with no log or remesh.
+    pub fn edit_connection_cell_stored(&mut self, x: i32, y: i32, z: i32, edit: CellEdit) -> bool {
+        self.write_connection_cell((x, y, z), edit, false)
     }
 
     /// Publish a server-side group without changing save or lighting state.
@@ -678,7 +688,20 @@ impl World {
         group: Option<u64>,
         notify: bool,
     ) -> bool {
-        if !self.write_connection_group((x, y, z), group, true) {
+        self.edit_connection_cell(x, y, z, CellEdit::Group(group), notify)
+    }
+
+    /// Publish one edit of the cell (its group or its appearance, the other kept): remeshes the
+    /// cell's section and borders and, with `notify`, enters the cell in the sync log.
+    pub fn edit_connection_cell(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        edit: CellEdit,
+        notify: bool,
+    ) -> bool {
+        if !self.write_connection_cell((x, y, z), edit, true) {
             return false;
         }
         if notify && let Some(log) = &mut self.connection_group_log {
@@ -687,10 +710,10 @@ impl World {
         true
     }
 
-    fn write_connection_group(
+    fn write_connection_cell(
         &mut self,
         (x, y, z): (i32, i32, i32),
-        group: Option<u64>,
+        edit: CellEdit,
         publish: bool,
     ) -> bool {
         let Some(chunk) = self.chunks.get_mut(&(x >> 4, z >> 4)) else {
@@ -699,16 +722,21 @@ impl World {
         let Some(cell) = chunk.dynamic_cell(x & 15, y, z & 15) else {
             return false;
         };
-        let previous = chunk.connection_groups.get(&cell).copied();
-        if previous == group {
+        let previous = chunk
+            .connection_groups
+            .get(&cell)
+            .copied()
+            .unwrap_or_default();
+        let next = edit.apply(previous);
+        if previous == next {
             return false;
         }
         let chunk = Arc::make_mut(chunk);
-        chunk.write_group(cell, group);
+        chunk.write_connection_cell(cell, next);
         let (min_y, sections) = (chunk.min_y(), chunk.sections.len() as i32);
-        if previous.is_some() != group.is_some() {
+        if previous.is_empty() != next.is_empty() {
             self.chunks
-                .connection_group_changed(previous.is_some(), group.is_some());
+                .connection_group_changed(!previous.is_empty(), !next.is_empty());
         }
         if publish {
             self.mark_remesh_at(x, y, z, min_y, sections, false);
@@ -723,7 +751,7 @@ impl World {
         self.group_lifetime = Some(behaviours);
     }
 
-    /// Whether this transition ends the lifetime of a group at that cell.
+    /// Whether this transition ends the lifetime of a connection cell.
     pub(crate) fn replaces_connection_group(&self, old: BlockStateId, new: BlockStateId) -> bool {
         self.group_lifetime
             .as_ref()
@@ -731,9 +759,10 @@ impl World {
     }
 
     /// A committed replacement (including a fresh block entity of the same state)
-    /// clears this cell and publishes the clear with the current block state.
+    /// clears this cell, group and appearance, and publishes the clear with the current
+    /// block state.
     pub fn invalidate_replaced_group(&mut self, (x, y, z): (i32, i32, i32)) -> bool {
-        self.set_connection_group(x, y, z, None, true)
+        self.edit_connection_cell(x, y, z, CellEdit::Cell(ConnectionCell::default()), true)
     }
 
     /// Attach a fresh instance, even over a block of the same state. Payload updates to an
@@ -749,8 +778,8 @@ impl World {
         self.block_entities.replace(pos, entity);
     }
 
-    /// A replacement column carries its complete group map. Compare by cell once, before
-    /// adopting it, so a bundle never removes and re-adds an unchanged group.
+    /// A replacement column carries its complete connection cell map. Compare by cell once,
+    /// before adopting it, so a bundle never removes and re-adds an unchanged cell.
     pub fn dirty_connection_group_diff(&mut self, old: &Chunk, next: &Chunk) {
         let removed_or_changed = old.connection_groups.iter().filter_map(|(&cell, &value)| {
             (next.connection_groups.get(&cell) != Some(&value)).then_some(cell)

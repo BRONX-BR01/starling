@@ -118,10 +118,8 @@ impl ClientGame<'_> {
                 .world
                 .set_stored(pos.0, pos.1, pos.2, block.state);
         }
-        for ((x, y, z), group) in level.connection_groups {
-            self.common
-                .world
-                .set_connection_group_stored(x, y, z, group);
+        for ((x, y, z), cell) in level.connection_groups {
+            self.common.world.set_connection_cell_stored(x, y, z, cell);
         }
         for (owner, kept) in level.players {
             if matches!(owner, JournaledPlayer::Local(_)) {
@@ -153,7 +151,7 @@ impl ClientGame<'_> {
             }
             After::Block(_)
             | After::BulkBlocks(..)
-            | After::ConnectionGroup(..)
+            | After::ConnectionCell(..)
             | After::Changed(_)
             | After::ChangedWithoutHook(_)
             | After::ChangedHolder { .. } => {}
