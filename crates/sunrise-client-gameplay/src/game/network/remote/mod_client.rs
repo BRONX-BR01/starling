@@ -799,10 +799,10 @@ impl crate::game::ClientGame<'_> {
 
     /// Build client-side effective transformers from `base` and synced transform / oxidizable /
     /// waxable data-map rows via the shared `sunrise_sim::block_transform` precedence assembler.
-    pub(in crate::game::client_side) fn build_client_effective_transformers(
+    pub(in crate::game::client_side) fn build_client_effective_transformers<'rows>(
         &self,
         base: &Arc<sunrise_sim::block_transform::Transformers>,
-        lookup: impl Fn(&str, &str) -> Option<&[(String, sunrise_core::nbt::Tag)]>,
+        lookup: impl Fn(&str, &str) -> Option<&'rows [(String, sunrise_core::nbt::Tag)]>,
     ) -> Result<Arc<sunrise_sim::block_transform::Transformers>> {
         let block_table = &self.common.res.behaviours().table;
         let extra = sunrise_sim::block_transform::build_extra_from_synced_maps(

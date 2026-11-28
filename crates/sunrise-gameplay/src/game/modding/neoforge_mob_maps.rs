@@ -536,7 +536,7 @@ mod tests {
         );
 
         // 5. Staging refusal through production `load` keeps the previously published holder intact.
-        let holder = sunrise_world::worldgen::MonsterRoomMobs::default();
+        let holder = sunrise_world::worldgen::cave::MonsterRoomMobs::default();
         let initial =
             run(&[json!({"replace": true, "values": {"minecraft:creeper": 100}})]).unwrap();
         holder.publish(initial.snapshot.monster_room_mobs());
