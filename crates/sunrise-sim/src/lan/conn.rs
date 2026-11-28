@@ -1986,8 +1986,16 @@ fn login_and_configure(
             )?;
         }
     }
-    // Synced registry data maps negotiation (`RegistryDataMapNegotiation.run:36-62`).
-    if brand != "sunrise" {
+    // Synced registry data maps negotiation (`RegistryDataMapNegotiation.run:36-66`):
+    // complete immediately only when the peer lacks the channel and the server has no
+    // mandatory maps; otherwise send `sunrise:data_map_known` and wait for its reply.
+    let has_data_map_channel = payload_transport.epoch().is_some_and(|epoch| {
+        epoch.peer.engine_sends(
+            sunrise_protocol::payload_negotiation::Phase::Configuration,
+            crate::data_map_net::KNOWN_CHANNEL,
+        )
+    });
+    if !has_data_map_channel {
         if let Some(text) = crate::data_map_net::refuse_vanilla_reason(&shared.data_maps_known) {
             let reason =
                 sunrise_core::nbt::Tag::String(sunrise_core::nbt::JavaString::from(text.as_str()));
@@ -2004,20 +2012,13 @@ fn login_and_configure(
                 data,
             }),
         )?;
-        // When the server has any mandatory map, block for the client's reply before sending
-        // registries and verify the reply covers every server-mandatory map. When every server
-        // map is optional, keep configuration non-blocking: real Sunrise clients still process
-        // `sunrise:data_map_known` before `FinishConfiguration` (disconnecting if the server
-        // lacks any client-mandatory map, or replying into `c.channels.known_data_maps`).
-        if shared.data_maps_known.has_mandatory()
-            && let Some(text) = await_data_maps_reply(
-                c,
-                &shared.data_maps_known,
-                &mut info,
-                &payload_transport,
-                &mut payload_negotiation,
-            )?
-        {
+        if let Some(text) = await_data_maps_reply(
+            c,
+            &shared.data_maps_known,
+            &mut info,
+            &payload_transport,
+            &mut payload_negotiation,
+        )? {
             let reason =
                 sunrise_core::nbt::Tag::String(sunrise_core::nbt::JavaString::from(text.as_str()));
             let _ = send(c, cfg::Clientbound::Disconnect(cfg::Disconnect { reason }));
@@ -2154,8 +2155,8 @@ fn await_payload_answer(
     }
     Ok(())
 }
-/// Wait for a Sunrise client's `sunrise:data_map_known_reply` when the server has any
-/// `DataMapSync::Required` map, then verify the reply covers every server-mandatory map.
+/// Wait for a channel-capable peer's `sunrise:data_map_known_reply`, then verify the reply
+/// covers every server-mandatory map (`RegistryManager.handleKnownDataMapsReply`).
 fn await_data_maps_reply(
     c: &mut ConfigIo<'_>,
     server_known: &crate::data_map_net::LocalDataMaps,

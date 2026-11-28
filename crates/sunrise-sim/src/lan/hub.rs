@@ -1475,7 +1475,7 @@ impl Hub {
             {
                 g.send(&C::UpdateTags(self.sync.tags_for_brand(&g.brand)));
             }
-            crate::data_map_net::sync_connection(&g.sender, &self.lan.shared.data_maps_known);
+            crate::data_map_net::sync_connection(&g.sender);
         }
         self.send_permission_level(i);
         Some(i)
@@ -3149,10 +3149,7 @@ impl Hub {
         for guest in self.online_players() {
             guest.send(&C::UpdateTags(sync.tags_for_brand(&guest.brand)));
             if guest.brand == "sunrise" {
-                crate::data_map_net::sync_connection(
-                    &guest.sender,
-                    &self.lan.shared.data_maps_known,
-                );
+                crate::data_map_net::sync_connection(&guest.sender);
             }
         }
         // For each player: ClientboundUpdateRecipesPacket, then sendInitialRecipeBook.

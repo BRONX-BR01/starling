@@ -115,6 +115,9 @@ pub(crate) mod tests {
     pub(crate) mod damage_sound_tests {
         include!("damage_sound_tests.rs");
     }
+    pub(crate) mod data_map_sync_tests {
+        include!("data_map_sync_tests.rs");
+    }
     pub(crate) mod dig_abort_tests {
         include!("dig_abort_tests.rs");
     }
