@@ -991,12 +991,9 @@ impl crate::game::ClientGame<'_> {
                     size_answer: None,
                     attachment_lifetime: Default::default(),
                     rotation: [0.0, 0.0],
-                    join: Default::default(),
+                    core: sunrise_sim::entity_core::EntityCore::new(id, at, velocity),
                     no_gravity: false,
-                    id,
-                    position: at,
                     previous: at,
-                    velocity,
                     fuse: 80,
                     ticks: 0,
                     ground: Default::default(),
@@ -1015,14 +1012,11 @@ impl crate::game::ClientGame<'_> {
                 size_answer: None,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0, 0.0],
-                join: Default::default(),
-                id,
+                core: sunrise_sim::entity_core::EntityCore::new(id, at, velocity),
                 state: BlockStateId(data.max(0) as u32),
                 blocks_building: true,
                 start_pos: BlockPos::default(),
-                position: at,
                 previous: at,
-                velocity,
                 age: 0,
                 no_gravity: false,
                 portal: Default::default(),
@@ -1497,17 +1491,17 @@ pub(in crate::game) mod nested_spawn_tests {
         remove: bool,
     ) -> Vec<(u32, sunrise_sim::join_seq::JoinSeq)> {
         macro_rules! rows {
-            ($list:expr $(, $core:ident)?) => {{
+            ($list:expr) => {{
                 if remove {
                     let _ = $list.remove(1);
                 }
-                $list.iter().map(|e| (e.$($core .)?id, e.$($core .)?join)).collect()
+                $list.iter().map(|e| (e.core.id, e.core.join)).collect()
             }};
         }
         match point {
             Point::Falling => rows!(game.entities.falling),
             Point::Projectile => rows!(game.entities.projectiles),
-            Point::Trident => rows!(game.entities.tridents, core),
+            Point::Trident => rows!(game.entities.tridents),
             Point::RemoteRocket | Point::OwnRocket => rows!(game.entities.rockets),
         }
     }

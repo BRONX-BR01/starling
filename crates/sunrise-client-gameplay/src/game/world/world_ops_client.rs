@@ -621,7 +621,7 @@ impl crate::game::ClientGame<'_> {
                 dimension,
                 kind: Kind::Projectile,
             },
-            |entity| (entity.id, entity.join_seq()),
+            |entity| (entity.core.id, entity.join_seq()),
         );
         self.common.entities.dragon.bind_residency_specialized(
             &journal,

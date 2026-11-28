@@ -12,13 +12,8 @@ pub struct PrimedTnt {
     pub attachment_lifetime: sunrise_mod_runtime::attachments::AttachmentLifetime,
     /// `Entity.yRot` and `xRot` (`/tp`, `/data get ... Rotation`).
     pub rotation: [f32; 2],
-    /// When it joined its list (`sunrise_client::join_seq`); set by the list.
-    pub join: sunrise_sim::join_seq::JoinSeq,
-    /// The entity id a server tracks it by (0 until it is tracked).
-    pub id: u32,
-    pub position: Vec3,
+    pub core: sunrise_sim::entity_core::EntityCore,
     pub previous: Vec3,
-    pub velocity: Vec3,
     pub fuse: i32,
     /// `Entity.tickCount`: starts at 0, +1 each entity tick, not saved.
     pub ticks: u32,
@@ -352,7 +347,7 @@ pub fn tnt_general_seat(tnt: Vec3) -> Vec3 {
     tnt_seat(tnt, 0.0)
 }
 
-sunrise_sim::impl_joined!(PrimedTnt);
+sunrise_sim::impl_joined_core!(PrimedTnt);
 sunrise_mod_runtime::impl_attachment_lifetime!(PrimedTnt);
 
 impl EntityRules for PrimedTnt {

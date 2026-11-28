@@ -157,21 +157,21 @@ shared_parts!(Mob, Mob, |e, _game| Shared {
     literal_name: e.custom_name.as_deref(),
     ..Shared::default()
 });
-shared_parts!(ItemEntity, Item, |e, _game| Shared {
+shared_parts!(ItemEntity, Item.core, |e, _game| Shared {
     fire: Some(e.fire_ticks),
     collisions: [None, Some(e.vertical_collision), None, None],
     ..Shared::default()
 });
-shared_parts!(Boat, Boat, |e, _game| Shared {
+shared_parts!(Boat, Boat.core, |e, _game| Shared {
     fire: Some(e.fire_ticks),
     ticks_frozen: Some(e.ticks_frozen),
     ..Shared::default()
 });
-shared_parts!(Minecart, Cart, |e, _game| Shared {
+shared_parts!(Minecart, Cart.core, |e, _game| Shared {
     ticks_frozen: Some(e.ticks_frozen),
     ..Shared::default()
 });
-shared_parts!(ArmorStand, Stand, |e, _game| Shared {
+shared_parts!(ArmorStand, Stand.core, |e, _game| Shared {
     fire: Some(e.fire_ticks),
     air: Some(e.air),
     text: e.custom_name.as_ref(),
@@ -179,19 +179,19 @@ shared_parts!(ArmorStand, Stand, |e, _game| Shared {
     name_visible: Some(e.name_visible),
     ..Shared::default()
 });
-shared_parts!(PrimedTnt, Tnt);
-shared_parts!(FallingBlock, Falling, |e, _game| Shared {
+shared_parts!(PrimedTnt, Tnt.core);
+shared_parts!(FallingBlock, Falling.core, |e, _game| Shared {
     uuid: e.saved.as_ref().map(|s| s.0),
     fire: Some(e.fire_ticks),
     active_portal: Some(e.portal),
     ..Shared::default()
 });
-shared_parts!(ExperienceOrb, Orb, |e, _game| Shared {
+shared_parts!(ExperienceOrb, Orb.core, |e, _game| Shared {
     fire: Some(e.fire_ticks),
     air: Some(e.air),
     ..Shared::default()
 });
-shared_parts!(Projectile, Projectile, |e, game| Shared {
+shared_parts!(Projectile, Projectile.core, |e, game| Shared {
     uuid: e.uuid,
     fire: Some(e.arrow.as_ref().map_or(e.fire_ticks, |a| a.fire_ticks)),
     air: Some(e.air_supply),
@@ -199,7 +199,7 @@ shared_parts!(Projectile, Projectile, |e, game| Shared {
     portal: matches!(e.kind, ProjectileKind::EnderPearl).then(|| game.pearl_portal_cooldown(e.id)),
     ..Shared::default()
 });
-shared_parts!(Rocket, Rocket, |e, _game| Shared {
+shared_parts!(Rocket, Rocket.core, |e, _game| Shared {
     silent: Some(e.silent),
     ..Shared::default()
 });
@@ -207,7 +207,7 @@ shared_parts!(ThrownTrident, Trident.core, |e, _game| Shared {
     fire: Some(e.fire_ticks),
     ..Shared::default()
 });
-shared_parts!(GeneralRow, General, |e, _game| Shared {
+shared_parts!(GeneralRow, General.core, |e, _game| Shared {
     uuid: Some(e.uuid),
     fire: Some(e.base.fire_ticks),
     base: Some(e.base),
@@ -1072,7 +1072,7 @@ fn particle_options(
     p: &sunrise_level::particle_options::ParticleOptions,
     items: &Items,
 ) {
-    use mod_api::client::particles::PositionSource;
+    use mod_api::PositionSource;
     (
         discriminant(&p.ty),
         &p.block,

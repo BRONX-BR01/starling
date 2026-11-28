@@ -176,11 +176,11 @@ pub(crate) mod tests {
             ] {
                 game.summon_with_nbt(kind, [1.0, 70.0, 1.0], nbt).unwrap();
             }
-            pending!(game.entities.tnts);
-            pending!(game.entities.falling);
-            pending!(game.entities.projectiles);
+            pending_core!(game.entities.tnts);
+            pending_core!(game.entities.falling);
+            pending_core!(game.entities.projectiles);
             pending_core!(game.entities.tridents);
-            pending!(game.entities.rockets);
+            pending_core!(game.entities.rockets);
             let base = game.server.next_entity;
             let joined = game.persist.joined_seq;
             let announced = game.persist.live.clone();
@@ -241,9 +241,9 @@ pub(crate) mod tests {
                     .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
                 game.summon_with_nbt(kind, [2.0, 70.0, 1.0], nbt).unwrap();
                 match kind {
-                    "minecraft:tnt" => pending!(game.entities.tnts),
-                    "minecraft:falling_block" => pending!(game.entities.falling),
-                    _ => pending!(game.entities.rockets),
+                    "minecraft:tnt" => pending_core!(game.entities.tnts),
+                    "minecraft:falling_block" => pending_core!(game.entities.falling),
+                    _ => pending_core!(game.entities.rockets),
                 }
                 let base = game.server.next_entity;
                 let (Tag::Compound(tag), _) = sunrise_core::nbt::parse_snbt(nbt).unwrap() else {
@@ -377,7 +377,7 @@ pub(crate) mod tests {
                 macro_rules! bind_zero {
                     ($list:expr) => {{
                         let mut owner = $list.pop().unwrap();
-                        owner.id = 0;
+                        owner.core.id = 0;
                         owner.attachment_lifetime.bind(&mut values, &index, holder);
                         $list.push(owner);
                     }};
@@ -561,11 +561,8 @@ pub(crate) mod tests {
                         size_answer: None,
                         attachment_lifetime: Default::default(),
                         rotation: [0.0, 0.0],
-                        join: Default::default(),
-                        id: 0,
-                        position: Vec3::ZERO,
+                        core: sunrise_sim::entity_core::EntityCore::new(0, Vec3::ZERO, Vec3::ZERO),
                         previous: Vec3::ZERO,
-                        velocity: Vec3::ZERO,
                         fuse: 80,
                         ticks: 0,
                         ground: Default::default(),

@@ -96,13 +96,9 @@ impl CartKind {
 #[derive(Clone, Debug)]
 pub struct Minecart {
     pub attachment_lifetime: sunrise_mod_runtime::attachments::AttachmentLifetime,
-    /// When it joined its list (`sunrise_client::join_seq`); set by the list.
-    pub join: sunrise_sim::join_seq::JoinSeq,
-    pub id: u32,
+    pub core: sunrise_sim::entity_core::EntityCore,
     pub kind: CartKind,
-    pub position: Vec3,
     pub previous: Vec3,
-    pub velocity: Vec3,
     pub yaw: f32,
     pub previous_yaw: f32,
     pub pitch: f32,
@@ -402,13 +398,10 @@ impl Minecart {
     pub fn new(id: u32, kind: CartKind, position: Vec3) -> Self {
         Self {
             size_answer: None,
-            join: Default::default(),
+            core: sunrise_sim::entity_core::EntityCore::new(id, position, Vec3::ZERO),
             attachment_lifetime: Default::default(),
-            id,
             kind,
-            position,
             previous: position,
-            velocity: Vec3::ZERO,
             yaw: 0.0,
             previous_yaw: 0.0,
             pitch: 0.0,
@@ -837,7 +830,7 @@ pub fn furnace_speed(c: &Minecart, base: f64) -> f64 {
         base
     }
 }
-sunrise_sim::impl_joined!(Minecart);
+sunrise_sim::impl_joined_core!(Minecart);
 sunrise_mod_runtime::impl_attachment_lifetime!(Minecart);
 
 #[cfg(test)]

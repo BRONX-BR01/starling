@@ -720,16 +720,12 @@ pub enum Status {
 pub struct Boat {
     /// `Entity.xRot`: kept for `/tp` and `Rotation`; the kind turns only in yaw.
     pub pitch: f32,
-    /// When it joined its list (`sunrise_client::join_seq`); set by the list.
-    pub join: sunrise_sim::join_seq::JoinSeq,
+    pub core: sunrise_sim::entity_core::EntityCore,
     pub attachment_lifetime: sunrise_mod_runtime::attachments::AttachmentLifetime,
-    pub id: u32,
     /// Wood type (`oak`, `bamboo` for the raft).
     pub wood: Arc<str>,
     pub(in crate::game) type_names: [Arc<str>; 2],
-    pub position: Vec3,
     pub previous: Vec3,
-    pub velocity: Vec3,
     pub yaw: f32,
     pub previous_yaw: f32,
     pub delta_rotation: f32,
@@ -918,14 +914,11 @@ impl Boat {
         Self {
             size_answer: None,
             pitch: 0.0,
-            join: Default::default(),
+            core: sunrise_sim::entity_core::EntityCore::new(id, position, Vec3::ZERO),
             attachment_lifetime: Default::default(),
-            id,
             wood,
             type_names,
-            position,
             previous: position,
-            velocity: Vec3::ZERO,
             yaw,
             previous_yaw: yaw,
             delta_rotation: 0.0,
@@ -1231,7 +1224,7 @@ pub fn registered_boat_item<'a>(
     Some(boat)
 }
 
-sunrise_sim::impl_joined!(Boat);
+sunrise_sim::impl_joined_core!(Boat);
 sunrise_mod_runtime::impl_attachment_lifetime!(Boat);
 
 impl EntityRules for Boat {

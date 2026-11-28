@@ -1189,7 +1189,7 @@ impl crate::game::ServerGame<'_> {
             for index in 0..self.common.entities.rockets.len() {
                 let r = &self.common.entities.rockets[index];
                 if r.attached_to.is_none() && !r.attached {
-                    super::entity_residency::assign_resident_id!(
+                    super::entity_residency::assign_resident_core_id!(
                         self.common.entities.rockets,
                         index,
                         r,

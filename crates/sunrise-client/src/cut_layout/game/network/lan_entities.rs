@@ -10,7 +10,6 @@ pub(crate) mod tests {
         }};
     }
 
-    #[cfg(feature = "client")]
     macro_rules! pending_core {
         ($list:expr) => {{
             let list = &mut $list;
@@ -43,11 +42,11 @@ pub(crate) mod tests {
             ] {
                 game.summon_with_nbt(kind, [1.0, 70.0, 1.0], nbt).unwrap();
             }
-            pending!(game.entities.tnts);
-            pending!(game.entities.falling);
-            pending!(game.entities.projectiles);
+            pending_core!(game.entities.tnts);
+            pending_core!(game.entities.falling);
+            pending_core!(game.entities.projectiles);
             pending_core!(game.entities.tridents);
-            pending!(game.entities.rockets);
+            pending_core!(game.entities.rockets);
             pending!(game.entities.crystals);
             pending!(game.entities.ominous_spawners);
             pending!(game.entities.breath_clouds);
@@ -121,12 +120,12 @@ pub(crate) mod tests {
                 let mut slots =
                     crate::game::entity_server::taken_pass_tests::SlotIdentities::default();
                 if kind == "minecraft:arrow" {
-                    pending!(game.entities.projectiles);
+                    pending_core!(game.entities.projectiles);
                     game.entities
                         .projectiles
                         .for_each_mut(|p| slots.observe_one(p, epoch, 0));
                 } else {
-                    pending!(game.entities.falling);
+                    pending_core!(game.entities.falling);
                     slots.observe(&mut game.entities.falling, epoch, |f| f.id);
                 }
                 let before = game.server.next_entity;
@@ -170,11 +169,11 @@ pub(crate) mod tests {
         sunrise_gameplay::game::native_entity_refs::tests::with_game(|game| {
             game.summon_with_nbt("minecraft:arrow", [1.0, 70.0, 1.0], "{}")
                 .unwrap();
-            pending!(game.entities.projectiles);
+            pending_core!(game.entities.projectiles);
             let taken = game.take_entities();
             game.summon_with_nbt("minecraft:arrow", [2.0, 70.0, 1.0], "{}")
                 .unwrap();
-            pending!(game.entities.projectiles);
+            pending_core!(game.entities.projectiles);
             let base = game.server.next_entity;
             game.lan_assign_ids();
             assert_eq!(game.entities.projectiles[0].id, base + 1);

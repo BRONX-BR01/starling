@@ -1174,19 +1174,14 @@ pub struct FallingBlock {
     pub attachment_lifetime: sunrise_mod_runtime::attachments::AttachmentLifetime,
     /// `Entity.yRot` and `xRot` (`/tp`, `/data get ... Rotation`).
     pub rotation: [f32; 2],
-    /// When it joined its list (`sunrise_sim::join_seq`); set by the list.
-    pub join: sunrise_sim::join_seq::JoinSeq,
-    /// Its entity id: from the entity counter on the server, the server's on a client.
-    pub id: u32,
+    pub core: sunrise_sim::entity_core::EntityCore,
     pub state: BlockStateId,
     /// `FallingBlockEntity.fall` and `recreateFromPacket` set `blocksBuilding`;
     /// constructing an entity from NBT leaves the default false.
     pub blocks_building: bool,
     /// `DATA_START_POS`: spawn position used to select weighted block models.
     pub start_pos: BlockPos,
-    pub position: Vec3,
     pub previous: Vec3,
-    pub velocity: Vec3,
     /// `FallingBlockEntity.time`: signed, a save can start it below zero.
     pub age: i32,
     /// `Entity.isNoGravity`.
@@ -1215,7 +1210,7 @@ pub struct FallingBlock {
     pub size_answer: Option<sunrise_sim::pose::SizeAnswer>,
 }
 
-sunrise_sim::impl_joined!(FallingBlock);
+sunrise_sim::impl_joined_core!(FallingBlock);
 
 impl sunrise_sim::entity_rules::EntityRules for FallingBlock {
     fn is_no_gravity(&self) -> bool {
