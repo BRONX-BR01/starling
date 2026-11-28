@@ -382,10 +382,6 @@ impl Journal {
 }
 
 /// Zero-ID transitions for bound containers before their legacy Spawned event.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Pending ID container producers are not wired yet")
-)]
 pub(super) enum PendingIdChange {
     Install,
     Remove,
@@ -455,19 +451,11 @@ impl<T> Binding<T> {
             && self.journal.same_epoch(&other.journal)
     }
     /// Emit a zero-ID operation when only the storage join is available.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "Pending ID container producers are not wired yet")
-    )]
     pub(super) fn pending_membership(&self, join: JoinSeq, change: PendingIdChange) {
         self.emit_pending(join, change, IdentityDetails::default());
     }
 
     /// Emit a zero-ID operation with identity details borrowed from the body and its already read join.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "Pending ID container producers are not wired yet")
-    )]
     pub(super) fn pending_entity(&self, entity: &T, join: JoinSeq, change: PendingIdChange) {
         let details = match change {
             PendingIdChange::Install | PendingIdChange::PutBack => {
