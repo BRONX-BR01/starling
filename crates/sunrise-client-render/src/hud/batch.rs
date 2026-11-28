@@ -436,7 +436,8 @@ impl HudBatch {
     /// repeats of the sprite (`[1.5, 0.0]` is half way across the second), and every pixel
     /// samples the sprite's texel at that place of its own centre, as one quad per repeat would.
     /// The quad's vertices carry the sprite's atlas origin in `glint_uv` and its atlas extent in
-    /// `light` (two `f16`, width in the low half), which the shader's wrap reads.
+    /// `light` (two non-negative `f16`, width in the low half), which the shader's wrap decodes
+    /// with integer arithmetic, as GLSL 330 has no `unpackHalf2x16`.
     pub fn quad_tiled(
         &mut self,
         p: [[f32; 2]; 4],
