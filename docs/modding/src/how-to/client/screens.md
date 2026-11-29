@@ -491,12 +491,56 @@ eight-pixel travel so the scroll stays visible.
 The drawing helpers those widgets use are available to a mod's own controls:
 `DrawContext::scrolling_text` centres a label or slides it on the GUI clock,
 `DrawContext::ellipsize` cuts styled text to a width with `...` (trimming without one when even the
-ellipsis does not fit), `DrawContext::sprite_inscribed` fits a sprite at its aspect ratio, and
-`DrawContext::draw_menu_background_with_piping` draws the list background with vanilla's header and
-footer separators immediately above and below the panel.
+ellipsis does not fit), `DrawContext::wrap_text` splits styled text into lines at a width,
+`DrawContext::text_width_styled` measures a styled line, `DrawContext::sprite_inscribed` fits a
+sprite at its aspect ratio, `DrawContext::sprite_whole` draws a whole sprite at its
+`gui.scaling` (stretch, tile or nine-slice), `DrawContext::sprite_region` stretches a raw texture
+region, and `DrawContext::draw_menu_background_with_piping` draws the list background with vanilla's
+header and footer separators immediately above and below the panel.
 
 [`Slider`] and [`ScrollPanel`] own in-process callbacks (the change/content functions), so neither
 is a wire type; a mod mounts them rather than serialising them.
+
+### Vanilla controls
+
+The remaining vanilla and NeoForge controls are mounted the same way, with
+`event.widgets.add_widget(Box::new(...))`:
+
+- [`Checkbox`] (`Checkbox::new(rect, label, checked)`) flips on a click or Space/Enter (including
+  the keypad Enter) and runs `.on_change(|checked, host| ...)`; `set_checked` edits it silently.
+- [`CycleButton`] (`CycleButton::new(rect, values)`) steps through its values on a click or
+  Space/Enter, wrapping at the end; Shift reverses the step and the wheel moves it one value per
+  notch. It runs `.on_change(|index, host| ...)`.
+- [`SelectionList`] (`SelectionList::new(rect, entries, row_height)`) is an
+  `ObjectSelectionList`: it owns the scrollbar (row-half-per-notch wheel, relative drag,
+  arrow/Page/Home/End), selects a visible row on click, activates it on a double click or
+  Enter/Space, and clips both its drawing and its hit-testing to the padded row area. Entering
+  focus selects the first row, and an arrow with no row left returns unhandled so focus can leave
+  the list. `.on_select(...)` and `.on_activate(...)` configure it; clicks in the scrollbar column
+  are not row hits.
+- [`ImageWidget`] draws a GUI sprite at its rectangle honouring `gui.scaling`
+  (`ImageWidget::new(rect, sprite)`), or a raw texture region stretched into it
+  (`ImageWidget::texture(rect, sprite, region)`). NeoForge's resizable texture image,
+  [`ResizableImageWidget`], stretches the whole sprite (`.region([x, y, w, h])` for a raw region)
+  and takes `.tint(argb)`. Both are decoration and take no focus.
+- [`SpriteIconButton`] (`SpriteIconButton::new(rect, icon, label, on_press)`, or `icon_only`) draws
+  nine-sliced button art, its sprite icon and its label, and presses on a click or Space/Enter.
+  `.icon_layout(IconLayout::Centered | IconLayout::TextAndIcon)` and `.icon_size(px)` place the
+  icon; `TextAndIcon` puts it at the right and centres the label in the space left.
+- [`StringWidget`] is one left-aligned line, clamped with `...` when it overflows
+  (`.scrolling(true)` opts into vanilla's sliding line, `.centered(true)` centres it); 
+  [`MultiLineTextWidget`] wraps styled text to its width, one line per row, ellipsizes a cut last
+  row, and `.centered(true)` centres the lines. Both take `.color(argb)` and no focus.
+- [`SolidColorWidget`] (`SolidColorWidget::new(rect, argb)`) is NeoForge's plain colour fill.
+
+All interactive controls narrate themselves (a button's label, a cycle button's current and next
+value, a checkbox's state, a list's selected and hovered rows), and the whole-sprite methods
+distinguish the metadata-aware `blitSprite` path (`sprite_whole`) from a raw stretched texture
+region (`sprite_region`).
+
+`Button` already covers NeoForge's `ExtendedButton` (vanilla sprites nine-sliced at any size) and
+`UnicodeGlyphButton` (`.glyph_scale(scale)` on its label); `Slider` and `ScrollPanel` above cover
+`AbstractSliderButton`/`ExtendedSlider` and NeoForge's `ScrollPanel`.
 
 ### Opening a mod screen and synchronous transitions
 

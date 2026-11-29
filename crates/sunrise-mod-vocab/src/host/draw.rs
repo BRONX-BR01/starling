@@ -269,12 +269,55 @@ pub trait DrawContext {
         let _ = (text, width);
         unimplemented!("DrawContext::ellipsize")
     }
+    /// `GuiGraphicsExtractor.textWithWordWrap`'s layout: `text` split into lines no wider than
+    /// `width` GUI pixels, breaking at spaces where possible and inside a word only when it is
+    /// wider than the line. The width is floored to whole GUI pixels first, so a fractional width
+    /// gives the same layout as its floor. A single glyph wider than the whole width is kept on
+    /// its own line rather than split (vanilla `StringSplitter`'s exception), so that line can be
+    /// wider than `width`. Each line keeps the component styles it was built from, and an empty
+    /// or non-finite width, or text with no characters, returns an empty list. A line break
+    /// consumes the space it broke at. [`TextFormError`] when the text's component metadata cannot
+    /// be represented.
+    fn wrap_text(&self, text: &Text, width: f32) -> Result<Vec<Text>, TextFormError> {
+        let _ = (text, width);
+        unimplemented!("DrawContext::wrap_text")
+    }
+    /// `Font.width(Component)`: the width of styled `text` in GUI pixels, as the default font
+    /// measures it (component styles and children included). 0 for text with no drawn glyphs.
+    fn text_width_styled(&self, text: &Text) -> f32 {
+        let _ = text;
+        0.0
+    }
     /// `GuiGraphicsExtractorExtension.blitInscribed`: sprite `name` at its largest size that keeps
     /// its aspect ratio inside `rect` (`[x, y, w, h]` in GUI pixels), centred in it. False when
     /// the sprite is unknown or the rectangle has no area.
     fn sprite_inscribed(&mut self, name: &str, rect: [f32; 4]) -> bool {
         let _ = (name, rect);
         unimplemented!("DrawContext::sprite_inscribed")
+    }
+    /// `GuiGraphics.blitSprite` of the whole sprite `name` into `dst` (`[x, y, w, h]` in GUI
+    /// pixels), honouring the sprite's `gui.scaling`: nine-sliced, tiled, or stretched when it
+    /// has none. Every texel is multiplied by `tint` (`0xAARRGGBB`) when there is one. False when
+    /// the sprite is unknown or the rectangle has no area. Use [`Self::sprite_region`] for a raw
+    /// stretched sub-region instead of the metadata-aware whole sprite.
+    fn sprite_whole(&mut self, name: &str, dst: [f32; 4], tint: Option<u32>) -> bool {
+        let _ = (name, dst, tint);
+        unimplemented!("DrawContext::sprite_whole")
+    }
+    /// A raw stretched sub-region of sprite `name`: `src` (`[x, y, w, h]` in sprite pixels) drawn
+    /// into `dst` (`[x, y, w, h]` in GUI pixels), every texel multiplied by `tint`
+    /// (`0xAARRGGBB`) when there is one. Unlike [`Self::sprite_whole`] this ignores the sprite's
+    /// `gui.scaling`, so it is the right primitive for a texture region a widget resizes itself.
+    /// False when the sprite is unknown or either rectangle has no area.
+    fn sprite_region(
+        &mut self,
+        name: &str,
+        src: [f32; 4],
+        dst: [f32; 4],
+        tint: Option<u32>,
+    ) -> bool {
+        let _ = (name, src, dst, tint);
+        unimplemented!("DrawContext::sprite_region")
     }
     /// Repeats sprite `sprite` across `rect` (`[x, y, w, h]` in GUI pixels) with each tile
     /// sized `size` GUI pixels square, tinted by `argb`. False when the sprite is not in the HUD atlas.
