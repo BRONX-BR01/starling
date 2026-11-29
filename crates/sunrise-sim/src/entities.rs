@@ -184,6 +184,9 @@ pub struct ItemEntity {
     pub join: crate::join_seq::JoinSeq,
     pub health: i32,
     pub fire_ticks: i32,
+    /// `Entity.DATA_SHARED_FLAGS_ID` bit 0 (`FLAG_ONFIRE`), updated at the
+    /// `Entity.baseTick` boundary (`setSharedFlagOnFire`).
+    pub synced_fire: bool,
     pub id: u32,
     pub stack: ItemStack,
     pub thrower: Option<[i32; 4]>,
@@ -473,12 +476,12 @@ impl ItemEntity {
     }
     /// `EntityRenderer.getPackedLightCoords` for a dropped item: the level's
     /// sky light over the block light of the cell it is lit from, which
-    /// `EntityRenderer.getBlockLightLevel` puts at 15 while the item
-    /// `isOnFire`. `light` is the level's packed light (sky high, block low);
-    /// `environment_tick` clears the fire ticks of a fire-immune stack, as
-    /// `ItemEntity.fireImmune` makes it never on fire.
-    pub fn render_light(&self, light: u8) -> u32 {
-        let block = if self.fire_ticks > 0 { 15 } else { light & 15 };
+    /// `EntityRenderer.getBlockLightLevel` puts at 15 while `on_fire`
+    /// (`Entity.isOnFire` with `ItemEntity.fireImmune`: `!ItemStack.canBeHurtBy(inFire)`,
+    /// as `minecraft:item`'s entity type has `fire_immune = false`). `light` is the
+    /// level's packed light (sky high, block low).
+    pub fn render_light(light: u8, on_fire: bool) -> u32 {
+        let block = if on_fire { 15 } else { light & 15 };
         (u32::from(light >> 4) * 16) | ((u32::from(block) * 16) << 8)
     }
     pub fn bounds(&self) -> Aabb {
@@ -1601,8 +1604,9 @@ pub struct Painting {
     pub pos: [i32; 3],
     /// Direction.get2DDataValue: south 0, west 1, north 2, east 3.
     pub facing: u8,
-    pub variant: std::sync::Arc<str>,
-    /// Asset path for inline or synced custom variants; `None` looks up `variant`.
+    /// Registry key, absent for a direct (inline) variant.
+    pub variant: Option<std::sync::Arc<str>>,
+    /// Resolved texture asset for a synced holder. Otherwise, look up the asset by registry key.
     pub asset: Option<std::sync::Arc<str>>,
     pub width: i32,
     pub height: i32,
@@ -2095,13 +2099,21 @@ impl ArmorStand {
     }
     /// `Entity.isOnFire`: an immune stand does not count as burning.
     pub fn is_on_fire(&self) -> bool {
-        !self.mod_fire_immune && self.fire_ticks > 0
+        self.is_on_fire_with_synced(false)
+    }
+    /// `Entity.isOnFire` on a client, where the shared flag can show flames without a countdown.
+    pub fn is_on_fire_with_synced(&self, synced_on_fire: bool) -> bool {
+        !self.mod_fire_immune && (self.fire_ticks > 0 || synced_on_fire)
     }
     /// `EntityRenderer.getPackedLightCoords` for the cell `light_probe` chose:
     /// the level's sky light over the cell's block light, at 15 block light
     /// while the stand `isOnFire`. `light` is the level's packed light.
-    pub fn render_light(&self, light: u8) -> u32 {
-        let block = if self.is_on_fire() { 15 } else { light & 15 };
+    pub fn render_light(&self, light: u8, synced_on_fire: bool) -> u32 {
+        let block = if self.is_on_fire_with_synced(synced_on_fire) {
+            15
+        } else {
+            light & 15
+        };
         (u32::from(light >> 4) * 16) | ((u32::from(block) * 16) << 8)
     }
     /// The body's yaw `alpha` of the way through the tick
@@ -2774,6 +2786,7 @@ mod fire_environment_tests {
             ground: Default::default(),
             vertical_collision: false,
             age: 0,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,
@@ -2973,6 +2986,7 @@ mod destroyed_bundle_environment_tests {
             ground: Default::default(),
             vertical_collision: false,
             age: 0,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,
@@ -3030,6 +3044,7 @@ mod destroyed_bundle_environment_tests {
             ground: Default::default(),
             vertical_collision: false,
             age: 0,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,
@@ -3314,17 +3329,23 @@ mod armor_stand_light_tests {
     fn a_burning_stand_is_drawn_at_full_block_light() {
         let light = |sky: u8, block: u8| (sky << 4) | block;
         let cold = stand(0.5, 64.0, 0.5);
-        assert_eq!(cold.render_light(light(15, 0)), (15 * 16) as u32);
-        assert_eq!(cold.render_light(light(0, 9)), ((9 * 16) << 8) as u32);
+        assert_eq!(cold.render_light(light(15, 0), false), (15 * 16) as u32);
+        assert_eq!(
+            cold.render_light(light(0, 9), false),
+            ((9 * 16) << 8) as u32
+        );
         let burning = ArmorStand {
             fire_ticks: 100,
             ..stand(0.5, 64.0, 0.5)
         };
         assert_eq!(
-            burning.render_light(light(15, 0)),
+            burning.render_light(light(15, 0), false),
             ((15 * 16) | ((15 * 16) << 8)) as u32
         );
-        assert_eq!(burning.render_light(light(0, 0)), ((15 * 16) << 8) as u32);
+        assert_eq!(
+            burning.render_light(light(0, 0), false),
+            ((15 * 16) << 8) as u32
+        );
     }
 }
 #[cfg(test)]
@@ -3358,6 +3379,7 @@ mod merge_tests {
             ground: sunrise_world::ground_support::GroundState::from_ground_flag(true),
             vertical_collision: false,
             age,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,
@@ -3898,6 +3920,7 @@ mod honey_slide_tests {
             ground: Default::default(),
             vertical_collision: false,
             age: 10,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,
@@ -4004,6 +4027,7 @@ mod slime_bounce_tests {
             ground: sunrise_world::ground_support::GroundState::from_ground_flag(true),
             vertical_collision: false,
             age: 10,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,
@@ -4913,6 +4937,7 @@ mod item_destroyed_tests {
             ground: Default::default(),
             vertical_collision: false,
             age: 0,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,
@@ -5196,6 +5221,7 @@ mod dropped_item_light_tests {
             ground: Default::default(),
             vertical_collision: false,
             age: 0,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,
@@ -5249,21 +5275,15 @@ mod dropped_item_light_tests {
     #[test]
     fn a_burning_item_is_drawn_at_full_block_light() {
         let light = |sky: u8, block: u8| (sky << 4) | block;
-        let cold = item(64.0, 64.0);
-        assert_eq!(cold.render_light(light(15, 0)), (15 * 16) as u32);
-        assert_eq!(cold.render_light(light(0, 9)), ((9 * 16) << 8) as u32);
-        let burning = ItemEntity {
-            random: sunrise_core::random::LegacyRandom::new(0),
-            fire_ticks: 160,
-            ..item(64.0, 64.0)
-        };
-        // Daylight, dark block: the block light goes to 15, the sky stays.
+        assert_eq!(ItemEntity::render_light(light(15, 0), false), 15 * 16);
+        assert_eq!(ItemEntity::render_light(light(0, 9), false), (9 * 16) << 8);
+        // Daylight, dark block: burning puts block light at 15 while keeping sky light.
         assert_eq!(
-            burning.render_light(light(15, 0)),
-            ((15 * 16) | ((15 * 16) << 8)) as u32
+            ItemEntity::render_light(light(15, 0), true),
+            (15 * 16) | ((15 * 16) << 8)
         );
         // A dark cave: 15 block light, still no invented sky light.
-        assert_eq!(burning.render_light(light(0, 0)), ((15 * 16) << 8) as u32);
+        assert_eq!(ItemEntity::render_light(light(0, 0), true), (15 * 16) << 8);
     }
 }
 crate::impl_joined!(

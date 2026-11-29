@@ -18,7 +18,7 @@ again restores vanilla's behaviour completely.
 | Mouse Tweaks-style controls, sort buttons | `crates/sunrise-client-gameplay/src/game/interface/extras/mouse_tweaks.rs`, `crates/sunrise-client-gameplay/src/game/interface/extras/sorting.rs` |
 | Sort order and its clicks | `crates/sunrise-client/src/inv_sort.rs` (pure, unit tested) |
 | The music page's rows, and the pools it filters | `options_ui.rs` (`Page::Music`), `crates/sunrise-client/src/music.rs` (`track_groups`, `MusicManager::set_off`), `sound_events.rs` (`sound_except`) |
-| The settings page | `extras_ui.rs`, shown as **Options → Sunrise Settings... → Gameplay** (`sunrise_ui.rs`); dynamic lights and hiding block-break particles are on its Quality page instead (`graphics_ui.rs`), the shader pack key on its Shaders page, No AI on its AI Agent page (Tools) |
+| The settings page | `extras_ui.rs`, shown as **Options → Sunrise Settings... → Gameplay** (`sunrise_ui.rs`); dynamic lights and hiding block-break particles are on Video+'s Quality tab (`extras/mods/video-plus/`), the shader pack key on Shaders, No AI on AI Agent (Tools) |
 
 The settings are grouped by extra, under a header each, one to a row, and the strip
 under the list says what the row in focus or under the pointer does. An
@@ -76,8 +76,8 @@ The **FPS counter**, **Keystrokes** and **Zoom** are official native mods now (i
 horizon-rust/horizon-mods under `native/<name>/`, [mods.md](modding/src/players/installing-mods.md#sunrises-own-mods)), with the same look and
 options. Players install them from the launcher's Mods page, and the launcher builds them into the game
 ([modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md)). The game keeps
-the hook points they use (`crates/sunrise-gameplay-common/src/game/native_hooks/`, `crates/sunrise-gameplay/src/game/native_hooks/`, and `crates/sunrise-client-gameplay/src/game/native_hooks/`). Sunrise Settings' Gameplay page keeps a **Zoom** group while the
-mod is built in: its switch and Settings button.
+the hook points they use (`crates/sunrise-gameplay-common/src/game/native_hooks/`, `crates/sunrise-gameplay/src/game/native_hooks/`, and `crates/sunrise-client-gameplay/src/game/native_hooks/`). Zoom is one of them: install it from the launcher's registry and use its Config entry on the
+in-game Mods screen.
 
 ### Own name tag (`ownNameTag`, default off)
 - In third person (F5, either view), the player's own name shows above its head,

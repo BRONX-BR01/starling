@@ -12,7 +12,7 @@ impl crate::game::ServerGame<'_> {
         i: usize,
         moved: Vec3,
     ) {
-        let mut f = self.common.falling[i].clone();
+        let mut f = self.common.entities.falling[i].clone();
         if moved.y < 0.0 {
             f.fall_distance -= f64::from(moved.y as f32);
         }
@@ -24,7 +24,7 @@ impl crate::game::ServerGame<'_> {
             }
             f.fall_distance = 0.0;
         }
-        self.common.falling.update(i, |block| *block = f);
+        self.common.entities.falling.update(i, |block| *block = f);
     }
     /// FallingBlockEntity.tick: fall with 0.04 gravity and 0.98F drag, then land.
     /// One falling block's `tick`: places or drops its block in its own tick,
@@ -40,7 +40,7 @@ impl crate::game::ServerGame<'_> {
         // Like boats, tick an unbound state clone while the resident owner keeps
         // its slot. Extracting and reinserting every airborne block shifts the
         // whole list tail twice per entity, making a sand-filled cobweb O(n^2).
-        let mut f = self.common.falling[i].clone();
+        let mut f = self.common.entities.falling[i].clone();
         let from = f.position;
         let (id, join) = (f.id, f.join);
         self.with_entity_held_out(id, |game| {
@@ -54,7 +54,7 @@ impl crate::game::ServerGame<'_> {
                     .persist
                     .removals
                     .contains(&super::commands::Target::Falling(id))
-                    && game.falling.store_back(i, f)
+                    && game.entities.falling.store_back(i, f)
                 {
                     game.note_falling_tick(id, join, state);
                 }
@@ -69,7 +69,7 @@ impl crate::game::ServerGame<'_> {
                         .persist
                         .removals
                         .contains(&super::commands::Target::Falling(id))
-                        && game.falling.store_back(i, kept)
+                        && game.entities.falling.store_back(i, kept)
                     {
                         game.note_falling_tick(id, join, state);
                     }
@@ -89,33 +89,52 @@ impl crate::game::ServerGame<'_> {
             }
             // Only terminal owners leave storage. Carry the original lifetime
             // into the final state until placement, drops or travel finish.
-            let Some(mut owner) = game.falling.extract(join) else {
-                return Ok(());
-            };
-            sunrise_sim::join_seq::store_back(&mut owner, f);
-            if let Some(mut kept) = game.finish_falling_step(step, owner)
-                && !game
+            if let Some(state) = game.with_extracted_falling(i, id, join, |game, mut owner| {
+                sunrise_sim::join_seq::store_back(&mut owner, f);
+                let mut kept = game.finish_falling_step(step, owner)?;
+                if game
                     .persist
                     .removals
                     .contains(&super::commands::Target::Falling(id))
-            {
+                {
+                    return None;
+                }
                 // Entity.scale(getAirDrag()) ends the tick of a block that stays.
                 kept.velocity = sunrise_sim::entity_rules::scale_air_drag(kept.velocity);
                 let state = kept.state;
-                let falling = &mut game.common.falling;
-                falling.put_back(i.min(falling.len()), kept);
+                Some((kept, state))
+            }) {
                 game.note_falling_tick(id, join, state);
-                return Ok(());
             }
-            game.falling.retire_extracted(id, join);
-            crate::game::record_departure!(
-                game.common.dim,
-                id,
-                "minecraft:falling_block",
-                Some("discarded")
-            );
             Ok(())
         })
+    }
+    #[inline(always)]
+    fn with_extracted_falling<R>(
+        &mut self,
+        index: usize,
+        id: u32,
+        join: sunrise_sim::join_seq::JoinSeq,
+        work: impl FnOnce(&mut Self, FallingBlock) -> Option<(FallingBlock, R)>,
+    ) -> Option<R> {
+        let owner = self.common.entities.falling.extract(join)?;
+        match work(self, owner) {
+            Some((kept, result)) => {
+                let falling = &mut self.common.entities.falling;
+                falling.put_back(index.min(falling.len()), kept);
+                Some(result)
+            }
+            None => {
+                self.common.entities.falling.retire_extracted(id, join);
+                crate::game::record_departure!(
+                    self.common.dim,
+                    id,
+                    "minecraft:falling_block",
+                    Some("discarded")
+                );
+                None
+            }
+        }
     }
     /// The landing work of a falling block's tick: nothing for one gone, its item for one
     /// that dropped, or the landing decision for one on the ground (returning the block when

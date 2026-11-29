@@ -57,6 +57,7 @@ pub(in crate::game) struct PreparedModelFace {
 }
 
 impl PreparedModelFace {
+    #[inline]
     pub(in crate::game) fn new(
         quad: &sunrise_assets::bake::ModelQuad,
         sprite: sunrise_client::hud::Rect,
@@ -400,7 +401,7 @@ impl ClientGame<'_> {
         // Entity.shouldRenderAtSqrDistance: 64 times the bounding box's mean
         // edge, scaled by the view scale.
         let range = (WIDTH + HEIGHT + WIDTH) / 3.0 * 64.0 * self.view_scale();
-        for c in &self.common.carts[run] {
+        for c in &self.common.entities.carts[run] {
             if self.hides_as_camera(c.id) {
                 continue;
             }
@@ -466,6 +467,19 @@ impl ClientGame<'_> {
                 }
             }
             let render_position = Vec3::new(x + offset.x, y + offset.y, z + offset.z);
+            self.run_stock_render_state_modifiers(c.kind.id(), c.id, || {
+                super::native_render_state_modifiers::basic_entity_render_state(
+                    c.id,
+                    a,
+                    a,
+                    yaw,
+                    pitch,
+                    [render_position.x, render_position.y, render_position.z],
+                    [WIDTH as f32, HEIGHT as f32],
+                    (HEIGHT as f32) * 0.85,
+                    camera,
+                )
+            });
             let has_display = shown.as_ref().is_some_and(Option::is_some)
                 || (shown.is_none() && self.display_state(c).is_some());
             let culling = self.entity_cull_decision_in_bounds(
@@ -648,11 +662,12 @@ impl ClientGame<'_> {
         }
         if let Some(i) = self
             .common
+            .entities
             .carts
             .iter()
             .position(|c| c.id == id as u32 && c.kind == CartKind::Tnt)
         {
-            self.common.carts.update(i, |c| c.fuse = 80);
+            self.common.entities.carts.update(i, |c| c.fuse = 80);
         }
     }
     /// The model of a block drawn by its block-entity renderer, as a chest
@@ -683,6 +698,7 @@ impl ClientGame<'_> {
         let improved = self.minecart_improvements();
         let carts: Vec<CartSound> = self
             .common
+            .entities
             .carts
             .iter()
             .map(|c| CartSound {

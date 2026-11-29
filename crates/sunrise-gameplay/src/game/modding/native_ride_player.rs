@@ -65,6 +65,7 @@ impl crate::game::ServerGame<'_> {
         };
         let mob = self
             .common
+            .entities
             .mobs
             .iter()
             .find(|m| m.id == id && !m.removed)
@@ -118,6 +119,7 @@ impl crate::game::ServerGame<'_> {
             };
         if !self
             .common
+            .entities
             .mobs
             .iter()
             .any(|m| !m.removed && m.extra.mount.is_some_and(|v| is_player(self, v)))
@@ -126,6 +128,7 @@ impl crate::game::ServerGame<'_> {
         }
         let riders: Vec<(u32, u32)> = self
             .common
+            .entities
             .mobs
             .iter()
             .filter(|m| !m.removed)
@@ -185,15 +188,15 @@ impl crate::game::ServerGame<'_> {
             Vec3::new(low[0], low[1], low[2]),
             Vec3::new(high[0], high[1], high[2]),
         );
-        let m = &mut self.common.mobs[index];
+        let m = &mut self.common.entities.mobs[index];
         let offset = riders::vehicle_attachment(m, width);
         m.seated(vehicle, offset, player_box);
         m.previous = m.position;
+        m.extra.passenger = true;
         sunrise_sim::mobs::living::teleports::set_pos(m, Vec3::new(x, high[1] - offset, z));
         m.velocity = Vec3::ZERO;
         m.fall_distance = 0.0;
         m.ground.on_ground = false;
-        m.extra.passenger = true;
         m.ai.nav.stop();
         true
     }
@@ -261,9 +264,7 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game) fn vehicle_of_any(&self, id: u32) -> Option<u32> {
         match self.player_vehicle(id) {
             Some(player) => self.native_player_vehicle_id(player),
-            None => self
-                .native_vehicle_id(Target::Mob(id))
-                .or_else(|| self.native_vehicle_id(Target::General(id))),
+            None => crate::game::server_side::boarding::non_player_vehicle_of(self, id),
         }
     }
 
@@ -279,8 +280,6 @@ impl crate::game::ServerGame<'_> {
 use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
 
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
-
-use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt2 as _;
 
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt5 as _;
 

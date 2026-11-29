@@ -3,6 +3,7 @@
 //! T of four iron blocks (arms along X or Z, nothing beside the legs) an iron
 //! golem. Players placing the pumpkin and dispensers share it.
 use crate::game::ServerGame;
+use crate::game::server_side::lan_entities::advance_entity_id_counter;
 use sunrise_game_data::Result;
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
 use sunrise_sim::block_pattern::{
@@ -100,7 +101,8 @@ impl ServerGame<'_> {
         let id = self.create_triggered(kind, at, 0.0);
         // CarvedPumpkinBlock.trySpawnGolem: setPlayerCreated(true) on the iron golem.
         if kind == "minecraft:iron_golem"
-            && let Some(m) = id.and_then(|id| self.common.mobs.iter_mut().find(|m| m.id == id))
+            && let Some(m) =
+                id.and_then(|id| self.common.entities.mobs.iter_mut().find(|m| m.id == id))
         {
             m.extra.player_created = true;
         }
@@ -163,7 +165,8 @@ impl ServerGame<'_> {
                     .insert((below[0], below[1], below[2]), entity);
             }
         }
-        if let Some(m) = id.and_then(|id| self.common.mobs.iter_mut().find(|m| m.id == id)) {
+        if let Some(m) = id.and_then(|id| self.common.entities.mobs.iter_mut().find(|m| m.id == id))
+        {
             m.extra.variant = weather;
             let p = [m.position.x, m.position.y, m.position.z];
             self.server_play_sound("minecraft:entity.copper_golem.spawn", p, 1.0, 1.0);
@@ -176,7 +179,7 @@ impl ServerGame<'_> {
     /// (`WitherSkullBlock.checkSpawn`).
     pub(in crate::game) fn trigger_summoned(&mut self, id: Option<u32>, reach: f64) {
         let Some(built) = id
-            .and_then(|id| self.common.mobs.iter().find(|m| m.id == id))
+            .and_then(|id| self.common.entities.mobs.iter().find(|m| m.id == id))
             .cloned()
         else {
             return;
@@ -229,7 +232,7 @@ impl ServerGame<'_> {
         yaw: f32,
     ) -> Option<u32> {
         let t = self.common.res.mob_types().get(kind).cloned()?;
-        self.server.next_entity += 1;
+        advance_entity_id_counter(&mut self.server.next_entity);
         let mut mob = sunrise_sim::mobs::Mob::new(
             self.server.next_entity,
             t,
@@ -242,8 +245,8 @@ impl ServerGame<'_> {
         mob.previous_body_yaw = yaw;
         mob.previous_head_yaw = yaw;
         let id = mob.id;
-        self.common.mobs.push(mob);
-        self.admit_new_mobs(self.common.mobs.len() - 1);
+        self.common.entities.mobs.push(mob);
+        self.admit_new_mobs(self.common.entities.mobs.len() - 1);
         Some(id)
     }
     /// `CarvedPumpkinBlock.clearPatternBlocks`: every cell of the match
@@ -475,7 +478,10 @@ mod golem_heads_tests {
     }
 
     fn built(game: &ServerGame<'_>, kind: &str) -> bool {
-        game.mobs.iter().any(|m| m.kind.id == kind && !m.removed)
+        game.entities
+            .mobs
+            .iter()
+            .any(|m| m.kind.id == kind && !m.removed)
     }
 
     fn head_stands(game: &ServerGame<'_>, at: [i32; 3]) -> bool {
@@ -531,7 +537,7 @@ mod golem_heads_tests {
             put(game, [2, 65, 2], "minecraft:snow_block");
             put(game, [2, 66, 2], HEAD);
             assert!(built(game, "minecraft:snow_golem"));
-            game.mobs.clear();
+            game.entities.mobs.clear();
 
             set_tag(game, &[]);
             put(game, [2, 64, 2], "minecraft:snow_block");

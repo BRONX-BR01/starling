@@ -16,7 +16,7 @@ impl crate::game::ClientGame<'_> {
     ) {
         let orientation = glam::Mat4::from_quat(self.camera_orientation());
         // shouldRender: not while attached to an entity (`isAttachedToEntity`).
-        for r in self.common.rockets[run]
+        for r in self.common.entities.rockets[run]
             .iter()
             .filter(|r| !r.attached && r.attached_to.is_none() && !self.hides_as_camera(r.id))
         {
@@ -38,8 +38,23 @@ impl crate::game::ClientGame<'_> {
                 r.previous.y + (r.position.y - r.previous.y) * alpha,
                 r.previous.z + (r.position.z - r.previous.z) * alpha,
             );
+            self.run_stock_render_state_modifiers("minecraft:firework_rocket", r.id, || {
+                let partial = alpha as f32;
+                super::native_render_state_modifiers::basic_entity_render_state(
+                    r.id,
+                    partial,
+                    r.life as f32 + partial,
+                    0.0,
+                    0.0,
+                    p.to_array(),
+                    [0.25, 0.25],
+                    0.25 * 0.85,
+                    camera,
+                )
+            });
             // `updateForNonLiving`: GROUND, owned by the rocket.
-            let owner = owner_at(p.to_array(), 0.0, "minecraft:firework_rocket");
+            let mut owner = owner_at(p.to_array(), 0.0, "minecraft:firework_rocket");
+            owner.entity_id = Some(r.id);
             let state = self.resolve_item(&r.item, DisplayContext::Ground, Some(&owner), 0);
             if state.is_empty() {
                 continue;
@@ -68,7 +83,13 @@ impl crate::game::ClientGame<'_> {
     /// FireworkRocketEntity.handleEntityEvent: use the synchronized item data.
     pub(in crate::game::client_side) fn remote_firework_explosion(&mut self, id: i32) {
         let camera = self.common.eye_position();
-        if let Some(r) = self.common.rockets.iter().find(|r| r.id == id as u32) {
+        if let Some(r) = self
+            .common
+            .entities
+            .rockets
+            .iter()
+            .find(|r| r.id == id as u32)
+        {
             let at = [r.position.x, r.position.y, r.position.z];
             let v = [r.velocity.x, r.velocity.y, r.velocity.z];
             self.client.particles.0.fireworks(

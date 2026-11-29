@@ -11,20 +11,13 @@
 
 use super::entity_residency::{define_resident_access, resident_owners};
 use super::{
-    Dim, ExperienceOrb, FallingBlock, ItemEntity, Mob,
-    boats_common::Boat,
+    Dim, Mob,
     creaking::CreakingLevelState,
-    dragon_common,
-    dragon_parts_table::DragonSlot,
     entity_memory::{EntityMemory, OffLevel},
-    fireworks,
-    lightning_common::Bolt,
     minecarts,
     nether_portal::PortalLevelState,
-    ominous_item_spawner_common::OminousItemSpawner,
     raids::RaidLevelState,
     sculk_server::{SculkLevelState, SculkState},
-    tnt_common::PrimedTnt,
 };
 use mod_api::DimensionKey;
 use std::{
@@ -38,9 +31,10 @@ use sunrise_gameplay_common::game::GameGameExt3;
 use sunrise_gameplay_common::game::commands_common::{OtherEntity, Target};
 use sunrise_gameplay_common::game::end_state::EndLevelState;
 use sunrise_gameplay_common::game::entity::EntityLists;
+use sunrise_gameplay_common::game::entity_store::EntityStore;
 use sunrise_gameplay_common::game::residency_tick::ResidencyTickGameExt as _;
 use sunrise_gameplay_common::game::transactions::entities::EntityRemovalGameExt as _;
-use sunrise_gameplay_common::{hoppers::HopperState, leash_knot::Knot};
+use sunrise_gameplay_common::hoppers::HopperState;
 use sunrise_level::spans::time as span;
 use sunrise_level::world::World;
 use sunrise_level::{block_entity_ticks::BlockEntityLevelTicks, chunk_streamer::ChunkStreamer};
@@ -51,7 +45,6 @@ use sunrise_sim::join_seq::{
         table::{EntityLookup, Location, SourceEntity},
     },
 };
-use sunrise_sim::thrown_trident::ThrownTrident;
 use sunrise_sim::{
     random_tick_sections::RandomTickSections,
     save::SaveDir,
@@ -120,39 +113,39 @@ impl EntityCountView<'_> {
 
 // Both Game and Parked own these typed families. Keep their instrumentation in one list.
 macro_rules! entity_count_view {
-    ($level:expr, $projectiles:expr, $general:expr, $knots:expr, $others:expr) => {
+    ($store:expr, $others:expr) => {
         crate::game::levels::EntityCountView {
             fixed: [
-                ("minecraft:item", $level.dropped.len()),
-                ("minecraft:experience_orb", $level.orbs.len()),
-                ("minecraft:minecart", $level.carts.len()),
-                ("minecraft:boat", $level.boats.len()),
-                ("minecraft:falling_block", $level.falling.len()),
-                ("minecraft:painting", $level.paintings.len()),
-                ("minecraft:item_frame", $level.item_frames.len()),
-                ("minecraft:armor_stand", $level.armor_stands.len()),
-                ("minecraft:trident", $level.tridents.len()),
-                ("minecraft:firework_rocket", $level.rockets.len()),
-                ("minecraft:tnt", $level.tnts.len()),
-                ("minecraft:end_crystal", $level.crystals.len()),
-                ("minecraft:leash_knot", $knots.len()),
+                ("minecraft:item", $store.dropped.len()),
+                ("minecraft:experience_orb", $store.orbs.len()),
+                ("minecraft:minecart", $store.carts.len()),
+                ("minecraft:boat", $store.boats.len()),
+                ("minecraft:falling_block", $store.falling.len()),
+                ("minecraft:painting", $store.paintings.len()),
+                ("minecraft:item_frame", $store.item_frames.len()),
+                ("minecraft:armor_stand", $store.armor_stands.len()),
+                ("minecraft:trident", $store.tridents.len()),
+                ("minecraft:firework_rocket", $store.rockets.len()),
+                ("minecraft:tnt", $store.tnts.len()),
+                ("minecraft:end_crystal", $store.crystals.len()),
+                ("minecraft:leash_knot", $store.knots.len()),
                 (
                     "minecraft:ominous_item_spawner",
-                    $level.ominous_spawners.len(),
+                    $store.ominous_spawners.len(),
                 ),
-                ("minecraft:cushion", $level.cushions.len()),
-                ("minecraft:area_effect_cloud", $level.breath_clouds.len()),
-                ("minecraft:lightning_bolt", $level.bolts.len()),
-                ("minecraft:evoker_fangs", $level.fangs.perf_count()),
+                ("minecraft:cushion", $store.cushions.len()),
+                ("minecraft:area_effect_cloud", $store.breath_clouds.len()),
+                ("minecraft:lightning_bolt", $store.bolts.len()),
+                ("minecraft:evoker_fangs", $store.fangs.perf_count()),
                 // Multipart hitboxes are not independently admitted world entities.
                 (
                     "minecraft:ender_dragon",
-                    usize::from($level.dragon.as_ref().is_some()),
+                    usize::from($store.dragon.as_ref().is_some()),
                 ),
             ],
-            mobs: &$level.mobs,
-            projectiles: $projectiles,
-            general: $general,
+            mobs: &$store.mobs,
+            projectiles: &$store.projectiles,
+            general: &$store.general.rows,
             others: $others,
         }
     };
@@ -191,37 +184,17 @@ pub struct Parked {
     pub streaming: ChunkStreamer,
     end: EndLevelState,
     pub save: Arc<SaveDir>,
+    // Release streaming and the save reference before retiring entity bodies.
+    pub entities: EntityStore,
     block_ticks: Ticks,
     tick_chunks: TickChunkMembership,
     chunk_ticking: ChunkTickingLevelState,
     level_events: Vec<LevelEvent>,
     /// Entity portal processes and cooldowns belong to this level's entities.
     pub portal_states: PortalLevelState,
-    falling: sunrise_sim::join_seq::JoinList<FallingBlock, false>,
-    paintings: sunrise_sim::join_seq::JoinList<sunrise_sim::entities::Painting>,
-    item_frames: sunrise_sim::join_seq::JoinList<sunrise_sim::entities::ItemFrame>,
-    armor_stands: sunrise_sim::join_seq::JoinList<sunrise_sim::entities::ArmorStand>,
-    cushions: sunrise_sim::join_seq::JoinList<sunrise_sim::entities::Cushion>,
     others: sunrise_sim::join_seq::ResidentList<OtherEntity>,
-    fangs: sunrise_gameplay_common::game::fangs_common::FangState,
-    pub boats: sunrise_sim::join_seq::JoinList<Boat, false>,
-    pub carts: sunrise_sim::join_seq::JoinList<minecarts::Minecart, false>,
-    bolts: sunrise_sim::join_seq::ResidentList<Bolt>,
-    crystals: sunrise_sim::join_seq::JoinList<dragon_common::Crystal>,
-    dragon: DragonSlot,
-    breath_clouds: sunrise_sim::join_seq::ResidentList<dragon_common::Breath>,
-    tridents: sunrise_sim::join_seq::JoinList<ThrownTrident>,
-    rockets: sunrise_sim::join_seq::JoinList<fireworks::Rocket>,
-    ominous_spawners: sunrise_sim::join_seq::ResidentList<OminousItemSpawner>,
-    tnts: sunrise_sim::join_seq::JoinList<PrimedTnt>,
-    general: super::general::GeneralStore,
     hoppers: HashMap<(i32, i32, i32), HopperState>,
-    pub mobs: sunrise_sim::join_seq::JoinList<Mob>,
     knot_state: KnotLevelState,
-    knots: sunrise_sim::join_seq::JoinList<Knot>,
-    projectiles: sunrise_sim::join_seq::JoinList<sunrise_sim::projectiles::Projectile, false>,
-    dropped: sunrise_sim::join_seq::JoinList<ItemEntity>,
-    pub(in crate::game::server_side) orbs: sunrise_sim::join_seq::JoinList<ExperienceOrb>,
     persist: EntityMemory,
     lectern_pulses: Vec<((i32, i32, i32), i32)>,
     lid_openers: HashMap<(i32, i32, i32), i32>,
@@ -244,9 +217,26 @@ pub struct Parked {
 }
 
 impl Parked {
+    /// The parked level's ticket levels, for its readiness to send (`lan::hub::LevelNow`).
+    pub(in crate::game) fn ticket_levels(&self) -> sunrise_sim::ticket_levels::Levels {
+        self.chunk_ticking.tickets.levels()
+    }
     #[cfg(test)]
     pub(in crate::game::server_side) fn replace_save_for_test(&mut self, save: Arc<SaveDir>) {
         self.save = save;
+    }
+
+    #[inline(always)]
+    fn extract_mob_passenger_for_transfer(&mut self, id: u32) -> Option<Mob> {
+        if let Some(index) = self.entities.mobs.iter().position(|m| m.id == id) {
+            Some(self.entities.mobs.remove_for_transfer(index))
+        } else {
+            // Boats and carts are only roots, which the caller takes.
+            match self.persist.off_level.remove(&id) {
+                Some(OffLevel::Mob(mob)) => Some(mob),
+                _ => None,
+            }
+        }
     }
 
     /// The exact body restored by a cross-level transfer during natural-spawn admission.
@@ -256,7 +246,7 @@ impl Parked {
         join: sunrise_sim::join_seq::JoinSeq,
     ) -> Option<(&Mob, Option<mod_api::EntityTags<'_>>)> {
         let mob = if join.is_joined() {
-            &self.mobs[self.mobs.locate(join)?]
+            &self.entities.mobs[self.entities.mobs.locate(join)?]
         } else {
             self.persist.off_level.get(&id)?.as_mob()?
         };
@@ -277,10 +267,12 @@ impl Parked {
         mut obstructs: impl FnMut(sunrise_core::geometry::Aabb) -> bool,
     ) -> bool {
         if self
+            .entities
             .mobs
             .iter()
             .any(|m| !m.removed && obstructs(m.bounds()))
             || self
+                .entities
                 .dragon
                 .as_ref()
                 .is_some_and(|dragon| obstructs(dragon.body_bounds()))
@@ -288,35 +280,28 @@ impl Parked {
             return true;
         }
         let entities = EntityLists {
-            mobs: &self.mobs,
-            dropped: &self.dropped,
-            boats: &self.boats,
-            carts: &self.carts,
-            armor_stands: &self.armor_stands,
-            tnts: &self.tnts,
-            falling: &self.falling,
-            orbs: &self.orbs,
-            projectiles: &self.projectiles,
-            rockets: &self.rockets,
-            tridents: &self.tridents,
-            general: &self.general.rows,
+            mobs: &self.entities.mobs,
+            dropped: &self.entities.dropped,
+            boats: &self.entities.boats,
+            carts: &self.entities.carts,
+            armor_stands: &self.entities.armor_stands,
+            tnts: &self.entities.tnts,
+            falling: &self.entities.falling,
+            orbs: &self.entities.orbs,
+            projectiles: &self.entities.projectiles,
+            rockets: &self.entities.rockets,
+            tridents: &self.entities.tridents,
+            general: &self.entities.general.rows,
         };
         entities
             .non_mob_building_blocker_boxes(
-                self.carts.iter().map(minecarts::Minecart::bounds),
-                &self.crystals,
+                self.entities.carts.iter().map(minecarts::Minecart::bounds),
+                &self.entities.crystals,
             )
             .any(obstructs)
     }
 
-    resident_owners!(
-        define_resident_access,
-        self,
-        projectiles,
-        knots,
-        general.rows,
-        others
-    );
+    resident_owners!(define_resident_access, self, others);
 }
 
 impl crate::game::ServerGame<'_> {
@@ -398,13 +383,12 @@ impl crate::game::ServerGame<'_> {
             return false;
         };
         match value {
-            Target::Mob(_) => {
-                (parked.mobs.locate(location.join)).is_some_and(|i| parked.mobs[i].alive())
-            }
-            Target::Stand(_) => (parked.armor_stands.locate(location.join))
-                .is_some_and(|i| parked.armor_stands[i].health > 0.0),
+            Target::Mob(_) => (parked.entities.mobs.locate(location.join))
+                .is_some_and(|i| parked.entities.mobs[i].alive()),
+            Target::Stand(_) => (parked.entities.armor_stands.locate(location.join))
+                .is_some_and(|i| parked.entities.armor_stands[i].health > 0.0),
             Target::Dragon(id) => {
-                (parked.dragon.as_ref()).is_some_and(|d| d.id == id && d.health > 0.0)
+                (parked.entities.dragon.as_ref()).is_some_and(|d| d.id == id && d.health > 0.0)
             }
             _ => false,
         }
@@ -884,6 +868,15 @@ impl Levels {
         }
     }
 
+    pub(in crate::game::server_side) fn install_attachment_codec_context(
+        &self,
+        codec: sunrise_mod_runtime::attachments::SharedCodecContext,
+    ) {
+        for level in self.parked.values() {
+            level.save.install_codec_context(codec.clone());
+        }
+    }
+
     /// The generators of the parked levels, for the world snapshots their workers read.
     pub(in crate::game::server_side) fn parked_terrains(
         &self,
@@ -936,6 +929,7 @@ impl Levels {
     ) -> bool {
         self.parked.get(&dim).is_some_and(|parked| {
             parked
+                .entities
                 .general
                 .rows
                 .iter()
@@ -947,26 +941,26 @@ impl Levels {
     pub(in crate::game::server_side) fn parked_entity_count(&self, dim: Dim) -> Option<usize> {
         let l = self.parked.get(&dim)?;
         Some(
-            l.mobs.iter().filter(|m| !m.removed).count()
-                + l.dropped.len()
-                + l.orbs.len()
-                + l.projectiles.len()
-                + l.carts.len()
-                + l.boats.len()
-                + l.falling.len()
-                + l.paintings.len()
-                + l.item_frames.len()
-                + l.armor_stands.len()
-                + l.cushions.len()
-                + l.tridents.len()
-                + l.rockets.len()
-                + l.tnts.len(),
+            l.entities.mobs.iter().filter(|m| !m.removed).count()
+                + l.entities.dropped.len()
+                + l.entities.orbs.len()
+                + l.entities.projectiles.len()
+                + l.entities.carts.len()
+                + l.entities.boats.len()
+                + l.entities.falling.len()
+                + l.entities.paintings.len()
+                + l.entities.item_frames.len()
+                + l.entities.armor_stands.len()
+                + l.entities.cushions.len()
+                + l.entities.tridents.len()
+                + l.entities.rockets.len()
+                + l.entities.tnts.len(),
         )
     }
 
     /// The mobs of a parked level.
     pub(in crate::game::server_side) fn parked_mobs(&self, dim: Dim) -> Option<&[Mob]> {
-        self.parked.get(&dim).map(|level| &*level.mobs)
+        self.parked.get(&dim).map(|level| &*level.entities.mobs)
     }
 
     pub(in crate::game::server_side) fn parked_perf_views(
@@ -976,13 +970,7 @@ impl Levels {
             (
                 dim,
                 &level.world,
-                entity_count_view!(
-                    level,
-                    &level.projectiles,
-                    &level.general.rows,
-                    &level.knots,
-                    &level.others
-                ),
+                entity_count_view!(level.entities, &level.others),
             )
         })
     }
@@ -995,11 +983,11 @@ impl Levels {
     ) -> Option<[usize; 5]> {
         self.parked.get(&dim).map(|l| {
             [
-                l.dropped.len(),
-                l.orbs.len(),
-                l.projectiles.len(),
-                l.carts.len(),
-                l.boats.len(),
+                l.entities.dropped.len(),
+                l.entities.orbs.len(),
+                l.entities.projectiles.len(),
+                l.entities.carts.len(),
+                l.entities.boats.len(),
             ]
         })
     }
@@ -1026,37 +1014,16 @@ fn box_parked(
         streaming,
         end: EndLevelState::new(locator),
         save,
+        entities: Default::default(),
         block_ticks: Ticks::new(seed as i32),
         tick_chunks: Default::default(),
         chunk_ticking: Default::default(),
         level_events: Vec::new(),
         portal_states: Default::default(),
-        falling: Default::default(),
-        paintings: Default::default(),
-        item_frames: Default::default(),
-        armor_stands: Default::default(),
-        cushions: Default::default(),
         others: Default::default(),
-        fangs: Default::default(),
-        boats: Default::default(),
-        carts: Default::default(),
-        bolts: Default::default(),
-        crystals: Default::default(),
-        dragon: Default::default(),
-        breath_clouds: Default::default(),
-        tridents: Default::default(),
-        rockets: Default::default(),
-        ominous_spawners: Default::default(),
-        tnts: Default::default(),
-        general: Default::default(),
         hoppers: HashMap::new(),
         chunk_spawn_enemies: true,
-        mobs: Default::default(),
         knot_state: Default::default(),
-        knots: Default::default(),
-        projectiles: Default::default(),
-        dropped: Default::default(),
-        orbs: Default::default(),
         persist: Default::default(),
         lectern_pulses: Vec::new(),
         lid_openers: HashMap::new(),
@@ -1098,7 +1065,7 @@ impl crate::game::ServerGame<'_> {
                         &base_conditions,
                         &self.common.options.resources,
                         &enabled,
-                    );
+                    )?;
                 super::world_loading::worldgen_overrides_of(&self.server.fns.0.data, &conditions)?.0
             }
         };
@@ -1119,6 +1086,7 @@ impl crate::game::ServerGame<'_> {
             self.server.save.0.save_failure_reporter().clone(),
         )?;
         self.bind_chunk_disk_worker(&save, dim);
+        self.install_save_codec_context(&save);
         save.install_profession_snapshot(self.stations().professions.clone());
         if let Some(terrain) = &locator {
             terrain.set_mob_maps(self.mob_map_snapshot());
@@ -1287,7 +1255,7 @@ impl crate::game::ServerGame<'_> {
 
     /// Stream the level in place until each chunk its tickets make block
     /// ticking is a ticking chunk (lit, with its neighbours loaded).
-    fn wait_for_ticket_chunks(&mut self, deadline: Instant) {
+    pub(in crate::game::server_side) fn wait_for_ticket_chunks(&mut self, deadline: Instant) {
         // Forced chunks are checked two chunks out (their ticket block ticks one).
         // A `PORTAL` ticket's chunks are streamed as an area of their own (the
         // network tick does it, which hasn't run yet), whose chunks out to its
@@ -1330,6 +1298,11 @@ impl crate::game::ServerGame<'_> {
     /// Exchange the level in place with `p`.
     fn swap_level(&mut self, p: &mut Parked) {
         use std::mem::swap;
+        // Caches registered while this level was in place must re-check once it is parked.
+        self.common
+            .world
+            .capability_generations
+            .invalidate_all_listeners();
         swap(&mut self.common.world, &mut p.world);
         // The carrier first-use gate belongs to the world, not the
         // level: a level swap keeps it.
@@ -1343,31 +1316,10 @@ impl crate::game::ServerGame<'_> {
         swap(&mut self.server.chunk_ticking, &mut p.chunk_ticking);
         swap(&mut self.common.level_events, &mut p.level_events);
         self.server.portals.swap_level(&mut p.portal_states);
-        swap(&mut self.common.falling, &mut p.falling);
-        swap(&mut self.common.paintings, &mut p.paintings);
-        swap(&mut self.common.item_frames, &mut p.item_frames);
-        swap(&mut self.common.armor_stands, &mut p.armor_stands);
-        swap(&mut self.common.cushions, &mut p.cushions);
+        swap(&mut self.common.entities, &mut p.entities);
         swap(&mut self.server.others.0, &mut p.others);
-        swap(&mut self.common.fangs, &mut p.fangs);
-        swap(&mut self.common.boats, &mut p.boats);
-        swap(&mut self.common.carts, &mut p.carts);
-        swap(&mut self.common.bolts, &mut p.bolts);
-        swap(&mut self.common.crystals, &mut p.crystals);
-        swap(&mut self.common.dragon, &mut p.dragon);
-        swap(&mut self.common.breath_clouds, &mut p.breath_clouds);
-        swap(&mut self.common.tridents, &mut p.tridents);
-        swap(&mut self.common.rockets, &mut p.rockets);
-        swap(&mut self.common.ominous_spawners, &mut p.ominous_spawners);
-        swap(&mut self.common.tnts, &mut p.tnts);
         swap(&mut self.server.hoppers, &mut p.hoppers);
-        swap(&mut self.common.mobs, &mut p.mobs);
         swap(&mut self.server.knot_state, &mut p.knot_state);
-        swap(&mut self.common.resident_entities.knots, &mut p.knots);
-        swap(&mut self.common.resident_entities.general, &mut p.general);
-        swap(&mut self.common.creatures.projectiles, &mut p.projectiles);
-        swap(&mut self.common.dropped, &mut p.dropped);
-        swap(&mut self.common.orbs, &mut p.orbs);
         swap(&mut self.common.persist, &mut p.persist);
         swap(&mut self.server.lectern_pulses, &mut p.lectern_pulses);
         swap(&mut self.server.lid_openers, &mut p.lid_openers);
@@ -1456,8 +1408,9 @@ impl crate::game::ServerGame<'_> {
         mut id: u32,
     ) -> Option<u32> {
         let p = self.server.levels.0.parked.get(&from)?;
-        for _ in 0..=p.mobs.len() + p.persist.off_level.len() + 1 {
+        for _ in 0..=p.entities.mobs.len() + p.persist.off_level.len() + 1 {
             let mob = p
+                .entities
                 .mobs
                 .iter()
                 .find(|m| m.id == id)
@@ -1468,8 +1421,8 @@ impl crate::game::ServerGame<'_> {
                 continue;
             }
             let present = mob.is_some()
-                || p.boats.iter().any(|b| b.id == id)
-                || p.carts.iter().any(|c| c.id == id);
+                || p.entities.boats.iter().any(|b| b.id == id)
+                || p.entities.carts.iter().any(|c| c.id == id);
             let removed = p
                 .persist
                 .removals
@@ -1497,6 +1450,7 @@ impl crate::game::ServerGame<'_> {
             return Vec::new();
         };
         let mut edges: Vec<_> = p
+            .entities
             .mobs
             .iter()
             .chain(p.persist.off_level.values().filter_map(OffLevel::as_mob))
@@ -1532,16 +1486,7 @@ impl crate::game::ServerGame<'_> {
             if let Some(state) = p.portal_states.entities.remove(&id) {
                 self.server.portals.level.entities.insert(id, state);
             }
-            let mob = if let Some(index) = p.mobs.iter().position(|m| m.id == id) {
-                Some(p.mobs.remove_for_transfer(index))
-            } else {
-                // Boats and carts are only roots, which the caller takes.
-                match p.persist.off_level.remove(&id) {
-                    Some(OffLevel::Mob(mob)) => Some(mob),
-                    _ => None,
-                }
-            };
-            if let Some(mut mob) = mob {
+            if let Some(mut mob) = p.extract_mob_passenger_for_transfer(id) {
                 mob.join = sunrise_sim::join_seq::JoinSeq::UNJOINED;
                 moved.push(mob);
             }
@@ -1571,13 +1516,13 @@ impl crate::game::ServerGame<'_> {
         let level = self.common.dim;
         self.common.entity_attachments.move_collider(id, level);
         if self.uuid_admission_refused(self.common.persist.uuids.get(&id).copied()) {
-            self.common.persist.off_level.insert(id, object);
+            self.retain_refused_admission(id, object);
             return;
         }
         match object {
-            OffLevel::Mob(mob) => self.common.mobs.push(mob),
-            OffLevel::Boat(boat) => self.common.boats.push(boat),
-            OffLevel::Cart(cart) => self.common.carts.push(cart),
+            OffLevel::Mob(mob) => self.common.entities.mobs.push(mob),
+            OffLevel::Boat(boat) => self.common.entities.boats.push(boat),
+            OffLevel::Cart(cart) => self.common.entities.carts.push(cart),
         }
     }
 
@@ -1821,13 +1766,7 @@ impl crate::game::ServerGame<'_> {
             // server tick is in it when the tick ends (`addDuringTeleport`).
             if running == Some(true) {
                 let _span = sunrise_level::spans::guard("late_portal_arrivals");
-                let mut moved = false;
-                for &earlier in &order[..k] {
-                    if self.has_portal_arrivals(earlier) && self.enter_level(earlier).is_ok() {
-                        self.land_portal_arrivals();
-                        moved = true;
-                    }
-                }
+                let moved = self.land_arrivals_in_earlier_levels(&order[..k]);
                 if moved && k + 1 < n {
                     result = self.enter_level(dim);
                     if result.is_err() {
@@ -1921,7 +1860,7 @@ impl crate::game::ServerGame<'_> {
         let wall = method.as_secs_f32() * 1000.0;
         let cpu = sunrise_level::spans::thread_cpu()
             .zip(cpu)
-            .map(|(end, start)| (end - start).as_secs_f32() * 1000.0);
+            .map(|(end, start)| end.saturating_sub(start).as_secs_f32() * 1000.0);
         // Taken every tick: nothing else takes this thread's spans.
         let raw = sunrise_level::spans::take_raw();
         // The spans go to the slow ring; whose packets or events took the tick stays in the owner's log.
@@ -2500,6 +2439,18 @@ impl crate::game::ServerGame<'_> {
 }
 
 impl crate::game::ServerGame<'_> {
+    #[inline(always)]
+    fn land_arrivals_in_earlier_levels(&mut self, earlier_levels: &[Dim]) -> bool {
+        let mut moved = false;
+        for &earlier in earlier_levels {
+            if self.has_portal_arrivals(earlier) && self.enter_level(earlier).is_ok() {
+                self.land_portal_arrivals();
+                moved = true;
+            }
+        }
+        moved
+    }
+
     /// Rebind only an already-owning transfer, before installing it in this level.
     /// Memory still belongs to the parked source until the caller moves it.
     pub fn rebind_transferred_entity(
@@ -2824,8 +2775,11 @@ mod tests {
                     assert!(game.world.modified.contains(&(0, 0)));
                     assert!(!game.world.chunks.contains_key(&(1, 0)));
                     assert!(!game.world.modified.contains(&(1, 0)));
-                    assert_eq!(game.dropped.len(), 1);
-                    assert_eq!(game.dropped[0].stack.item.as_ref(), "minecraft:diamond");
+                    assert_eq!(game.entities.dropped.len(), 1);
+                    assert_eq!(
+                        game.entities.dropped[0].stack.item.as_ref(),
+                        "minecraft:diamond"
+                    );
                     assert_eq!(disk.load_entities(0, 0).unwrap(), [previous]);
                     let neighbor = disk.load_entities(1, 0).unwrap();
                     assert_eq!(neighbor.len(), 1);
@@ -2841,6 +2795,33 @@ mod tests {
             *notices.lock().unwrap(),
             [Notice::Chunk([1, 0]), Notice::Entities([1, 0], 1)]
         );
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn destructive_entity_snapshot_captures_rows_before_section_eviction() {
+        use crate::game::native_entity_refs::tests::with_resident_game;
+        use std::collections::HashSet;
+        use sunrise_items::items::ItemStack;
+
+        with_resident_game(|game| {
+            game.spawn_item(
+                ItemStack::new("minecraft:diamond", 1),
+                [0.5, 64.0, 0.5],
+                [0.0; 3],
+                0,
+            );
+            let id = game.common.entities.dropped[0].id;
+            let uuid = game.uuid_for(id);
+            let sections = game.entity_chunks(&HashSet::from([(0, 0)]), true);
+            assert_eq!(sections.len(), 1);
+            let (chunk, records) = &sections[0];
+            assert_eq!(*chunk, (0, 0));
+            assert_eq!(records.len(), 1);
+            assert_eq!(sunrise_sim::entity_nbt::uuid(&records[0]), Some(uuid));
+            assert!(game.common.entities.dropped.is_empty());
+            assert!(!game.common.persist.uuids.contains_key(&id));
+        });
     }
 
     #[test]
@@ -3835,6 +3816,82 @@ mod tests {
                 assert_eq!(parked_ow.lan_queues.critical_hits, vec![(None, 602, false)]);
                 assert_eq!(parked_ow.lan_queues.critical_hits.as_ptr(), ow_crit_ptr);
             });
+        });
+    }
+}
+
+#[cfg(test)]
+mod departure_order_tests {
+    use super::*;
+    use crate::game::{
+        native_entity_refs::tests::with_resident_game,
+        nether_portal::{Arrival, Plan, TransferredArrivalState},
+    };
+    use sunrise_core::{geometry::Vec3, nbt::Tag, position::BlockPos};
+    use sunrise_level::chunk::Chunk;
+
+    #[test]
+    #[ignore = "daily"]
+    fn mounted_portal_arrival_lands_passenger_before_root_in_an_earlier_level() {
+        with_resident_game(|game| {
+            let saves = tempfile::tempdir().unwrap();
+            game.server.world_root = saves.path().to_owned();
+            let earlier = game.common.dim;
+            let layout = game.common.world.layout();
+            for x in -1..=1 {
+                for z in -1..=1 {
+                    game.server
+                        .streaming
+                        .insert_remote(&mut game.common.world, Chunk::with_layout(x, z, layout));
+                }
+            }
+            game.common
+                .world
+                .loaded_entities
+                .push(((5, 5), vec![Tag::Int(17).into()]));
+            game.enter_level(Dim::End).unwrap();
+
+            let boat = game.take_entity_id();
+            let rider = game.take_entity_id();
+            let at = Vec3::new(0.5, 64.0, 0.5);
+            game.common.entities.boats.push(
+                sunrise_gameplay_common::game::boats_common::Boat::new(boat, "oak".into(), at, 0.0),
+            );
+            let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            let mut mob = Mob::new(rider, kind, at, 0.0);
+            mob.extra.mount = Some(boat);
+            mob.extra.passenger = true;
+            game.common.entities.mobs.push(mob);
+            let tag = game.vehicle_tree_nbt_for(boat, true).unwrap();
+            let state = game.capture_vehicle_tree_state(boat).unwrap();
+            game.remove_portal_vehicle_tree(boat);
+            game.server.portals.arrivals.push(Arrival {
+                plan: Plan::end_portal(Dim::End, earlier, BlockPos::new(0, 64, 0), 1.0, 1.0),
+                tag,
+                tnt_used_portal: false,
+                transferred: Some(TransferredArrivalState::VehicleTree(state)),
+            });
+            assert!(!game.land_arrivals_in_earlier_levels(&[]));
+            assert_eq!(game.server.portals.arrivals.len(), 1);
+
+            assert!(game.land_arrivals_in_earlier_levels(&[earlier]));
+
+            assert_eq!(game.common.dim, earlier);
+            assert!(game.server.portals.arrivals.is_empty());
+            assert_eq!(game.common.world.loaded_entities.len(), 1);
+            assert_eq!(game.common.world.loaded_entities[0].0, (5, 5));
+            assert_eq!(
+                (
+                    game.common.entities.boats.len(),
+                    game.common.entities.mobs.len()
+                ),
+                (1, 1)
+            );
+            let boat = &game.common.entities.boats[0];
+            let rider = &game.common.entities.mobs[0];
+            assert_eq!(rider.extra.mount, Some(boat.id));
+            assert!(rider.join < boat.join);
+            assert!(rider.id < boat.id);
         });
     }
 }

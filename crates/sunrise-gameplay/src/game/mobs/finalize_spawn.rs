@@ -10,6 +10,7 @@
 //! is that divergence removed.
 
 use crate::game::ServerGame;
+use crate::game::server_side::lan_entities::advance_entity_id_counter;
 use sunrise_core::geometry::{Aabb, Vec3};
 use sunrise_sim::mobs::{Mob, Species, finalize, spawn_rules::Reason, spawning};
 use sunrise_world::food::Difficulty;
@@ -92,7 +93,7 @@ impl finalize::FinalizeLevel for FinalizeGame<'_, '_> {
         self.game.finalize_free_chicken(bounds)
     }
     fn ride_chicken(&mut self, chicken: u32, rider: u32) {
-        if let Some(c) = self.game.mobs.iter_mut().find(|m| m.id == chicken) {
+        if let Some(c) = self.game.entities.mobs.iter_mut().find(|m| m.id == chicken) {
             c.extra.jockey = true;
             c.extra.rider = Some(rider);
         }
@@ -116,7 +117,7 @@ impl finalize::FinalizeLevel for FinalizeGame<'_, '_> {
             return None;
         }
         let t = t.clone();
-        self.game.server.next_entity += 1;
+        advance_entity_id_counter(&mut self.game.server.next_entity);
         Some(Mob::new(self.game.server.next_entity, t, Vec3::ZERO, 0.0))
     }
     fn spawn_data(&self) -> finalize::SpawnData<'_> {
@@ -137,6 +138,7 @@ impl ServerGame<'_> {
     /// the bounds.
     pub(in crate::game::server_side) fn finalize_free_chicken(&self, bounds: Aabb) -> Option<u32> {
         self.common
+            .entities
             .mobs
             .iter()
             .find(|c| {
@@ -225,8 +227,8 @@ impl ServerGame<'_> {
         let game = level.game;
         game.world.random = random;
         for m in created {
-            game.mobs.push(m);
-            game.admit_new_mobs(game.mobs.len() - 1);
+            game.entities.mobs.push(m);
+            game.admit_new_mobs(game.entities.mobs.len() - 1);
         }
     }
 }

@@ -7,6 +7,7 @@
 
 use super::native_pending_children::{BabyChildSlot, ChildConstraint, PendingMob, SplitChildList};
 use crate::game::ServerGame;
+use crate::game::server_side::lan_entities::{advance_entity_id_counter, commit_next_entity_id};
 use mod_api::{BabyEntitySpawnChild, MobSplitChildren, UnspawnedMob, UnspawnedMobError};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -127,15 +128,12 @@ impl ServerGame<'_> {
                 origin == action
                     && !self.common.persist.uuids.contains_key(&id)
                     && !self.common.entity_attachments.contains_key(&id)
-                    && !self.common.mobs.iter().any(|m| m.id == id)
+                    && !self.common.entities.mobs.iter().any(|m| m.id == id)
             })
             .map(|(_, id)| id);
         mob.id = match reused {
             Some(id) => id,
-            None => {
-                self.server.next_entity += 1;
-                self.server.next_entity
-            }
+            None => commit_next_entity_id(&mut self.server.next_entity),
         };
         let id = mob.id;
         if let Some(uuid) = uuid {
@@ -165,7 +163,7 @@ impl ServerGame<'_> {
         action: u64,
         kind: &str,
     ) -> PendingMob {
-        self.server.next_entity += 1;
+        advance_entity_id_counter(&mut self.server.next_entity);
         let (random, uuid) = sunrise_sim::mobs::living_random();
         let mut child = Mob::with_random(
             self.server.next_entity,
@@ -238,8 +236,8 @@ impl ServerGame<'_> {
             // A failure admitting one child leaves earlier joins alone and drops the rest
             // with their unpublished state, with no state on the level to clean up.
             let mob = self.issue_pending_child(child, action);
-            self.common.mobs.push(mob);
-            self.admit_new_mobs(self.common.mobs.len() - 1);
+            self.common.entities.mobs.push(mob);
+            self.admit_new_mobs(self.common.entities.mobs.len() - 1);
         }
     }
 
