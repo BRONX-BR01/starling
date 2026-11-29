@@ -75,6 +75,11 @@ pub struct ItemStack {
     components: Option<Arc<Components>>,
 }
 
+/// Borrow the copy-on-write component patch `Arc` for engine-side crossing memoization.
+pub fn item_stack_components_arc(stack: &ItemStack) -> Option<&Arc<Components>> {
+    stack.components.as_ref()
+}
+
 type StackMetadata = (ItemKey, NonZeroU32, Option<u32>);
 type StackProjector<'a> = dyn Fn(StackMetadata) -> Option<ItemStack> + 'a;
 type StackComponentReader<'a> = dyn Fn(&str) -> Option<Tag> + 'a;

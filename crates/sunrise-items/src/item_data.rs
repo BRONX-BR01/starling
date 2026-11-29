@@ -2597,6 +2597,11 @@ pub fn decode_components(components: Option<&Tag>) -> (u32, Option<Box<StackData
     decode_components_inner(components, true, None)
 }
 
+/// [`decode_components`] directly from a borrowed [`Compound`], avoiding a clone into `Tag::Compound`.
+pub fn decode_components_compound(map: &Compound) -> (u32, Option<Box<StackData>>) {
+    decode_components_map(map, true, None)
+}
+
 /// Install the typed effects already projected from this packet's stack and its templates.
 pub fn decode_network_components(
     components: Option<&Tag>,
@@ -2613,6 +2618,14 @@ fn decode_components_inner(
     let Some(Tag::Compound(map)) = components else {
         return (0, None);
     };
+    decode_components_map(map, compact_banner, received_effects)
+}
+
+fn decode_components_map(
+    map: &Compound,
+    compact_banner: bool,
+    received_effects: Option<&Arc<[Admitted]>>,
+) -> (u32, Option<Box<StackData>>) {
     let seen = Seen::read(map);
     // NbtOps.getNumberValue supplies a boxed number; Codec.INT truncates its value.
     let damage = sunrise_world::datafix::dynamic::as_int(seen.damage, 0).max(0) as u32;
