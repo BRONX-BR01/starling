@@ -88,6 +88,43 @@ fn vehicle_meta(e: &mut EntityState, hurt_time: i32, hurt_dir: i32, damage: f32)
     e.defaults.push((10, serializer::FLOAT, Value::Float(0.0)));
 }
 
+/// `Painting.DATA_PAINTING_VARIANT_ID`, a registry holder (id + 1). Its default is the
+/// registry's first variant (`VariantUtils.getAny`), so id 0 is recorded as the default
+/// the tracker resends when a painting goes back to it, and any other id is set.
+fn painting_variant_meta(e: &mut EntityState, p: &sunrise_sim::entities::Painting, id: i32) {
+    let asset_id = p
+        .asset
+        .as_deref()
+        .map(|a| {
+            if a.contains(':') {
+                a.to_owned()
+            } else {
+                format!("minecraft:{a}")
+            }
+        })
+        .unwrap_or_else(|| p.variant.to_string());
+    let entry = (
+        9,
+        serializer::PAINTING_VARIANT,
+        Value::PaintingVariant(PaintingHolder::Reference {
+            id,
+            name: p.variant.to_string(),
+            variant: PaintingVariant {
+                width: p.width,
+                height: p.height,
+                asset_id,
+                title: None,
+                author: None,
+            },
+        }),
+    );
+    if id == 0 {
+        e.defaults.push(entry)
+    } else {
+        e.meta.push(entry)
+    }
+}
+
 /// `AbstractMinecart`'s DATA_ID_CUSTOM_DISPLAY_BLOCK (entry 11, an optional
 /// block state, empty by default) and DATA_ID_DISPLAY_OFFSET (entry 12, the
 /// kind's `getDefaultDisplayOffset` by default).
@@ -555,42 +592,14 @@ impl ServerGame<'_> {
                 e.meta.push((8, serializer::DIRECTION, Value::Id(facing)));
             }
             e.defaults.push((8, serializer::DIRECTION, Value::Id(3)));
-            // Painting.DATA_PAINTING_VARIANT_ID, a registry holder (id + 1),
-            // set unless it is the registry's first variant (VariantUtils.getAny).
             let Some(host) = self.server.lan.as_ref() else {
                 return;
             };
             if let Some(id) = host
                 .hub
                 .registry_id("minecraft:painting_variant", &p.variant)
-                && id != 0
             {
-                let asset_id = p
-                    .asset
-                    .as_deref()
-                    .map(|a| {
-                        if a.contains(':') {
-                            a.to_owned()
-                        } else {
-                            format!("minecraft:{a}")
-                        }
-                    })
-                    .unwrap_or_else(|| p.variant.to_string());
-                e.meta.push((
-                    9,
-                    serializer::PAINTING_VARIANT,
-                    Value::PaintingVariant(PaintingHolder::Reference {
-                        id,
-                        name: p.variant.to_string(),
-                        variant: PaintingVariant {
-                            width: p.width,
-                            height: p.height,
-                            asset_id,
-                            title: None,
-                            author: None,
-                        },
-                    }),
-                ));
+                painting_variant_meta(e, p, id);
             }
         }
         for c in self.common.cushions.iter().filter(|c| c.id > after) {
@@ -1483,6 +1492,48 @@ mod tests {
 #[cfg(test)]
 mod vehicle_meta_tests {
     use super::*;
+
+    #[test]
+    fn a_paintings_first_variant_is_its_reset_default_and_others_are_set() {
+        let p = sunrise_sim::entities::Painting {
+            attachment_lifetime: Default::default(),
+            join: Default::default(),
+            id: 14,
+            pos: [0, 64, 0],
+            facing: 0,
+            variant: "minecraft:kebab".into(),
+            asset: None,
+            width: 1,
+            height: 1,
+            check_interval: 0,
+            ticks: 0,
+        };
+        let kebab = |id| {
+            (
+                9u8,
+                serializer::PAINTING_VARIANT,
+                Value::PaintingVariant(PaintingHolder::Reference {
+                    id,
+                    name: "minecraft:kebab".into(),
+                    variant: PaintingVariant {
+                        width: 1,
+                        height: 1,
+                        asset_id: "minecraft:kebab".into(),
+                        title: None,
+                        author: None,
+                    },
+                }),
+            )
+        };
+        let mut first = EntityState::default();
+        painting_variant_meta(&mut first, &p, 0);
+        assert!(first.meta.is_empty());
+        assert_eq!(first.defaults, vec![kebab(0)]);
+        let mut other = EntityState::default();
+        painting_variant_meta(&mut other, &p, 7);
+        assert_eq!(other.meta, vec![kebab(7)]);
+        assert!(other.defaults.is_empty());
+    }
 
     #[test]
     fn vehicle_wobble_state_carries_its_defaults() {
