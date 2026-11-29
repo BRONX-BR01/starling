@@ -4645,6 +4645,7 @@ dependencies = [
  "sunrise-command",
  "sunrise-core",
  "sunrise-game-data",
+ "sunrise-game-discovery",
  "sunrise-gameplay",
  "sunrise-gameplay-common",
  "sunrise-hooks",
@@ -4682,7 +4683,6 @@ dependencies = [
  "ab_glyph",
  "bytemuck",
  "chrono",
- "gilrs",
  "glam",
  "indexmap",
  "log",
@@ -4698,9 +4698,9 @@ dependencies = [
  "sunrise-client-render",
  "sunrise-command",
  "sunrise-core",
- "sunrise-dualsense",
  "sunrise-friends",
  "sunrise-game-data",
+ "sunrise-game-discovery",
  "sunrise-gameplay-common",
  "sunrise-hooks",
  "sunrise-items",
@@ -4895,6 +4895,18 @@ name = "sunrise-connected"
 version = "0.1.0"
 
 [[package]]
+name = "sunrise-controllers"
+version = "0.1.0"
+dependencies = [
+ "gilrs",
+ "log",
+ "serde_json",
+ "sunrise-dualsense",
+ "sunrise-mod-api",
+ "sunrise-theme",
+]
+
+[[package]]
 name = "sunrise-core"
 version = "0.1.0"
 dependencies = [
@@ -5007,6 +5019,7 @@ dependencies = [
  "serde_json",
  "sunrise-mod-source",
  "syn 2.0.119",
+ "tempfile",
 ]
 
 [[package]]
@@ -5024,6 +5037,7 @@ dependencies = [
  "sunrise-command",
  "sunrise-core",
  "sunrise-game-data",
+ "sunrise-game-discovery",
  "sunrise-gameplay-common",
  "sunrise-hooks",
  "sunrise-items",
@@ -5063,6 +5077,7 @@ dependencies = [
  "sunrise-command",
  "sunrise-core",
  "sunrise-game-data",
+ "sunrise-game-discovery",
  "sunrise-hooks",
  "sunrise-items",
  "sunrise-level",
@@ -5459,10 +5474,12 @@ version = "0.1.0"
 dependencies = [
  "log",
  "sunrise-addresses",
+ "sunrise-controllers",
  "sunrise-discord",
  "sunrise-friends",
  "sunrise-game",
  "sunrise-heartbeat",
+ "sunrise-mod-api",
  "sunrise-perf-overlay",
  "sunrise-perf-share",
  "sunrise-platform",
@@ -5490,6 +5507,7 @@ dependencies = [
  "sunrise-client-gameplay",
  "sunrise-gameplay",
  "sunrise-gameplay-common",
+ "sunrise-mod-api",
 ]
 
 [[package]]
