@@ -680,6 +680,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         }
         hole
     }
+    #[allow(clippy::too_many_arguments)]
     fn slope_distance(
         &mut self,
         kind: FluidKind,
@@ -688,8 +689,13 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         from: Direction,
         state: BlockStateId,
         context: &mut SpreadContext,
+        mut limit: i32,
+        visited: &mut [u8; SPREAD_CELLS],
+        memoize_depth: bool,
     ) -> i32 {
-        let mut lowest = 1000;
+        if pass >= limit {
+            return limit;
+        }
         for direction in HORIZONTAL {
             if direction == from {
                 continue;
@@ -701,20 +707,30 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 if self.context_is_hole(kind, context, test_pos) {
                     return pass;
                 }
-                if pass < self.slope_find_distance(kind, test_pos) {
+                let next_pass = pass + 1;
+                if next_pass < limit && pass < self.slope_find_distance(kind, test_pos) {
+                    if memoize_depth && let Some(i) = context.index(test_pos) {
+                        if visited[i] <= next_pass as u8 {
+                            continue;
+                        }
+                        visited[i] = next_pass as u8;
+                    }
                     let distance = self.slope_distance(
                         kind,
                         test_pos,
-                        pass + 1,
+                        next_pass,
                         direction.opposite(),
                         test_state,
                         context,
+                        limit,
+                        visited,
+                        memoize_depth,
                     );
-                    lowest = lowest.min(distance);
+                    limit = limit.min(distance);
                 }
             }
         }
-        lowest
+        limit
     }
     /// `FlowingFluid.getSpread` (EnumMap: iteration in Direction order).
     fn spread_targets(
@@ -726,6 +742,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let mut lowest = 1000;
         let mut result = Vec::new();
         let mut context: Option<SpreadContext> = None;
+        let memoize_depth = kind.mod_fluid().is_none();
         for direction in HORIZONTAL {
             let test_pos = rel(pos, direction);
             let test_state = self.state(test_pos);
@@ -748,7 +765,23 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             let distance = if self.context_is_hole(kind, context, test_pos) {
                 0
             } else {
-                self.slope_distance(kind, test_pos, 1, direction.opposite(), test_state, context)
+                // Only distances <= lowest can win or tie; anything >= lowest + 1 is discarded.
+                let limit = (lowest + 1).min(1000);
+                let mut visited = [u8::MAX; SPREAD_CELLS];
+                if memoize_depth && let Some(i) = context.index(test_pos) {
+                    visited[i] = 1;
+                }
+                self.slope_distance(
+                    kind,
+                    test_pos,
+                    1,
+                    direction.opposite(),
+                    test_state,
+                    context,
+                    limit,
+                    &mut visited,
+                    memoize_depth,
+                )
             };
             if distance < lowest {
                 result.clear();

@@ -1065,7 +1065,10 @@ impl Chunk {
     /// [`Self::prime`] for column `i` alone.
     fn column_height(&self, i: usize, counts: impl Fn(u32) -> bool) -> i16 {
         for (s, section) in self.sections.iter().enumerate().rev() {
-            if section.blocks.uniform().is_some_and(|v| !counts(v)) {
+            if let Some(v) = section.blocks.uniform() {
+                if counts(v) {
+                    return (self.min_y + s as i32 * 16 + 16) as i16;
+                }
                 continue;
             }
             let base = self.min_y + s as i32 * 16;
@@ -1079,29 +1082,56 @@ impl Chunk {
         self.min_y as i16
     }
     /// `Heightmap.primeHeightmaps`: each section from the top, skipping
-    /// those of one state that doesn't count, until every column is found.
+    /// those whose palette holds no counting state, until every column is found.
     fn prime(&self, counts: impl Fn(u32) -> bool) -> Box<[i16; 256]> {
         let mut surface = Box::new([self.min_y as i16; 256]);
-        let mut found = [false; 256];
-        let mut left = 256;
+        let mut remaining = [u64::MAX; 4];
+        let mut left = 256usize;
         let mut values = [0u32; 4096];
         for (s, section) in self.sections.iter().enumerate().rev() {
             if left == 0 {
                 break;
             }
-            if section.blocks.uniform().is_some_and(|v| !counts(v)) {
+            let base = self.min_y + s as i32 * 16;
+            if let Some(v) = section.blocks.uniform() {
+                if counts(v) {
+                    let top = (base + 16) as i16;
+                    for (w, bits) in remaining.iter_mut().enumerate() {
+                        let mut b = *bits;
+                        while b != 0 {
+                            let tz = b.trailing_zeros() as usize;
+                            surface[(w << 6) | tz] = top;
+                            b &= b - 1;
+                        }
+                        *bits = 0;
+                    }
+                    break;
+                }
+                continue;
+            }
+            if !section.blocks.maybe_has(&counts) {
                 continue;
             }
             section.unpack(&mut values);
-            let base = self.min_y + s as i32 * 16;
-            for i in 0..256 {
-                if found[i] {
-                    continue;
+            for dy in (0..16).rev() {
+                let row = &values[dy << 8..(dy + 1) << 8];
+                let y = (base + dy as i32 + 1) as i16;
+                for (w, bits) in remaining.iter_mut().enumerate() {
+                    let mut b = *bits;
+                    let col_base = w << 6;
+                    while b != 0 {
+                        let tz = b.trailing_zeros() as usize;
+                        let col = col_base | tz;
+                        if counts(row[col]) {
+                            surface[col] = y;
+                            *bits &= !(1u64 << tz);
+                            left -= 1;
+                        }
+                        b &= b - 1;
+                    }
                 }
-                if let Some(dy) = (0..16).rev().find(|&dy| counts(values[dy << 8 | i])) {
-                    surface[i] = (base + dy as i32 + 1) as i16;
-                    found[i] = true;
-                    left -= 1;
+                if left == 0 {
+                    break;
                 }
             }
         }
@@ -1704,5 +1734,51 @@ mod tests {
         assert_eq!(chunk.light(0, -65, 0), 0xF0);
         chunk.set_biome_cell(0, 130 * 4 + 3, 0, 9);
         assert_eq!(chunk.biome(0, 5000, 0), 9);
+    }
+
+    #[test]
+    fn prime_and_column_height_match_scan_across_uniform_multi_air_and_edits() {
+        let mut chunk = Chunk::empty(0, 0);
+        // Section 0 (-64..-48): uniform solid stone (id 1).
+        Arc::make_mut(&mut chunk.sections[0]).blocks = Section::from_blocks(&[1; 4096]);
+        // Section 2 (-32..-16): two air-like states (0 and 2) with no solid blocks.
+        let mut multi_air = [0u32; 4096];
+        multi_air[100] = 2;
+        Arc::make_mut(&mut chunk.sections[2]).blocks = Section::from_blocks(&multi_air);
+        // Section 5 (16..32): sparse pillars at varied heights.
+        let mut sparse = [0u32; 4096];
+        for x in 0..16 {
+            for z in 0..16 {
+                if (x + z) % 3 == 0 {
+                    let dy = (x * 7 + z * 3) % 16;
+                    sparse[(dy << 8) | (z << 4) | x] = 5;
+                }
+            }
+        }
+        Arc::make_mut(&mut chunk.sections[5]).blocks = Section::from_blocks(&sparse);
+
+        let is_air = |v: u32| v == 0 || v == 2;
+        let expected = |c: &Chunk, x: i32, z: i32| -> i32 {
+            for y in (c.min_y()..c.max_y()).rev() {
+                if !is_air(c.get(x, y, z)) {
+                    return y + 1;
+                }
+            }
+            c.min_y()
+        };
+        for z in 0..16 {
+            for x in 0..16 {
+                assert_eq!(
+                    chunk.world_surface(x, z, is_air),
+                    expected(&chunk, x, z),
+                    "prime mismatch at ({x}, {z})"
+                );
+            }
+        }
+        // Edit both raising and clearing a column so column_height runs on stale bits.
+        chunk.set(3, 120, 4, 7);
+        assert_eq!(chunk.world_surface(3, 4, is_air), 121);
+        chunk.set(3, 120, 4, 2);
+        assert_eq!(chunk.world_surface(3, 4, is_air), expected(&chunk, 3, 4));
     }
 }
