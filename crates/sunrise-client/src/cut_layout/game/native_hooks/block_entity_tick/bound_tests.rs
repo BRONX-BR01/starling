@@ -27,10 +27,7 @@ struct Ticker {
     /// The first data slot whose tick panics.
     panics_on: Arc<Mutex<Option<i32>>>,
     /// The sampler's entity type name on the thread during each tick (Linux, where it is kept).
-    #[cfg_attr(
-        not(target_os = "linux"),
-        allow(dead_code, reason = "the sampler keeps no context off Linux")
-    )]
+    #[cfg(target_os = "linux")]
     names: Arc<Mutex<Vec<&'static str>>>,
 }
 

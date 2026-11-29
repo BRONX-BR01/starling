@@ -82,6 +82,49 @@ enum ClientTick {
     None,
 }
 
+#[cfg(feature = "client")]
+impl ClientTick {
+    /// The client ticker of `entity`'s kind; every kind is named, so a new one picks its own.
+    fn of(entity: &BlockEntity) -> Self {
+        match entity {
+            BlockEntity::Beacon(_) => Self::Beacon,
+            BlockEntity::Campfire(_) => Self::Campfire,
+            BlockEntity::PotentSulfur(_) => Self::PotentSulfur,
+            BlockEntity::Spawner(_) => Self::Spawner,
+            BlockEntity::TrialSpawner(_) => Self::TrialSpawner,
+            BlockEntity::Vault(_) => Self::Vault,
+            BlockEntity::Mod(_) => Self::Mod,
+            BlockEntity::Chest(_)
+            | BlockEntity::Furnace(_)
+            | BlockEntity::Brewing(_)
+            | BlockEntity::Sign(_)
+            | BlockEntity::Jukebox(_)
+            | BlockEntity::Lectern(_)
+            | BlockEntity::Sculk(_)
+            | BlockEntity::CreakingHeart(_)
+            | BlockEntity::Banner(_)
+            | BlockEntity::CopperGolemStatue(_)
+            | BlockEntity::Crafter(_)
+            | BlockEntity::Beehive(_)
+            | BlockEntity::CommandBlock(_)
+            | BlockEntity::Skull(_)
+            | BlockEntity::EndGateway(_)
+            | BlockEntity::EndPortal
+            | BlockEntity::DaylightDetector
+            | BlockEntity::Bell
+            | BlockEntity::Conduit(_)
+            | BlockEntity::EnchantingTable
+            | BlockEntity::Brushable(_)
+            | BlockEntity::Shelf(_)
+            | BlockEntity::ChiseledBookshelf(_)
+            | BlockEntity::StructureBlock(_)
+            | BlockEntity::JigsawBlock(_)
+            | BlockEntity::TestBlock(_)
+            | BlockEntity::TestInstanceBlock(_) => Self::None,
+        }
+    }
+}
+
 /// A client tick of this client's resident mod block entity (`ClientLevel.tickBlockEntities`):
 /// the scope lends read-only views of the resident copy sequentially with the mutable
 /// `ClientHost`. Never called on a server, and never again once removed or unloaded.
@@ -115,16 +158,7 @@ impl crate::game::ClientGame<'_> {
             let Some((entity, _)) = self.common.world.block_entities.live_entity(ticker) else {
                 continue;
             };
-            let tick = match entity {
-                BlockEntity::Beacon(_) => ClientTick::Beacon,
-                BlockEntity::Campfire(_) => ClientTick::Campfire,
-                BlockEntity::PotentSulfur(_) => ClientTick::PotentSulfur,
-                BlockEntity::Spawner(_) => ClientTick::Spawner,
-                BlockEntity::TrialSpawner(_) => ClientTick::TrialSpawner,
-                BlockEntity::Vault(_) => ClientTick::Vault,
-                BlockEntity::Mod(_) => ClientTick::Mod,
-                _ => ClientTick::None,
-            };
+            let tick = ClientTick::of(entity);
             // A mod's block entity ticks by its own type, whatever its block is named
             // (`BlockEntityTicker` of the registered type): never a vanilla animation.
             let animated = if tick == ClientTick::Mod {

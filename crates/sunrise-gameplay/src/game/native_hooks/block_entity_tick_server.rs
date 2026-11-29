@@ -351,6 +351,9 @@ impl crate::game::ServerGame<'_> {
     /// `LevelChunk.BoundTickingBlockEntity.tick` for a resident mod block entity.
     /// Returns whether the ticker was dispatched, so skipped rows have no after-slot.
     pub(crate) fn tick_mod_block_entity_loaded(&mut self, pos: Pos) -> bool {
+        if !self.common.world.block_entities.has_states() {
+            self.bind_server_ticking_states();
+        }
         let Some(BlockEntity::Mod(entity)) = self.common.world.block_entities.get(&pos) else {
             return false;
         };
