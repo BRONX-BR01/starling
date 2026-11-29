@@ -466,6 +466,33 @@ pub trait BlockEntityDrawContext {
     ) -> bool {
         unimplemented!("BlockEntityDrawContext::draw_item")
     }
+    /// [`Self::item`] with every vertex it draws, tinted layers included, multiplied by the
+    /// straight-alpha `0xAARRGGBB` `argb`, as a buffer source that multiplies each vertex colour
+    /// draws it: an item fading in or out, a ghost item, a tinted display. The display transform,
+    /// owner, seed and light are [`Self::item`]'s. `0xFFFFFFFF` draws exactly what [`Self::item`]
+    /// draws.
+    ///
+    /// Below an alpha of 255, the item's quads draw as `RenderTypes.entityTranslucent` blends:
+    /// alpha blended with depth writes, in the entity pass before banner patterns and the
+    /// glint overlay, so a patterned shield keeps its base, patterns and glint in order. They are
+    /// drawn in submission order, not sorted, and stay in that pass with improved transparency on
+    /// too. Each pixel's coverage is the asked alpha times the texture's: an enchanted item's
+    /// glint draws after it at the same depth, adding light as vanilla's glint render types do,
+    /// at its own strength and without raising that coverage.
+    ///
+    /// A zero alpha (`argb >> 24 == 0`) draws nothing and returns false: the stack is not
+    /// resolved, so its model hooks do not run for that call. Otherwise false as [`Self::item`]
+    /// answers.
+    fn item_tinted(
+        &mut self,
+        stack: &ItemStack,
+        display: ItemDisplayContext,
+        owner_yaw: Option<f32>,
+        seed: i32,
+        argb: u32,
+    ) -> bool {
+        unimplemented!("BlockEntityDrawContext::draw_item_tinted")
+    }
     /// What is drawn next turns by itself: `degrees_per_tick` degrees each tick of the
     /// animation clock (`animation_time`; a shaft at `rpm` turns `rpm * 0.3`), about `axis`
     /// through `pivot`, both in blocks from the block's corner whatever the pose,
