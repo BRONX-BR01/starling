@@ -805,7 +805,7 @@ impl crate::game::ClientGame<'_> {
         lookup: impl Fn(&str, &str) -> Option<&'rows [(String, sunrise_core::nbt::Tag)]>,
     ) -> Result<Arc<sunrise_sim::block_transform::Transformers>> {
         let block_table = &self.common.res.behaviours().table;
-        let block_tags = &self.common.items().block_tags;
+        let block_tags = &self.items().block_tags;
         let extra = sunrise_sim::block_transform::build_extra_from_synced_maps(
             lookup(
                 "minecraft:block_transformer",
