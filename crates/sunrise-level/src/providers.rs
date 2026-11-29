@@ -226,7 +226,7 @@ impl Providers {
     /// A plain `context_int_provider` value or reference, through [`Evaluation`]
     /// with no loot-condition context (every condition reads false).
     pub fn int_value(&self, v: &Value) -> i32 {
-        // shortcut: a fixed seed-0 random (counted as level draws under rng-count) and no condition context; pass the level's random and block context once a caller has them (brewing).
+        // shortcut: a fixed seed-0 random (counted as level draws under rng-count) and no condition context; pass the level's random and block context once a caller has them (`item_burn_time`, the mod API's burn-time read, is the only caller).
         let mut random = sunrise_core::random::LevelRandom::for_level(
             sunrise_core::random::LegacyRandom::new(0),
         );
@@ -240,15 +240,13 @@ impl Providers {
         if v.is_null() {
             return default;
         }
-        // shortcut: a fixed seed-0 random (counted as level draws under rng-count) and no condition context; pass the level's random and block context once a caller has them (brewing).
+        // shortcut: a fixed seed-0 random (counted as level draws under rng-count) and no condition context; pass the level's random and block context once a caller has them (`item_burn_time`, the mod API's burn-time read, is the only caller).
         let mut random = sunrise_core::random::LevelRandom::for_level(
             sunrise_core::random::LegacyRandom::new(0),
         );
-        Evaluation::new(self, &mut random)
-            .float(v, &mut |_: &Value| false)
-            .ok()
-            .filter(|v| v.is_finite())
-            .unwrap_or(0.0)
+        evaluation::finite_or_zero(
+            Evaluation::new(self, &mut random).float(v, &mut |_: &Value| false),
+        )
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn empty() -> Self {
@@ -303,7 +301,7 @@ mod tests {
             json!({"type": "minecraft:div", "left": 1.0, "right": 0.0}),
         );
         let providers = Providers(Arc::new(defs));
-        // The issue's case: abs(-20) is 20, by reference and inline (a brewing stack patch).
+        // The issue's case: abs(-20) is 20, by reference and inline (a stack patch read through `item_burn_time`).
         assert_eq!(providers.int_value(&json!("example:abs")), 20);
         assert_eq!(
             providers.int_value(&json!({"type": "minecraft:abs", "input": -20})),
