@@ -90,10 +90,10 @@ fn calls_inside_if(block: &naga::Block, target: naga::Handle<naga::Function>) ->
         .sum()
 }
 
-fn find_if_holding_call<'a>(
-    block: &'a naga::Block,
+fn find_if_holding_call(
+    block: &naga::Block,
     target: naga::Handle<naga::Function>,
-) -> Option<(&'a naga::Block, &'a naga::Block)> {
+) -> Option<(&naga::Block, &naga::Block)> {
     for stmt in block {
         match stmt {
             naga::Statement::If { accept, reject, .. }
