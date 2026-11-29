@@ -106,6 +106,12 @@ impl ServerGame<'_> {
             used_portal: false,
             block_state: None,
         });
+        // `PrimedTnt` defaults `DATA_FUSE_ID` to 80; non-default fuses (e.g.
+        // `TntBlock.wasExploded` calling `setFuse` before `addFreshEntity`) stay
+        // dirty across pairing until the first `sendChanges`.
+        if fuse != 80 {
+            self.common.persist.force_meta(self.server.next_entity, 8);
+        }
     }
     /// The end of a piston's `Entity.move(MoverType.PISTON, …)` for primed TNT
     /// `i`, after restitution, for a step of `moved` from `from` (which it
@@ -168,6 +174,7 @@ impl ServerGame<'_> {
     pub(in crate::game::server_side) fn take_removed_tnt(&mut self, id: u32) -> Option<PrimedTnt> {
         self.with_destroying_vehicle(super::commands::Target::Tnt(id), |game| {
             let i = game.entities.tnts.iter().position(|t| t.core.id == id)?;
+            crate::game::record_departure!(game.common.dim, id, "minecraft:tnt", Some("discarded"));
             Some(game.entities.tnts.remove(i))
         })?
     }

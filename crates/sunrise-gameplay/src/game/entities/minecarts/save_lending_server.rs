@@ -59,6 +59,12 @@ impl crate::game::ServerGame<'_> {
                     .position(|x| x.core.id == c.core.id && x.core.join == c.core.join)
                 {
                     let removed = game.entities.carts.remove(i);
+                    crate::game::record_departure!(
+                        game.common.dim,
+                        removed.core.id,
+                        removed.kind.id(),
+                        Some("killed")
+                    );
                     game.retain_removed_vehicle(
                         c.core.id,
                         sunrise_gameplay_common::game::entity_memory::RemovedVehicle::Cart(removed),

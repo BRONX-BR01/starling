@@ -1,7 +1,5 @@
 //! Game fixtures exposed only to external tests through the `test-support` feature.
 
-#[cfg(test)]
-use mod_platform;
 use tempfile;
 
 use sunrise_gameplay::game::native_entity_refs::tests::prepare_entity_ticking_neighborhood;
@@ -11,6 +9,9 @@ use sunrise_gameplay_common::game::test_fixtures::{
 
 /// Resource-loading fixtures publish process-wide palette and save namespace
 /// state. Keep the fixture serialized and put both globals back when it ends.
+/// A fixture nested in another on the same thread (the integrated pair opens
+/// its server game inside its client game) shares the outer scope: only the
+/// outermost one locks, scopes and restores.
 struct ScopedFixtureGlobals {
     previous_namespaces: Option<Vec<String>>,
     palette: Option<sunrise_level::chunk::test_support::BlockStatePaletteScope>,
@@ -19,16 +20,23 @@ struct ScopedFixtureGlobals {
 
 static FIXTURE_GLOBALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+thread_local! {
+    static FIXTURE_GLOBALS_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl ScopedFixtureGlobals {
-    fn new() -> Self {
+    fn new() -> Option<Self> {
+        if FIXTURE_GLOBALS_HELD.with(|held| held.replace(true)) {
+            return None;
+        }
         let lock = FIXTURE_GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
         let palette = sunrise_level::chunk::test_support::BlockStatePaletteScope::new();
         let previous_namespaces = sunrise_sim::save::level_mods::block_namespaces();
-        Self {
+        Some(Self {
             previous_namespaces,
             palette: Some(palette),
             lock: Some(lock),
-        }
+        })
     }
 }
 
@@ -37,6 +45,7 @@ impl Drop for ScopedFixtureGlobals {
         sunrise_sim::save::level_mods::set_block_namespaces(self.previous_namespaces.take());
         self.palette.take();
         self.lock.take();
+        FIXTURE_GLOBALS_HELD.with(|held| held.set(false));
     }
 }
 
@@ -47,11 +56,11 @@ pub fn with_scoped_fixture_globals<T>(test: impl FnOnce() -> T) -> T {
     test()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "parity-fixtures"))]
 fn prepare_game_boot_with_test_platform(root: &std::path::Path) {
     sunrise_gameplay_common::game::test_fixtures::prepare_game_boot(
         root,
-        mod_platform::__private::part_tests::register_game_keys,
+        mod_api::testing::engine_platform::register_game_keys,
     );
 }
 
@@ -82,7 +91,7 @@ pub fn with_resident_game_with_registration(
     });
 }
 
-#[cfg(all(test, feature = "client"))]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(crate) fn with_game(test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>)) {
     with_game_with_registration(prepare_game_boot_with_test_platform, test);
 }
@@ -104,7 +113,7 @@ pub(crate) fn with_game_at(
     );
 }
 
-#[cfg(all(test, feature = "client"))]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(crate) fn with_client_game(
     test: impl FnOnce(&mut sunrise_client_gameplay::game::ClientGame<'_>),
 ) {
@@ -137,7 +146,7 @@ pub(crate) fn with_game_role(
     with_game_role_and_facts(root, role, None, test);
 }
 
-#[cfg(all(test, feature = "client"))]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(crate) fn with_game_role_client(
     root: std::path::PathBuf,
     role: sunrise_gameplay_common::game::execution_role::ExecutionRole,
@@ -166,7 +175,7 @@ pub(crate) fn with_game_role_and_facts(
     );
 }
 
-#[cfg(all(test, feature = "client"))]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(crate) fn with_game_role_and_facts_client(
     root: std::path::PathBuf,
     role: sunrise_gameplay_common::game::execution_role::ExecutionRole,
@@ -240,7 +249,7 @@ fn with_game_role_and_facts_with(
     test(&mut game);
 }
 
-#[cfg(all(test, feature = "client"))]
+#[cfg(any(test, feature = "parity-fixtures"))]
 fn with_game_role_and_facts_with_client(
     root: std::path::PathBuf,
     role: sunrise_gameplay_common::game::execution_role::ExecutionRole,
@@ -259,10 +268,7 @@ fn with_game_role_and_facts_with_client(
 
     let _globals = ScopedFixtureGlobals::new();
     assert_eq!(role, ExecutionRole::Client);
-    sunrise_gameplay_common::game::test_fixtures::prepare_game_boot(
-        &root,
-        mod_platform::__private::part_tests::register_game_keys,
-    );
+    prepare_game_boot_with_test_platform(&root);
     let saves = tempfile::tempdir().unwrap();
     let settings = Settings::default();
     let mut loaded = if cached {

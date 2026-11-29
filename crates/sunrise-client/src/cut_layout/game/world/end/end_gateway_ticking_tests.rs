@@ -35,6 +35,7 @@ fn item(id: u32, at: Vec3) -> ItemEntity {
         ground: Default::default(),
         vertical_collision: false,
         age: 97,
+        synced_fire: false,
         stack_revision: 0,
         lifespan: ItemEntity::LIFETIME,
         pickup_delay: 0,

@@ -1846,6 +1846,7 @@ pub(in crate::game) mod item_column_tests {
             ground: sunrise_world::ground_support::GroundState::from_ground_flag(true),
             vertical_collision: false,
             age: 0,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,

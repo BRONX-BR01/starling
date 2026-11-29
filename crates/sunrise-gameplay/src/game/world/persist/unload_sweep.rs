@@ -50,13 +50,34 @@ impl crate::game::ServerGame<'_> {
                     .map(|r| r.core.id),
             )
             .collect();
+        #[cfg(feature = "state-digest")]
+        let dim = self.common.dim;
         self.common.entities.boats.retain(|b| {
             let keep = !gone(b.core.position) || ridden_roots.contains(&b.core.id);
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    b.core.id,
+                    sunrise_gameplay_common::game::entity::Entity::native_type(b).as_ref(),
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(b.core.id);
             }
             keep
         });
+        #[cfg(feature = "state-digest")]
+        if crate::game::state_transcript::is_recording() {
+            for c in self.common.entities.crystals.iter() {
+                if gone(c.position) {
+                    crate::game::state_transcript::record_departure(
+                        dim,
+                        c.id,
+                        "minecraft:end_crystal",
+                        Some("unloaded_to_chunk"),
+                    );
+                }
+            }
+        }
         self.common
             .entities
             .crystals
@@ -64,6 +85,12 @@ impl crate::game::ServerGame<'_> {
         self.common.entities.ominous_spawners.retain(|s| {
             let keep = !gone(Vec3::new(s.position[0], s.position[1], s.position[2]));
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    s.id,
+                    "minecraft:ominous_item_spawner",
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(s.id);
             }
             keep
@@ -75,11 +102,26 @@ impl crate::game::ServerGame<'_> {
             .as_ref()
             .is_some_and(|d| gone(d.position))
         {
+            #[cfg(feature = "state-digest")]
+            if let Some(d) = self.common.entities.dragon.as_ref() {
+                crate::game::record_departure!(
+                    dim,
+                    d.id,
+                    "minecraft:ender_dragon",
+                    Some("unloaded_to_chunk")
+                );
+            }
             self.discard_resident_dragon();
         }
         self.common.entities.carts.retain(|c| {
             let keep = !gone(c.core.position) || ridden_roots.contains(&c.core.id);
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    c.core.id,
+                    c.kind.id(),
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(c.core.id);
             }
             keep
@@ -87,6 +129,12 @@ impl crate::game::ServerGame<'_> {
         self.common.entities.fangs.list.retain(|f| {
             let keep = !gone(Vec3::new(f.pos[0], f.pos[1], f.pos[2]));
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    f.id,
+                    "minecraft:evoker_fangs",
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(f.id);
             }
             keep
@@ -94,6 +142,12 @@ impl crate::game::ServerGame<'_> {
         self.server.others.0.retain(|o| {
             let keep = !gone(o.position) || ridden_roots.contains(&o.id);
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    o.id,
+                    o.kind.as_str(),
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(o.id);
             }
             keep
@@ -101,6 +155,12 @@ impl crate::game::ServerGame<'_> {
         self.common.entities.armor_stands.retain(|a| {
             let keep = !gone(a.core.position) || ridden_roots.contains(&a.core.id);
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    a.core.id,
+                    "minecraft:armor_stand",
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(a.core.id);
             }
             keep
@@ -113,6 +173,16 @@ impl crate::game::ServerGame<'_> {
                 (lo[2] + hi[2]) / 2.0,
             ));
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    f.id,
+                    if f.glow {
+                        "minecraft:glow_item_frame"
+                    } else {
+                        "minecraft:item_frame"
+                    },
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(f.id);
             }
             keep
@@ -120,6 +190,12 @@ impl crate::game::ServerGame<'_> {
         self.common.entities.paintings.retain(|p| {
             let keep = !gone(painting_center(p));
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    p.id,
+                    "minecraft:painting",
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(p.id);
             }
             keep
@@ -127,6 +203,12 @@ impl crate::game::ServerGame<'_> {
         self.common.entities.cushions.retain(|c| {
             let keep = !gone(c.position);
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    c.id,
+                    "minecraft:cushion",
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(c.id);
             }
             keep
@@ -136,6 +218,12 @@ impl crate::game::ServerGame<'_> {
         self.common.entities.breath_clouds.retain(|c| {
             let keep = c.potion.is_none() || !gone(Vec3::new(c.at[0], c.at[1], c.at[2]));
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    c.id,
+                    "minecraft:area_effect_cloud",
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(c.id);
             }
             keep
@@ -144,6 +232,12 @@ impl crate::game::ServerGame<'_> {
         self.common.entities.bolts.retain(|b| {
             let keep = !gone(Vec3::new(b.at[0], b.at[1], b.at[2]));
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    b.id,
+                    "minecraft:lightning_bolt",
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(b.id);
             }
             keep
@@ -151,6 +245,12 @@ impl crate::game::ServerGame<'_> {
         self.common.entities.mobs.retain(|m| {
             let keep = !leaving.contains(&m.core.id);
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    m.core.id,
+                    crate::game::native_hooks::mob_kind(m),
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(m.core.id);
             }
             keep
@@ -159,10 +259,29 @@ impl crate::game::ServerGame<'_> {
         self.common.entities.dropped.retain(|e| {
             let keep = !gone(e.core.position);
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    e.core.id,
+                    "minecraft:item",
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(e.core.id);
             }
             keep
         });
+        #[cfg(feature = "state-digest")]
+        if crate::game::state_transcript::is_recording() {
+            for o in self.common.entities.orbs.iter() {
+                if gone(o.core.position) {
+                    crate::game::state_transcript::record_departure(
+                        dim,
+                        o.core.id,
+                        "minecraft:experience_orb",
+                        Some("unloaded_to_chunk"),
+                    );
+                }
+            }
+        }
         self.common.entities.orbs.retain(|o| {
             keep_row(
                 o.core.id,
@@ -177,10 +296,29 @@ impl crate::game::ServerGame<'_> {
             let leaves = entity_nbt::saved_with_chunk(p) || p.arrow.is_some();
             let keep = !leaves || !gone(p.core.position);
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    p.core.id,
+                    p.entity_type(),
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(p.core.id);
             }
             keep
         });
+        #[cfg(feature = "state-digest")]
+        if crate::game::state_transcript::is_recording() {
+            for f in self.common.entities.falling.iter() {
+                if gone(f.core.position) {
+                    crate::game::state_transcript::record_departure(
+                        dim,
+                        f.core.id,
+                        "minecraft:falling_block",
+                        Some("unloaded_to_chunk"),
+                    );
+                }
+            }
+        }
         self.common.entities.falling.retain(|f| {
             keep_row(
                 f.core.id,
@@ -188,6 +326,19 @@ impl crate::game::ServerGame<'_> {
                 &mut self.common.persist.transient,
             )
         });
+        #[cfg(feature = "state-digest")]
+        if crate::game::state_transcript::is_recording() {
+            for r in self.common.entities.rockets.iter() {
+                if gone(r.core.position) {
+                    crate::game::state_transcript::record_departure(
+                        dim,
+                        r.core.id,
+                        "minecraft:firework_rocket",
+                        Some("unloaded_to_chunk"),
+                    );
+                }
+            }
+        }
         self.common.entities.rockets.retain(|r| {
             keep_row(
                 r.core.id,
@@ -195,6 +346,19 @@ impl crate::game::ServerGame<'_> {
                 &mut self.common.persist.transient,
             )
         });
+        #[cfg(feature = "state-digest")]
+        if crate::game::state_transcript::is_recording() {
+            for t in self.common.entities.tridents.iter() {
+                if gone(t.core.position) {
+                    crate::game::state_transcript::record_departure(
+                        dim,
+                        t.core.id,
+                        "minecraft:trident",
+                        Some("unloaded_to_chunk"),
+                    );
+                }
+            }
+        }
         self.common.entities.tridents.retain(|t| {
             keep_row(
                 t.core.id,
@@ -202,6 +366,19 @@ impl crate::game::ServerGame<'_> {
                 &mut self.common.persist.transient,
             )
         });
+        #[cfg(feature = "state-digest")]
+        if crate::game::state_transcript::is_recording() {
+            for t in self.common.entities.tnts.iter() {
+                if gone(t.core.position) {
+                    crate::game::state_transcript::record_departure(
+                        dim,
+                        t.core.id,
+                        "minecraft:tnt",
+                        Some("unloaded_to_chunk"),
+                    );
+                }
+            }
+        }
         self.common.entities.tnts.retain(|t| {
             keep_row(
                 t.core.id,
@@ -212,6 +389,12 @@ impl crate::game::ServerGame<'_> {
         self.common.entities.general.rows.retain(|row| {
             let keep = !leaving.contains(&row.core.id);
             if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    row.core.id,
+                    sunrise_gameplay_common::game::entity::Entity::native_type(row).as_ref(),
+                    Some("unloaded_to_chunk")
+                );
                 removed.push(row.core.id);
             }
             keep

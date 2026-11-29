@@ -1,4 +1,4 @@
-use super::{commands::Target, dragon::FightPlayer, living_attributes::AttributeWrite};
+use super::dragon::FightPlayer;
 use crate::game::ServerGame;
 use mod_api::{ActiveEffect, EffectApplicable, EffectTickChange, EntityRef, LivingRef, PlayerFood};
 use sunrise_core::nbt::Tag;
@@ -17,11 +17,10 @@ use {
     sunrise_level::effects::EffectAction, sunrise_level::effects::EffectInstance,
     sunrise_level::effects::EffectTickHost, sunrise_level::effects::OmenTick,
     sunrise_level::effects::PlayerEffects, sunrise_level::effects::TickingEffect,
-    sunrise_level::effects::effect_modifiers, sunrise_level::particle_options::ParticleType,
-    sunrise_sim::mobs::Damage, sunrise_sim::mobs::DamageKind, sunrise_sim::mobs::Mob,
-    sunrise_sim::mobs::MobEffectAction, sunrise_sim::mobs::ModEffectTick,
-    sunrise_sim::mobs::NamedDamage, sunrise_sim::mobs::Who, sunrise_sim::projectiles::Projectile,
-    sunrise_sim::projectiles::ProjectileKind,
+    sunrise_level::particle_options::ParticleType, sunrise_sim::mobs::Damage,
+    sunrise_sim::mobs::DamageKind, sunrise_sim::mobs::Mob, sunrise_sim::mobs::MobEffectAction,
+    sunrise_sim::mobs::ModEffectTick, sunrise_sim::mobs::NamedDamage, sunrise_sim::mobs::Who,
+    sunrise_sim::projectiles::Projectile, sunrise_sim::projectiles::ProjectileKind,
 };
 
 impl crate::game::ServerGame<'_> {
@@ -530,16 +529,8 @@ impl crate::game::ServerGame<'_> {
         amplifier: i32,
         refresh: bool,
     ) {
-        let modifiers = index
-            .and_then(sunrise_game_data::potions::effect_by_index)
-            .into_iter()
-            .flat_map(effect_modifiers);
-        for (attribute, id, amount, operation) in modifiers {
-            let amount = amount * f64::from(amplifier.wrapping_add(1));
-            // MobEffect.addAttributeModifiers replaces by id and stores permanently.
-            if let Some(write) = AttributeWrite::add(id, amount, operation, true, true) {
-                self.write_attribute(Target::Player, attribute, write);
-            }
+        if let Some(body) = self.common.player.as_mut() {
+            body.write_effect_modifiers(index, Some(amplifier));
         }
         if refresh {
             self.refresh_effect_attributes();
@@ -549,17 +540,9 @@ impl crate::game::ServerGame<'_> {
     /// `LivingEntity.onEffectsRemoved`: refresh even if there was no modifier
     /// to remove; other writes can still have attributes pending.
     pub(in crate::game) fn remove_player_effect_attributes(&mut self, effects: &[Option<usize>]) {
-        for index in effects {
-            for (attribute, id, _, _) in index
-                .and_then(sunrise_game_data::potions::effect_by_index)
-                .into_iter()
-                .flat_map(effect_modifiers)
-            {
-                self.write_attribute(
-                    Target::Player,
-                    attribute,
-                    AttributeWrite::Remove(id.to_owned()),
-                );
+        if let Some(body) = self.common.player.as_mut() {
+            for index in effects {
+                body.write_effect_modifiers(*index, None);
             }
         }
         self.refresh_effect_attributes();
@@ -589,6 +572,12 @@ impl crate::game::ServerGame<'_> {
                     kept.push(t);
                     continue;
                 }
+                crate::game::record_turn!(
+                    game.common.dim,
+                    t.id,
+                    crate::game::state_transcript::thrown_potion_type(&t.stack.item),
+                    None
+                );
                 t.age += 1;
                 let owner = game.shooter_who(t.thrower, t.guest);
                 t.previous = t.position;
@@ -748,10 +737,23 @@ impl crate::game::ServerGame<'_> {
                     if item != "minecraft:experience_bottle" {
                         game.native_potion_splash(&item, [hit_at.x, hit_at.y, hit_at.z]);
                     }
+                    crate::game::record_departure!(
+                        game.common.dim,
+                        t.id,
+                        crate::game::state_transcript::thrown_potion_type(&item),
+                        Some("discarded")
+                    );
                     continue;
                 }
                 if t.age < 1200 && t.position.y >= below_world {
                     kept.push(t);
+                } else {
+                    crate::game::record_departure!(
+                        game.common.dim,
+                        t.id,
+                        crate::game::state_transcript::thrown_potion_type(&t.stack.item),
+                        Some("discarded")
+                    );
                 }
             }
             (kept, ticking)
@@ -2006,16 +2008,30 @@ impl crate::game::ServerGame<'_> {
                 crate::game::server_side::entity_server::taken_pass_tests::after_take(game);
                 let ticking = game.entity_ticking_area();
                 let mut expired: Vec<u32> = Vec::new();
+                #[cfg(feature = "state-digest")]
+                let dim = game.common.dim;
                 clouds.retain_mut(|c| {
                     let keep = c.potion.is_none()
                         || !ticking(c.at[0].floor() as i32, c.at[2].floor() as i32)
                         || {
+                            crate::game::record_turn!(
+                                dim,
+                                c.id,
+                                "minecraft:area_effect_cloud",
+                                None
+                            );
                             game.cloud_fluid_step(c);
                             // Entity.baseTick: `fireImmune()` clears the fire.
                             c.fire_ticks = c.fire_ticks.min(0);
                             game.tick_potion_cloud(c, &players)
                         };
                     if !keep {
+                        crate::game::record_departure!(
+                            dim,
+                            c.id,
+                            "minecraft:area_effect_cloud",
+                            Some("discarded")
+                        );
                         expired.push(c.id);
                     }
                     keep

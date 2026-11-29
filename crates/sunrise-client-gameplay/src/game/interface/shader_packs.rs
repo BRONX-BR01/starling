@@ -165,6 +165,42 @@ fn await_identity_scans() {
     });
 }
 
+/// The game's frames up to the loader, as `render_with_hooks` runs them: the frame follows the
+/// pick, then the loader runs.
+#[cfg(test)]
+pub(super) fn loader_frame(game: &mut crate::game::ClientGame<'_>) {
+    let sky = sunrise_level::environment::Sky::default();
+    let camera = glam::DVec3::new(0.5, 65.5, 0.5);
+    game.follow_frame();
+    game.shader_pack_inputs(camera, camera, 0.0, &sky);
+}
+
+/// Frames until the pick runs, installed for `wanted` (its dimension and served answer), with
+/// nothing building: a finished build counts only once a frame has taken and installed it.
+/// At most 60 s.
+#[cfg(test)]
+pub(super) fn settle_shader_pack(
+    game: &mut crate::game::ClientGame<'_>,
+    wanted: (i32, Option<Tonemap>),
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        loader_frame(game);
+        let renderer = game.client.renderer.0.as_ref().unwrap();
+        if !renderer.shader_pack_building()
+            && renderer.shader_pack_kind() == Some("iris")
+            && renderer.shader_pack_loaded_for() == Some(wanted)
+        {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the pack never settled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// Why pack `name` at `path` runs with Iris compatibility under the switch `mode` (decision D-8),
 /// for the log: On, or Auto and where the pack asks (`auto_identity`); `Some(None)`: it runs
 /// without. `None`: on Auto, its scan is still running (never with `wait`).
@@ -880,6 +916,42 @@ impl NamedIds {
     }
 }
 
+/// The line a finished pack build logs: its programs, the time it took and, once it runs,
+/// the dimension (legacy id) and build number it runs as (`Renderer::running_shader_pack`), which
+/// `screenshot-sequence`'s reply names too, so a capture can be tied to the build that drew it.
+fn pack_load_line(
+    name: &str,
+    programs: &[String],
+    millis: u128,
+    running: Option<(i32, u64)>,
+) -> String {
+    let mut line = format!(
+        "shader pack {name}: {} programs ({}) in {millis} ms",
+        programs.len(),
+        programs.join(" ")
+    );
+    if let Some((dimension, build)) = running {
+        line += &format!(", dimension {dimension}, build {build}");
+    }
+    line
+}
+
+#[cfg(test)]
+mod pack_load_line_tests {
+    #[test]
+    fn the_load_line_names_the_dimension_and_build_it_runs_as() {
+        let programs = ["deferred".to_owned(), "final".to_owned()];
+        assert_eq!(
+            super::pack_load_line("BSL.zip", &programs, 581, Some((-1, 3))),
+            "shader pack BSL.zip: 2 programs (deferred final) in 581 ms, dimension -1, build 3"
+        );
+        assert_eq!(
+            super::pack_load_line("BSL.zip", &programs, 9, None),
+            "shader pack BSL.zip: 2 programs (deferred final) in 9 ms"
+        );
+    }
+}
+
 impl PackIds {
     /// Whether an entry names a tag: only then do the ids follow the world's tags.
     fn names_tags(&self) -> bool {
@@ -1200,11 +1272,11 @@ impl crate::game::ClientGame<'_> {
                     for note in notes {
                         log::warn!("shader pack {name}: {note}");
                     }
+                    let running =
+                        (self.client.renderer.0.as_ref()).and_then(|r| r.running_shader_pack());
                     log::info!(
-                        "shader pack {name}: {} programs ({}) in {} ms",
-                        programs.len(),
-                        programs.join(" "),
-                        started.elapsed().as_millis()
+                        "{}",
+                        pack_load_line(&name, &programs, started.elapsed().as_millis(), running)
                     );
                 }
                 Ok(None) => remember(&path, fingerprint(&path), mode, false),

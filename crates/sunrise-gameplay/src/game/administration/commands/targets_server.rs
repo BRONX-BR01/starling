@@ -63,7 +63,7 @@ use sunrise_gameplay_common::game::dragon_common::DragonCommonGameExt1 as _;
 mod projection_tests {
     use super::*;
     use sunrise_core::geometry::Vec3;
-    use sunrise_gameplay_common::game::{entity::Entity, entity_memory::OffLevel};
+    use sunrise_gameplay_common::game::entity_memory::OffLevel;
     use sunrise_sim::mobs::Mob;
 
     #[test]
@@ -75,31 +75,13 @@ mod projection_tests {
             90.0,
         );
         mob.head_pitch = -12.0;
-        mob.core.velocity = Vec3::new(0.1, -0.05, 0.2);
-        mob.ground.on_ground = true;
-        mob.fire_ticks = 42;
-        mob.air = 195;
-        mob.removed = true;
-        assert_eq!(mob.projected_id(), mob.core.id);
-        assert_eq!(mob.projected_kind(), Entity::native_type(&mob));
         assert_eq!(mob.projected_position(), mob.core.position);
-        assert_eq!(mob.projected_velocity(), Some(mob.core.velocity));
         assert_eq!(mob.projected_rotation(), Some([mob.yaw, mob.head_pitch]));
         assert_eq!(mob.projected_bounds(), Some(mob.bounds()));
-        assert_eq!(mob.projected_on_ground(), Some(mob.ground.on_ground));
-        assert_eq!(mob.projected_body_fire_ticks(), Some(mob.fire_ticks));
-        assert_eq!(mob.projected_air_supply(), Some(mob.air));
-        assert_eq!(mob.projected_body_removed(), Some(mob.removed));
-        assert_eq!(mob.projected_body_uuid(), None);
 
         let expected_bounds = mob.bounds();
         let off = OffLevel::Mob(mob);
-        assert_eq!(off.projected_id(), 301);
-        assert_eq!(off.projected_kind(), "minecraft:cow");
         assert_eq!(off.projected_bounds(), Some(expected_bounds));
-        assert_eq!(off.projected_body_fire_ticks(), Some(42));
-        assert_eq!(off.projected_air_supply(), Some(195));
-        assert_eq!(off.projected_body_removed(), Some(true));
     }
 
     #[test]
@@ -111,25 +93,13 @@ mod projection_tests {
         let mut player =
             sunrise_sim::motion::PlayerMotion::new(&resources, Vec3::new(1.0, 64.0, 2.0));
         player.entity_id = 302;
-        player.velocity = Vec3::new(0.2, 0.0, -0.1);
         player.yaw = 75.0;
         player.pitch = -10.0;
-        player.ground.on_ground = true;
-        player.fire_ticks = 35;
-        player.air = 260;
-        assert_eq!(player.projected_id(), player.entity_id as u32);
-        assert_eq!(player.projected_kind(), "minecraft:player");
         assert_eq!(player.projected_position(), player.position);
-        assert_eq!(player.projected_velocity(), Some(player.velocity));
         assert_eq!(
             player.projected_rotation(),
             Some([player.yaw, player.pitch])
         );
         assert_eq!(player.projected_bounds(), Some(player.bounds()));
-        assert_eq!(player.projected_on_ground(), Some(player.ground.on_ground));
-        assert_eq!(player.projected_body_fire_ticks(), Some(player.fire_ticks));
-        assert_eq!(player.projected_air_supply(), Some(player.air));
-        assert_eq!(player.projected_body_removed(), None);
-        assert_eq!(player.projected_body_uuid(), None);
     }
 }

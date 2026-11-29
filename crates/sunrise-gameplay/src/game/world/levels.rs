@@ -198,6 +198,7 @@ pub struct Parked {
     persist: EntityMemory,
     lectern_pulses: Vec<((i32, i32, i32), i32)>,
     lid_openers: HashMap<(i32, i32, i32), i32>,
+    lid_opener_entities: HashMap<(i32, i32, i32), u64>,
     lan_events: Vec<super::QueuedLevelEvent>,
     lan_queues: LanEventLevelState,
     /// The hub's tracked entities of this level (`LanHost::states`), as its last tick described
@@ -216,6 +217,10 @@ pub struct Parked {
 }
 
 impl Parked {
+    /// The parked level's ticket levels, for its readiness to send (`lan::hub::LevelNow`).
+    pub(in crate::game) fn ticket_levels(&self) -> sunrise_sim::ticket_levels::Levels {
+        self.chunk_ticking.tickets.levels()
+    }
     #[cfg(test)]
     pub(in crate::game::server_side) fn replace_save_for_test(&mut self, save: Arc<SaveDir>) {
         self.save = save;
@@ -1013,6 +1018,7 @@ fn box_parked(
         persist: Default::default(),
         lectern_pulses: Vec::new(),
         lid_openers: HashMap::new(),
+        lid_opener_entities: HashMap::new(),
         lan_events: Vec::new(),
         lan_queues: Default::default(),
         lan_states: Default::default(),
@@ -1050,7 +1056,7 @@ impl crate::game::ServerGame<'_> {
                         &base_conditions,
                         &self.common.options.resources,
                         &enabled,
-                    );
+                    )?;
                 super::world_loading::worldgen_overrides_of(&self.server.fns.0.data, &conditions)?.0
             }
         };
@@ -1302,6 +1308,10 @@ impl crate::game::ServerGame<'_> {
         swap(&mut self.common.persist, &mut p.persist);
         swap(&mut self.server.lectern_pulses, &mut p.lectern_pulses);
         swap(&mut self.server.lid_openers, &mut p.lid_openers);
+        swap(
+            &mut self.server.lid_opener_entities,
+            &mut p.lid_opener_entities,
+        );
         swap(&mut self.server.lan_events, &mut p.lan_events);
         swap(&mut self.server.lan_queues, &mut p.lan_queues);
         self.server.be_anims.swap_level(&mut p.anims);
@@ -1835,7 +1845,7 @@ impl crate::game::ServerGame<'_> {
         let wall = method.as_secs_f32() * 1000.0;
         let cpu = sunrise_level::spans::thread_cpu()
             .zip(cpu)
-            .map(|(end, start)| (end - start).as_secs_f32() * 1000.0);
+            .map(|(end, start)| end.saturating_sub(start).as_secs_f32() * 1000.0);
         // Taken every tick: nothing else takes this thread's spans.
         let raw = sunrise_level::spans::take_raw();
         // The spans go to the slow ring; whose packets or events took the tick stays in the owner's log.
