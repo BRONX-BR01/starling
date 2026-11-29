@@ -586,7 +586,7 @@ impl crate::game::ClientGame<'_> {
                         .chest_other_half(key)
                         .is_none_or(|o| !blocked(o))
             }
-            _ => name.ends_with("shulker_box"),
+            _ => sunrise_gameplay_common::chests::is_shulker_box(id),
         }
     }
     /// `evaluateWhichHandsToRender`: which of the main and off hand show.

@@ -362,7 +362,9 @@ impl crate::game::ServerGame<'_> {
     ) {
         let old = self.common.pack.assets.registry.state(old).cloned();
         let Some(old) = old else { return };
-        if !old.name.ends_with("copper_chest") {
+        if !sunrise_level::containers::stock_factory(&old.name)
+            .is_some_and(|name| name.ends_with("copper_chest"))
+        {
             return;
         }
         let kind = old
