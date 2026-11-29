@@ -725,8 +725,9 @@ mod tests {
                 .get("minecraft:allay")
                 .expect("allay mob type")
                 .clone();
-            let allay_index = game.common.mobs.len();
+            let allay_index = game.common.entities.mobs.len();
             game.common
+                .entities
                 .mobs
                 .push(Mob::new(99, kind, Vec3::new(2.0, 64.0, 2.0), 0.0));
             assert!(

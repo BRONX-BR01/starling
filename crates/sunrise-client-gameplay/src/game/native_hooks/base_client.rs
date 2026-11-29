@@ -202,7 +202,7 @@ impl crate::game::ClientGame<'_> {
         }
         // The sub-screen's focus is its own: nothing the covered container screen had focused
         // (a gamepad's, a mounted widget's) stays focused under it.
-        self.pad_clear_focus();
+        self.clear_screen_focus();
         self.client.native_mod_screen_menu = Some(kept);
         self.apply_screen(Screen::Mod, Some(owner));
         self.mod_screen() == Some(mod_id)
