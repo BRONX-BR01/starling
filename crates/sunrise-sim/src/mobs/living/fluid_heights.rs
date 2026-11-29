@@ -61,17 +61,7 @@ impl MobWorld<'_> {
             let mut any_fluid = false;
             for s in s0..=s1 {
                 let blocks = &chunk.sections[s as usize].blocks;
-                if let Some(v) = blocks.uniform() {
-                    if self
-                        .facts
-                        .get(sunrise_world::registry::BlockStateId(v))
-                        .fluid
-                        != Fluid::None
-                    {
-                        any_fluid = true;
-                        break;
-                    }
-                } else if blocks.is_global()
+                if blocks.is_global()
                     || blocks.maybe_has(|v| {
                         self.facts
                             .get(sunrise_world::registry::BlockStateId(v))
