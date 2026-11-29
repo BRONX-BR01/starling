@@ -1242,3 +1242,62 @@ fn memory_snapshots_keep_their_labels_paths_values_and_capture_time() {
         0
     );
 }
+
+#[test]
+fn live_capture_retries_deferred_strings_in_order() {
+    use std::io::{self, Write};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct NotifyingDisk(Vec<u8>, mpsc::Sender<()>);
+    impl Write for NotifyingDisk {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            let _ = self.1.send(());
+            Ok(())
+        }
+    }
+
+    let (begin, blocked) = mpsc::channel();
+    let (flushed, writes) = mpsc::channel();
+    let writer = WriterThread::spawn_with(NotifyingDisk(Vec::new(), flushed), move || {
+        blocked.recv_timeout(Duration::from_secs(1)).unwrap();
+    })
+    .unwrap();
+    let tx = writer.sender();
+    let mut perf = ServerPerf::new(0.0, 250.0);
+    perf.join_capture(0.0, 0.0, tx.clone(), PathBuf::new(), options(10.0))
+        .unwrap();
+    for _ in 0..sunrise_perf_format::CHANNEL_CAPACITY {
+        if !tx.send(Field::Mark(Mark {
+            side: S::Server as i32,
+            ..Mark::default()
+        })) {
+            break;
+        }
+    }
+    let session = perf.session.as_mut().unwrap();
+    let first = session.strings.intern("deferred first");
+    session.entries();
+    let second = session.strings.intern("deferred second");
+    session.entries();
+    assert_eq!(session.pending_strings.len(), 2);
+
+    begin.send(()).unwrap();
+    for _ in 0..3 {
+        writes.recv_timeout(Duration::from_secs(1)).unwrap();
+    }
+    perf.tick(0.1, 1.0, None, WorldCounts::default, Vec::new);
+    assert!(perf.session.as_ref().unwrap().pending_strings.is_empty());
+    stop(&mut perf, 0.2, R::Normal).unwrap().unwrap();
+    drop(perf);
+    drop(tx);
+    let capture = sunrise_perf::read_capture(&writer.finish().unwrap().0).unwrap();
+    assert_eq!(text(&capture, first), "deferred first");
+    assert_eq!(text(&capture, second), "deferred second");
+    let ids: Vec<_> = capture.strings.iter().map(|entry| entry.id).collect();
+    assert!(ids.windows(2).all(|ids| ids[0] < ids[1]));
+}

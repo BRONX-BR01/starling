@@ -507,6 +507,7 @@
   "sunrise.perf.running.both": "Profiling the client and server for %s s. %s",
   "sunrise.perf.running.client": "Profiling the client for %s s. %s",
   "sunrise.perf.running.server": "Profiling the server for %s s. %s",
+  "sunrise.perf.samples_missing": "The capture was saved with a missing sample table because the sampler failed to finish.",
   "sunrise.perf.saved": "Profile saved (%s s). %s",
   "sunrise.perf.saving": "Saving the profile…",
   "sunrise.perf.share_button": "[Share]",
