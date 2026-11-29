@@ -65,6 +65,7 @@ pub const MOD_ID: &str = "geckolib";
 pub struct GeckoLibRuntime {
     cache: GeckoLibCache,
     triggers: network::TriggerQueue,
+    instance_caches: std::sync::Mutex<Vec<std::sync::Weak<AnimatableInstanceCache>>>,
 }
 
 impl GeckoLibRuntime {
@@ -72,6 +73,7 @@ impl GeckoLibRuntime {
         Self {
             cache: GeckoLibCache::new(),
             triggers: network::TriggerQueue::new(),
+            instance_caches: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -83,6 +85,33 @@ impl GeckoLibRuntime {
     /// Queue of synced animation trigger/stop commands received from server payloads.
     pub fn triggers(&self) -> &network::TriggerQueue {
         &self.triggers
+    }
+
+    /// Track an entity or armour layer's [`AnimatableInstanceCache`] so `client_level_unload`
+    /// clears it when the client drops the level (dimension change, disconnect, quit).
+    pub fn register_instance_cache(&self, cache: &Arc<AnimatableInstanceCache>) {
+        let mut caches = self
+            .instance_caches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        caches.retain(|weak| weak.strong_count() > 0);
+        caches.push(Arc::downgrade(cache));
+    }
+
+    /// Clear every tracked [`AnimatableInstanceCache`] (called on `client_level_unload`).
+    pub fn clear_instance_caches(&self) {
+        let mut caches = self
+            .instance_caches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        caches.retain(|weak| {
+            if let Some(cache) = weak.upgrade() {
+                cache.clear();
+                true
+            } else {
+                false
+            }
+        });
     }
 }
 
@@ -225,6 +254,15 @@ impl mod_api::Hooks for GeckoLibMod {
         ) {
             log::warn!("geckolib: failed to register animations reload listener: {err}");
         }
+    }
+
+    fn client_level_unload(
+        &self,
+        _host: &mut dyn mod_api::ClientHost,
+        _event: &mut mod_api::ClientLevelUnloadEvent<'_>,
+    ) {
+        runtime().clear_instance_caches();
+        runtime().triggers().clear();
     }
 }
 

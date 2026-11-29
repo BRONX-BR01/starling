@@ -980,7 +980,7 @@ pub struct GeoArmorLayer {
     animation_set_id: Option<String>,
     default_animation: Option<String>,
     controller_factory: Option<ControllerFactory>,
-    instances: AnimatableInstanceCache,
+    instances: Arc<AnimatableInstanceCache>,
     tint_rgb: u32,
 }
 
@@ -991,6 +991,8 @@ impl GeoArmorLayer {
         model_id: impl Into<String>,
         texture_sprite: impl Into<String>,
     ) -> Self {
+        let instances = Arc::new(AnimatableInstanceCache::new());
+        crate::runtime().register_instance_cache(&instances);
         Self {
             slot,
             item,
@@ -999,7 +1001,7 @@ impl GeoArmorLayer {
             animation_set_id: None,
             default_animation: None,
             controller_factory: None,
-            instances: AnimatableInstanceCache::new(),
+            instances,
             tint_rgb: 0x00FF_FFFF,
         }
     }
@@ -1735,15 +1737,12 @@ mod tests {
             chest_draw.max_y
         );
 
-        // 2. Cache eviction removes wearers that stop rendering.
+        // 2. Client level unload clears registered armour instance caches.
         assert_eq!(head_layer.instances.len(), 1);
-        head_layer.instances.manager_for(888, |_| {});
-        head_layer.instances.manager_for(889, |_| {});
-        head_layer.instances.evict_unseen(1);
-        assert_eq!(
-            head_layer.instances.len(),
-            2,
-            "stale wearer 777 must be evicted while recent wearers remain"
+        crate::runtime().clear_instance_caches();
+        assert!(
+            head_layer.instances.is_empty(),
+            "client_level_unload must clear registered armour instance caches"
         );
 
         // 3. A panicking controller factory must not poison AnimatableInstanceCache.

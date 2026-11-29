@@ -267,19 +267,14 @@ pub trait GeoAnimatable: Send + Sync + 'static {
     fn register_controllers(&self, manager: &mut AnimatableManager);
 }
 
-struct CachedInstance {
-    manager: Arc<Mutex<AnimatableManager>>,
-    last_seen: u64,
-}
-
 /// Thread-safe per-instance cache of [`AnimatableManager`]s, keyed by instance ID (`i64`).
 ///
-/// Mirrors GeckoLib's `SingletonAnimatableInstanceCache` / `InstancedAnimatableInstanceCache`.
+/// Mirrors GeckoLib 26.3's `SingletonAnimatableInstanceCache` / `InstancedAnimatableInstanceCache`
+/// (unbounded by key, cleared on client level unload and per-instance via [`Self::remove`]).
 /// Runs caller-provided init closures outside the cache lock so a panicking controller factory
-/// never poisons the cache, and evicts wearers/entities that stop being rendered.
+/// never poisons the cache.
 pub struct AnimatableInstanceCache {
-    managers: Mutex<HashMap<i64, CachedInstance>>,
-    epoch: std::sync::atomic::AtomicU64,
+    managers: Mutex<HashMap<i64, Arc<Mutex<AnimatableManager>>>>,
 }
 
 impl Default for AnimatableInstanceCache {
@@ -288,16 +283,10 @@ impl Default for AnimatableInstanceCache {
     }
 }
 
-/// Soft cap above which [`AnimatableInstanceCache::manager_for`] automatically sweeps entries
-/// that have not been touched recently, bounding memory when entities/wearers despawn.
-const CACHE_PRUNE_THRESHOLD: usize = 256;
-const CACHE_IDLE_EPOCHS: u64 = 1024;
-
 impl AnimatableInstanceCache {
     pub fn new() -> Self {
         Self {
             managers: Mutex::new(HashMap::new()),
-            epoch: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -309,15 +298,13 @@ impl AnimatableInstanceCache {
     where
         F: FnOnce(&mut AnimatableManager),
     {
-        let now = self.epoch.fetch_add(1, Ordering::Relaxed) + 1;
         {
-            let mut guard = self
+            let guard = self
                 .managers
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(existing) = guard.get_mut(&instance_id) {
-                existing.last_seen = now;
-                return Arc::clone(&existing.manager);
+            if let Some(existing) = guard.get(&instance_id) {
+                return Arc::clone(existing);
             }
         }
         let mut mgr = AnimatableManager::new();
@@ -327,28 +314,7 @@ impl AnimatableInstanceCache {
             .managers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() >= CACHE_PRUNE_THRESHOLD {
-            let cutoff = now.saturating_sub(CACHE_IDLE_EPOCHS);
-            guard.retain(|_, entry| entry.last_seen >= cutoff);
-        }
-        let entry = guard.entry(instance_id).or_insert(CachedInstance {
-            manager: candidate,
-            last_seen: now,
-        });
-        entry.last_seen = now;
-        Arc::clone(&entry.manager)
-    }
-
-    /// Evict cached entries that have not been accessed within the last `max_idle_accesses`
-    /// lookups (e.g. wearers/entities that have left the scene).
-    pub fn evict_unseen(&self, max_idle_accesses: u64) {
-        let now = self.epoch.load(Ordering::Relaxed);
-        let cutoff = now.saturating_sub(max_idle_accesses);
-        let mut guard = self
-            .managers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.retain(|_, entry| entry.last_seen >= cutoff);
+        Arc::clone(guard.entry(instance_id).or_insert(candidate))
     }
 
     /// Number of currently cached instances.
