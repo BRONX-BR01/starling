@@ -2359,8 +2359,6 @@ fn separate_input_pre_post_parity_and_receiving_screen() {
                 .keys
                 .set("key.hotbar.1", "key.keyboard.1");
             game.client.settings.keys.set("key.drop", "key.keyboard.k");
-            game.client.settings.extras.sort = true;
-            game.client.settings.extras.sort_key = "key.keyboard.q".into();
             game.open_player_inventory();
             let batch = game.gui_batch().unwrap();
             let layout = game.built_container(&batch).unwrap();
@@ -2377,11 +2375,6 @@ fn separate_input_pre_post_parity_and_receiving_screen() {
                     "key_press_post:inventory:key.keyboard.k"
                 ]
             );
-            game.dispatch_window_keyboard(&NoLoop, Some(KeyCode::KeyQ), true, false, None, None)
-                .unwrap();
-            assert_eq!(game.slot_view(300).unwrap().count, 1);
-            assert!(game.slot_view(301).is_none());
-            assert_eq!(take_log(&log), ["key_press_pre:inventory:key.keyboard.q"]);
         });
     });
 }

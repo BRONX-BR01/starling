@@ -345,8 +345,8 @@ paths = [
   "crates/sunrise-client/src/recipe_book*", "crates/sunrise-sim/src/recipe_book.rs",
   "crates/sunrise-sim/src/stations.rs", "crates/sunrise-sim/src/stations/recipe_load_tests.rs",
   "crates/sunrise-level/src/containers.rs", "crates/sunrise-world/src/simple_container.rs",
-  "crates/sunrise-client-gameplay/src/game/interface/container_hooks.rs", "crates/sunrise-client-gameplay/src/game/interface/container_layout.rs", "crates/sunrise-client/src/cut_layout/game/interface/container_hooks.rs", 
-  "crates/sunrise-client-gameplay/src/game/interface/extras/mouse_tweaks.rs", "crates/sunrise-client/src/cut_layout/game/interface/extras/mouse_tweaks.rs",
+  "crates/sunrise-client-gameplay/src/game/interface/container_hooks.rs", "crates/sunrise-client-gameplay/src/game/interface/container_layout.rs", "crates/sunrise-client/src/cut_layout/game/interface/container_hooks.rs",
+  "extras/mods/inventory/*", "crates/sunrise-official/src/inventory_tweaks_tests.rs",
 ]
 cargo = [
   { package = "sunrise-sim", target = "lib", filter = "menu::" },
@@ -355,9 +355,9 @@ cargo = [
   { package = "sunrise-sim", target = "lib", filter = "recipe_book::tests::custom_display_matches_base_but_shows_another_item" },
   { package = "sunrise-sim", target = "lib", filter = "recipe_book::tests::recipe_book_and_placement_use_component_ingredient_item_lists" },
   { package = "sunrise-client", target = "lib", filter = "game::client_side::container_hooks::" }, { package = "sunrise-client-gameplay", target = "lib", filter = "game::client_side::container_hooks::" },
-  { package = "sunrise-client", target = "lib", filter = "game::client_side::extras::mouse_tweaks::" },
   { package = "sunrise-client", target = "lib", filter = "cut_layout::game::client_side::screen_build::tests::room_on_the_left_moves_the_window_right_and_clears_the_book" },
   { package = "sunrise-client-gameplay", target = "lib", filter = "game::client_side::recipe_book::tests::screen_room_keeps_a_mod_menus_book_toggle_painted_and_reachable" },
+  { package = "sunrise-official", target = "lib", filter = "inventory_tweaks_tests::" },
 ]
 harnesses = [
   "menu_click", "anvil_name", "container_*", "storage_menu", "vehicle_container", "carrier_inventory", "simple_container",
@@ -365,7 +365,7 @@ harnesses = [
   "enchanting", "screen_layout", "hotbar",
 ]
 lan = [
-  "containers", "clicks", "shift-*", "recipe*", "modifier-release", "wheel", "crafting", "menu-transfer", "loom",
+  "containers", "clicks", "shift-*", "recipe*", "modifier-release", "crafting", "menu-transfer", "loom",
   "stonecutter", "grindstone", "anvil", "smithing", "enchanting", "cartography", "spectator-container",
 ]
 

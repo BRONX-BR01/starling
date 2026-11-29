@@ -1726,8 +1726,7 @@ impl crate::game::ClientGame<'_> {
                     if self.client.screen == Screen::Inventory
                         && d != 0.0
                         && !bundle
-                        && (self.tweak_scroll(d, self.inventory_target().0)
-                            || self.station_scroll(d))
+                        && self.station_scroll(d)
                     {
                         screen_scrolled = true;
                     }
@@ -5258,9 +5257,6 @@ impl crate::game::ClientGame<'_> {
                 self.inventory_hotkey(key);
             }
             // Neither edge of a bound button is an ordinary slot click.
-            return Ok(true);
-        }
-        if !self.is_redirecting_engine_click() && pressed && self.sort_mouse_press(button) {
             return Ok(true);
         }
         // AbstractContainerScreen.mouseClicked (also Creative's fallback) handles
