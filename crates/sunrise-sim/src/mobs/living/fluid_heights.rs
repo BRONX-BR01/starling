@@ -274,14 +274,28 @@ mod tests {
             }
         };
         let mut seen = None;
-        let ran = crate::mobs::world::with_built_test_world(&[], build, |w, types| {
-            let kind = Arc::new(types.types["minecraft:zombie"].clone());
-            let at = |x: f64| {
-                let m = Mob::new(1, kind.clone(), Vec3::new(x, 1.0, 2.5), 0.0);
-                w.fluids(m.bounds(), 1.0 + m.eye_height())
-            };
-            seen = Some([at(16.0), at(32.0), at(31.9)]);
-        });
+        let root = crate::prepared_test_root::prepared_root(&[&[
+            "entity-types.json",
+            "movement-properties.nbt",
+            "sunrise-resources.json",
+            "facts.json",
+            "block-tags.json",
+        ]]);
+        let ran = crate::mobs::world::with_resource_test_world(
+            &root,
+            &[],
+            true,
+            true,
+            build,
+            |w, types| {
+                let kind = Arc::new(types.types["minecraft:zombie"].clone());
+                let at = |x: f64| {
+                    let m = Mob::new(1, kind.clone(), Vec3::new(x, 1.0, 2.5), 0.0);
+                    w.fluids(m.bounds(), 1.0 + m.eye_height())
+                };
+                seen = Some([at(16.0), at(32.0), at(31.9)]);
+            },
+        );
         if !ran {
             eprintln!("Prepared mob data unavailable; the chunk border checks did not run");
             return;
