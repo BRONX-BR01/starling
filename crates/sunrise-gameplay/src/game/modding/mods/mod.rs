@@ -421,12 +421,12 @@ pub mod tests {
     use sunrise_gameplay_common::game::mods::mod_list;
     #[cfg(test)]
     use sunrise_gameplay_common::game::mods::{
-        DeclarationError, DeclarationFailures, DeclarationKind, DeclarationRefusal,
-        DisabledServingHost, ExecutionRole, Installed, MissingJar, ModsState, RegistrationContext,
-        ServedContentLoadError, ServedContentStage, collect_key_mappings, content_layer_owner,
-        content_overlay, content_root, live_switch_of, living_mod_types, mob_effect_entries,
-        native_declared, native_mods_detail, not_built, refuse_primary_namespace_claims,
-        register_mob_effects, validate_entity_type_families, validate_startup_packages, verdict,
+        DeclarationError, DeclarationFailures, DeclarationKind, DeclarationRefusal, ExecutionRole,
+        Installed, MissingJar, ModsState, RegistrationContext, ServedContentLoadError,
+        ServedContentStage, collect_key_mappings, content_layer_owner, content_overlay,
+        content_root, live_switch_of, living_mod_types, mob_effect_entries, native_declared,
+        native_mods_detail, not_built, refuse_primary_namespace_claims, register_mob_effects,
+        validate_entity_type_families, validate_startup_packages, verdict,
     };
     #[allow(unused_imports)]
     use sunrise_mod_package::runtime::Runtime;
@@ -457,11 +457,13 @@ pub mod tests {
             id: "horizon_java",
             version: "1.0.0",
             side: mod_api::Side::Both,
+            builtin: false,
         }];
         const SERVER_HOST_BUILT: &[BuiltMod] = &[BuiltMod {
             id: "horizon_srv",
             version: "1.0.0",
             side: mod_api::Side::Server,
+            builtin: false,
         }];
 
         let f = Fixture::new("served-by");
@@ -907,6 +909,7 @@ pub mod tests {
             id: "horizon_java",
             version: "1.0.0",
             side: mod_api::Side::Both,
+            builtin: false,
         }];
         let f = Fixture::new("served-by-entity-type-side");
         let compiled = f.0.join("host");
@@ -1094,6 +1097,7 @@ pub mod tests {
             id: "horizon_java",
             version: "1.0.0",
             side: mod_api::Side::Both,
+            builtin: false,
         }];
         let f = Fixture::new("served-by-attribute-side");
         let compiled = f.0.join("host");
@@ -1365,16 +1369,19 @@ pub mod tests {
             id: "horizon_java",
             version: "1.0.0",
             side: mod_api::Side::Both,
+            builtin: false,
         }];
         const HOST_CLIENT: &[BuiltMod] = &[BuiltMod {
             id: "horizon_java",
             version: "1.0.0",
             side: mod_api::Side::Client,
+            builtin: false,
         }];
         const HOST_SERVER: &[BuiltMod] = &[BuiltMod {
             id: "horizon_java",
             version: "1.0.0",
             side: mod_api::Side::Server,
+            builtin: false,
         }];
         let f = Fixture::new("served-by-mod-list");
         let make_native = |dir_name: &str, side: &str, built: &'static [BuiltMod]| {
@@ -1513,11 +1520,13 @@ pub mod tests {
                 id: "horizon_java",
                 version: "1.0.0",
                 side: mod_api::Side::Both,
+                builtin: false,
             },
             BuiltMod {
                 id: "plain_native",
                 version: "1.0.0",
                 side: mod_api::Side::Both,
+                builtin: false,
             },
         ];
         let f = Fixture::new("served-by-host-switch");
@@ -1658,19 +1667,6 @@ pub mod tests {
         assert_eq!(waiting_reenable, ["horizon_java"]);
         assert!(effective_reenable.contains("horizon_java"));
         assert!(restarted.code_disabled(&reenable, "horizon_java"));
-
-        // Defend the invariant if a caller bypasses select() with a disabled host still selected.
-        let mut bypassed = active.clone();
-        bypassed.capture_code_switches(&startup_disabled);
-        let err = validate_startup_packages(&bypassed).unwrap_err();
-        assert_eq!(
-            err.downcast_ref::<DisabledServingHost>(),
-            Some(&DisabledServingHost {
-                content: "runes".into(),
-                host: "horizon_java".into(),
-            }),
-            "{err}"
-        );
     }
 
     #[test]
@@ -1924,6 +1920,7 @@ pub mod tests {
         id: "machine_sample",
         version: "0.3.0",
         side: mod_api::Side::Both,
+        builtin: false,
     }];
 
     pub struct Fixture(pub PathBuf);
@@ -1977,6 +1974,20 @@ pub mod tests {
         print!("{stdout}");
         eprint!("{}", String::from_utf8_lossy(&output.stderr));
         assert!(output.status.success() && ran_one_test(&stdout));
+    }
+
+    /// The overlay's `.sunrise-cache` falls back to the working directory, so a test process
+    /// must not start in the crate's folder: `sunrise_threads::test_game_dir` moves it.
+    #[test]
+    fn the_test_process_does_not_run_in_the_crates_folder() {
+        let manifest = std::fs::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let cwd = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        assert!(
+            !cwd.starts_with(&manifest),
+            "{} is inside {}",
+            cwd.display(),
+            manifest.display()
+        );
     }
 
     #[test]
@@ -2743,11 +2754,20 @@ pub mod tests {
         let mode = std::env::var(MODE).ok();
         if mode.is_none() {
             // Inventory and content registries are process-wide, as in a real startup.
+            // Each child gets an empty folder of its own as working directory and home, so
+            // the overlay's `.sunrise-cache` is neither shared nor left behind.
             for mode in ["compiled", "vanilla"] {
+                let cwd = std::env::temp_dir().join(format!(
+                    "sunrise-game-mods-cwd-{}-{mode}",
+                    std::process::id()
+                ));
+                std::fs::create_dir_all(&cwd).unwrap();
                 let status = std::process::Command::new(std::env::current_exe().unwrap())
-                    .current_dir(std::env::temp_dir())
+                    .current_dir(&cwd)
                     .args(["--include-ignored", "--exact", "game::mods::tests::native_content_follows_the_build_and_misplaced_content_follows_its_selection", "--nocapture"])
+                    .env("SUNRISE_HOME", &cwd)
                     .env(MODE, mode).status().unwrap();
+                std::fs::remove_dir_all(&cwd).unwrap();
                 assert!(status.success());
             }
             return;
@@ -2990,6 +3010,7 @@ pub mod tests {
                 id: "pipes",
                 version: "2.0",
                 side: mod_api::Side::Client,
+                builtin: false,
             },
         ];
         assert_eq!(

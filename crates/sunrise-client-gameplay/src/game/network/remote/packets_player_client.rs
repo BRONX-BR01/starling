@@ -559,10 +559,11 @@ impl crate::game::ClientGame<'_> {
                 // `ClientPacketListener.applyPlayerInfoUpdate` publishes its new mode.
                 if mode_change.is_some()
                     && let Some(id) = r.player_entity(e.uuid)
-                    && let Some(index) = self.common.mob_index.find(&self.common.mobs, id)
+                    && let Some(index) = self.common.mob_index.find(&self.common.entities.mobs, id)
                 {
                     let spectator = r.remote_player_info_game_mode(id as i32) == Some(SPECTATOR);
                     self.common
+                        .entities
                         .mobs
                         .update(index, |mob| mob.extra.spectator = spectator);
                 }
@@ -615,11 +616,15 @@ impl crate::game::ClientGame<'_> {
             self.player_score = 0;
             // KEEP_ENTITY_DATA copies the old player's synched data
             // (its shared flags) to the new one; without it they reset.
+            // createPlayer without KEEP_ENTITY_DATA: the new LocalPlayer has sent
+            // no input and no sprint yet (`Input.EMPTY`, `wasSprinting` false).
             if let Some(r) = self.client.remote.as_mut() {
                 r.own_invisible = false;
                 r.own_on_fire = false;
                 r.glowing.remove(&r.entity_id);
                 r.local_entity_silent = false;
+                r.last_input = 0;
+                r.was_sprinting = false;
             }
         }
         // handleRespawn compares the levels' keys: a mod's level is
@@ -666,10 +671,11 @@ impl crate::game::ClientGame<'_> {
         // level holds; a new level holds nothing yet.
         let before: std::collections::HashSet<u32> = self
             .common
+            .entities
             .mobs
             .iter()
             .map(|m| m.id)
-            .chain(self.common.boats.iter().map(|b| b.id))
+            .chain(self.common.entities.boats.iter().map(|b| b.id))
             .collect();
         if let Some(r) = self.client.remote.as_mut() {
             r.ticked_before_player = before;

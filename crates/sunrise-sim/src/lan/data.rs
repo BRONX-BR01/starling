@@ -3,6 +3,7 @@
 //! pack) and the tags of every registry, loaded from the prepared resources
 //! (`data/minecraft/...`) and the registries report.
 use crate::{advancements::Tree, chunk::LevelShapes, items::Items};
+use indexmap::IndexSet;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -75,6 +76,117 @@ pub fn with_custom_stats(mut builtin: Builtin) -> Builtin {
     builtin
 }
 pub const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
+pub const DAMAGE_TYPE_REGISTRY: &str = "minecraft:damage_type";
+
+/// Whether `registry` is a dynamic data-pack registry excluded from the static-layer
+/// condition context (`WorldLoader.load` / `ResourceManagerRegistryLoadTask`).
+pub fn is_dynamic_registry(registry: &str) -> bool {
+    registry == BIOME_REGISTRY
+        || registry == DAMAGE_TYPE_REGISTRY
+        || REGISTRY_KINDS.iter().any(|table| table.key == registry)
+}
+
+/// Discovered static-layer registry IDs and bound tags shared by content-root materialization,
+/// worldgen/dimension condition loading, startup `WorldRest`, and staged world entry.
+#[derive(Default)]
+pub struct StaticLayerView {
+    pub ids: BTreeMap<String, std::collections::BTreeSet<String>>,
+    pub tags: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    pub prebound_tags: BTreeMap<String, BTreeMap<String, bool>>,
+}
+
+impl StaticLayerView {
+    /// Apply the discovered static registry IDs and complete bound tags (prebound plus static)
+    /// to `base` in one `with_tags` call.
+    pub fn apply_to(
+        &self,
+        base: &sunrise_world::conditions::LoadConditions,
+    ) -> sunrise_world::conditions::LoadConditions {
+        let tags = self
+            .prebound_tags
+            .iter()
+            .map(|(registry, tags)| {
+                (
+                    registry.as_str(),
+                    tags.iter()
+                        .map(|(tag, held)| (tag.as_str(), *held))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .chain(self.tags.iter().map(|(registry, tags)| {
+                (
+                    registry.as_str(),
+                    tags.iter()
+                        .map(|(tag, members)| (tag.as_str(), !members.is_empty()))
+                        .collect::<Vec<_>>(),
+                )
+            }));
+        base.clone()
+            .with_registries(
+                self.ids
+                    .iter()
+                    .map(|(registry, ids)| (registry.as_str(), ids.iter().map(String::as_str))),
+            )
+            .with_tags(tags)
+    }
+}
+
+/// Discover all static built-in registries from `Builtin::find(root)` and all frozen mod custom
+/// static registries from `custom_registry_directories()`, excluding dynamic registries
+/// (`is_dynamic_registry`), and bind their tags from `root` + `tag_overlay` through
+/// [`registry_tag_bindings`] (preserving `prebound_tags` in the returned view without re-binding
+/// those registries).
+pub fn bind_static_layer<'a, I>(
+    root: &Path,
+    tag_overlay: &sunrise_world::loot::PackOverlay<'_>,
+    prebound_tags: impl IntoIterator<Item = (&'a str, I)>,
+) -> Result<StaticLayerView, String>
+where
+    I: IntoIterator<Item = (&'a str, bool)>,
+{
+    let mut view = StaticLayerView::default();
+    for (registry, tags) in prebound_tags {
+        view.prebound_tags.insert(
+            registry.to_owned(),
+            tags.into_iter()
+                .map(|(tag, held)| (tag.to_owned(), held))
+                .collect(),
+        );
+    }
+    let builtin = Builtin::find(root)
+        .map(|path| Builtin::load(&path))
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .unwrap_or_default();
+    let builtin = with_custom_stats(builtin);
+    for (key, ids) in &builtin.registries {
+        if is_dynamic_registry(key) {
+            continue;
+        }
+        view.ids.insert(
+            key.clone(),
+            ids.names
+                .iter()
+                .filter(|id| !id.is_empty())
+                .cloned()
+                .collect(),
+        );
+    }
+    for dir in mod_api::__private::custom_registry_directories() {
+        view.ids.insert(
+            dir.id().to_owned(),
+            dir.entry_ids().iter().map(ToString::to_string).collect(),
+        );
+    }
+    for (registry, ids) in &view.ids {
+        if view.prebound_tags.contains_key(registry) {
+            continue;
+        }
+        let bound = registry_tag_bindings(root, tag_overlay, registry, |id| ids.contains(id))?;
+        view.tags.insert(registry.clone(), bound);
+    }
+    Ok(view)
+}
 /// The table a client plays a server with: `known`, the biomes of the
 /// server's biome registry that it lacks built from their data, and the ones
 /// it has whose data differs from its own file (a pack's or a mod's
@@ -137,8 +249,12 @@ pub fn registry_tag_bindings(
         // Dialog registry admission also tracks missing writable holders.
         return Ok(bind_dialog_tags(&resources.join("data/minecraft"), overlay, contains).0);
     }
-    let kind = registry.split_once(':').map_or(registry, |(_, path)| path);
-    sunrise_world::tag_layers::load(resources, kind, overlay, contains)
+    let kind: std::borrow::Cow<'_, str> = match registry.split_once(':') {
+        Some(("minecraft", path)) => std::borrow::Cow::Borrowed(path),
+        Some((namespace, path)) => std::borrow::Cow::Owned(format!("{namespace}/{path}")),
+        None => std::borrow::Cow::Borrowed(registry),
+    };
+    sunrise_world::tag_layers::load(resources, &kind, overlay, contains)
         .map(|tags| tags.into_iter().collect())
         .map_err(|error| error.to_string())
 }
@@ -205,10 +321,17 @@ impl FrozenDamage {
     }
 }
 
+/// The world packs' bound tags by registry, each tag's members in vanilla's `TagLoader` order
+/// (insertion order, no duplicates, as its `LinkedHashSet`). Keyed by directory for
+/// `minecraft:` registries (`"worldgen/biome"`) and by canonical ID for mod-declared custom
+/// static registries (`"chemlib:gas"`).
+pub type PackTags = HashMap<String, HashMap<String, IndexSet<String>>>;
+
 /// Tags already bound by the world. Lazy wire loading must not re-read these files.
 pub struct WorldTags {
     items: Arc<Items>,
     damage: sunrise_world::loot::RegistryTags,
+    pack_tags: Arc<PackTags>,
 }
 
 impl WorldTags {
@@ -224,7 +347,14 @@ impl WorldTags {
                     )
                 })
                 .collect(),
+            pack_tags: Arc::default(),
         }
+    }
+
+    /// Shares the world's bound tags; they are not copied.
+    pub fn with_pack_tags(mut self, pack_tags: Arc<PackTags>) -> Self {
+        self.pack_tags = pack_tags;
+        self
     }
 
     fn for_registry(&self, registry: &str) -> Option<&sunrise_world::loot::RegistryTags> {
@@ -247,7 +377,14 @@ enum SyncLoad {
     Reload,
 }
 
+fn next_sync_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub struct SyncData {
+    /// Monotonic generation identifying the committed tag and data-map pair for this sync load.
+    pub generation: u64,
     pub content_identity: Option<[u8; 32]>,
     pub builtin: Builtin,
     /// Entry names per synchronized registry (for id lookups).
@@ -255,6 +392,9 @@ pub struct SyncData {
     registries: Vec<(String, Entries)>,
     packed_registries: Option<Arc<PackRegistryDefinitions>>,
     pub tags: UpdateTags,
+    /// `UpdateTags` groups for `sync(true)` mod-declared static custom registries, sent only
+    /// to Sunrise clients (vanilla clients never receive custom static registry tags).
+    pub custom_registry_tags: Vec<RegistryTags>,
     pub features: Vec<String>,
     /// Vanilla's command tree (the commands report), when found.
     pub commands: Option<super::commands::CommandTree>,
@@ -455,9 +595,15 @@ impl SyncData {
         (packed, admitted)
     }
 
-    /// No registries, tags or recipes: enough for tests of the login phase.
+    /// No registries, tags or recipes: enough for tests of the login and play join phases.
     pub fn empty() -> Self {
+        let mut recipes = sunrise_core::vanilla_bytes::Writer::new();
+        <sunrise_protocol::packets::recipes::UpdateRecipes as sunrise_protocol::buf::Codec<_>>::write(
+            &sunrise_protocol::packets::recipes::UpdateRecipes::default(),
+            &mut recipes,
+        );
         Self {
+            generation: next_sync_generation(),
             effect_particle_ids: Default::default(),
             builtin: Builtin::default(),
             dynamic: Dynamic::default(),
@@ -466,9 +612,10 @@ impl SyncData {
             tags: UpdateTags {
                 registries: Vec::new(),
             },
+            custom_registry_tags: Vec::new(),
             features: Vec::new(),
             commands: None,
-            recipes: Vec::new(),
+            recipes: recipes.data,
             stonecutter_buttons: Arc::default(),
             advancements: super::advancements::ServerAdvancements::load(
                 Path::new(""),
@@ -888,6 +1035,7 @@ impl SyncData {
                 .collect();
             tags.registries.extend(retained);
         }
+        let custom_registry_tags = Self::load_custom_registry_tags(resources, overlay, world_tags)?;
         drop(tags_step);
         let content_identity = if resources.join(crate::content_identity::MARKER).exists()
             || crate::content_identity::requires_sunrise()
@@ -902,12 +1050,14 @@ impl SyncData {
             None
         };
         let mut sync = Self {
+            generation: next_sync_generation(),
             effect_particle_ids: Default::default(),
             content_identity,
             builtin,
             dynamic,
             registries,
             tags,
+            custom_registry_tags,
             features: vec!["minecraft:vanilla".to_owned()],
             commands: startup::time("sync.commands", || {
                 super::commands::CommandTree::load(resources)
@@ -1197,6 +1347,76 @@ impl SyncData {
             }
         }
         Ok(UpdateTags { registries })
+    }
+
+    /// Encode tags for all `sync(true)` mod-declared static custom registries using their
+    /// registration-order raw IDs (0..len), preserving tag order.
+    fn load_custom_registry_tags(
+        resources: &Path,
+        overlay: &sunrise_world::loot::PackOverlay,
+        world_tags: Option<&WorldTags>,
+    ) -> Result<Vec<RegistryTags>, String> {
+        let mut dirs: Vec<_> = mod_api::__private::custom_registry_directories()
+            .iter()
+            .filter(|dir| dir.sync())
+            .collect();
+        dirs.sort_by(|a, b| a.id().cmp(b.id()));
+        let mut registries = Vec::with_capacity(dirs.len());
+        for dir in dirs {
+            let names: HashMap<String, i32> = dir
+                .entry_ids()
+                .iter()
+                .enumerate()
+                .map(|(index, id)| (id.to_string(), index as i32))
+                .collect();
+            let wire_ids = |members: &mut dyn Iterator<Item = &String>| -> Vec<i32> {
+                members.filter_map(|id| names.get(id).copied()).collect()
+            };
+            let loaded;
+            let sorted: BTreeMap<&String, Vec<i32>> =
+                match world_tags.and_then(|wt| wt.pack_tags.get(dir.id())) {
+                    Some(tags) => tags
+                        .iter()
+                        .map(|(tag, members)| (tag, wire_ids(&mut members.iter())))
+                        .collect(),
+                    None => {
+                        loaded = sunrise_world::tag_layers::load(
+                            resources,
+                            dir.tag_directory(),
+                            overlay,
+                            |id| dir.contains_id(id),
+                        )
+                        .map_err(|e| e.to_string())?;
+                        loaded
+                            .iter()
+                            .map(|(tag, members)| (tag, wire_ids(&mut members.iter())))
+                            .collect()
+                    }
+                };
+            let tags = sorted
+                .into_iter()
+                .map(|(tag, ids)| TagEntry {
+                    name: tag.clone(),
+                    ids,
+                })
+                .collect();
+            registries.push(RegistryTags {
+                registry: dir.id().to_owned(),
+                tags,
+            });
+        }
+        Ok(registries)
+    }
+
+    /// `UpdateTags` for a client of `brand`: Sunrise clients receive `sync(true)` custom
+    /// static registry tags alongside vanilla tags; vanilla clients receive vanilla tags only.
+    pub fn tags_for_brand(&self, brand: &str) -> UpdateTags {
+        if brand != "sunrise" || self.custom_registry_tags.is_empty() {
+            return self.tags.clone();
+        }
+        let mut registries = self.tags.registries.clone();
+        registries.extend(self.custom_registry_tags.iter().cloned());
+        UpdateTags { registries }
     }
 }
 

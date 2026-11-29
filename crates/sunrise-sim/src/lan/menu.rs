@@ -71,6 +71,10 @@ pub struct Menu {
     /// Canonical name from the menu registry, retained for slot dispatch.
     pub registry_id: Box<str>,
     pub pos: Option<(i32, i32, i32)>,
+    /// `PlayerEnderChestContainer.activeChest`'s identity: the block entity's
+    /// generation when an ender-chest block opened this menu. None for a
+    /// blockless ender chest (a mod's, or no chest).
+    pub active_chest: Option<u64>,
     /// Where the container's slots live.
     pub slots: Slots,
     /// Slots of the container itself (without the 36 inventory slots).
@@ -153,8 +157,15 @@ impl Menu {
             .map_or(36, crate::containers::ModMenuType::player_slots)
     }
 
+    /// The player's armour and off-hand slots after the inventory: a mod menu type's
+    /// `player_equipment`, none for any other menu.
+    pub fn equipment_slots(&self) -> usize {
+        self.mod_type
+            .map_or(0, crate::containers::ModMenuType::equipment_slots)
+    }
+
     pub fn slot_count(&self) -> usize {
-        self.size + self.player_slots()
+        self.size + self.player_slots() + self.equipment_slots()
     }
 
     /// Stack limits for an explicitly declared transient container; owned types are blockless.
@@ -237,6 +248,17 @@ impl Menu {
         })
     }
 
+    /// `PlayerEnderChestContainer.stillValid`: a menu on an ender-chest block
+    /// needs the same block entity still at `pos`; a blockless one stays valid.
+    pub fn active_chest_valid(&self, world: &World) -> bool {
+        match (self.slots, self.pos, self.active_chest) {
+            (Slots::Ender, Some(pos), Some(generation)) => {
+                world.block_entities.generation(&pos) == Some(generation)
+            }
+            _ => true,
+        }
+    }
+
     /// `AbstractContainerMenu.stillValid` of this menu for the guest: its
     /// slots' own answer (`Slots::still_valid`), which the parts on its mod
     /// menu type may change (`menu_still_valid`). A mod menu with no backing
@@ -244,6 +266,9 @@ impl Menu {
     /// Vanilla menu types, vehicles and menus without an answering part are
     /// not asked. A menu whose backing block entities are gone closes without asking.
     pub fn still_valid(&self, context: &LoopContext, world: &World, guest: &Guest) -> bool {
+        if !self.active_chest_valid(world) {
+            return false;
+        }
         if !self.asks_still_valid {
             return self.slots.still_valid(context, world, guest, self.pos);
         }
@@ -1828,7 +1853,10 @@ fn quick_craft(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::lan::{Joined, PlayerSender};
+    use crate::{
+        lan::{Joined, PlayerSender},
+        prepared_test_root,
+    };
     use sunrise_core::nbt::Tag;
 
     /// The test enchantments: Curse of Binding, and a data pack's `test:clinging` with its
@@ -1973,19 +2001,15 @@ pub(crate) mod tests {
         )
     }
 
-    /// The prepared resources' items, or None (the test is skipped) without them.
-    fn rules() -> Option<ItemRules> {
-        let root = crate::menu::tests::resource_root();
-        if !root.join("items.json").exists() {
-            eprintln!("skipping resource-backed menu check: {}", root.display());
-            return None;
-        }
-        let registry = sunrise_world::level::data::load_registry(&root).unwrap();
-        let facts = crate::blocks::BlockFacts::load(&root, &registry).unwrap();
+    /// The prepared item catalog, without loading block placement state or recipes.
+    fn prepared_item_rules() -> ItemRules {
+        let root = prepared_test_root::prepared_root(&[&[
+            "items.json",
+            "registries.json",
+            "data/minecraft/tags",
+        ]]);
         let defaults = sunrise_world::item_defaults::read(&root).unwrap();
-        Some(ItemRules(
-            Items::load(&root, &registry, &facts, &PackOverlay::NONE, &defaults).unwrap(),
-        ))
+        ItemRules(Items::catalog(&root, &PackOverlay::NONE, &defaults).unwrap())
     }
 
     fn contents(stack: &Option<ItemStack>) -> Vec<(String, u32)> {
@@ -2001,7 +2025,7 @@ pub(crate) mod tests {
     #[test]
     fn hosted_slot_view_respects_limits_and_transfers() {
         use crate::menu::SlotView;
-        let Some(rules) = rules() else { return };
+        let rules = ItemRules(Items::for_tests(Default::default()));
         let mut guest = guest();
         let mut chest = vec![Some(ItemStack::new("minecraft:stone", 60))];
         let mut view = View {
@@ -2031,7 +2055,7 @@ pub(crate) mod tests {
 
     #[test]
     fn invalid_pickup_button_leaves_chest_and_carried_unchanged() {
-        let Some(rules) = rules() else { return };
+        let rules = ItemRules(Items::for_tests(Default::default()));
         let mut g = guest();
         let mut chest = vec![Some(ItemStack::new("minecraft:stone", 10))];
         g.carried = Some(ItemStack::new("minecraft:bundle", 1));
@@ -2111,10 +2135,9 @@ pub(crate) mod tests {
     /// bundle takes a slot's stack and drops its first one into an empty
     /// slot; a stack clicked onto a bundle goes in, as far as it fits.
     #[test]
+    #[ignore = "daily"]
     fn guest_chest_clicks_fill_and_empty_bundles() {
-        let Some(rules) = rules() else {
-            return;
-        };
+        let rules = prepared_item_rules();
         let mut g = guest();
         let mut chest = vec![
             Some(ItemStack::new("minecraft:stone", 48)),
@@ -2169,6 +2192,7 @@ pub(crate) mod tests {
     /// inserts or removes anything, so a slot whose rules refuse the pickup
     /// keeps its bundle's contents.
     #[test]
+    #[ignore = "daily"]
     fn guest_bundle_keeps_its_contents_in_a_refusing_slot() {
         /// The prepared catalog, with a menu that refuses one slot.
         struct Refusing {
@@ -2188,9 +2212,7 @@ pub(crate) mod tests {
                 slot != 1
             }
         }
-        let Some(ItemRules(items)) = rules() else {
-            return;
-        };
+        let ItemRules(items) = prepared_item_rules();
         let rules = Refusing { items };
         let mut g = guest();
         let mut bundle = ItemStack::new("minecraft:bundle", 1);
@@ -2225,10 +2247,9 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn carried_bundle_uses_safe_take_for_refused_and_allowed_slots() {
-        let Some(ItemRules(items)) = rules() else {
-            return;
-        };
+        let ItemRules(items) = prepared_item_rules();
         let mut guest = guest();
         let mut chest = vec![Some(ItemStack::new("minecraft:stone", 8))];
         let mut view = View {
@@ -2294,6 +2315,7 @@ pub(crate) mod tests {
             owner: "test",
             slots: 5,
             player_inventory: true,
+            player_equipment: false,
             data_slots: 0,
             owned_slots: None,
             results: vec![],
@@ -2318,6 +2340,7 @@ pub(crate) mod tests {
         let slots = Slots::Block(k);
         g.menu = Some(Menu {
             window: 1,
+            active_chest: None,
             kind: 0,
             pos: Some(k),
             slots,
@@ -2457,6 +2480,7 @@ pub(crate) mod tests {
             owner: "test",
             slots: 6,
             player_inventory: true,
+            player_equipment: false,
             data_slots: 0,
             owned_slots: None,
             results: vec![],
@@ -2468,6 +2492,7 @@ pub(crate) mod tests {
         let slots = Slots::Block(k);
         g.menu = Some(Menu {
             window: 1,
+            active_chest: None,
             kind: 0,
             registry_id: "test:station".into(),
             pos: Some(k),
@@ -2560,24 +2585,22 @@ pub(crate) mod tests {
         assert_eq!(slots.get(&world, &g, 7), None);
         // A shift-click from the hotbar (menu slot 5 + 27) lands in the
         // container's first empty slot, not past its count.
-        if let Some(rules) = rules() {
-            g.inventory[0] = Some(ItemStack::new("minecraft:dirt", 1));
-            let mut drag = None;
-            let mut view = View {
-                guest: &mut g,
-                container: Some(&mut read),
-                shulker: false,
-                container_limits: Vec::new(),
+        let rules = ItemRules(Items::for_tests(Default::default()));
+        g.inventory[0] = Some(ItemStack::new("minecraft:dirt", 1));
+        let mut drag = None;
+        let mut view = View {
+            guest: &mut g,
+            container: Some(&mut read),
+            shulker: false,
+            container_limits: Vec::new(),
 
-                loop_context: &crate::test_resources::loop_context(
-                    sunrise_world::native_load_context::LoopSide::Server,
-                ),
-            };
-            click(&mut view, &mut drag, 5 + 27, 0, input::QUICK_MOVE, &rules);
-            assert_eq!(view.get(0).map(|s| s.item), Some("minecraft:dirt".into()));
-        } else {
-            read[0] = Some(ItemStack::new("minecraft:dirt", 1));
-        }
+            loop_context: &crate::test_resources::loop_context(
+                sunrise_world::native_load_context::LoopSide::Server,
+            ),
+        };
+        click(&mut view, &mut drag, 5 + 27, 0, input::QUICK_MOVE, &rules);
+        assert_eq!(view.get(0).map(|s| s.item), Some("minecraft:dirt".into()));
+        assert!(g.inventory[0].is_none());
         slots.write(&mut world, &mut g, read);
         let Some(BlockEntity::Mod(m)) = world.block_entities.get(&k) else {
             panic!("not a mod's");
@@ -2593,7 +2616,7 @@ pub(crate) mod tests {
 
     #[test]
     fn quick_craft_uses_original_stack_and_clamps_existing_count() {
-        let Some(rules) = rules() else { return };
+        let rules = ItemRules(Items::for_tests(Default::default()));
         let mut guest = guest();
         let mut chest = vec![None; 2];
         let mut view = View {
@@ -2616,9 +2639,10 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn guest_drag_matches_menu_for_vanilla_stack_limits() {
-        let Some(rules) = rules() else { return };
         crate::menu::tests::with_menu(crate::menu::Kind::Chest(1), |env, menu| {
+            let rules = ItemRules(env.items.clone());
             for (id, existing, carried, expected) in [
                 ("minecraft:stone", 63, 8, (64, 4, 3)),
                 ("minecraft:ender_pearl", 15, 8, (16, 4, 3)),
@@ -2788,7 +2812,7 @@ pub(crate) mod tests {
 
     #[test]
     fn oversized_hotbar_swap_respects_slot_limit_and_returns_displaced_items() {
-        let Some(rules) = rules() else { return };
+        let rules = ItemRules(Items::for_tests(Default::default()));
         let mut guest = guest();
         let mut dirt = ItemStack::new("minecraft:dirt", 8);
         dirt.data_mut().set_other(
@@ -2938,9 +2962,7 @@ pub(crate) mod tests {
 
     #[test]
     fn guest_shulker_box_menu_refuses_shulker_boxes() {
-        let Some(rules) = rules() else {
-            return;
-        };
+        let rules = ItemRules(Items::for_tests(Default::default()));
         for shulker in [true, false] {
             let mut g = guest();
             let mut container = vec![None; 27];
@@ -3311,10 +3333,9 @@ pub(crate) mod tests {
     /// the player, or an explicitly empty one, keeps it off, and a shift-click then moves nothing
     /// at all (`moveItemStackTo` refused). Data only: no part answers.
     #[test]
+    #[ignore = "daily"]
     fn guest_armour_slots_read_the_stacks_own_equippable() {
-        let Some(rules) = rules() else {
-            return;
-        };
+        let rules = prepared_item_rules();
         let helmet = |component: Option<Vec<(&str, Tag)>>| {
             let mut helmet = ItemStack::new("minecraft:iron_helmet", 1);
             let (id, value) = match component {
@@ -3579,6 +3600,7 @@ pub(crate) mod tests {
         let mut g = guest();
         g.menu = Some(Menu {
             window: 1,
+            active_chest: None,
             kind: 0,
             pos: Some((0, 0, 0)),
             slots: Slots::Block((0, 0, 0)),
@@ -3695,6 +3717,7 @@ pub(crate) mod tests {
             owner: "test",
             slots: 1,
             player_inventory: true,
+            player_equipment: false,
             data_slots: 0,
             owned_slots: None,
             results: vec![0],
@@ -3706,6 +3729,7 @@ pub(crate) mod tests {
             let mut g = guest();
             g.menu = Some(Menu {
                 window: 1,
+                active_chest: None,
                 kind: 0,
                 pos: Some((0, 0, 0)),
                 slots: Slots::Block((0, 0, 0)),
@@ -3925,8 +3949,9 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn non_bundle_item_with_bundle_contents_default_skips_vanilla_bundle_override() {
-        let Some(mut rules) = rules() else { return };
+        let mut rules = prepared_item_rules();
         let mut pouch = rules.0.items["minecraft:stick"].clone();
         pouch.id = "test:pouch".into();
         pouch.bundle = true;
@@ -4017,6 +4042,7 @@ pub(crate) mod tests {
         let mut g = guest();
         g.menu = Some(Menu {
             window: 1,
+            active_chest: None,
             kind: 0,
             pos: Some((0, 0, 0)),
             slots: Slots::Block((0, 0, 0)),
@@ -4105,6 +4131,7 @@ pub(crate) mod tests {
             let mut g = guest();
             g.menu = Some(Menu {
                 window: 1,
+                active_chest: None,
                 kind: 0,
                 pos: Some((0, 0, 0)),
                 slots: Slots::Block((0, 0, 0)),
@@ -4188,6 +4215,7 @@ pub(crate) mod tests {
                 owner: "test",
                 slots: 2,
                 player_inventory: true,
+                player_equipment: false,
                 data_slots: 0,
                 owned_slots: None,
                 results: Vec::new(),
@@ -4198,6 +4226,7 @@ pub(crate) mod tests {
             let mut guest = guest();
             guest.menu = Some(Menu {
                 window: 1,
+                active_chest: None,
                 kind: 0,
                 pos: Some((0, 0, 0)),
                 slots: Slots::Block((0, 0, 0)),
@@ -4362,6 +4391,7 @@ pub(crate) mod tests {
                 owner: "test",
                 slots: 3,
                 player_inventory: true,
+                player_equipment: false,
                 data_slots: 0,
                 owned_slots: Some(vec![64, 64, 64]),
                 results: vec![2],
@@ -4375,6 +4405,7 @@ pub(crate) mod tests {
                 owner: "test",
                 slots: 2,
                 player_inventory: true,
+                player_equipment: false,
                 data_slots: 0,
                 owned_slots: Some(vec![1, 1]),
                 results: Vec::new(),
@@ -4384,6 +4415,7 @@ pub(crate) mod tests {
             }));
         let make = |kind: &'static crate::containers::ModMenuType| Menu {
             window: 1,
+            active_chest: None,
             kind: 0,
             pos: None,
             slots: Slots::Native,
@@ -4448,6 +4480,63 @@ pub(crate) mod tests {
                 owned_slots: vec![Some(ItemStack::new("minecraft:stick", 1)), None],
             })
         );
+    }
+
+    /// `PlayerEnderChestContainer.stillValid`: a physical ender-chest menu is
+    /// valid only while the block entity it opened on is still there;
+    /// replacing it at the same position closes the menu too. A blockless
+    /// ender chest (a mod's) stays valid without one (#6767).
+    #[test]
+    fn an_ender_chest_menu_keeps_the_block_entity_it_opened_on() {
+        let mut world = World::new(sunrise_world::registry::BlockStateId(0), 0);
+        let k = (0, 64, 0);
+        world
+            .block_entities
+            .insert(k, BlockEntity::Chest(vec![None; 27]));
+        let generation = world
+            .block_entities
+            .generation(&k)
+            .expect("the ender chest's entity");
+        let context = crate::test_resources::server_loop_context();
+        let mut g = guest();
+        g.menu = Some(Menu {
+            window: 1,
+            active_chest: Some(generation),
+            kind: 2,
+            pos: Some(k),
+            slots: Slots::Ender,
+            size: 27,
+            state: 0,
+            sent: Vec::new(),
+            drag: None,
+            sent_data: Vec::new(),
+            reported_unsent_data_len: None,
+            blockless_data: Vec::new(),
+            mod_type: None,
+            registry_id: "minecraft:generic_9x3".into(),
+            craft: None,
+            links: Vec::new(),
+            asks_still_valid: false,
+            opening_item: None,
+            opener_block: None,
+            removed: false,
+            slot_changed_seen: None,
+        });
+        let menu = g.menu.as_ref().unwrap();
+        assert!(menu.still_valid(context, &world, &g));
+        // Broken: the menu closes, as `activeChest.stillValid` does.
+        world.block_entities.remove(&k);
+        assert!(!menu.still_valid(context, &world, &g));
+        // Replaced at the same position: a new entity, so still invalid.
+        world
+            .block_entities
+            .insert(k, BlockEntity::Chest(vec![None; 27]));
+        assert!(!menu.still_valid(context, &world, &g));
+        // A blockless ender chest stays valid without a block entity.
+        let mut blockless = menu.clone();
+        blockless.pos = None;
+        blockless.active_chest = None;
+        assert!(blockless.still_valid(context, &world, &g));
     }
 }
 

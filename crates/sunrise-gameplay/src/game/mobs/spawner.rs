@@ -113,6 +113,7 @@ impl crate::game::ServerGame<'_> {
             &mut self.common.world.random,
             crate::rng_count::placeholder_level(LegacyRandom::new(0)),
         );
+        let lent = crate::game::server_side::native_level_spawning::LevelRandomLent::start();
         let mut sequences = std::mem::take(&mut self.server.rand_sequences);
         let mut events = Vec::new();
         let mut planned: Vec<Planned> = Vec::new();
@@ -141,6 +142,7 @@ impl crate::game::ServerGame<'_> {
         } else {
             plan(self)
         };
+        drop(lent);
         self.common.world.random = random;
         self.server.rand_sequences = sequences;
         let ids = self.add_planned(planned, created, rides);
@@ -167,13 +169,13 @@ impl crate::game::ServerGame<'_> {
         // events resolve their provisional ids with.
         let mut ids = self.resolve_spawn_ids([&mut finalized, &mut created], &rides);
         for mob in finalized {
-            let i = self.common.mobs.len();
-            self.common.mobs.push(mob);
+            let i = self.common.entities.mobs.len();
+            self.common.entities.mobs.push(mob);
             self.admit_new_mobs(i);
         }
         for mob in created {
-            let i = self.common.mobs.len();
-            self.common.mobs.push(mob);
+            let i = self.common.entities.mobs.len();
+            self.common.entities.mobs.push(mob);
             self.admit_new_mobs(i);
         }
         for (tree, key) in loads {
@@ -423,7 +425,7 @@ impl crate::game::ServerGame<'_> {
     }
     /// `LivingEntity.makePoofParticles` (entity event 20) for a mob.
     pub(in crate::game) fn mob_poof(&mut self, id: u32) {
-        let Some(m) = self.common.mobs.iter().find(|m| m.id == id) else {
+        let Some(m) = self.common.entities.mobs.iter().find(|m| m.id == id) else {
             return;
         };
         let at = m.position;
@@ -475,12 +477,14 @@ impl crate::game::ServerGame<'_> {
                 &mut self.common.world.random,
                 crate::rng_count::placeholder_level(LegacyRandom::new(0)),
             );
+            let lent = crate::game::server_side::native_level_spawning::LevelRandomLent::start();
             if let Some(BlockEntity::Spawner(s)) = self.common.world.block_entities.get_mut(&key) {
                 match data {
                     Some(data) => s.set_entity_data(kind, data, &mut random, &mut events),
                     None => s.set_entity_id(kind, &mut random, &mut events),
                 }
             }
+            drop(lent);
             self.common.world.random = random;
             let _ = self.apply_spawner_events(key, events, &HashMap::new(), None);
         }

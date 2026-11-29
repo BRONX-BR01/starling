@@ -152,7 +152,7 @@ macro_rules! game_side {
             player_equipment: $crate::acting_equipment!($s),
             hit_borrows: $crate::game::native_surface::HitBorrows {
                 living_types: $s.res.living_type_keys(),
-                attributes: &$s.motion.attributes,
+                attributes: $s.motion.attributes(),
                 player_effects: &$s.potions.effects,
                 player_uuid: $crate::game::Side::lan_acting_uuid({
                     use $crate::game::SideGame as _;
@@ -206,7 +206,7 @@ macro_rules! game_side {
             player_equipment: $crate::acting_equipment!($s),
             hit_borrows: $crate::game::native_surface::HitBorrows {
                 living_types: $s.res.living_type_keys(),
-                attributes: &$s.motion.attributes,
+                attributes: $s.motion.attributes(),
                 player_effects: &$s.potions.effects,
                 player_uuid,
                 player_attachments: &$s.player_state.attachments,
@@ -304,8 +304,11 @@ pub mod decorated_pot;
 pub mod developer_launch;
 #[path = "game/world/end_common.rs"]
 pub mod end_common;
+pub mod entity_ids;
 #[path = "game/modding/entity_sections.rs"]
 pub mod entity_sections;
+#[path = "game/entities/entity_store.rs"]
+pub mod entity_store;
 #[path = "game/modding/entity_type_rows.rs"]
 pub mod entity_type_rows;
 #[path = "game/items/equip_answers.rs"]
@@ -681,7 +684,6 @@ pub use api_values::{block_jump_factor, block_speed_factor, is_ladder};
 pub use held_items::interact_location;
 pub use hit::Hit;
 pub use launch_options::Options;
-pub use mod_api::game::DataMapType;
 pub use native_hooks::{PhantomSpawnResult, SleepProblem};
 #[allow(unused_imports)]
 pub use std::{
@@ -792,8 +794,6 @@ pub enum Screen {
     /// A screen of a native mod's own (`mod_screen_open`): it draws and
     /// takes its input through the screen hooks.
     Mod,
-    /// PvP & HUD's widget editor (game/interface/hud_editor.rs).
-    HudEditor,
 }
 impl Screen {
     /// The id native mods see for this screen (`ScreenView.id`, the
@@ -823,7 +823,6 @@ impl Screen {
             Screen::Win => "win",
             Screen::DebugOptions => "debug_options",
             Screen::Mod => "mod",
-            Screen::HudEditor => "hud_editor",
         }
     }
 }
@@ -1346,9 +1345,17 @@ pub struct WorldTables {
     pub reload_sources: Option<Arc<sunrise_sim::crafting::ResolvedSources>>,
     /// The values of the data map types native mods registered (`native_data_map_types`).
     pub data_maps: native_data_maps_common::DataMaps,
-    /// Pack tags used by advancement predicates and built-in data maps
-    /// (`TagLoader.loadTagsForExistingRegistries`). Damage tags live in the catalog.
-    pub pack_tags: HashMap<&'static str, HashMap<String, HashSet<String>>>,
+    /// NeoForge's built-in block data maps (`flammable`, `oxidizables`, `waxables`), staged
+    /// alongside `data_maps` so server behaviour and synced client rows come from the same load.
+    pub block_maps: Option<Arc<sunrise_world::level::BlockMaps>>,
+    /// Pack tags used by advancement predicates, built-in data maps, and mod-declared static
+    /// custom registries (`TagLoader.loadTagsForExistingRegistries`). Damage tags live in the
+    /// catalog. Keyed by directory for `minecraft:` registries (`"worldgen/biome"`, ...) and
+    /// full canonical registry ID for mod-declared custom static registries (`"chemlib:gas"`).
+    /// Member order is vanilla's (`TagLoader.tryBuildTag`'s `LinkedHashSet`), kept for
+    /// `Tags::entries`, with constant-time membership.
+    /// Shared with the wire's `WorldTags`, never copied.
+    pub pack_tags: Arc<sunrise_sim::lan::data::PackTags>,
     /// The gameplay attributes of the dimension types, biomes and timelines (with the packs' timeline tags) that the raid code reads.
     pub gameplay: Arc<sunrise_sim::patrol::GameplayAttributes>,
     /// `Registries.TEST_ENVIRONMENT` and `Registries.TEST_INSTANCE`, frozen at world open.
@@ -1653,8 +1660,7 @@ pub struct CommonGame<'a> {
     pub native_settings: native_hooks::mod_settings::SharedSettings,
     /// The native damage hooks every level of this game lends to its hits.
     pub damage_hooks: sunrise_sim::health::DamageHooks,
-    pub dropped: sunrise_sim::join_seq::JoinList<ItemEntity>,
-    pub mobs: sunrise_sim::join_seq::JoinList<Mob>,
+    pub entities: entity_store::EntityStore,
     /// `mobs` by network id, for the packets that name one (`game/mobs/mob_index.rs`).
     pub mob_index: mob_index::MobIndex,
     pub creatures: creatures::Creatures,
@@ -1686,7 +1692,6 @@ pub struct CommonGame<'a> {
     pub experience: Experience,
     /// `Player.DATA_SCORE_ID`, independent of `totalExperience`.
     pub player_score: i32,
-    pub orbs: sunrise_sim::join_seq::JoinList<ExperienceOrb>,
     /// The arm swing (`LivingEntity.SwingState`) and how many swings started.
     pub swing: sunrise_sim::first_person_sim::SwingState,
     pub swings_started: u32,
@@ -1706,20 +1711,8 @@ pub struct CommonGame<'a> {
     pub end: end_state::EndState,
     pub block_ticks: Ticks,
     pub level_events: Vec<LevelEvent>,
-    pub falling: sunrise_sim::join_seq::JoinList<FallingBlock, false>,
-    pub paintings: sunrise_sim::join_seq::JoinList<sunrise_sim::entities::Painting>,
     pub painting_variants: sunrise_gameplay_common::painting_variants::PaintingVariants,
-    pub item_frames: sunrise_sim::join_seq::JoinList<sunrise_sim::entities::ItemFrame>,
-    pub armor_stands: sunrise_sim::join_seq::JoinList<sunrise_sim::entities::ArmorStand>,
-    /// `Cushion` decoration entities (game/entities/cushions.rs).
-    pub cushions: sunrise_sim::join_seq::JoinList<sunrise_sim::entities::Cushion>,
-    pub boats: sunrise_sim::join_seq::JoinList<boats_common::Boat, false>,
-    pub carts: sunrise_sim::join_seq::JoinList<minecarts::Minecart, false>,
-    pub bolts: sunrise_sim::join_seq::ResidentList<lightning_common::Bolt>,
     pub maps: maps::Maps,
-    pub dragon: dragon_parts_table::DragonSlot,
-    pub crystals: sunrise_sim::join_seq::JoinList<dragon_common::Crystal>,
-    pub breath_clouds: sunrise_sim::join_seq::ResidentList<dragon_common::Breath>,
     /// The boat the player rides.
     pub riding: Option<u32>,
     /// The mount the last `position_rider` put the player on, to tell the tick
@@ -1730,12 +1723,6 @@ pub struct CommonGame<'a> {
     pub pending: spill_common::Pending,
     /// The player's fishing hook.
     pub hook: sunrise_sim::join_seq::ResidentSlot<fishing_common::Hook>,
-    pub tridents: sunrise_sim::join_seq::JoinList<sunrise_sim::thrown_trident::ThrownTrident>,
-    pub rockets: sunrise_sim::join_seq::JoinList<fireworks::Rocket>,
-    /// Ominous trial spawners' item spawners.
-    pub ominous_spawners:
-        sunrise_sim::join_seq::ResidentList<ominous_item_spawner_common::OminousItemSpawner>,
-    pub tnts: sunrise_sim::join_seq::JoinList<tnt_common::PrimedTnt>,
     /// The open `host.transaction`s, innermost last (`transactions.rs`).
     pub transactions: transactions::OpenTransactions,
     /// Block-entity positions retained between ticks for client effects.
@@ -1787,7 +1774,6 @@ pub struct CommonGame<'a> {
     pub score: scoreboard_common::ScoreState,
     pub border: sunrise_level::worldborder::WorldBorder,
     pub adv: advancements_common::AdvState,
-    pub fangs: fangs_common::FangState,
 }
 /// The open world's dimensions past vanilla's three. One per process, as a window
 /// and its server thread name the same dimensions.
@@ -2273,10 +2259,11 @@ impl crate::game::CommonGame<'_> {
             }
             None => (None, None),
         };
-        let (rain, thunder) = self.world.weather.levels(1.0);
+        let levels = self.world.weather.levels(1.0);
         // Level.canHaveWeather: sky light, no ceiling and not the End.
-        let weather =
+        let can_have_weather =
             self.world.shape.sky_light && !self.world.shape.has_ceiling && self.dim != Dim::End;
+        let (raining, thundering) = weather::loot_weather(levels, can_have_weather);
         sunrise_world::loot::LootPlace {
             origin: Some(origin),
             block_entity,
@@ -2286,8 +2273,8 @@ impl crate::game::CommonGame<'_> {
                 dimension: self.dim.id().to_owned(),
                 game_time: self.world.game_time,
                 day_time: self.world.day_time,
-                raining: weather && rain > 0.2,
-                thundering: weather && thunder > 0.9,
+                raining,
+                thundering,
                 clocks: self.loot_clock_ticks(),
             }),
         }
@@ -2296,7 +2283,8 @@ impl crate::game::CommonGame<'_> {
     /// before those its hooks spawned meanwhile (`addFreshEntity` appends).
     /// They keep their join numbers; the spawned ones got theirs on joining.
     pub fn put_back_dropped(&mut self, items: sunrise_sim::join_seq::JoinList<ItemEntity>) {
-        self.dropped
+        self.entities
+            .dropped
             .restore(items, sunrise_sim::join_seq::RestoreOrder::SurvivorsFirst);
     }
     /// `AbstractCandleBlock.getParticleOffsets`, in sixteenths of a block:
@@ -2384,26 +2372,26 @@ impl crate::game::CommonGame<'_> {
 
     /// Clear all entity collections shared by server and client games.
     pub fn clear_shared_entities(&mut self) {
-        self.mobs.clear();
-        self.dropped.clear();
-        self.orbs.clear();
-        self.creatures.projectiles.clear();
-        self.falling.clear();
-        self.tnts.clear();
-        self.boats.clear();
-        self.carts.clear();
-        self.armor_stands.clear();
-        self.cushions.clear();
-        self.item_frames.clear();
-        self.paintings.clear();
-        self.dragon.discard();
-        self.crystals.clear();
-        self.breath_clouds.clear();
-        self.tridents.clear();
-        self.rockets.clear();
-        self.bolts.clear();
-        self.ominous_spawners.clear();
-        self.fangs.list.clear();
+        self.entities.mobs.clear();
+        self.entities.dropped.clear();
+        self.entities.orbs.clear();
+        self.entities.projectiles.clear();
+        self.entities.falling.clear();
+        self.entities.tnts.clear();
+        self.entities.boats.clear();
+        self.entities.carts.clear();
+        self.entities.armor_stands.clear();
+        self.entities.cushions.clear();
+        self.entities.item_frames.clear();
+        self.entities.paintings.clear();
+        self.entities.dragon.discard();
+        self.entities.crystals.clear();
+        self.entities.breath_clouds.clear();
+        self.entities.tridents.clear();
+        self.entities.rockets.clear();
+        self.entities.bolts.clear();
+        self.entities.ominous_spawners.clear();
+        self.entities.fangs.list.clear();
         self.potions.clear_thrown();
         self.end.clear_remote_eyes();
         self.riding = None;
@@ -2833,7 +2821,7 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         let Some(index) = self.mob_interaction_target(target) else {
             return false;
         };
-        let mob = &self.mobs[index];
+        let mob = &self.entities.mobs[index];
         if mob.removed || !mob.alive() {
             return false;
         }
@@ -2978,7 +2966,7 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         let (eye, dir) = self.aim()?;
         let mut nearest = f64::INFINITY;
         let mut best: Option<(usize, f64, [f64; 3])> = None;
-        for (i, m) in self.mobs.iter().enumerate() {
+        for (i, m) in self.entities.mobs.iter().enumerate() {
             if m.removed || Some(m.id) == source {
                 continue;
             }
@@ -3393,8 +3381,7 @@ impl<const NO_SLOT: bool> ConstructInit<NO_SLOT> {
             tick: wp.tick,
             native_settings: mod_sources.settings.clone(),
             damage_hooks: native_hooks::DAMAGE_HOOKS,
-            dropped: Default::default(),
-            mobs: Default::default(),
+            entities: Default::default(),
             mob_index: Default::default(),
             creatures: Default::default(),
             using: None,
@@ -3408,7 +3395,6 @@ impl<const NO_SLOT: bool> ConstructInit<NO_SLOT> {
             autosaving: false,
             experience: Experience::default(),
             player_score: 0,
-            orbs: Default::default(),
             swing: Default::default(),
             swings_started: 0,
             clicks: Default::default(),
@@ -3422,27 +3408,12 @@ impl<const NO_SLOT: bool> ConstructInit<NO_SLOT> {
             end: Default::default(),
             block_ticks: Ticks::new(0),
             level_events: Vec::new(),
-            falling: Default::default(),
-            paintings: Default::default(),
             painting_variants: wp.painting_variants,
-            item_frames: Default::default(),
-            armor_stands: Default::default(),
-            cushions: Default::default(),
-            boats: Default::default(),
-            carts: Default::default(),
-            bolts: Default::default(),
             maps: maps::Maps::default(),
-            dragon: Default::default(),
-            crystals: Default::default(),
-            breath_clouds: Default::default(),
             riding: None,
             posed_rider: None,
             pending: Default::default(),
             hook: Default::default(),
-            tridents: Default::default(),
-            rockets: Default::default(),
-            ominous_spawners: Default::default(),
-            tnts: Default::default(),
             transactions: Default::default(),
             spawner_tick_positions: Vec::new(),
             trial_spawner_tick_positions: Vec::new(),
@@ -3477,7 +3448,6 @@ impl<const NO_SLOT: bool> ConstructInit<NO_SLOT> {
             score: Default::default(),
             border: Default::default(),
             adv: Default::default(),
-            fangs: Default::default(),
         }
     }
 }
@@ -3724,10 +3694,10 @@ pub fn in_own_process(name: &str, body: impl FnOnce()) {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(
-        out.status.success() && report.contains("test result: ok. 1 passed;"),
-        "{name} failed in its own process:\n{report}"
-    );
+    if !(out.status.success() && report.contains("test result: ok. 1 passed;")) {
+        eprint!("{report}");
+        panic!("child test process failed");
+    }
 }
 #[allow(unused_imports)]
 pub use {
@@ -4126,6 +4096,9 @@ pub mod native_resources;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_fixtures;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_resource_cache;
 
 #[cfg(test)]
 mod native_entity_refs {

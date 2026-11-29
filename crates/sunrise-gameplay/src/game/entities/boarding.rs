@@ -118,6 +118,7 @@ impl ServerGame<'_> {
                 .any(|row| matches((row.vehicle_order, row.id, false)))
             || self
                 .common
+                .entities
                 .bolts
                 .iter()
                 .filter(|b| b.mount == Some(vehicle))
@@ -143,6 +144,18 @@ impl ServerGame<'_> {
                 g.vehicle
             };
             if rides == Some(vehicle) && matches(g.vehicle_order, g.entity_id as u32) {
+                return true;
+            }
+        }
+        // This game's own player while a guest's turn holds its place: the turn keeps its rider
+        // link in the displaced frame (a guest's frame carries the guest's UUID, the window
+        // player's none), and its place stays in `riding_order`.
+        for frame in self.server.lan_displaced_players.0.iter() {
+            if frame.uuid.is_none()
+                && frame.riding == Some(vehicle)
+                && let Some(body) = &frame.body
+                && matches(self.server.riding_order, body.entity_id as u32)
+            {
                 return true;
             }
         }
@@ -175,6 +188,11 @@ impl ServerGame<'_> {
         {
             return guest.vehicle;
         }
+        if let Some(frame) = self.server.lan_displaced_players.0.iter().find(|f| {
+            f.uuid.is_none() && f.body.as_ref().is_some_and(|b| b.entity_id as u32 == rider)
+        }) {
+            return frame.riding;
+        }
         self.vehicle_of_any(rider)
     }
 
@@ -192,6 +210,81 @@ impl ServerGame<'_> {
         self.common.riding = Some(vehicle);
         self.seat_player(vehicle);
         self.note_started_riding(vehicle);
+        self.mounted_player(vehicle);
+    }
+
+    /// `ServerPlayer.startRiding` once the acting player is on `vehicle`: the vehicle seats it
+    /// (`positionRider`), and its client hears, in this order and at once, the seat as a teleport
+    /// that keeps its look (`Relative.ROTATION`, no motion), a living vehicle's effects
+    /// (`PlayerList.sendActiveEffects`) and the vehicle's passengers.
+    pub(in crate::game) fn mounted_player(&mut self, vehicle: u32) {
+        let Some(conn) = self.server.lan_acting else {
+            return;
+        };
+        if let Some(i) = self
+            .common
+            .entities
+            .boats
+            .iter()
+            .position(|b| b.id == vehicle)
+        {
+            let seat = self.position_boat_player(i);
+            if let Some(p) = self.common.player.as_mut() {
+                p.position = seat;
+            }
+        } else if let Some(c) = self.common.entities.carts.iter().find(|c| c.id == vehicle) {
+            let seat = sunrise_gameplay_common::game::minecarts::player_cart_seat(c.position);
+            if let Some(p) = self.common.player.as_mut() {
+                p.position = seat;
+            }
+        } else if let Some(c) = self
+            .common
+            .entities
+            .cushions
+            .iter()
+            .find(|c| c.id == vehicle)
+        {
+            let seat = c.seat();
+            if let Some(p) = self.common.player.as_mut() {
+                p.position = seat;
+            }
+        } else if self.common.entities.mobs.iter().any(|m| m.id == vehicle) {
+            self.position_rider();
+        }
+        let Some(p) = self.common.player.as_mut() else {
+            return;
+        };
+        // `teleportSetPosition` with `Vec3.ZERO` and no relative motion.
+        p.velocity = sunrise_core::geometry::Vec3::ZERO;
+        let seat = [p.position.x, p.position.y, p.position.z];
+        let effects: Vec<_> = self
+            .common
+            .entities
+            .mobs
+            .iter()
+            .find(|m| m.id == vehicle)
+            .map(|m| m.extra.effects.iter().map(|e| m.active_effect(e)).collect())
+            .unwrap_or_default();
+        let passengers = self.passenger_order(vehicle);
+        let Some(host) = self.server.lan.as_mut() else {
+            return;
+        };
+        let Some(i) = host.hub.guests.connection_index(conn) else {
+            return;
+        };
+        host.hub.teleport_rider(i, seat, [false; 3], true);
+        for e in &effects {
+            host.hub.send_entity_effect(i, vehicle as i32, e, false);
+        }
+        host.hub.send_to(
+            conn,
+            &sunrise_protocol::packets::play::Clientbound::SetPassengers(
+                sunrise_protocol::packets::play::SetPassengers {
+                    vehicle: vehicle as i32,
+                    passengers: passengers.into_iter().map(|id| id as i32).collect(),
+                },
+            ),
+        );
     }
 
     /// The first seat, preserving enumeration order on a tie without sorting or allocating.
@@ -279,6 +372,7 @@ impl ServerGame<'_> {
     }
 }
 
+use sunrise_gameplay_common::game::mounts_common::MountsCommonGameExt1 as _;
 use sunrise_gameplay_common::game::passengers_common::PassengersCommonGameExt2 as _;
 
 #[cfg(test)]

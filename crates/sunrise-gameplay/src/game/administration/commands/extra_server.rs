@@ -519,6 +519,7 @@ impl crate::game::ServerGame<'_> {
         if let Target::Mob(id) = t {
             return self
                 .common
+                .entities
                 .mobs
                 .iter()
                 .find(|m| m.id == id && !m.removed)
@@ -529,7 +530,7 @@ impl crate::game::ServerGame<'_> {
                     )
                 });
         }
-        let catalog = self.common.motion.attributes.clone();
+        let catalog = self.common.motion.attributes().clone();
         let Some(key) = catalog.id("minecraft:waypoint_transmit_range") else {
             return 0.0;
         };

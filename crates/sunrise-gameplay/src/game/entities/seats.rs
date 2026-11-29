@@ -41,7 +41,13 @@ impl crate::game::ServerGame<'_> {
         if let Some(seat) = self.general_seat(id, false) {
             return Some(seat);
         }
-        if let Some(a) = self.common.armor_stands.iter().find(|a| a.id == id) {
+        if let Some(a) = self
+            .common
+            .entities
+            .armor_stands
+            .iter()
+            .find(|a| a.id == id)
+        {
             // ArmorStand: sized(0.5F, 1.975F), half that when small, nothing as a
             // marker; the passenger point is the float height widened to double.
             let (height, width) = if a.marker {
@@ -78,15 +84,14 @@ impl crate::game::ServerGame<'_> {
         Some(Seat::general(row.type_slot, row.position, row.rotation[0]))
     }
 
-    /// Seats the player in place on such a vehicle (`ServerPlayer.startRiding`: at once, as a teleport).
+    /// Seats the player in place on such a vehicle; `start_riding` tells its client
+    /// (`ServerPlayer.startRiding`: at once, as a teleport).
     pub(in crate::game::server_side) fn board_seat(&mut self, id: u32, seat: Seat) {
         let at = seat.player_seat();
         if let Some(player) = self.common.player.as_mut() {
             player.position = at;
             player.velocity = Vec3::ZERO;
             player.fall_distance = 0.0;
-            player.teleported = true;
-            player.teleported_delta = [true; 3];
         }
         self.common.previous_position = at;
         self.start_riding(id);
@@ -145,7 +150,7 @@ impl crate::game::ServerGame<'_> {
                 continue;
             };
             for &j in js {
-                seat.position_mob(&mut self.common.mobs[j]);
+                seat.position_mob(&mut self.common.entities.mobs[j]);
             }
         }
     }

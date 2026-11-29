@@ -159,7 +159,7 @@ impl crate::game::ClientGame<'_> {
                 if self.hides_as_camera(h.id) {
                     return None;
                 }
-                let owner = self.common.mobs.iter().find(|m| m.id == h.owner)?;
+                let owner = self.common.entities.mobs.iter().find(|m| m.id == h.owner)?;
                 let feet = lerp(owner.previous, owner.position);
                 let body = mod_api::client::camera::lerp(
                     alpha as f32,
@@ -296,6 +296,7 @@ impl crate::game::ClientGame<'_> {
             let before = h.position;
             let owner = self
                 .common
+                .entities
                 .mobs
                 .iter()
                 .find(|m| m.id == h.owner)
@@ -376,7 +377,7 @@ impl crate::game::ClientGame<'_> {
             ],
             hit_borrows: sunrise_gameplay_common::game::native_surface::HitBorrows {
                 living_types: self.common.res.living_type_keys(),
-                attributes: &self.common.motion.attributes,
+                attributes: self.common.motion.attributes(),
                 player_effects: &self.common.potions.effects,
                 player_uuid: None,
                 player_attachments: &self.common.player_state.attachments,

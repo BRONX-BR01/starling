@@ -92,7 +92,7 @@ impl crate::game::ClientGame<'_> {
             .flatten()
             .any(|s| gold_tag.is_some_and(|t| t.contains(&*s.item)));
         let vehicle = self.common.riding.and_then(|id| {
-            if let Some(b) = self.common.boats.iter().find(|b| b.id == id) {
+            if let Some(b) = self.common.entities.boats.iter().find(|b| b.id == id) {
                 let w = 0.6875;
                 return Some(Vehicle {
                     nautilus: false,
@@ -103,7 +103,7 @@ impl crate::game::ClientGame<'_> {
                     velocity: b.velocity,
                 });
             }
-            let m = self.common.mobs.iter().find(|m| m.id == id)?;
+            let m = self.common.entities.mobs.iter().find(|m| m.id == id)?;
             matches!(m.species(), Species::Nautilus | Species::ZombieNautilus).then(|| Vehicle {
                 nautilus: true,
                 bounds: m.bounds(),
@@ -204,7 +204,7 @@ impl crate::game::ClientGame<'_> {
             ],
             hit_borrows: sunrise_gameplay_common::game::native_surface::HitBorrows {
                 living_types: self.common.res.living_type_keys(),
-                attributes: &self.common.motion.attributes,
+                attributes: self.common.motion.attributes(),
                 player_effects: &self.common.potions.effects,
                 player_uuid: None,
                 player_attachments: &self.common.player_state.attachments,
@@ -232,6 +232,7 @@ impl crate::game::ClientGame<'_> {
             others,
             MobWorldSideParams {
                 side,
+                variant_tables: None,
                 trading_players: None,
                 player: self.client_player_view(),
                 player_identity: None,

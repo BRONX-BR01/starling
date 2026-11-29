@@ -157,7 +157,7 @@ impl crate::game::ClientGame<'_> {
         let player_team = board.players_team(&r.profile_name);
         let mut push = Vec3::ZERO;
         let order = |id: u32| r.ticked_before_player.contains(&id) == before_player;
-        for m in self.common.mobs.iter().filter(|m| order(m.id)) {
+        for m in self.common.entities.mobs.iter().filter(|m| order(m.id)) {
             // Bats never push, nor passengers of one vehicle, nor a spectator; the
             // box test comes before the lookups that far mobs never need (#14053).
             if !m.alive()
@@ -205,6 +205,7 @@ impl crate::game::ClientGame<'_> {
         // A boat pushes from its own tick, in the same order as the mobs.
         for b in self
             .common
+            .entities
             .boats
             .iter()
             .filter(|b| order(b.id) && self.common.riding != Some(b.id))
@@ -425,7 +426,7 @@ impl crate::game::ClientGame<'_> {
         let mob = self
             .common
             .mob_index
-            .get(&self.common.mobs, id as u32)
+            .get(&self.common.entities.mobs, id as u32)
             .map(|m| sunrise_game_data::sound_source::SoundEntityState {
                 position: [m.position.x, m.position.y, m.position.z],
                 silent: m.silent,
@@ -433,6 +434,7 @@ impl crate::game::ClientGame<'_> {
             });
         let dragon = self
             .common
+            .entities
             .dragon
             .as_ref()
             .map(|d| (d.id as i32, [d.position.x, d.position.y, d.position.z]));
@@ -593,7 +595,7 @@ impl crate::game::ClientGame<'_> {
                 player.velocity = delta;
             }
             None => {
-                let mut player = PlayerMotion::new(self.common.motion, position)?;
+                let mut player = PlayerMotion::new(self.common.motion, position);
                 // The id the server gave, for the hooks the motion fires.
                 player.entity_id = self.own_entity_id();
                 // Entity.noPhysics starts false until Player.tick() resolves PlayerInfo;
@@ -605,7 +607,6 @@ impl crate::game::ClientGame<'_> {
                 self.common.player_state.attachments.retire();
                 self.common.player = Some(player);
                 self.bind_local_player_residency();
-                self.input_player_replaced();
                 self.client.sway = Default::default();
                 self.common.eye = 1.62;
                 self.client.previous_eye = 1.62;
@@ -615,9 +616,7 @@ impl crate::game::ClientGame<'_> {
             }
         }
         entity_section_steps::player_teleport(self, had_player, current, position);
-        if !self.client.replay.playing() {
-            self.common.previous_position = position;
-        }
+        self.common.previous_position = position;
         self.common.yaw = yaw;
         self.common.pitch = pitch;
         // setValuesFromPositionPacket: setOldPosAndRot gives xRotO the same

@@ -222,13 +222,10 @@ fn a_mod_blocks_custom_menu_gets_its_registered_screen() {
                     sunrise_gameplay_common::game::execution_role::ExecutionRole::Client,
                     |game| {
                         seed_native_menu(game, 1, CRATE_MENU);
-                        game.player = Some(
-                            sunrise_sim::motion::PlayerMotion::new(
-                                game.motion,
-                                sunrise_core::geometry::Vec3::new(17.5, 64.0, -8.5),
-                            )
-                            .unwrap(),
-                        );
+                        game.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                            game.motion,
+                            sunrise_core::geometry::Vec3::new(17.5, 64.0, -8.5),
+                        ));
                         let pos = (17, 63, -9);
                         game.world
                             .chunks
@@ -834,6 +831,7 @@ fn stock_menu_data_sync_round_trips_above_255_and_enforces_signed_short_boundary
                 guest.dimension = "minecraft:overworld".into();
                 guest.menu = Some(Menu {
                     window: 1,
+                    active_chest: None,
                     kind: 2,
                     pos: Some(pos),
                     slots: Slots::Block(pos),
@@ -936,6 +934,7 @@ fn player_slots_follow_the_container_slots_in_menu_order() {
                 owner: "test",
                 slots: 2,
                 player_inventory,
+                player_equipment: false,
                 data_slots: 0,
                 owned_slots: None,
                 results: vec![],

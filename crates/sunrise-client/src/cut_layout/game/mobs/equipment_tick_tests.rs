@@ -15,7 +15,7 @@ fn lodestone_world(
     game.build_registries();
     game.set_allow_commands(true);
     game.level.health = 20.0;
-    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(14.5, 64.0, 14.5)).unwrap());
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(14.5, 64.0, 14.5)));
     game.block_ticks
         .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
         .unwrap();
@@ -90,6 +90,7 @@ fn a_mobs_compass_loses_a_broken_lodestone_and_keeps_the_others() {
             )));
         }
         let id = game
+            .entities
             .mobs
             .iter()
             .find(|m| game.persist.uuid_of(m.id) == Some([UUID_HIGH, 0, 0, n]))
@@ -101,7 +102,7 @@ fn a_mobs_compass_loses_a_broken_lodestone_and_keeps_the_others() {
     assert!(game.entity_ticking_area()(2, 2));
     game.tick_creature_entities().unwrap();
     let slot = |id: u32, slot: usize| -> ItemStack {
-        let m = game.mobs.iter().find(|m| m.id == id).unwrap();
+        let m = game.entities.mobs.iter().find(|m| m.id == id).unwrap();
         m.extra.equipment[slot]
             .clone()
             .expect("the zombie keeps its compass")

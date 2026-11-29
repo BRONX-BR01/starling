@@ -1,4 +1,4 @@
-#![cfg(test)]
+#![cfg(any(test, feature = "parity-fixtures"))]
 
 #[cfg(test)]
 #[path = "entities/armor_stand_refind_tests.rs"]
@@ -309,7 +309,7 @@ pub(crate) mod test_pos_guest_tests;
 #[cfg(test)]
 #[path = "items/use_stop_tests.rs"]
 pub(crate) mod use_stop_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "parity-fixtures"))]
 #[path = "entities/vehicle_removal_tests.rs"]
 pub(crate) mod vehicle_removal_tests;
 #[cfg(test)]
@@ -557,9 +557,6 @@ pub(crate) mod native_level_effects;
 
 #[path = "modding/native_level_border.rs"]
 pub(crate) mod native_level_border;
-
-#[path = "modding/native_item_places.rs"]
-pub(crate) mod native_item_places;
 
 #[path = "modding/native_item_entity_refs_server.rs"]
 pub(crate) mod native_item_entity_refs_server;

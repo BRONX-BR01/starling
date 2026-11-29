@@ -53,8 +53,7 @@ pub(crate) mod tests {
         super::super::native_guest_turn_tests::with_guests(|game| {
             // A player whose file was saved 7 ticks into its cooldown, before its first body.
             let body =
-                sunrise_sim::motion::PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5))
-                    .unwrap();
+                sunrise_sim::motion::PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5));
             game.server.lan.as_mut().unwrap().hub.update_guest(12, |g| {
                 g.motion = None;
                 g.loaded_body = Some(sunrise_sim::lan::guest::SavedBody::of(&body));
@@ -107,13 +106,10 @@ pub(crate) mod tests {
                     g.sleeping = sleeping;
                     g.vehicle = riding.then_some(99);
                     g.motion = body.then(|| {
-                        Box::new(
-                            sunrise_sim::motion::PlayerMotion::new(
-                                game.common.motion,
-                                Vec3::new(3.5, 64.0, 5.5),
-                            )
-                            .unwrap(),
-                        )
+                        Box::new(sunrise_sim::motion::PlayerMotion::new(
+                            game.common.motion,
+                            Vec3::new(3.5, 64.0, 5.5),
+                        ))
                     });
                     if dead {
                         g.motion.as_mut().unwrap().set_health(0.0, false).unwrap();
@@ -138,13 +134,10 @@ pub(crate) mod tests {
             game.server.lan.as_mut().unwrap().hub.update_guest(12, |g| {
                 g.sleeping = false;
                 g.vehicle = Some(99);
-                g.motion = Some(Box::new(
-                    sunrise_sim::motion::PlayerMotion::new(
-                        game.common.motion,
-                        Vec3::new(3.5, 64.0, 5.5),
-                    )
-                    .unwrap(),
-                ));
+                g.motion = Some(Box::new(sunrise_sim::motion::PlayerMotion::new(
+                    game.common.motion,
+                    Vec3::new(3.5, 64.0, 5.5),
+                )));
             });
             let threshold = game
                 .ui
@@ -193,13 +186,10 @@ pub(crate) mod tests {
                 game.world.set(3, 64, 5, portal).unwrap();
                 game.server.lan.as_mut().unwrap().hub.update_guest(12, |g| {
                     g.position = [3.5, 64.0, 5.5];
-                    g.motion = Some(Box::new(
-                        sunrise_sim::motion::PlayerMotion::new(
-                            game.common.motion,
-                            Vec3::new(3.5, 64.0, 5.5),
-                        )
-                        .unwrap(),
-                    ));
+                    g.motion = Some(Box::new(sunrise_sim::motion::PlayerMotion::new(
+                        game.common.motion,
+                        Vec3::new(3.5, 64.0, 5.5),
+                    )));
                 });
                 // A survival player whose wait reaches the portal's transition time this tick.
                 let threshold = game.ui.rules.int_at(
@@ -249,7 +239,7 @@ pub(crate) mod tests {
                 fixture_resident_column(&mut game.world, (0, 0));
                 let base = game.server.next_entity;
                 game.server.next_entity += 2;
-                game.carts.push(minecarts::Minecart::new(
+                game.entities.carts.push(minecarts::Minecart::new(
                     base + 1,
                     minecarts::CartKind::Rideable,
                     Vec3::ZERO,
@@ -263,6 +253,7 @@ pub(crate) mod tests {
                 // It left with 7; the source level has run it down to 3 since.
                 game.server
                     .portals
+                    .level
                     .entities
                     .entry(base + 1)
                     .or_default()
@@ -270,7 +261,7 @@ pub(crate) mod tests {
                 game.server.portals.carried_cooldown.insert(base + 1, 7);
                 let source = game.dim;
                 game.enter_level(Dim::Nether).unwrap();
-                game.carts.push(minecarts::Minecart::new(
+                game.entities.carts.push(minecarts::Minecart::new(
                     base + 2,
                     minecarts::CartKind::Rideable,
                     Vec3::ZERO,
@@ -281,7 +272,7 @@ pub(crate) mod tests {
                     game.mob_object(base + 10).is_some(),
                     "natural carrier arrival must transfer retained passenger"
                 );
-                assert_eq!(game.server.portals.entities[&(base + 1)].cooldown, 7);
+                assert_eq!(game.server.portals.level.entities[&(base + 1)].cooldown, 7);
                 assert!(
                     !game
                         .server
@@ -290,6 +281,7 @@ pub(crate) mod tests {
                         .parked_mut(source)
                         .unwrap()
                         .portal_states
+                        .entities
                         .contains_key(&(base + 1))
                 );
                 game.native_joins_flush(false, 0);
@@ -368,6 +360,7 @@ pub(crate) mod tests {
                     game.persist.forced_meta.insert(leaf, [5, 6, 7, 8]);
                     game.server
                         .portals
+                        .level
                         .entities
                         .entry(leaf)
                         .or_default()
@@ -413,7 +406,7 @@ pub(crate) mod tests {
                         Vec3::new(32.0, 91.0, 48.0)
                     );
                     assert_eq!(game.persist.forced_meta.get(&leaf), Some(&[5, 6, 7, 8]));
-                    assert_eq!(game.server.portals.entities[&leaf].cooldown, 19);
+                    assert_eq!(game.server.portals.level.entities[&leaf].cooldown, 19);
                     assert_eq!(state.get(game, Holder::Entity(leaf), Clone::clone), Ok(77));
                     if !conflict {
                         assert_eq!(state.get(game, Holder::Entity(held), Clone::clone), Ok(41));
@@ -478,8 +471,8 @@ pub(crate) mod tests {
                 assert!(game.entity(pig).is_some());
                 assert!(game.entity(chicken).is_some());
                 assert!(game.entity(root).is_none());
-                assert!(game.boats.iter().all(|b| b.id != root));
-                assert!(game.carts.iter().all(|c| c.id != root));
+                assert!(game.entities.boats.iter().all(|b| b.id != root));
+                assert!(game.entities.carts.iter().all(|c| c.id != root));
                 assert!(game.boat_object(root).is_some() || game.cart_object(root).is_some());
                 assert_eq!(game.mob_object(pig).unwrap().extra.mount, Some(root));
                 assert_eq!(game.mob_object(chicken).unwrap().extra.mount, Some(pig));
@@ -490,8 +483,8 @@ pub(crate) mod tests {
                     assert!(!game.persist.off_level.contains_key(&id));
                     assert!(game.mob_object(id).is_none());
                 }
-                assert!(game.boats.iter().all(|b| b.id != root));
-                assert!(game.carts.iter().all(|c| c.id != root));
+                assert!(game.entities.boats.iter().all(|b| b.id != root));
+                assert!(game.entities.carts.iter().all(|c| c.id != root));
             });
         }
     }
@@ -526,7 +519,7 @@ pub(crate) mod tests {
                 game,
                 sunrise_core::position::ChunkPos::new(0, 0),
             );
-            game.server.tickets.0.add_portal((0, 0));
+            game.server.chunk_ticking.tickets.add_portal((0, 0));
             game.update_chunk_tickets();
             assert!(game.entity_ticking_area()(1, 2));
             // Supply the block's real inside notification, then exercise the actual
@@ -534,6 +527,7 @@ pub(crate) mod tests {
             let delay = sunrise_sim::nether_portal::ENTITY_DELAY;
             game.server
                 .portals
+                .level
                 .entities
                 .entry(root)
                 .or_default()
@@ -601,9 +595,9 @@ pub(crate) mod transfer_lifetime_tests {
                         _ => panic!("unexpected vehicle target"),
                     };
                     let old_join = match kind {
-                        "minecraft:minecart" => game.carts[0].join_seq(),
-                        "minecraft:oak_boat" => game.boats[0].join_seq(),
-                        _ => game.mobs[0].join_seq(),
+                        "minecraft:minecart" => game.entities.carts[0].join_seq(),
+                        "minecraft:oak_boat" => game.entities.boats[0].join_seq(),
+                        _ => game.entities.mobs[0].join_seq(),
                     };
                     assert!(old_join.is_joined());
                     let uuid = game.uuid_for(id);
@@ -622,7 +616,7 @@ pub(crate) mod transfer_lifetime_tests {
                     };
                     macro_rules! slot {
                         ($list:ident) => {
-                            game.$list.update(0, |entity| {
+                            game.entities.$list.update(0, |entity| {
                                 if let Some(old) = &old {
                                     *entity.attachment_lifetime() =
                                         AttachmentLifetime::new(old.clone());
@@ -653,14 +647,15 @@ pub(crate) mod transfer_lifetime_tests {
                             let parked = game.server.levels.0.parked_mut(source).unwrap();
                             assert!(
                                 !parked
+                                    .entities
                                     .$list
                                     .iter()
                                     .any(|e| e.id == id || e.join_seq() == old_join)
                             );
-                            let arrived = game.$list.iter().find(|e| e.id == id).unwrap();
+                            let arrived = game.entities.$list.iter().find(|e| e.id == id).unwrap();
                             assert!(arrived.join_seq().is_joined());
                             assert_ne!(arrived.join_seq(), old_join);
-                            assert!(!game.$list.iter().any(|e| e.join_seq() == old_join));
+                            assert!(!game.entities.$list.iter().any(|e| e.join_seq() == old_join));
                         }};
                     }
                     match kind {
@@ -676,12 +671,17 @@ pub(crate) mod transfer_lifetime_tests {
                     if let Some(old) = old {
                         let current = match kind {
                             "minecraft:minecart" => game
+                                .entities
                                 .carts
                                 .update(0, |e| e.attachment_lifetime().registration().unwrap()),
                             "minecraft:oak_boat" => game
+                                .entities
                                 .boats
                                 .update(0, |e| e.attachment_lifetime().registration().unwrap()),
-                            _ => game.mobs[0].attachment_lifetime.registration().unwrap(),
+                            _ => game.entities.mobs[0]
+                                .attachment_lifetime
+                                .registration()
+                                .unwrap(),
                         };
                         assert!(!old.same_registration(&current));
                         assert_eq!(

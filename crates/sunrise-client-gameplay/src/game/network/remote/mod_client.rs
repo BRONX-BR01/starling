@@ -24,6 +24,7 @@ use sunrise_core::{geometry::Vec3, profile::AccountProperty, random::RandomSourc
 use sunrise_game_data::{Result, text::Text};
 use sunrise_gameplay_common::game::collision_source::Mover;
 use sunrise_gameplay_common::game::native_hooks::base::GameHooks as _;
+use sunrise_gameplay_common::game::native_hooks::data_maps_updated::GameHooks as _;
 use sunrise_gameplay_common::game::remote::DryChanges;
 use sunrise_gameplay_common::game::remote::DryPlace;
 use sunrise_gameplay_common::game::remote::DrySound;
@@ -142,7 +143,7 @@ pub(in crate::game) mod level_format;
 
 #[path = "raw_ingress_client.rs"]
 pub(in crate::game) mod raw_ingress;
-pub(in crate::game) use ingress_state::PacketError;
+pub(in crate::game) use ingress_state::{DetailedPacketError, PacketError};
 
 #[path = "recipe_properties_client.rs"]
 pub(in crate::game) mod recipe_properties;
@@ -407,6 +408,9 @@ impl crate::game::ClientGame<'_> {
                         PacketError("Invalid datapack vanilla value.")
                     })?;
                 }
+            }
+            C::CustomPayload(p) if p.channel == sunrise_sim::data_map_net::SYNC_CHANNEL => {
+                self.apply_synced_data_maps(&p.data)?;
             }
             C::CustomPayload(p)
                 if p.channel == sunrise_sim::lan::commands::selector_sync::CHANNEL =>
@@ -728,6 +732,41 @@ impl crate::game::ClientGame<'_> {
             C::ClearTitles(p) => self.apply_clear_titles_packet(p),
             _ => {}
         }
+        Ok(())
+    }
+    /// Apply one `sunrise:data_map_sync` play payload on a remote client
+    /// (`ClientRegistryManager.handleDataMapSync:39-53`).
+    pub(in crate::game) fn apply_synced_data_maps(&mut self, data: &[u8]) -> Result<()> {
+        let (registry, maps) =
+            sunrise_sim::data_map_net::decode_sync_payload(data).map_err(|error| {
+                DetailedPacketError(format!("Failed to handle registry data map sync: {error}"))
+            })?;
+        let known = sunrise_sim::data_map_net::LocalDataMaps::installed();
+        if !known
+            .entries()
+            .iter()
+            .any(|entry| entry.registry == registry)
+        {
+            return Err(DetailedPacketError(format!(
+                "Failed to handle registry data map sync: unknown registry {registry}"
+            ))
+            .into());
+        }
+        for map_id in maps.keys() {
+            if !known.contains(&registry, map_id) {
+                return Err(DetailedPacketError(format!(
+                    "Failed to handle registry data map sync: unknown data map {map_id} for registry {registry}"
+                ))
+                .into());
+            }
+        }
+        if let Some(remote) = &mut self.client.remote {
+            remote
+                .client_data_maps
+                .replace_registry(registry.clone(), maps);
+            remote.client_data_maps_received = true;
+        }
+        self.native_data_maps_updated(&registry, mod_api::DataMapsUpdateCause::ClientSync);
         Ok(())
     }
     /// One vanilla active cache: `(2 * (max(2, client_view_distance) + 3) + 1)^2` columns
@@ -1070,7 +1109,13 @@ impl crate::game::ClientGame<'_> {
             .remote
             .as_mut()
             .and_then(|r| r.pending_items.remove(&id));
-        if let Some(item) = self.common.dropped.iter_mut().find(|d| d.id == id as u32) {
+        if let Some(item) = self
+            .common
+            .entities
+            .dropped
+            .iter_mut()
+            .find(|d| d.id == id as u32)
+        {
             item.stack = stack;
             return;
         }
@@ -1093,8 +1138,12 @@ impl crate::game::ClientGame<'_> {
         );
         // Metadata can arrive after newer entities (including other items). Insert at the
         // reserved ClientLevel.addEntity slot, not the tail at metadata time.
-        let index = self.common.dropped.partition_point(|item| item.join < join);
-        self.common.dropped.insert(
+        let index = self
+            .common
+            .entities
+            .dropped
+            .partition_point(|item| item.join < join);
+        self.common.entities.dropped.insert(
             index,
             ItemEntity {
                 join,
@@ -1150,12 +1199,10 @@ impl crate::game::ClientGame<'_> {
     /// A connection's screen is over the world: connecting, reconfiguring, or
     /// the level loading screen, a portal's included (`remote_overlay`).
     pub(in crate::game::client_side) fn remote_screen_up(&self) -> bool {
-        !self.client.replay.playing()
-            && self
-                .client
-                .remote
-                .as_ref()
-                .is_some_and(|r| self.common.player.is_none() || r.level_load.is_active())
+        self.client
+            .remote
+            .as_ref()
+            .is_some_and(|r| self.common.player.is_none() || r.level_load.is_active())
     }
     /// The `SetPassengers` bookkeeping of the tracked entities.
     pub(in crate::game::client_side) fn remote_seat_passengers(

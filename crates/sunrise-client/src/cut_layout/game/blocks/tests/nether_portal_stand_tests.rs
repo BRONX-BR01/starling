@@ -27,7 +27,7 @@ pub(crate) fn put_portal(game: &mut sunrise_gameplay::game::ServerGame<'_>, x: i
 fn armor_stands_in_a_nether_portal_go_through_and_cool_down() {
     let mut resources = None;
     let mut game = server_game(&mut resources);
-    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 65.0, 8.5)).unwrap());
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 65.0, 8.5)));
     game.load_ticking_neighbourhood(0, 0);
     // A stand standing in the portal at (4, 64..65, 4); a marker whose 0 by 0
     // box sweeps no block in the one at (8, 64..65, 8); and a `NoGravity` stand
@@ -36,14 +36,15 @@ fn armor_stands_in_a_nether_portal_go_through_and_cool_down() {
     put_portal(&mut game, 4, 4);
     put_portal(&mut game, 8, 8);
     put_portal(&mut game, 12, 12);
-    game.armor_stands
+    game.entities
+        .armor_stands
         .push(ArmorStand::new(1, Vec3::new(4.5, 64.0, 4.5), 0.0));
     let mut marker = ArmorStand::new(2, Vec3::new(8.5, 64.0, 8.5), 0.0);
     marker.marker = true;
-    game.armor_stands.push(marker);
+    game.entities.armor_stands.push(marker);
     let mut floating = ArmorStand::new(3, Vec3::new(12.5, 64.0, 12.5), 0.0);
     floating.no_gravity = true;
-    game.armor_stands.push(floating);
+    game.entities.armor_stands.push(floating);
     game.update_chunk_tickets();
     assert!(
         game.entity_ticking_area()(4, 4),
@@ -56,7 +57,11 @@ fn armor_stands_in_a_nether_portal_go_through_and_cool_down() {
         game.find_entity_portals();
     }
     assert_eq!(
-        game.armor_stands.iter().map(|a| a.id).collect::<Vec<_>>(),
+        game.entities
+            .armor_stands
+            .iter()
+            .map(|a| a.id)
+            .collect::<Vec<_>>(),
         vec![2, 3],
         "the stand in the portal crossed, the marker and the NoGravity stand did not"
     );

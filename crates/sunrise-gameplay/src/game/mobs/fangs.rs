@@ -42,13 +42,16 @@ impl ServerGame<'_> {
         // ServerLevel.tick: only entities in entity-ticking chunks that joined before the pass tick.
         let ticking = self.entity_ticking_area();
         let through = self.server.ticked_entities_through;
-        let mut list = self.common.fangs.list.lift();
+        let mut list = self.common.entities.fangs.list.lift();
         #[cfg(any(test, feature = "test-support"))]
         crate::game::server_side::entity_server::taken_pass_tests::after_take(self);
+        #[cfg(feature = "state-digest")]
+        let dim = self.common.dim;
         list.retain_mut(|f| {
             if f.id > through || !ticking(f.pos[0].floor() as i32, f.pos[2].floor() as i32) {
                 return true;
             }
+            crate::game::record_turn!(dim, f.id, "minecraft:evoker_fangs", None);
             self.fangs_fluid_step(f);
             // Entity.baseTick: the fangs burn down; their hurt does nothing.
             if f.fire_ticks > 0 {
@@ -68,9 +71,19 @@ impl ServerGame<'_> {
                 let _pitch = fang_attack_pitch(&mut f.random);
             }
             f.life -= 1;
-            f.life >= 0
+            let keep = f.life >= 0;
+            if !keep {
+                crate::game::record_departure!(
+                    dim,
+                    f.id,
+                    "minecraft:evoker_fangs",
+                    Some("discarded")
+                );
+            }
+            keep
         });
         self.common
+            .entities
             .fangs
             .list
             .restore(list, sunrise_sim::join_seq::RestoreOrder::SurvivorsFirst);
@@ -108,6 +121,7 @@ impl ServerGame<'_> {
         // owner lives, plain magic (nobody to name) once it is gone.
         let owner = self
             .common
+            .entities
             .mobs
             .iter()
             .any(|m| m.id == f.owner && m.alive())
@@ -131,6 +145,7 @@ impl ServerGame<'_> {
         let teams = self.mob_teams();
         let illagers: Vec<u32> = self
             .common
+            .entities
             .mobs
             .iter()
             .filter(|m| is_illager(m.species()))
@@ -141,6 +156,7 @@ impl ServerGame<'_> {
         let team_of = |id: u32| teams.of(sunrise_sim::mobs::Who::Mob(id));
         let allies: Vec<u32> = if owner_known {
             self.common
+                .entities
                 .mobs
                 .iter()
                 .filter(|m| {
@@ -176,16 +192,17 @@ impl ServerGame<'_> {
         // victims by identity, as `EvokerFangs.tick` does before `dealDamageTo`.
         let victims: Vec<_> = self
             .common
+            .entities
             .mobs
             .iter()
             .filter(|m| m.id != f.owner && !allies.contains(&m.id) && m.bounds().intersects(b))
             .map(|m| m.id)
             .collect();
         for id in victims {
-            let Some(index) = self.common.mob_index.find(&self.common.mobs, id) else {
+            let Some(index) = self.common.mob_index.find(&self.common.entities.mobs, id) else {
                 continue;
             };
-            if !self.common.mobs[index].alive() {
+            if !self.common.entities.mobs[index].alive() {
                 continue;
             }
             // So `living_knockback` sees who the fangs' owner is and what they hold.

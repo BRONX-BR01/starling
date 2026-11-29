@@ -28,8 +28,7 @@ pub(super) const MAX_PENDING: usize = 96 << 20;
 const SWEEP: Duration = Duration::from_millis(100);
 /// Framed bytes a connection may hold unwritten before its thread stops
 /// taking more from its outbox: the rest wait there, counted in `pending`, so
-/// that a client which reads slowly has the hub hold its far chunks back
-/// (`lan_far`'s backlog) and, past [`MAX_PENDING`], is disconnected.
+/// that a client which reads slowly has the hub hold its chunks back and, past [`MAX_PENDING`], is disconnected.
 const AHEAD: usize = 256 << 10;
 /// How long a disconnect's last bytes are given before the socket closes.
 const LINGER: Duration = Duration::from_millis(50);
@@ -325,6 +324,40 @@ impl Outbox {
         #[cfg(feature = "test-support")]
         {
             q.test_published += 1;
+        }
+        self.list(q);
+        true
+    }
+    /// Publish several pre-encoded packets (e.g. a complete payload bundle including both
+    /// delimiters) under one queue lock so nothing can interleave between them.
+    pub(super) fn publish_many(&self, packets: Vec<(Vec<u8>, usize)>) -> bool {
+        let packets: Vec<Queued> = packets
+            .into_iter()
+            .map(|(body, cost)| Queued {
+                body: body.into(),
+                cost,
+                prepared: true,
+                pending: self.pending.clone(),
+            })
+            .collect();
+        let mut q = self.queue();
+        if matches!(q.at, At::Closed) || q.end.is_some() {
+            return false;
+        }
+        #[cfg(feature = "test-support")]
+        {
+            q.test_published += packets.len();
+        }
+        #[cfg(feature = "net-trace")]
+        if let Some(clock) = self.capture_clock.get() {
+            let tick = clock.load(Ordering::Relaxed);
+            let new_len = q.trace.len() + packets.len();
+            q.trace.resize(new_len, tick);
+        }
+        if q.bodies.is_empty() {
+            q.bodies = packets;
+        } else {
+            q.bodies.extend(packets);
         }
         self.list(q);
         true

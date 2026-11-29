@@ -356,7 +356,7 @@ fn committed_effects_leave_unrelated_queues_intact_prevent_sound_recursion_and_k
                     assert_eq!(game.server.pending_particles.len(), 1);
                     assert_eq!(game.server.lan_events.len(), 1);
                     assert_eq!(game.server.lan_global_events.len(), 1);
-                    assert_eq!(game.server.lan_entity_events, vec![(entity13_id, 2)]);
+                    assert_eq!(game.server.lan_queues.entity_events, vec![(entity13_id, 2)]);
                     decode_packets(&rx12);
 
                     // Part B: Inside a transaction, `play_level_sound_at_position` runs synchronously at
@@ -401,7 +401,7 @@ fn committed_effects_leave_unrelated_queues_intact_prevent_sound_recursion_and_k
                     assert_eq!(game.server.lan_events[0].kind, 1000);
                     assert_eq!(game.server.lan_global_events.len(), 1);
                     assert_eq!(game.server.lan_global_events[0].1, 1028);
-                    assert_eq!(game.server.lan_entity_events, vec![(entity13_id, 2)]);
+                    assert_eq!(game.server.lan_queues.entity_events, vec![(entity13_id, 2)]);
 
                     // Commit replay ran zero mod callbacks and delivered both sounds in journal order.
                     assert!(triggered.load(Ordering::SeqCst));
@@ -422,7 +422,7 @@ fn committed_effects_leave_unrelated_queues_intact_prevent_sound_recursion_and_k
                     game.world
                         .chunks
                         .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-                    game.server.lan_entity_events.clear();
+                    game.server.lan_queues.entity_events.clear();
                     let zombie_id = game
                         .spawn_mob(
                             "minecraft:zombie",
@@ -435,7 +435,8 @@ fn committed_effects_leave_unrelated_queues_intact_prevent_sound_recursion_and_k
                     let max_damage = game.items().stack_max_damage(&helmet);
                     assert!(max_damage > 0, "iron helmet has durability");
                     helmet.damage = max_damage - 1;
-                    game.mobs
+                    game.entities
+                        .mobs
                         .iter_mut()
                         .find(|m| m.id == zombie_id)
                         .unwrap()
@@ -455,7 +456,7 @@ fn committed_effects_leave_unrelated_queues_intact_prevent_sound_recursion_and_k
                         "non-player equipment write stays broken after abort"
                     );
                     assert_eq!(
-                        game.server.lan_entity_events,
+                        game.server.lan_queues.entity_events,
                         vec![(zombie_id as i32, 49)],
                         "coupled non-player break event stays on the immediate side of the rollback boundary"
                     );
@@ -1421,7 +1422,9 @@ fn cross_level_sound_listener_block_writes_journal_by_dimension_on_abort_commit_
                     .unwrap();
                     let stack = sunrise_items::items::ItemStack::new("minecraft:stone", 1);
                     game.spawn_item(stack, at, [0.0; 3], 10);
-                    let entity = game.entity(game.dropped.last().unwrap().id).unwrap();
+                    let entity = game
+                        .entity(game.entities.dropped.last().unwrap().id)
+                        .unwrap();
                     let item = game.item_entity(entity).unwrap();
                     let abandoned_abort = game.storage_transaction(|game, _| {
                         assert_eq!(

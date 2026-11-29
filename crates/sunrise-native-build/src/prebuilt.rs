@@ -775,6 +775,7 @@ pub(super) fn own_folder(builds: &Path, out: &Path) -> Result<(), String> {
 pub struct Built {
     pub binary: PathBuf,
     pub libraries: Vec<PathBuf>,
+    pub packages: Vec<(PathBuf, PathBuf)>,
     pub catalog: internals::Catalog,
 }
 
@@ -801,6 +802,7 @@ pub fn compile(
     // Each mod is its own library: told which one starts, and how far through them.
     on_mod: &dyn Fn(&str, usize, usize),
     check_only: bool,
+    diagnostics: super::BuildDiagnostics,
 ) -> Result<Option<Built>, String> {
     let sdk = identity(&package.runtime)?;
     let catalog = internals::Catalog::read(&package.api, sdk.commit())?;
@@ -841,15 +843,20 @@ pub fn compile(
             projects,
             declared,
             resolution,
-            super::api_route::Options { on_mod, check_only },
+            super::api_route::Options {
+                on_mod,
+                check_only,
+                stderr: diagnostics.stderr,
+            },
         );
         // Stamped after the route has made its folder again, failed or not.
         if out.exists() {
             crate::host::mark_used(out)?;
         }
-        return Ok(built?.map(|(binary, libraries)| Built {
+        return Ok(built?.map(|(binary, libraries, packages)| Built {
             binary,
             libraries,
+            packages,
             catalog,
         }));
     }
@@ -882,14 +889,16 @@ pub fn compile(
                 mixins: &mixins,
                 sdk: &sdk,
                 catalog: &catalog,
+                diagnostics,
             },
             check_only,
         )?;
         // The Storage page's Build files row ages this unit by its last use.
         crate::host::mark_used(&kept)?;
-        return Ok(built.map(|(binary, libraries)| Built {
+        return Ok(built.map(|(binary, libraries, packages)| Built {
             binary,
             libraries,
+            packages,
             catalog,
         }));
     }
@@ -947,9 +956,11 @@ pub fn compile(
                     ));
                 }
             }
-            super::run(
+            super::run_compiler(
                 cmd,
                 &trf("Compiling {mod}'s declared internals", &[("mod", id)]),
+                None,
+                diagnostics.stderr,
             )?;
             facades.insert(id, rlib);
         }
@@ -983,6 +994,7 @@ pub fn compile(
             &identities,
             &source,
             check_only,
+            diagnostics.stderr,
         )?;
         rlibs.insert(id, rlib);
         crate_names.insert(id, krate);
@@ -999,11 +1011,15 @@ pub fn compile(
         &mixins,
         |edition| rustc(rust, game, out, edition),
         check_only,
+        diagnostics.stderr,
     )?;
     if check_only {
         return Ok(None);
     }
-    let mut installed = runtime_libraries(rust, &sdk, game)?;
+    let RuntimeFiles {
+        libraries: mut installed,
+        packages,
+    } = runtime_files(rust, &sdk, game)?;
     for &index in &resolution.order {
         installed.push(rlibs[projects[index].bundle.manifest.id.as_str()].clone());
     }
@@ -1042,7 +1058,12 @@ pub fn compile(
         }
         cmd.arg("-o").arg(&library).arg(source);
         if !unchanged {
-            super::run(cmd, tr("Compiling the patch library"))?;
+            super::run_compiler(
+                cmd,
+                tr("Compiling the patch library"),
+                None,
+                diagnostics.stderr,
+            )?;
             fs::write(saved, fingerprint).map_err(|e| e.to_string())?;
         }
         super::library_record::validate_exports(&library, "sunrise_patch")?;
@@ -1057,6 +1078,7 @@ pub fn compile(
     Ok(Some(Built {
         binary: package.runtime.join("bin").join(crate::CLIENT),
         libraries: installed,
+        packages,
         catalog,
     }))
 }
@@ -1162,6 +1184,7 @@ pub fn compile_mod<'a>(
     identities: &super::library_record::Identities,
     files: &str,
     check_only: bool,
+    stderr: super::CompilerStderr,
 ) -> Result<(PathBuf, String), String> {
     let id = project.bundle.manifest.id.as_str();
     let edition = project
@@ -1181,7 +1204,7 @@ pub fn compile_mod<'a>(
     let lib_path = project.cargo.get("lib").and_then(|lib| lib.get("path"));
     let source = staged.join(stage_entry(&staged, lib_path, id, entry)?);
     let mut cmd = rustc(edition);
-    // Diagnostics as JSON, which `run_diagnosed` shows at the author's files: the compiler's
+    // Diagnostics as JSON, which `run_compiler` shows at the author's files: the compiler's
     // inputs and outputs stay those of the staged copy.
     cmd.args([
         "--error-format=json",
@@ -1248,7 +1271,7 @@ pub fn compile_mod<'a>(
             cmd.arg("--out-dir").arg(out);
         }
         cmd.arg(&source);
-        super::run_diagnosed(cmd, &compiling(id), &sources)?;
+        super::run_compiler(cmd, &compiling(id), Some(&sources), stderr)?;
     }
     if !check_only {
         super::library_record::validate_exports(&library, id)?;
@@ -1419,32 +1442,51 @@ fn short_hash(hex: &str) -> &str {
     hex.get(..16).unwrap_or(hex)
 }
 
-/// The runtime shipped beside the prebuilt executable, for every native build route: every shared
-/// library the package's `runtime` slice records under `deps/` (taken from `game`, the package or
-/// its runtime slice), the standard library and, on Windows, the MinGW runtime the GNU DLLs import.
-/// The package's own record is the list, so a library the game gains ships without a launcher
-/// change.
-pub fn runtime_libraries(
+/// The runtime-slice files staged beside the prebuilt executable, separated by layout:
+/// flat shared libraries (from `deps/` plus the toolchain's Rust std and Windows MinGW runtime)
+/// and built-in mod package files under `sunrise-native-mods/` preserving their relative paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeFiles {
+    pub libraries: Vec<PathBuf>,
+    pub packages: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Every runtime-slice file staged beside the prebuilt executable: flat shared libraries recorded
+/// under `deps/` plus the toolchain's standard/MinGW libraries, and built-in mod packages under
+/// `sunrise-native-mods/` preserving their relative paths.
+pub fn runtime_files(
     rust: &dyn Toolchain,
     sdk: &Identity,
     game: &Path,
-) -> Result<Vec<PathBuf>, String> {
-    let mut runtime: Vec<PathBuf> = sdk
-        .slices()
-        .runtime
-        .iter()
-        .filter(|name| {
-            name.starts_with("deps/")
-                && [".so", ".dll", ".dylib"]
-                    .iter()
-                    .any(|suffix| name.ends_with(suffix))
-        })
-        .map(|name| game.join(name))
-        .collect();
-    if runtime.is_empty() {
+) -> Result<RuntimeFiles, String> {
+    let mut libraries = Vec::new();
+    let mut packages = Vec::new();
+    let builtin_prefix = format!("{}/", sunrise_mod_package::mod_list::NATIVE_DIR);
+    for name in &sdk.slices().runtime {
+        if name.starts_with("deps/")
+            && [".so", ".dll", ".dylib"]
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
+        {
+            libraries.push(game.join(name));
+        } else if name.starts_with(&builtin_prefix) {
+            let rel = Path::new(name);
+            if !rel
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            {
+                return Err(trf(
+                    "The prebuilt game's file list names {file}, which is not a plain path.",
+                    &[("file", name)],
+                ));
+            }
+            packages.push((game.join(rel), rel.to_path_buf()));
+        }
+    }
+    if libraries.is_empty() {
         return Err(tr("The prebuilt game records no runtime libraries.").to_string());
     }
-    runtime.push(standard_library(rust)?);
+    libraries.push(standard_library(rust)?);
     if rust.target() == crate::rust::WINDOWS_X64_TARGET {
         // The SDK's GNU DLLs import libgcc, which in turn imports libwinpthread.
         // The compiler finds both through PATH during linking. The game loads them beside its executable.
@@ -1457,10 +1499,23 @@ pub fn runtime_libraries(
                     &[("file", &library.display().to_string())],
                 ));
             }
-            runtime.push(library);
+            libraries.push(library);
         }
     }
-    Ok(runtime)
+    Ok(RuntimeFiles {
+        libraries,
+        packages,
+    })
+}
+
+/// The flat shared libraries from [`runtime_files`], for callers expecting flat library paths
+/// (`Event::Built::libraries`).
+pub fn runtime_libraries(
+    rust: &dyn Toolchain,
+    sdk: &Identity,
+    game: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    Ok(runtime_files(rust, sdk, game)?.libraries)
 }
 
 #[cfg(test)]
@@ -1967,6 +2022,51 @@ mod tests {
         assert!(runtime_libraries(&rust, &no_runtime, game).is_err());
     }
 
+    #[test]
+    fn runtime_files_returns_flat_libraries_and_builtin_packages_separately() {
+        let scratch = tempfile::tempdir().unwrap();
+        let game = scratch.path();
+        let mut document = published_identity();
+        document["slices"]["runtime"] = serde_json::json!([
+            "bin/sunrise-client",
+            "deps/libsunrise_mod_host.so",
+            "sunrise-native-mods/sunrise_probe/sunrise-mod.toml",
+            "sunrise-native-mods/sunrise_probe/assets/sunrise_probe/lang/en_us.json",
+            "sunrise-prebuilt.json",
+        ]);
+        let sdk: Identity = serde_json::from_value(document).unwrap();
+        let rust =
+            crate::rust::tests::unpacked(scratch.path().join("linux"), "x86_64-unknown-linux-gnu");
+        let std = rust.target_libdir().unwrap().join("libstd-test.so");
+        fs::create_dir_all(std.parent().unwrap()).unwrap();
+        fs::write(&std, b"").unwrap();
+        let files = runtime_files(&rust, &sdk, game).unwrap();
+        assert_eq!(
+            files,
+            RuntimeFiles {
+                libraries: vec![game.join("deps/libsunrise_mod_host.so"), std.clone()],
+                packages: vec![
+                    (
+                        game.join("sunrise-native-mods/sunrise_probe/sunrise-mod.toml"),
+                        PathBuf::from("sunrise-native-mods/sunrise_probe/sunrise-mod.toml")
+                    ),
+                    (
+                        game.join(
+                            "sunrise-native-mods/sunrise_probe/assets/sunrise_probe/lang/en_us.json"
+                        ),
+                        PathBuf::from(
+                            "sunrise-native-mods/sunrise_probe/assets/sunrise_probe/lang/en_us.json"
+                        )
+                    ),
+                ],
+            }
+        );
+        assert_eq!(
+            runtime_libraries(&rust, &sdk, game).unwrap(),
+            files.libraries
+        );
+    }
+
     /// What [`refusal`] says of one mod whose Cargo.toml is `cargo`.
     fn refusal_of(cargo: &str) -> Option<Refusal> {
         let name = std::thread::current().name().unwrap().replace(':', "-");
@@ -2053,6 +2153,7 @@ mod tests {
                 None,
                 &|_, _, _| {},
                 false,
+                super::super::BuildDiagnostics::default(),
             );
             let Err(error) = result else {
                 panic!("build accepted another build's internals catalog");
@@ -2133,6 +2234,7 @@ mod tests {
                 None,
                 &|_, _, _| {},
                 false,
+                super::super::BuildDiagnostics::default(),
             )
             .err()
             .expect("the fixture has no SDK mod_api library to compile against")

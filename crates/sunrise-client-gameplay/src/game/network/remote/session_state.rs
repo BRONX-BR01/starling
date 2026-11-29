@@ -197,11 +197,12 @@ pub struct Remote {
         Option<(Dim, sunrise_world::moving_colliders::Prepared)>,
     /// How old the copy of the collider carrying the player is (`sunrise:carry_age`).
     pub carry_age: sunrise_sim::colliders::CarryAge,
-    /// The server samples far terrain for us, this far at most (`lod_net`).
-    pub far_terrain: Option<sunrise_sim::lod_net::Offer>,
     pub builtin: Arc<Builtin>,
     pub(in crate::game) lang: Arc<Language>,
     pub registries: Arc<Dynamic>,
+    /// Pre-resolved `minecraft:in_fire` membership against `registries`, refreshed when synced
+    /// registries or tags are applied so render/lighting passes do not scan the registry or tags.
+    pub(in crate::game) fire_damage: Option<sunrise_sim::item_damage::ResolvedDamageType>,
     /// Data-driven mob variant tables decoded from `registries` in server sync order.
     pub variants: Arc<sunrise_sim::mobs::variants::VariantTables>,
     /// The block, item and fluid tags of `registries` by name, as native mods read them
@@ -229,7 +230,7 @@ pub struct Remote {
     pub(in crate::game) detached_camera:
         Option<Box<crate::game::client_side::remote_camera::ResolvedCameraEntity>>,
     pub(in crate::game) dimension: DimensionType,
-    /// The level's key (`minecraft:overworld`): where its far terrain is kept.
+    /// The level's name (`minecraft:overworld`).
     pub level: String,
     /// `level`'s key, as mods' handles name the level.
     pub level_key: mod_api::DimensionKey,
@@ -267,9 +268,6 @@ pub struct Remote {
     pub(in crate::game) logged_out: bool,
     /// The other levels' worlds the server opened on `sunrise:levels` (`viewed_worlds`).
     pub viewed: crate::game::client_side::viewed_worlds::ViewedWorlds,
-    /// The level's hashed seed (login, respawn): the folder of its kept chunks
-    /// (`server_terrain::level_dir`).
-    pub(in crate::game) hashed_seed: i64,
     /// `ClientLevel.getSeaLevel`: from the packet that created this level.
     pub(in crate::game) sea_level: i32,
     /// What chunk packets decode with (the dimension's height and sky, the
@@ -310,6 +308,15 @@ pub struct Remote {
     /// (`native_client_level_load`), to be told dropped once.
     pub(in crate::game) heard_level: Option<String>,
     pub datapacks: sunrise_sim::datapack_net::Receiver,
+    /// Server-ordered entry IDs for `sync(true)` mod-declared static custom registries.
+    pub custom_registries: sunrise_sim::custom_registry_net::SyncedCustomRegistries,
+    /// Synced data maps received from the server in play (`sunrise:data_map_sync`).
+    pub client_data_maps: sunrise_gameplay_common::game::native_data_maps_common::DataMaps,
+    /// Whether this connection has received at least one `sunrise:data_map_sync` payload.
+    pub client_data_maps_received: bool,
+    /// Generation-bound biome keys built from the server's synchronized `minecraft:worldgen/biome`
+    /// registry so typed `BiomeKey` / `BiomeView` / `ReloadContext::data_map` reads work on clients.
+    pub biome_keys: Option<Arc<mod_api::__private::BiomeKeys>>,
     /// Decoded vanilla codec values for [`Self::datapacks`], swapped on join and reload.
     pub datapack_vanilla_values:
         Option<Arc<sunrise_gameplay_common::game::native_datapack_values::DatapackVanillaValues>>,
@@ -722,16 +729,17 @@ impl crate::game::ClientGame<'_> {
     /// client `skipAttackInteraction` hurts it and stops the attack there.
     pub fn remote_attacked_object(&self, id: i32) -> Option<(String, bool)> {
         let id = id as u32;
-        if let Some(b) = self.common.boats.iter().find(|b| b.id == id) {
+        if let Some(b) = self.common.entities.boats.iter().find(|b| b.id == id) {
             return Some((b.entity_type(), false));
         }
-        if let Some(c) = self.common.carts.iter().find(|c| c.id == id) {
+        if let Some(c) = self.common.entities.carts.iter().find(|c| c.id == id) {
             return Some((c.kind.id().to_owned(), false));
         }
-        if self.common.armor_stands.iter().any(|a| a.id == id) {
+        if self.common.entities.armor_stands.iter().any(|a| a.id == id) {
             return Some(("minecraft:armor_stand".to_owned(), true));
         }
         self.common
+            .entities
             .crystals
             .iter()
             .any(|c| c.id == id)
@@ -751,9 +759,6 @@ impl crate::game::ClientGame<'_> {
     /// Connected or connecting with no player yet: `ConnectScreen`, then
     /// `LevelLoadingScreen`, over the panorama with its blur.
     pub fn remote_loading(&self) -> bool {
-        if self.client.replay.playing() {
-            return false;
-        }
         use sunrise_client_render::level_loading::Reason;
         self.client.remote.as_ref().is_some_and(|r| {
             if r.level_load.is_active() {

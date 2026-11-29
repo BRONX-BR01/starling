@@ -80,9 +80,6 @@ pub struct LanHost {
     pub commands: Vec<sunrise_gameplay_common::game::lan_actions::GuestCommand>,
     /// Mods' quiet commands waiting to run a few a tick (game/network/lan_quiet.rs).
     pub(in crate::game) quiet: std::collections::VecDeque<super::lan_quiet::QuietBatch>,
-    /// Far terrain sampled for Sunrise clients (game/network/lan_far.rs); None when
-    /// `sunrise-lod-distance` is 0.
-    pub far: Option<sunrise_sim::lod_net::Service>,
     /// Native mods' commands and the level each needs, once asked (game/modding/native_server.rs).
     /// The generation of the session's mod commands the hub was given.
     pub(in crate::game) native_commands_sent: Option<u64>,
@@ -389,8 +386,6 @@ impl crate::game::ServerGame<'_> {
                 .clone(),
         );
         self.lan_update_tag_sources(&mut encoder);
-        let far = (net.lod_distance > 0)
-            .then(|| sunrise_sim::lod_net::Service::new(net.lod_distance, biome_names.clone()));
         let lan = super::lan_configuration_tasks::start(sync.clone(), net)?;
         #[cfg(feature = "net-trace")]
         lan.shared.set_capture_tick(self.common.world.game_time);
@@ -423,7 +418,6 @@ impl crate::game::ServerGame<'_> {
             waypoint_dead: Default::default(),
             commands: Vec::new(),
             quiet: std::collections::VecDeque::new(),
-            far,
             native_commands_sent: None,
             sleep_ignored: Default::default(),
             states: Default::default(),
@@ -465,7 +459,7 @@ impl crate::game::ServerGame<'_> {
         self.server.bound_sounds.clear();
         self.server.lan_events.clear();
         self.server.lan_songs.clear();
-        self.server.lan_critical_hits.clear();
+        self.server.lan_queues.critical_hits.clear();
         self.server.lan_cushion_breaks.clear();
         self.server.streaming.extra.clear();
         if announce {
@@ -989,12 +983,13 @@ impl crate::game::ServerGame<'_> {
         }
         // ChunkMap.tick sends the changes of an entity outside the
         // entity-ticking range only when it changed section or needs sync.
-        let levels = self.server.tickets.0.levels();
+        let levels = self.server.chunk_ticking.tickets.levels();
         let idle_at = |p: sunrise_core::geometry::Vec3| {
             !levels.in_entity_ticking_range((p.x.floor() as i32) >> 4, (p.z.floor() as i32) >> 4)
         };
         for m in self
             .common
+            .entities
             .mobs
             .iter()
             .filter(|m| !m.removed && m.id > after)
@@ -1020,7 +1015,7 @@ impl crate::game::ServerGame<'_> {
                     None => player_entity(),
                 },
                 Holder::Mob(id) | Holder::Boat(id) => Some(id as i32),
-                Holder::Knot(p) => self.server.knot_ids.get(&p).map(|&id| id as i32),
+                Holder::Knot(p) => self.server.knot_state.knot_ids.get(&p).map(|&id| id as i32),
             });
             let idle = idle_at(m.position);
             let place = super::lan_idle::Place {
@@ -1053,7 +1048,7 @@ impl crate::game::ServerGame<'_> {
             mob_equipment(m, &mut host.hub, &mut e.equipment);
         }
         laps.lap("lan_states_mobs");
-        for d in self.common.dropped.iter().filter(|d| d.id > after) {
+        for d in self.common.entities.dropped.iter().filter(|d| d.id > after) {
             let Some(host) = self.server.lan.as_ref() else {
                 return;
             };
@@ -1089,14 +1084,15 @@ impl crate::game::ServerGame<'_> {
             e.needs_sync = d.needs_sync;
             e.vertical_collision = d.vertical_collision;
             e.horizontal_collision = d.ground.horizontal_collision;
-            // Entity.DATA_SHARED_FLAGS_ID: glowing 0x40 (the Glowing tag).
-            if self
+            // Entity.DATA_SHARED_FLAGS_ID: on fire 0x01 (`Entity.baseTick` ->
+            // `setSharedFlagOnFire`, without `ItemEntity.fireImmune` on the wire) and glowing 0x40.
+            let glowing = self
                 .common
                 .persist_raw(d.id)
-                .and_then(|t| sunrise_sim::save::number(t.get("Glowing")))
-                .is_some_and(|b| b != 0)
-            {
-                e.meta.push((0, serializer::BYTE, Value::Byte(0x40)));
+                .is_some_and(|t| sunrise_sim::entity_nbt::flag(t, "Glowing"));
+            let flags = u8::from(d.synced_fire) | if glowing { 0x40 } else { 0 };
+            if flags != 0 {
+                e.meta.push((0, serializer::BYTE, Value::Byte(flags as i8)));
             }
             // Entity.DATA_NO_GRAVITY, which `setNoGravity` writes: also false by
             // default, so a flag taken away goes out too.
@@ -1107,7 +1103,7 @@ impl crate::game::ServerGame<'_> {
                 .push((5, serializer::BOOLEAN, Value::Bool(false)));
             e.meta.push((8, serializer::ITEM_STACK, Value::Item(stack)));
         }
-        for o in self.common.orbs.iter().filter(|o| o.id > after) {
+        for o in self.common.entities.orbs.iter().filter(|o| o.id > after) {
             let e = out.add(o.id as i32, entity_uuid(o.id), "minecraft:experience_orb");
             e.position = [o.position.x, o.position.y, o.position.z];
             e.idle = idle_at(o.position);
@@ -1133,8 +1129,8 @@ impl crate::game::ServerGame<'_> {
         let Some(host) = self.server.lan.as_ref() else {
             return;
         };
-        for i in 0..self.common.mobs.len() {
-            let m = &self.common.mobs[i];
+        for i in 0..self.common.entities.mobs.len() {
+            let m = &self.common.entities.mobs[i];
             if m.removed {
                 continue;
             }
@@ -1145,7 +1141,7 @@ impl crate::game::ServerGame<'_> {
                 || mob_effects(m),
                 |i| mob_effect(m, &m.extra.effects[i]),
             ) {
-                self.common.mobs[i].extra.modified_effect_particles = update;
+                self.common.entities.mobs[i].extra.modified_effect_particles = update;
             }
         }
         for i in 0..host.hub.guests.len() {
@@ -1658,6 +1654,12 @@ impl crate::game::ServerGame<'_> {
                                     "a leaving player stays listed while their menu closes",
                                 );
                             *guest = host.hub.guests.remove(at);
+                            crate::game::record_departure!(
+                                theirs,
+                                carrier,
+                                "minecraft:player",
+                                Some("unloaded_with_player")
+                            );
                         }
                         if let Err(e) = self.enter_level(back) {
                             log::error!("could not reopen {}: {e}", back.id());
@@ -1882,6 +1884,7 @@ impl crate::game::ServerGame<'_> {
                 collision: Some(self.common.collision),
                 border: &self.common.border,
                 streaming: Some(&self.server.streaming),
+                ticking: Some(self.server.chunk_ticking.tickets.levels()),
             };
             host.hub.movement_checks = (
                 self.common
@@ -2069,6 +2072,13 @@ impl crate::game::ServerGame<'_> {
     pub fn lan_broadcast_changes(&mut self) -> Option<usize> {
         if let Some(host) = self.server.lan.as_mut() {
             host.hub.broadcast_changes(&mut self.common.world);
+            // `ChunkMap.tick` right after: each player's view follows it.
+            let ticking = self.server.chunk_ticking.tickets.levels();
+            host.hub.update_views(
+                &self.common.world,
+                Some(&self.server.streaming),
+                Some(&ticking),
+            );
         }
         self.common.world.block_log.as_ref().map(Vec::len)
     }
@@ -2187,7 +2197,7 @@ impl crate::game::ServerGame<'_> {
         let Some(host) = self.server.lan.as_ref() else {
             return;
         };
-        for m in &mut self.common.mobs {
+        for m in &mut self.common.entities.mobs {
             if m.rider.is_some()
                 && self.common.riding != Some(m.id)
                 && !host.hub.guests.iter().any(|g| g.vehicle == Some(m.id))
@@ -2300,6 +2310,7 @@ impl crate::game::ServerGame<'_> {
                 // Nobody can receive past movement. A returning viewer pairs
                 // from the cart's current position/rotation, as AddEntity does.
                 self.common
+                    .entities
                     .carts
                     .for_each_mut(|cart| cart.lerp_steps.clear());
             }
@@ -2322,7 +2333,7 @@ impl crate::game::ServerGame<'_> {
             // before them (`lan_broadcast_changes`): the guest re-runs a
             // piston's `triggerEvent` on the blocks as they were before the
             // move, a base the last tick restored included.
-            for (pos, b0, b1, state) in std::mem::take(&mut self.server.lan_block_events) {
+            for (pos, b0, b1, state) in std::mem::take(&mut self.server.lan_queues.block_events) {
                 host.hub.block_event(pos, b0, b1, state);
             }
             let entities = states.as_slice();
@@ -2334,10 +2345,10 @@ impl crate::game::ServerGame<'_> {
             // that hit) is dropped by the tracker below: its event goes out
             // first, as `Level.broadcastEntityEvent` precedes the discard.
             let (gone, later) = partition_lan_entity_events(
-                std::mem::take(&mut self.server.lan_entity_events),
+                std::mem::take(&mut self.server.lan_queues.entity_events),
                 entities.iter().map(|entity| entity.id),
             );
-            self.server.lan_entity_events = later;
+            self.server.lan_queues.entity_events = later;
             for (id, event) in gone {
                 host.hub.entity_event(id, event);
             }
@@ -2384,6 +2395,7 @@ impl crate::game::ServerGame<'_> {
                     collision: Some(self.common.collision),
                     border: &self.common.border,
                     streaming: Some(&self.server.streaming),
+                    ticking: Some(self.server.chunk_ticking.tickets.levels()),
                 };
                 host.hub.movement_checks = (
                     self.common
@@ -2515,7 +2527,6 @@ impl crate::game::ServerGame<'_> {
         });
         drop(holding);
         self.flush_attachment_sync();
-        self.flush_far_terrain();
         if let Some(host) = self.server.lan.as_ref() {
             sunrise_level::spans::time("lan_handoff", || {
                 lan::flush_all(host.hub.guests.iter().map(|g| &g.sender));
@@ -2566,7 +2577,7 @@ impl crate::game::ServerGame<'_> {
                 log::error!("could not open {}: {e}", level.id());
                 return;
             }
-            self.server.tickets.0.add_spawn(
+            self.server.chunk_ticking.tickets.add_spawn(
                 prepared.chunk(),
                 sunrise_sim::ticket_levels::SpawnTicketKind::Player,
             );
@@ -2577,6 +2588,16 @@ impl crate::game::ServerGame<'_> {
                 return;
             }
         }
+        let motion = self.common.motion;
+        if self
+            .install_guest_body(conn, |g| {
+                let at = prepared.map_or(g.position, |spawn| spawn.position);
+                g.health = g.build_motion(motion, at).health.health();
+            })
+            .is_none()
+        {
+            return;
+        }
         self.initialize_server_player(uuid, conn);
         let Some(host) = self.server.lan.as_mut() else {
             return;
@@ -2586,7 +2607,7 @@ impl crate::game::ServerGame<'_> {
         let root = self.server.world_root.clone();
         let in_place = host.hub.config.dimension.clone();
         let owner = host.owner.as_mut();
-        let Some((known, name)) = host.hub.update_guest(conn, |g| {
+        let Some((known, name, cooldown)) = host.hub.update_guest(conn, |g| {
             // PlayerList.loadPlayerData: the owner gets the world's player file,
             // everyone else their own.
             let known = match owner.filter(|o| o.uuid == g.uuid) {
@@ -2601,10 +2622,24 @@ impl crate::game::ServerGame<'_> {
             }
             // PlayerEvent.LoadFromFile: the player's data is read and applied,
             // the player not yet placed.
-            (known, g.name.clone())
+            g.apply_loaded_motion(true);
+            if let Some(body) = g.motion.as_mut()
+                && g.saved.is_some()
+            {
+                // Entity.load initializes body yaw from the saved view rotation.
+                body.body_yaw = g.yaw;
+            }
+            let cooldown = g
+                .saved
+                .as_ref()
+                .and_then(|tag| sunrise_sim::save::number(tag.get("PortalCooldown")))
+                .unwrap_or(0) as i32;
+            (known, g.name.clone(), cooldown)
         }) else {
             return;
         };
+        host.play.entry(conn).or_default().portal.cooldown = cooldown;
+        self.refresh_parked_guest_protection(conn);
         self.native_player_load_from_file(uuid, &name, &playerdata::directory(&root));
         let Some(host) = self.server.lan.as_mut() else {
             return;
@@ -2626,6 +2661,21 @@ impl crate::game::ServerGame<'_> {
                     g.game_mode = default_mode;
                     // ServerPlayerGameMode.setGameModeForPlayer: the abilities of the mode chosen.
                     g.abilities.update_for_mode(default_mode);
+                }
+                let spectator = g.spectator();
+                if let Some(body) = g.motion.as_mut() {
+                    if let Some(prepared) = prepared {
+                        let [x, y, z] = prepared.position;
+                        body.position = sunrise_core::geometry::Vec3::new(x, y, z);
+                    }
+                    body.yaw = g.yaw;
+                    body.pitch = g.pitch;
+                    body.spectator = spectator;
+                    body.local_spectator = spectator;
+                    body.may_fly = g.abilities.may_fly;
+                    body.flying = g.abilities.flying;
+                    body.flying_speed = g.abilities.flying_speed;
+                    body.invulnerable = g.abilities.invulnerable || g.handover.is_some();
                 }
             })
             .is_none()
@@ -2706,6 +2756,7 @@ impl crate::game::ServerGame<'_> {
                     collision: Some(self.common.collision),
                     border: &self.common.border,
                     streaming: Some(&self.server.streaming),
+                    ticking: Some(self.server.chunk_ticking.tickets.levels()),
                 }
             }};
         }
@@ -2760,9 +2811,12 @@ impl crate::game::ServerGame<'_> {
                 // what animates the move there. `state` is the block the
                 // event named, read before it ran (the packet's `block`).
                 sunrise_world::level::LevelEvent::BlockEntityEvent { pos, state, a, b } => {
-                    self.server
-                        .lan_block_events
-                        .push(([pos.x, pos.y, pos.z], *a, *b, state.0));
+                    self.server.lan_queues.block_events.push((
+                        [pos.x, pos.y, pos.z],
+                        *a,
+                        *b,
+                        state.0,
+                    ));
                 }
                 _ => {}
             }
@@ -2773,17 +2827,20 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game) fn lan_block_event(&mut self, pos: [i32; 3], b0: i32, b1: i32) {
         if self.server.audio_capture_active {
             let state = self.common.world.block(pos[0], pos[1], pos[2]).0;
-            self.server.lan_block_events.push((pos, b0, b1, state));
+            self.server
+                .lan_queues
+                .block_events
+                .push((pos, b0, b1, state));
         }
     }
     /// `Level.broadcastEntityEvent` for the guests.
     pub(in crate::game) fn lan_entity_event(&mut self, id: i32, event: i8, _at: [f64; 3]) {
         if self.server.audio_capture_active {
-            self.server.lan_entity_events.push((id, event));
+            self.server.lan_queues.entity_events.push((id, event));
         }
     }
     /// Deliver one committed entity event immediately to tracking guests and the entity itself,
-    /// without touching unrelated entries in `self.lan_entity_events`.
+    /// without touching unrelated entries in `server.lan_queues.entity_events`.
     pub(in crate::game::server_side) fn deliver_entity_event(
         &mut self,
         id: i32,
@@ -2793,7 +2850,7 @@ impl crate::game::ServerGame<'_> {
         if let Some(host) = self.server.lan.as_ref() {
             host.hub.entity_event(id, event);
         } else if self.server.audio_capture_active {
-            self.server.lan_entity_events.push((id, event));
+            self.server.lan_queues.entity_events.push((id, event));
         }
     }
     /// `ServerPlayer.onEquippedItemBroken` for the acting player (the guest whose turn it
@@ -2836,7 +2893,10 @@ impl crate::game::ServerGame<'_> {
         magic: bool,
     ) {
         if self.server.audio_capture_active {
-            self.server.lan_critical_hits.push((attacker, id, magic));
+            self.server
+                .lan_queues
+                .critical_hits
+                .push((attacker, id, magic));
         }
     }
 
@@ -2845,7 +2905,7 @@ impl crate::game::ServerGame<'_> {
         let Some(host) = self.server.lan.as_mut() else {
             return;
         };
-        let critical_hits = std::mem::take(&mut self.server.lan_critical_hits);
+        let critical_hits = std::mem::take(&mut self.server.lan_queues.critical_hits);
         let kinetic_hits = std::mem::take(&mut self.server.lan_kinetic_hits);
         for (state, at) in std::mem::take(&mut self.server.lan_cushion_breaks) {
             if let Some(id) = host
@@ -2904,10 +2964,10 @@ impl crate::game::ServerGame<'_> {
                 None => host.hub.level_event(1011, pos, 0, None),
             }
         }
-        for (pos, b0, b1, state) in std::mem::take(&mut self.server.lan_block_events) {
+        for (pos, b0, b1, state) in std::mem::take(&mut self.server.lan_queues.block_events) {
             host.hub.block_event(pos, b0, b1, state);
         }
-        for (id, event) in std::mem::take(&mut self.server.lan_entity_events) {
+        for (id, event) in std::mem::take(&mut self.server.lan_queues.entity_events) {
             host.hub.entity_event(id, event);
         }
         for (level, kind, pos, data) in std::mem::take(&mut self.server.lan_global_events) {
@@ -2923,7 +2983,7 @@ impl crate::game::ServerGame<'_> {
         }
         // Hurt and death animations of mobs.
         let mut seen = HashMap::new();
-        for m in &self.common.mobs {
+        for m in &self.common.entities.mobs {
             let dead = !m.alive();
             let old = host
                 .mob_state
@@ -2969,7 +3029,7 @@ impl crate::game::ServerGame<'_> {
             }
             seen.insert(m.id, (m.hurt_time, dead, swing));
         }
-        if let Some(d) = self.common.dragon.as_ref().filter(|d| d.id != 0) {
+        if let Some(d) = self.common.entities.dragon.as_ref().filter(|d| d.id != 0) {
             let id = d.id;
             let dead = !d.alive();
             let old = host
@@ -3249,7 +3309,6 @@ impl LanHost {
             waypoint_dead: Default::default(),
             commands: Default::default(),
             quiet: Default::default(),
-            far: None,
             native_commands_sent: None,
             sleep_ignored: Default::default(),
             states: Default::default(),
@@ -3259,10 +3318,13 @@ impl LanHost {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(in crate::game) mod tests {
+    #[cfg(test)]
     use super::{EventTimings, Hub, LanHost, OFFHAND_SLOT, living_flags};
+    #[cfg(test)]
     use sunrise_gameplay_common::game::lan_mob_metadata::{mob_freeze_meta, mob_meta};
+    #[cfg(test)]
     use sunrise_gameplay_common::game::{
         native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _,
         tables::{GameItems as _, WorldTablesExt as _},
@@ -3760,7 +3822,9 @@ pub(in crate::game) mod tests {
         spans::record_here(false);
         assert_eq!(notes, vec![(1000.0, "200 x UseItemOn".into())]);
     }
+    #[cfg(test)]
     use sunrise_protocol::entity_data::{Value, serializer};
+    #[cfg(test)]
     use sunrise_sim::mobs::Mob;
 
     fn sync_test_items(
@@ -4382,6 +4446,7 @@ pub(in crate::game) mod tests {
         assert!(Arc::ptr_eq(&opened, &reused));
     }
 
+    #[cfg(test)]
     fn mob_of(kind: &str) -> Option<Mob> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.local/sunrise-client")
@@ -4396,6 +4461,7 @@ pub(in crate::game) mod tests {
         ))
     }
 
+    #[cfg(test)]
     fn freeze_meta(m: &Mob) -> (Vec<(u8, i32, Value)>, Vec<(u8, i32, Value)>) {
         let (mut meta, mut defaults) = (Vec::new(), Vec::new());
         mob_freeze_meta(m, &mut meta, &mut defaults);
@@ -4535,11 +4601,11 @@ pub(in crate::game) mod tests {
                 .unwrap()
                 .clone();
             let at = sunrise_core::geometry::Vec3::new(0.5, 70.0, 0.5);
-            game.mobs.push(Mob::new(12, kind, at, 0.0));
+            game.entities.mobs.push(Mob::new(12, kind, at, 0.0));
             let mob = game.entity(12).unwrap();
             let hub = meta_hub("CustomNameMetaTest");
             let meta_of = |game: &crate::game::ServerGame<'_>| {
-                let m = game.mobs.iter().find(|m| m.id == 12).unwrap();
+                let m = game.entities.mobs.iter().find(|m| m.id == 12).unwrap();
                 let (mut meta, mut defaults) = (Vec::new(), Vec::new());
                 mob_meta(m, &hub, None, 0, &mut meta, &mut defaults);
                 (meta, defaults)
@@ -4696,7 +4762,6 @@ pub(in crate::game) mod tests {
                 let net = NetConfig {
                     listen: false,
                     announce: false,
-                    lod_distance: 0,
                     ..NetConfig::lan(0, String::new(), 3)
                 };
                 let config = HubConfig {
@@ -4971,7 +5036,6 @@ pub(in crate::game) mod tests {
             let net = NetConfig {
                 listen: false,
                 announce: false,
-                lod_distance: 0,
                 ..NetConfig::lan(0, String::new(), 2)
             };
             let config = HubConfig {
@@ -5030,7 +5094,7 @@ pub(in crate::game) mod tests {
                 .map(|(id, amplifier)| sunrise_sim::mobs::StoredEffect::new(id, 600, amplifier)),
             );
             zombie.extra.hidden_effects.push("strength");
-            game.mobs.push(zombie);
+            game.entities.mobs.push(zombie);
 
             let builtin = super::sync::sync_data(
                 &game.options.resources,
@@ -5144,6 +5208,7 @@ pub(in crate::game) mod tests {
                 assert_eq!(sent(game), (zombie_swirls.clone(), guest_swirls.clone()));
                 assert!(asked().is_empty());
                 let zombie = game
+                    .entities
                     .mobs
                     .iter_mut()
                     .find(|m| m.id == ZOMBIE as u32)
@@ -5193,9 +5258,11 @@ pub(in crate::game) mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(in crate::game) mod sources_tests {
+    #[cfg(test)]
     use super::sync::overlay_key;
+    #[cfg(test)]
     use sunrise_world::loot::PackOverlay;
 
     /// A pack set is told apart by its bytes, so a preload read without
@@ -5318,7 +5385,6 @@ mod late_pairing_tests {
             let net = NetConfig {
                 listen: false,
                 announce: false,
-                lod_distance: 0,
                 ..NetConfig::lan(0, String::new(), 2)
             };
             let config = HubConfig {
@@ -5643,7 +5709,6 @@ pub(in crate::game) mod merchant_packet_tests {
                 waypoint_dead: Default::default(),
                 commands: Default::default(),
                 quiet: Default::default(),
-                far: None,
                 native_commands_sent: None,
                 sleep_ignored: Default::default(),
                 states: Default::default(),
@@ -5688,7 +5753,7 @@ pub(in crate::game) mod merchant_packet_tests {
                 offers: session.offers.clone(),
                 ..Default::default()
             }));
-            game.mobs.push(mob);
+            game.entities.mobs.push(mob);
             game.lan_open_merchant(
                 1,
                 MerchantState {
@@ -5816,7 +5881,13 @@ pub(in crate::game) mod merchant_packet_tests {
             // Crossing the real level-two boundary runs updateSpecialPrices while
             // taking the result, so the new level's offers must reach the guest.
             let mut session = Session::new(
-                game.mobs[0].extra.trade.as_ref().unwrap().offers.clone(),
+                game.entities.mobs[0]
+                    .extra
+                    .trade
+                    .as_ref()
+                    .unwrap()
+                    .offers
+                    .clone(),
                 true,
             );
             session.offers[0].uses = 0;
@@ -5899,13 +5970,13 @@ pub(in crate::game) mod merchant_packet_tests {
             rx.try_iter().for_each(drop);
 
             let at = [0.5, 4.0, 0.5];
-            game.player = Some(
-                sunrise_sim::motion::PlayerMotion::new(game.motion, Vec3::new(at[0], at[1], at[2]))
-                    .unwrap(),
-            );
+            game.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                game.motion,
+                Vec3::new(at[0], at[1], at[2]),
+            ));
             bind_local_player(game, 300, 3);
-            game.mobs[0].ambient_timer = 0;
-            game.mobs[0].random = LegacyRandom::new(42);
+            game.entities.mobs[0].ambient_timer = 0;
+            game.entities.mobs[0].random = LegacyRandom::new(42);
             let mut random = LegacyRandom::new(42);
             let pitch = (random.next_float() - random.next_float()) * 0.2 + 1.0;
             if buyer_first {
@@ -5998,7 +6069,7 @@ pub(in crate::game) mod merchant_packet_tests {
                             game.as_guest(2, |game| {
                                 // A player-owned event (such as a cloud) can refresh prices
                                 // even when that player isn't the current actor.
-                                sunrise_sim::mobs::villager::ext_mut(&mut game.mobs[0])
+                                sunrise_sim::mobs::villager::ext_mut(&mut game.entities.mobs[0])
                                     .gossips
                                     .add(
                                         [0, 0, 0, 2],
@@ -6099,8 +6170,11 @@ pub(in crate::game) mod merchant_packet_tests {
                 other_hit(game, 1.0);
                 buyer_hit(game, 3.0);
             }
-            assert_eq!(game.mobs[0].ambient_timer, -80);
-            assert_eq!(game.mobs[0].random.clone().next_long(), random.next_long());
+            assert_eq!(game.entities.mobs[0].ambient_timer, -80);
+            assert_eq!(
+                game.entities.mobs[0].random.clone().next_long(),
+                random.next_long()
+            );
             let mut actual = record();
             assert!(!actual.iter().any(|event| event == "result:empty"));
             game.lan_flush_effects();
@@ -6133,10 +6207,12 @@ pub(in crate::game) mod merchant_packet_tests {
                 4,
                 "payment stayed in the menu"
             );
-            let kind = game.mobs[0].kind.clone();
-            game.mobs
+            let kind = game.entities.mobs[0].kind.clone();
+            game.entities
+                .mobs
                 .push(Mob::new(78, kind.clone(), Vec3::new(1.0, 4.0, 1.0), 0.0));
-            game.mobs
+            game.entities
+                .mobs
                 .push(Mob::new(79, kind, Vec3::new(1.5, 4.0, 1.0), 0.0));
             game.admit_new_mobs(0);
             assert!(game.mob_hits_mob(77, 5.0, Damage::mob(78, at)));

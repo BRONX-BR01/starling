@@ -26,13 +26,29 @@ pub mod native {
         pub installs: fn() -> Vec<(&'static str, &'static [&'static str], bool)>,
     }
 
-    /// One native mod supplied by a library, with its manifest's `side`.
+    /// One native or built-in mod supplied by a binary or library, with its manifest's `side`.
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct BuiltMod {
         pub id: &'static str,
         pub version: &'static str,
         pub side: crate::Side,
+        pub builtin: bool,
     }
+}
+
+static REQUIRED_BUILTINS: std::sync::OnceLock<std::collections::BTreeSet<String>> =
+    std::sync::OnceLock::new();
+
+/// Record built-in mod IDs that startup auto-selected because an enabled mod required them.
+/// Live switch reconciliation (`ModsState::reconcile_code_switches`) keeps these active even
+/// when their saved toggle is off.
+pub fn install_required_builtins(ids: std::collections::BTreeSet<String>) {
+    let _ = REQUIRED_BUILTINS.set(ids);
+}
+
+/// Whether `id` is a built-in mod that startup auto-selected as required by an enabled mod.
+pub fn is_required_builtin(id: &str) -> bool {
+    REQUIRED_BUILTINS.get().is_some_and(|ids| ids.contains(id))
 }
 
 /// Switch an installed mod's dispatches on or off, returning whether it was found.
@@ -389,6 +405,7 @@ pub mod built {
         subgroup: bool,
         indirect_first_instance: bool,
         multi_draw_indirect_count: bool,
+        limits: crate::RenderLimits,
     ) -> crate::RenderCapabilities {
         crate::RenderCapabilities {
             float32_filterable,
@@ -396,6 +413,23 @@ pub mod built {
             subgroup,
             indirect_first_instance,
             multi_draw_indirect_count,
+            limits,
+        }
+    }
+    /// The renderer's [`crate::RenderLimits`].
+    pub fn render_limits(
+        max_buffer_size: u64,
+        max_storage_buffer_binding_size: u64,
+        max_uniform_buffer_binding_size: u64,
+        max_compute_workgroups_per_dimension: u32,
+        max_texture_dimension_2d: u32,
+    ) -> crate::RenderLimits {
+        crate::RenderLimits {
+            max_buffer_size,
+            max_storage_buffer_binding_size,
+            max_uniform_buffer_binding_size,
+            max_compute_workgroups_per_dimension,
+            max_texture_dimension_2d,
         }
     }
     /// Wrap a slot in the retained GPU storage buffer store.

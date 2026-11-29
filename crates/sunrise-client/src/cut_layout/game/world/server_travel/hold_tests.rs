@@ -253,6 +253,7 @@ fn a_command_arrival_holds_movement_until_lit_then_ticks_damage_again() {
         dim: game.dim,
         at,
         rotation: None,
+        motion: sunrise_gameplay::teleport_transition::TeleportMotion::Stop,
         vehicle: None,
     });
     game.run_level_teleports();
@@ -467,7 +468,10 @@ fn respawn_arrivals_hold_movement_then_resume_damage_and_pickups() {
             for _ in 0..20 {
                 game.tick_guests();
             }
-            assert!(game.dropped.is_empty(), "pickups resume after arrival");
+            assert!(
+                game.entities.dropped.is_empty(),
+                "pickups resume after arrival"
+            );
             assert!(
                 game.server.lan.as_ref().unwrap().hub.guests[0]
                     .inventory

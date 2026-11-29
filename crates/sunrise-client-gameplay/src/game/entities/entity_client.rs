@@ -61,11 +61,21 @@ pub(in crate::game) fn mob_render_bounds(
         ));
     }
 
-    let horizontal = (width * 2.0).max(height * 1.5).max(3.5);
-    let vertical = height * 3.0 + 0.5;
+    let mut horizontal = (width * 2.0).max(height * 1.5).max(3.5);
+    let mut vertical_below = height * 3.0 + 0.5;
+    let mut vertical_above = vertical_below;
+    if mob.species() == Species::Illusioner && mob.is_invisible() {
+        use sunrise_sim::mobs::illusioner;
+        // Mirror images scatter up to `MAX_HORIZONTAL_SCATTER` in +/-X/Z and up to
+        // `MAX_VERTICAL_SCATTER` above the body (+Y only), plus wobble on each axis,
+        // independent of `minecraft:scale`.
+        horizontal += illusioner::MAX_HORIZONTAL_SCATTER + illusioner::HORIZONTAL_WOBBLE;
+        vertical_below += illusioner::VERTICAL_WOBBLE;
+        vertical_above += illusioner::MAX_VERTICAL_SCATTER + illusioner::VERTICAL_WOBBLE;
+    }
     Some(Aabb::new(
-        at.subtract(Vec3::new(horizontal, vertical, horizontal)),
-        at.add_vector(Vec3::new(horizontal, vertical, horizontal)),
+        at.subtract(Vec3::new(horizontal, vertical_below, horizontal)),
+        at.add_vector(Vec3::new(horizontal, vertical_above, horizontal)),
     ))
 }
 
@@ -224,9 +234,14 @@ impl ClientGame<'_> {
             sunrise_gameplay_common::game::entity::entity_lists_of!(self),
             DrawExtras {
                 local_player,
-                dragon: self.common.dragon.as_ref().map(|dragon| dragon.join),
+                dragon: self
+                    .common
+                    .entities
+                    .dragon
+                    .as_ref()
+                    .map(|dragon| dragon.join),
                 crystals: if draw_crystals {
-                    &self.common.crystals
+                    &self.common.entities.crystals
                 } else {
                     &[]
                 },
@@ -318,12 +333,13 @@ impl ClientGame<'_> {
             Mover::Cart(c) => {
                 for o in
                     self.common
+                        .entities
                         .carts
                         .iter()
                         .filter(|o| o.id != c.id)
                         .map(|c| cart(|id, p, bounds| self.client_copy_box(id, p, bounds), c))
                         .chain(
-                            self.common.boats.iter().map(|b| {
+                            self.common.entities.boats.iter().map(|b| {
                                 boat(|id, p, bounds| self.client_copy_box(id, p, bounds), b)
                             }),
                         )
@@ -333,7 +349,7 @@ impl ClientGame<'_> {
                     }
                 }
                 let reach = cart_reach(c);
-                for (j, m) in self.common.mobs.iter().enumerate() {
+                for (j, m) in self.common.entities.mobs.iter().enumerate() {
                     if m.bounds().intersects(reach) {
                         let cand = m.solid_candidate();
                         if solids.accepts(&cand, || None) {
@@ -352,7 +368,7 @@ impl ClientGame<'_> {
                 }
             }
             Mover::Boat { id, area } => {
-                for (j, m) in self.common.mobs.iter().enumerate() {
+                for (j, m) in self.common.entities.mobs.iter().enumerate() {
                     if !m.removed && m.bounds().intersects(area) {
                         let cand = m.solid_candidate();
                         if solids.accepts(&cand, || {
@@ -364,6 +380,7 @@ impl ClientGame<'_> {
                 }
                 for (c, target) in self
                     .common
+                    .entities
                     .boats
                     .iter()
                     .map(|b| {
@@ -372,7 +389,7 @@ impl ClientGame<'_> {
                             Target::Boat(b.id),
                         )
                     })
-                    .chain(self.common.carts.iter().map(|c| {
+                    .chain(self.common.entities.carts.iter().map(|c| {
                         (
                             cart(|id, p, bounds| self.client_copy_box(id, p, bounds), c),
                             Target::Cart(c.id),

@@ -132,6 +132,95 @@ impl crate::game::ClientGame<'_> {
         self.apply_screen(Screen::Mod, Some(mod_id));
         self.mod_screen() == Some(mod_id)
     }
+    /// Opens mod `mod_id`'s own screen over the open menu's container screen, keeping the menu:
+    /// vanilla's `Minecraft.setScreen(new Screen(..))` with `player.containerMenu` untouched,
+    /// as AE2's `AEBaseScreen.switchToScreen` opens its sub-screens. The menu goes on syncing;
+    /// Escape, `close_screen` or `mod_screen_close` return to the same container screen
+    /// (`setScreen(parent)`), with the same menu, slots and carried stack and nothing sent. A
+    /// server close of the menu, or any other screen replacing it, ends it as it ends the
+    /// container screen.
+    ///
+    /// The container screen is covered, not closed, as NeoForge's `pushScreenLayer` covers one:
+    /// it gets no `screen_closing` and its `removed()` does not run, so its screen state (the
+    /// recipe book page, a search) stays. `screen_opening` fires for the sub-screen. Its mounted
+    /// widgets and the gamepad's focus are the covered screen's own and go; on return they are
+    /// built again by `screen_init_post`, as after a resize, with no focus carried over from
+    /// the sub-screen. Opened from another such screen, it replaces that one (one level).
+    /// False, with nothing changed, where `mod_screen_open` refuses, with no menu the server
+    /// opened shown (the player's own inventory, creative, the world), with an overlay over the
+    /// container screen, or when `screen_opening` cancels it. A `Vanilla` answer returns false
+    /// too, but that screen opens in place of the container screen and the menu closes with it,
+    /// as for `mod_screen_open`; the container screen then hears `screen_closing`.
+    pub fn mod_screen_open_over_menu(&mut self, mod_id: &str) -> bool {
+        if self.client.renderer.0.is_none() || self.common.player.is_none() || self.remote_loading()
+        {
+            return false;
+        }
+        self.open_mod_screen_over_menu(mod_id)
+    }
+    /// `mod_screen_open_over_menu` once a window is up: the menu kept and the transition.
+    pub fn open_mod_screen_over_menu(&mut self, mod_id: &str) -> bool {
+        let over_sub_screen = self.mod_screen_menu().is_some();
+        let kept = if over_sub_screen {
+            self.mod_screen_menu()
+        } else if self.client.screen == Screen::Inventory && !self.screen_over_playing() {
+            self.open_menu_key()
+        } else {
+            None
+        };
+        let Some(kept) = kept else {
+            return false;
+        };
+        if over_sub_screen && self.mod_screen() == Some(mod_id) {
+            return true;
+        }
+        let mut owner = mod_id;
+        if self.screen_hooks_heard() {
+            let decision = {
+                let current = self.screen_change_view(self.client.screen);
+                let new = screen_view_for_mod(&self.screen_change_view(Screen::Mod), mod_id);
+                // The covered container screen stays: only a sub-screen replaced closes.
+                self.decide_screen(&current, &new, over_sub_screen, false)
+            };
+            match decision {
+                ScreenDecision::Keep => return false,
+                ScreenDecision::Vanilla(target) => {
+                    // The vanilla screen replaces the container screen, as it replaces the one
+                    // `mod_screen_open` replaces: the screen being left hears `screen_closing`
+                    // (a sub-screen's was fired with the decision) and the menu closes with it.
+                    if !over_sub_screen {
+                        let current = self.screen_change_view(self.client.screen);
+                        self.native_screen_closing(&current);
+                    }
+                    self.close_replaced_screen_for_mod();
+                    self.open_screen_target(target);
+                    return false;
+                }
+                ScreenDecision::ModScreen(other_mod) => owner = other_mod,
+                ScreenDecision::Open => {}
+            }
+        }
+        // The sub-screen's focus is its own: nothing the covered container screen had focused
+        // (a gamepad's, a mounted widget's) stays focused under it.
+        self.clear_screen_focus();
+        self.client.native_mod_screen_menu = Some(kept);
+        self.apply_screen(Screen::Mod, Some(owner));
+        self.mod_screen() == Some(mod_id)
+    }
+    /// The menu a mod's own screen keeps open under it (`mod_screen_open_over_menu`), as its
+    /// window id and generation: only while that screen shows and the menu is still open.
+    pub fn mod_screen_menu(&self) -> Option<(i32, u64)> {
+        let kept = self
+            .client
+            .native_mod_screen_menu
+            .filter(|_| self.client.screen == Screen::Mod)?;
+        (self.open_menu_key() == Some(kept)).then_some(kept)
+    }
+    /// The menu the server opened, as its window id and the client's generation of it.
+    pub fn open_menu_key(&self) -> Option<(i32, u64)> {
+        let menu = &self.client.remote.as_ref()?.menu;
+        Some((menu.as_ref()?.0, menu.generation))
+    }
     /// Change the colours of `biome` (`minecraft:plains`) on this client: the
     /// grass, foliage (leaves, vines), dry foliage (leaf litter) and water
     /// tints, 0xRRGGBB, as its biome file and the colormaps set them. Asked
@@ -148,7 +237,8 @@ impl crate::game::ClientGame<'_> {
     /// x, y, z, in blocks from the block's lower north-west corner. It starts
     /// as the block with a block of margin around it; widen it when your
     /// `native_block_entity_submit` draws further (a tall shaft, a beam), or
-    /// set an infinite value for one never culled. Asked once a frame for each
+    /// set an infinite value for one never frustum-culled; the view distance
+    /// (`block_entity_view_distance`) still applies. Asked once a frame for each
     /// within its view distance (`block_entity_view_distance`) whose chunk is drawn.
     pub(in crate::game) fn native_block_entity_render_bounding_box(
         &self,
@@ -301,7 +391,9 @@ impl crate::game::ClientGame<'_> {
         }
         let start = batch.vertices.len();
         self.draw_item_model(batch, &ItemStack::new(item, 1), at[0], at[1], 0);
-        batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        if size != 16.0 {
+            batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        }
         true
     }
     /// The small bar `GuiGraphicsExtractor.itemDecorations` draws under an
@@ -349,7 +441,9 @@ impl crate::game::ClientGame<'_> {
         stack.extra = Some(Box::new(data));
         let start = batch.vertices.len();
         self.draw_item_model(batch, &stack, at[0], at[1], 0);
-        batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        if size != 16.0 {
+            batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        }
         true
     }
     /// Draw a stack and its slot decorations, except the count, at `at`,
@@ -373,7 +467,9 @@ impl crate::game::ClientGame<'_> {
         let start = batch.vertices.len();
         self.draw_item_model(batch, stack, at[0], at[1], 0);
         self.draw_item_decorations(batch, stack, at[0], at[1], Some(""));
-        batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        if size != 16.0 {
+            batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        }
         true
     }
     /// Icons a mod puts on map `map` each time it is drawn: held, in an
@@ -534,7 +630,7 @@ impl crate::game::ClientGame<'_> {
     /// backspace. Same screens as the key press, and it fires with no text box
     /// focused (there is nothing to take the character then).
     pub(in crate::game) fn native_screen_char_typed_pre(
-        &self,
+        &mut self,
         screen: &ScreenView<'_>,
         c: char,
         modifiers: u32,
@@ -566,7 +662,7 @@ impl crate::game::ClientGame<'_> {
     /// are GLFW's separate char callback and still come; see
     /// `native_screen_char_typed_pre`.
     pub fn native_screen_key_pressed_pre(
-        &self,
+        &mut self,
         screen: &ScreenView<'_>,
         key: &str,
         repeat: bool,
@@ -578,7 +674,7 @@ impl crate::game::ClientGame<'_> {
     /// Before an open screen handles a named key's release (same screen gate as key presses).
     /// Cancel bypasses screen handling; physical keys and mapped keyboard hold/toggle state release.
     pub(in crate::game) fn native_screen_key_released_pre(
-        &self,
+        &mut self,
         screen: &ScreenView<'_>,
         key: &str,
         modifiers: u32,
@@ -608,7 +704,7 @@ impl crate::game::ClientGame<'_> {
     /// click there stays the game's own. A gamepad click or a click the
     /// keyboard's focus sends is not the mouse and fires nothing.
     pub(in crate::game) fn native_screen_mouse_button_pressed_pre(
-        &self,
+        &mut self,
         screen: &ScreenView<'_>,
         button: i32,
         modifiers: u32,
@@ -636,7 +732,7 @@ impl crate::game::ClientGame<'_> {
     /// does in vanilla, and no guard here un-cancels it. Same screens as the
     /// press; a press that opened another screen ends on that one.
     pub(in crate::game) fn native_screen_mouse_button_released_pre(
-        &self,
+        &mut self,
         screen: &ScreenView<'_>,
         button: i32,
         modifiers: u32,
@@ -648,7 +744,7 @@ impl crate::game::ClientGame<'_> {
     /// The pointer moved over the open screen (`Screen.mouseMoved`): before the drag hook
     /// of the same move. Cancel keeps the new cursor position and skips the rest of the move.
     pub(in crate::game) fn native_screen_mouse_moved_pre(
-        &self,
+        &mut self,
         screen: &ScreenView<'_>,
         delta: [f32; 2],
         modifiers: u32,
@@ -679,7 +775,7 @@ impl crate::game::ClientGame<'_> {
     /// `screen.mouse` is the current GUI position; `delta` is its GUI-space movement.
     /// Cancel keeps the new cursor position but skips all screen drag handlers.
     pub(in crate::game) fn native_screen_mouse_dragged_pre(
-        &self,
+        &mut self,
         screen: &ScreenView<'_>,
         button: i32,
         delta: [f32; 2],
@@ -713,7 +809,7 @@ impl crate::game::ClientGame<'_> {
     /// own. A wheel a gamepad or the keyboard's focus sends is not the mouse
     /// and fires nothing.
     pub(in crate::game) fn native_screen_mouse_scrolled_pre(
-        &self,
+        &mut self,
         screen: &ScreenView<'_>,
         scroll: [f64; 2],
         modifiers: u32,
@@ -729,15 +825,16 @@ impl crate::game::ClientGame<'_> {
     /// `&self`, so it reads and draws only. The Win and Options screens call
     /// it on their own path, after their drawing.
     ///
-    /// It does not fire for the screens drawn over gameplay after it (a
-    /// server dialog, the server pack, link and code-of-conduct prompts, a
-    /// book, a sign editor): those keep `Screen::Playing`, which it skips (the
-    /// server pack prompt hides an open screen too, and that screen does not
-    /// fire under it), and draw over what it drew, while vanilla's
-    /// `ScreenEvent.Render.Post` fires for them. The title's own screens
-    /// (`title`, `world_select`, `world_create`, `multiplayer`…) fire it too,
-    /// their `screen.id` from the title state machine and the whole window
-    /// their `rect`, and no dialog or prompt over them.
+    /// The screens drawn over gameplay (a server dialog, the server pack,
+    /// command, link and code-of-conduct prompts, a book, a sign editor) fire
+    /// it once a frame after the topmost overlay draws and before context menus
+    /// and toasts, with their `ScreenView.id` (`dialog`, `server_pack_prompt`,
+    /// `command_prompt`, `link_prompt`, `code_of_conduct`, `book_view`,
+    /// `book_edit`, `sign_editor`) and the whole window as `rect` (suppressing
+    /// `screen_render_post` on any screen covered underneath). The title's own
+    /// screens (`title`, `world_select`, `world_create`, `multiplayer`…) fire
+    /// it too, their `screen.id` from the title state machine and the whole
+    /// window their `rect`, when no dialog or prompt covers them.
     pub fn native_screen_render_post(&self, draw: &mut HudBatch, screen: &ScreenView<'_>) {
         self.fire_screen_render_post(draw, screen);
     }

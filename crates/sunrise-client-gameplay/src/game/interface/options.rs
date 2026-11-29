@@ -13,6 +13,9 @@ use sunrise_client::{
     window::{FrameContext, InactivityFpsLimit, framerate_limit},
 };
 use sunrise_game_data::{Result, lang, text::Text};
+use sunrise_gameplay_common::game::minecarts::MinecartRailGameExt as _;
+use sunrise_gameplay_common::game::mods::ModGameExt1 as _;
+use sunrise_gameplay_common::game::pack_finders_common::CommonGameExt1 as _;
 use winit::{event::MouseButton, keyboard::KeyCode, window::Fullscreen};
 
 const UNLIMITED_FRAMERATE: i32 = 260;
@@ -161,8 +164,6 @@ impl crate::game::ClientGame<'_> {
         self.set_screen(Screen::Options);
         self.client.options_from_title = from_title;
         let minecart_improvements = self.minecart_improvements();
-        // Restore fullbright when leaving another server.
-        self.hold_fullbright();
         let ui = &mut self.client.chat_ui.options;
         ui.open_at(!from_title && self.client.title.0.is_none(), page);
         ui.capture_video_atlas(&self.client.settings);
@@ -171,6 +172,22 @@ impl crate::game::ClientGame<'_> {
         self.refresh_pack_lists();
         if let Page::NativeMod(index) = page {
             self.native_settings_refresh(index);
+        }
+    }
+    /// Per-tick options work (`PackSelectionScreen.tick` at `PackSelectionScreen.java:175-180`):
+    /// polls the resource-pack and data-pack folder watchers outside `draw_options`.
+    pub(in crate::game::client_side) fn tick_options(&mut self) {
+        if self.client.screen != Screen::Options {
+            self.client.pack_folder = None;
+            return;
+        }
+        self.watch_pack_folder();
+        if self.client.chat_ui.options.page() == Page::Packs {
+            let size = self.gui_size();
+            self.client
+                .chat_ui
+                .options
+                .watch_data_packs(&self.client.gui.atlas, size);
         }
     }
     /// While the resource pack screen is open, `resourcepacks/` is looked at once a second
@@ -226,11 +243,6 @@ impl crate::game::ClientGame<'_> {
             self.client.chat_ui.options.discard_draw();
             return;
         }
-        self.watch_pack_folder();
-        let context = self.controller_settings_context();
-        if self.client.chat_ui.options.controller_open() {
-            self.client.chat_ui.options.set_controller_context(context);
-        }
         let output = self
             .client
             .renderer
@@ -256,18 +268,6 @@ impl crate::game::ClientGame<'_> {
             &self.client.gui.atlas,
             self.client.cursor,
         );
-        self.show_calibration((batch.width, batch.height));
-    }
-    fn controller_settings_context(&self) -> sunrise_client::controller_ui::Context {
-        sunrise_client::controller_ui::Context {
-            player: self.common.options.player_name(),
-            device: self.client.pad.0.device_or_virtual(),
-            detected: detected_controller_style(
-                self.client.pad.0.device.as_ref(),
-                self.client.pad.0.style,
-            ),
-            glyphs: self.client.chat_ui.options.pad_glyphs,
-        }
     }
     /// HDR calibration's test picture to the renderer, full screen while it runs: the
     /// window goes fullscreen for it and back after, as it was (maximized, say).
@@ -327,7 +327,11 @@ impl crate::game::ClientGame<'_> {
             if right {
                 return Ok(false);
             }
-            let (events, handled) = self.client.chat_ui.options.release_with_outcome();
+            let size = self.gui_size();
+            let mut ui = std::mem::take(&mut self.client.chat_ui.options);
+            let (events, handled) =
+                ui.release_with_outcome(&self.client.settings, &self.client.gui.atlas, size);
+            self.client.chat_ui.options = ui;
             self.handle_option_events(events)?;
             return Ok(handled);
         }
@@ -374,6 +378,11 @@ impl crate::game::ClientGame<'_> {
         key: KeyCode,
         text: Option<&str>,
     ) -> Result<bool> {
+        let handled = self.with_screen_input_overrides(|game| game.options_key_inner(key, text))?;
+        self.refresh_screen_widgets();
+        Ok(handled)
+    }
+    fn options_key_inner(&mut self, key: KeyCode, text: Option<&str>) -> Result<bool> {
         let size = self.gui_size();
         let shift = self.has_shift_down();
         let framebuffer = self.client.renderer.0.as_ref().map_or([1280, 720], |r| {
@@ -392,7 +401,6 @@ impl crate::game::ClientGame<'_> {
         );
         self.client.chat_ui.options = ui;
         self.handle_option_events(events)?;
-        self.refresh_screen_widgets();
         Ok(handled)
     }
     pub(in crate::game::client_side) fn options_key_released(
@@ -421,16 +429,6 @@ impl crate::game::ClientGame<'_> {
         )
     }
     pub(in crate::game::client_side) fn options_scroll(&mut self, amount: f32) -> Result<bool> {
-        if self.pad_stick_scroll() {
-            let size = self.gui_size();
-            self.client.chat_ui.options.scroll_at(
-                &self.client.settings,
-                size,
-                self.client.cursor,
-                amount,
-            );
-            return Ok(true);
-        }
         let framebuffer = self.client.renderer.0.as_ref().map_or([1280, 720], |r| {
             [r.config.width as i32, r.config.height as i32]
         });
@@ -557,16 +555,6 @@ impl crate::game::ClientGame<'_> {
                         &additional,
                     );
                 }
-                // Sunrise's own Add button: the screen picked a hit, the game
-                // owns the folder it lands in.
-                Event::DownloadPack(i) => {
-                    let dir = super::packs::packs_dir();
-                    if let Some(screen) = &mut self.client.chat_ui.options.pack_screen
-                        && let Some(browser) = &mut screen.browser
-                    {
-                        browser.download(i, &dir, sunrise_core::VANILLA_VERSION);
-                    }
-                }
                 Event::DataPacks(ids) => {
                     let resources = self.common.vanilla_root();
                     if let Some(title) = &mut self.client.title.0 {
@@ -593,6 +581,7 @@ impl crate::game::ClientGame<'_> {
                     self.client.settings.shader_packs =
                         sunrise_client::shader_pack_list::scan(&Self::shader_packs_dir());
                     self.client.native_shaders.pick_hdr.get_mut().forget();
+                    self.refresh_identity();
                 }
                 // Saved; the next frame's `shader_pack_inputs` loads the pick.
                 Event::ShaderPack => self
@@ -628,24 +617,12 @@ impl crate::game::ClientGame<'_> {
                 }
                 Event::NativeSetting(i, j) => self.native_setting_event(i, j),
                 Event::Credits => self.open_win_screen(false, super::win::Finish::Options),
-                Event::HudEditor => self.open_hud_editor(true),
                 // AccessibilityOptionsScreen's link button: ConfirmLinkScreen
                 // back to the options screen.
                 Event::AccessibilityHelp => {
                     self.confirm_trusted_link(ACCESSIBILITY_HELP_LINK, Screen::Options)
                 }
                 Event::Narrator => self.narrator_status_changed(),
-                Event::OpenStudioReplay(path) => {
-                    let path = path.to_string_lossy().to_string();
-                    if let Err(e) = self.open_studio_replay(&path) {
-                        log::warn!("Sunrise Studio: could not open {path}: {e}");
-                    }
-                }
-                Event::OpenStudioFolder => {
-                    let dir = std::path::PathBuf::from("recordings");
-                    let _ = std::fs::create_dir_all(&dir);
-                    super::packs::open_folder(&dir);
-                }
             }
         }
         Ok(())
@@ -704,7 +681,6 @@ impl crate::game::ClientGame<'_> {
         {
             self.client.settings.sunrise.save(dir);
         }
-        self.hold_fullbright();
         let vsync = self.effective_vsync();
         let s = &self.client.settings;
         if let Some(r) = self.client.renderer.0.as_mut() {
@@ -964,94 +940,3 @@ impl crate::game::ClientGame<'_> {
         }
     }
 }
-
-#[cfg(feature = "client")]
-impl crate::game::ClientGame<'_> {
-    /// Fullbright as this window may draw it (`fullbright_held`): the renderer's flag and the
-    /// graphics screen's row. Each tick (`tick_frame_visuals`) and when settings apply, so
-    /// joining or leaving a server needs no call of its own.
-    pub(in crate::game::client_side) fn hold_fullbright(&mut self) {
-        let held = fullbright_held(
-            self.client
-                .remote
-                .as_ref()
-                .map(|_| self.client.integrated.is_some()),
-            self.client.replay.playing(),
-        );
-        self.client.settings.fullbright_held = held;
-        if let Some(r) = self.client.renderer.0.as_mut() {
-            r.fullbright = self.client.settings.extras.fullbright && !held;
-        }
-    }
-}
-
-/// Fullbright is held off on another's server, where it would light what the server shows
-/// dark: a connection without this window's integrated server, as a multiplayer server
-/// or a LAN guest has. Single player, a LAN host and Replay Studio keep it.
-/// `connection`: none, or whether it plays on this window's integrated server.
-fn fullbright_held(connection: Option<bool>, studio: bool) -> bool {
-    connection == Some(false) && !studio
-}
-
-/// The named device can be a connected pad that has not driven the game yet.
-fn detected_controller_style(
-    device: Option<&sunrise_client::controller_ui::Device>,
-    fallback: sunrise_client::gamepad::GlyphStyle,
-) -> sunrise_client::gamepad::GlyphStyle {
-    device.map_or(fallback, |d| {
-        sunrise_client::gamepad::GlyphStyle::of_device(d.vendor, d.product)
-    })
-}
-
-#[cfg(feature = "client")]
-#[cfg(test)]
-mod fullbright_tests {
-    use super::fullbright_held;
-
-    #[test]
-    fn fullbright_is_held_only_on_another_servers_world() {
-        // The title screen, with no connection.
-        assert!(!fullbright_held(None, false));
-        // Single player and a LAN host play their own save.
-        assert!(!fullbright_held(Some(true), false));
-        // A multiplayer server, or another player's world opened to LAN.
-        assert!(fullbright_held(Some(false), false));
-        // Replay Studio plays a recording, not a server.
-        assert!(!fullbright_held(Some(false), true));
-    }
-}
-
-#[cfg(feature = "client")]
-#[cfg(test)]
-mod controller_context_tests {
-    use super::detected_controller_style;
-    use sunrise_client::{controller_ui::Device, gamepad::GlyphStyle};
-
-    #[test]
-    fn detected_style_follows_the_named_device_even_before_it_is_used() {
-        let mut device = Device {
-            name: "pad".into(),
-            vendor: Some(0x054c),
-            product: None,
-        };
-        assert_eq!(
-            detected_controller_style(Some(&device), GlyphStyle::Xbox),
-            GlyphStyle::PlayStation
-        );
-        device.vendor = Some(0x057e);
-        assert_eq!(
-            detected_controller_style(Some(&device), GlyphStyle::PlayStation),
-            GlyphStyle::Nintendo
-        );
-        assert_eq!(
-            detected_controller_style(None, GlyphStyle::PlayStation),
-            GlyphStyle::PlayStation
-        );
-    }
-}
-
-use sunrise_gameplay_common::game::mods::ModGameExt1 as _;
-
-use sunrise_gameplay_common::game::pack_finders_common::CommonGameExt1 as _;
-
-use sunrise_gameplay_common::game::minecarts::MinecartRailGameExt as _;

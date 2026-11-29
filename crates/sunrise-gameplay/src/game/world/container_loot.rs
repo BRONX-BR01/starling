@@ -42,13 +42,14 @@ impl ServerGame<'_> {
         }
         let Some(i) = self
             .common
+            .entities
             .carts
             .iter()
             .position(|c| c.id == cart.id && c.join == cart.join)
         else {
             return false;
         };
-        self.common.carts.update(i, |owner| {
+        self.common.entities.carts.update(i, |owner| {
             owner.loot = cart.loot.take();
             owner.items.clone_from(&cart.items);
             owner.position = cart.position;
@@ -56,13 +57,14 @@ impl ServerGame<'_> {
         self.unpack_loot(LootTarget::Cart(cart.id), None);
         let Some(i) = self
             .common
+            .entities
             .carts
             .iter()
             .position(|c| c.id == cart.id && c.join == cart.join)
         else {
             return false;
         };
-        self.common.carts.update(i, |owner| {
+        self.common.entities.carts.update(i, |owner| {
             cart.loot = owner.loot.take();
             cart.items.clone_from(&owner.items);
         });
@@ -82,10 +84,10 @@ impl ServerGame<'_> {
                 (pending, key)
             }
             LootTarget::Cart(id) => {
-                let Some(i) = self.common.carts.iter().position(|c| c.id == id) else {
+                let Some(i) = self.common.entities.carts.iter().position(|c| c.id == id) else {
                     return;
                 };
-                let Some(pending) = self.common.carts.update(i, |c| c.loot.take()) else {
+                let Some(pending) = self.common.entities.carts.update(i, |c| c.loot.take()) else {
                     return;
                 };
                 self.common.store_cart_items((
@@ -93,7 +95,7 @@ impl ServerGame<'_> {
                     super::minecarts::CART_KEY_Y,
                     id as i32,
                 ));
-                let c = &self.common.carts[i];
+                let c = &self.common.entities.carts[i];
                 (
                     pending,
                     (
@@ -104,7 +106,7 @@ impl ServerGame<'_> {
                 )
             }
             LootTarget::Boat(id) => {
-                let Some(i) = self.common.boats.iter().position(|b| b.id == id) else {
+                let Some(i) = self.common.entities.boats.iter().position(|b| b.id == id) else {
                     return;
                 };
                 let Some(pending) = self
@@ -125,7 +127,7 @@ impl ServerGame<'_> {
                     super::minecarts::CART_KEY_Y,
                     id as i32,
                 ));
-                let b = &self.common.boats[i];
+                let b = &self.common.entities.boats[i];
                 (
                     pending,
                     (
@@ -173,6 +175,9 @@ impl ServerGame<'_> {
                     if !matches!(entity, BlockEntity::Mod(_)) {
                         return slots.to_vec();
                     }
+                    // `RandomizableContainer` fills the container's declared
+                    // inventory, not a longer backing list: a slot-change
+                    // listener may have grown the saved rows past it.
                     let state = world.block(key.0, key.1, key.2);
                     let block = &self.common.res.facts().get(state).name;
                     let count = sunrise_sim::save::block_mod_item_slots(block);
@@ -183,12 +188,14 @@ impl ServerGame<'_> {
             }
             LootTarget::Cart(id) => self
                 .common
+                .entities
                 .carts
                 .iter()
                 .find(|c| c.id == id)
                 .map(|c| c.items.clone()),
             LootTarget::Boat(id) => self
                 .common
+                .entities
                 .boats
                 .iter()
                 .find(|b| b.id == id)
@@ -201,6 +208,7 @@ impl ServerGame<'_> {
             LootTarget::Cart(id) => {
                 let p = self
                     .common
+                    .entities
                     .carts
                     .iter()
                     .find(|c| c.id == id)
@@ -211,6 +219,7 @@ impl ServerGame<'_> {
             LootTarget::Boat(id) => {
                 let p = self
                     .common
+                    .entities
                     .boats
                     .iter()
                     .find(|b| b.id == id)
@@ -258,17 +267,19 @@ impl ServerGame<'_> {
         match target {
             LootTarget::Block(key) => {
                 if let Some(e) = self.common.world.block_entities.get_mut(&key) {
+                    // `replace_slots` writes the declared slots only; rows past
+                    // a mod container's inventory stay where they were.
                     e.replace_slots(&slots);
                 }
             }
             LootTarget::Cart(id) => {
-                if let Some(i) = self.common.carts.iter().position(|c| c.id == id) {
-                    self.common.carts.update(i, |c| c.items = slots);
+                if let Some(i) = self.common.entities.carts.iter().position(|c| c.id == id) {
+                    self.common.entities.carts.update(i, |c| c.items = slots);
                 }
             }
             LootTarget::Boat(id) => {
-                if let Some(i) = self.common.boats.iter().position(|b| b.id == id) {
-                    self.common.boats.update(i, |b| b.items = slots);
+                if let Some(i) = self.common.entities.boats.iter().position(|b| b.id == id) {
+                    self.common.entities.boats.update(i, |b| b.items = slots);
                 }
             }
         }
@@ -280,12 +291,14 @@ impl ServerGame<'_> {
             let items = match target {
                 LootTarget::Cart(_) => self
                     .common
+                    .entities
                     .carts
                     .iter()
                     .find(|c| c.id == id)
                     .map(|c| c.items.clone()),
                 _ => self
                     .common
+                    .entities
                     .boats
                     .iter()
                     .find(|b| b.id == id)
