@@ -273,8 +273,8 @@ pub trait Around {
     fn origin(&self) -> [i32; 3] {
         [0, 0, 0]
     }
-    fn bounds(&self) -> (i32, u32, i32) {
-        (-64, 384, 63)
+    fn bounds(&self) -> WorldGenerationContext {
+        WorldGenerationContext::new(-64, 384, 63)
     }
 }
 
@@ -982,7 +982,7 @@ struct AroundWorld<'a> {
     registry: &'a BlockRegistry,
     around: &'a dyn Around,
     origin: [i32; 3],
-    bounds: (i32, u32, i32),
+    bounds: WorldGenerationContext,
     air: BlockStateId,
 }
 
@@ -1012,10 +1012,10 @@ impl FeatureWorld for AroundWorld<'_> {
 
 impl PlacementContext for AroundWorld<'_> {
     fn generation(&self) -> WorldGenerationContext {
-        WorldGenerationContext::new(self.bounds.0, self.bounds.1, self.bounds.2)
+        self.bounds
     }
     fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
-        Ok(self.bounds.0)
+        Ok(self.bounds.min_y)
     }
     fn height(&mut self, _: HeightmapType, _: i32, _: i32) -> Result<i32, PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)

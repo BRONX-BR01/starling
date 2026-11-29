@@ -3230,6 +3230,7 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         TransformKind,
     )> {
         use sunrise_sim::block_transform::Around;
+        use sunrise_world::worldgen::anchor::WorldGenerationContext;
         let TransformContext {
             world,
             player,
@@ -3263,9 +3264,9 @@ pub trait GameGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             fn origin(&self) -> [i32; 3] {
                 self.pos
             }
-            fn bounds(&self) -> (i32, u32, i32) {
+            fn bounds(&self) -> WorldGenerationContext {
                 let layout = self.world.layout();
-                (layout.min_y(), layout.height() as u32, self.sea_level)
+                WorldGenerationContext::new(layout.min_y(), layout.height(), self.sea_level)
             }
         }
         let id = self
