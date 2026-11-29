@@ -1324,6 +1324,10 @@ impl Game<'_> {
                 },
                 None,
             );
+            // A screen drags only under the button the window pressed (`drag_button`) or the
+            // pad holds; this press is the pad's kind, so the touchpad's moves while it is
+            // held (GoyControl's PRI on a scrollbar or a slider) would drag nothing.
+            self.drag_button = down.then_some(button);
             if !right && !down {
                 self.touch_field_click();
                 if self.on_text_field() == Some(true) {

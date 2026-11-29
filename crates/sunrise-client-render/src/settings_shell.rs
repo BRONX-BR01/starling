@@ -2702,10 +2702,16 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         if right {
             return (Vec::new(), false);
         }
+        // Starling: the thumb is 6 wide, too thin for a touch pointer to land on; a press beside
+        // it, from the list's end to the plate's edge, holds it too instead of missing it or
+        // falling on the row next to it.
+        let bar = cols.bar_x();
+        let beside = x >= cols.list_x + cols.list_w && x <= cols.plate[0] + cols.plate[2];
+        let press_x = if beside { bar } else { x };
         if cols.scrolls()
             && self
                 .scroll
-                .press((x, y), cols.bar_x(), cols.top, cols.bottom, view.content)
+                .press((press_x, y), bar, cols.top, cols.bottom, view.content)
         {
             return (Vec::new(), true);
         }

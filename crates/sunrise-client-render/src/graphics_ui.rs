@@ -2052,6 +2052,43 @@ mod tests {
     }
 
     #[test]
+    fn a_press_beside_the_thumb_holds_it_and_changes_no_row() {
+        // A touch pointer missing the 6-wide thumb by a little, on either side, holds it
+        // instead of pressing the row beside it (a cycle button there stepped at each miss).
+        let cols = Columns::of(SIZE.0, SIZE.1);
+        let right = cols.plate[0] + cols.plate[2];
+        let end = cols.list_x + cols.list_w;
+        for x in [end, cols.bar_x() - 1.0, cols.bar_x() + 7.0, right] {
+            let mut s = Settings::default();
+            let mut ui = ui();
+            let y = cols.top + 30.0;
+            // No click sound: no row was pressed.
+            assert!(
+                ui.click(&mut s, (x, y), SIZE, false, false, false)
+                    .is_empty()
+            );
+            assert!(ui.scroller_held(), "{x}");
+            assert!(
+                ui.click(&mut s, (x, y + 10.0), SIZE, true, false, false)
+                    .is_empty()
+            );
+            assert!(ui.scroll_amount() > 0.0, "{x}");
+        }
+        // Past the plate's edge is the world, not the list.
+        let mut s = Settings::default();
+        let mut ui = ui();
+        ui.click(
+            &mut s,
+            (right + 2.0, cols.top + 30.0),
+            SIZE,
+            false,
+            false,
+            false,
+        );
+        assert!(!ui.scroller_held());
+    }
+
+    #[test]
     fn a_held_scroller_lets_go_when_the_window_gets_too_short_for_it() {
         let mut s = Settings::default();
         let mut ui = ui();
