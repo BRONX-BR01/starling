@@ -723,6 +723,7 @@ mod tests {
                     attacker: Some(Who::Mob(5)),
                     from: None,
                     direct: None,
+                    direct_on_fire: false,
                     attacker_species: None,
                 };
                 assert!(
@@ -772,6 +773,7 @@ mod tests {
                     attacker,
                     from: None,
                     direct: None,
+                    direct_on_fire: false,
                     attacker_species: None,
                 };
                 assert!(
@@ -800,6 +802,7 @@ mod tests {
             attacker: Some(Who::Player),
             from: None,
             direct: None,
+            direct_on_fire: false,
             attacker_species: None,
         };
         assert!(m.damage(
