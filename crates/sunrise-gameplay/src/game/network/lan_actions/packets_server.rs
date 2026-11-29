@@ -713,8 +713,17 @@ impl crate::game::ServerGame<'_> {
                             .unwrap_or(false);
                         if one_hit {
                             // Vanilla's START decides an instant break and destroys the
-                            // block now; the active dig's tick never breaks one.
+                            // block now; the active dig's tick never breaks one. It sets the
+                            // dig clock only: no `isDestroyingBlock`, no `destroyPos`, no
+                            // delayed target, even when the destroy is refused (#7119).
                             let _ = self.guest_destroy_at(gi, conn, pos);
+                            let _ = self.as_guest(conn, |g| g.mining = None);
+                            if let Some(host) = self.server.lan.as_mut()
+                                && let Some(play) = host.play.get_mut(&conn)
+                            {
+                                play.digging = None;
+                                play.mining = None;
+                            }
                         } else {
                             if let Some(host) = self.server.lan.as_mut()
                                 && let Some(play) = host.play.get_mut(&conn)

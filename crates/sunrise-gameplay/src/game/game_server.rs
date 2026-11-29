@@ -1566,7 +1566,11 @@ impl crate::game::ServerGame<'_> {
             self.common.mining = None;
             return Ok(());
         }
-        if self.common.creative {
+        // The host's own creative hold breaks a block every five ticks. A guest's creative
+        // destruction is decided at START (`ServerPlayerGameMode.handleBlockBreakAction`):
+        // `ServerPlayerGameMode.tick` only advances an already-begun dig's feedback, whatever
+        // the mode, so a guest who turned creative mid-dig breaks nothing here (#7119).
+        if self.common.creative && self.server.lan_acting.is_none() {
             if self.server.destroy_delay == 0 {
                 self.break_block(hit.pos)?;
                 self.server.destroy_delay = 5;
