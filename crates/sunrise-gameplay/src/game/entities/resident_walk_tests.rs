@@ -1588,7 +1588,7 @@ fn make_painting(id: u32, pos: [i32; 3]) -> Painting {
         id,
         pos,
         facing: 2,
-        variant: "minecraft:kebab".into(),
+        variant: Some(std::sync::Arc::from("minecraft:kebab")),
         asset: None,
         width: 1,
         height: 1,
