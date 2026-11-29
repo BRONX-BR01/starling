@@ -997,8 +997,11 @@ impl Renderer {
             // would read every quad's id as unknown (#7257, after F3+T): on the edge to reading,
             // and only then, they are dropped for the game to mesh again, as
             // `follow_arena_layout` does. Calls without an edge (every frame) drop nothing.
-            if read {
-                self.sections_dropped |= self.sections.len() > 0;
+            // Only sections with quads are lost: with none resident (empty meshes alone, which
+            // carry no sources), nothing is dropped, so their compiled marks (`set_detail`)
+            // stay, as no re-mesh would bring them back.
+            if read && self.sections.len() > 0 {
+                self.sections_dropped = true;
                 self.clear_sections(self.layout);
             }
             let released = self.arena.read_sources(read);

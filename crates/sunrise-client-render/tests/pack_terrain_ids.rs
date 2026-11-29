@@ -94,6 +94,9 @@ fn pack_terrain_ids_from_the_stream() {
 /// The section the quads are in: keys count sections from the bottom of the world, y -64, so
 /// 10 is y 96 to 112.
 const SECTION: (i32, i32, i32) = (0, 10, 0);
+/// A section beside it, meshed empty in `pack_terrain_ids_once_sources_turn_on`, and a block in it.
+const EMPTY_SECTION: (i32, i32, i32) = (1, 10, 0);
+const IN_EMPTY_SECTION: [i32; 3] = [20, 100, 4];
 /// The camera, at the middle of the section (section block 8, 8, 8).
 const EYE: [f64; 3] = [8.0, 104.0, 8.0];
 
@@ -640,6 +643,24 @@ fn fixture_sources_turn_on(
     let mut renderer = renderer_without_sources(window, (true, true))?;
     renderer.set_flat_draws(true)?;
     assert!(!renderer.keeps_pack_sources(), "a new renderer keeps none");
+    // A section meshed empty (air) is compiled, with no quads to lose: the sources turning on
+    // keep it compiled, and drop nothing that no re-mesh would bring back.
+    renderer.upload(EMPTY_SECTION, &SectionMesh::default());
+    assert!(
+        renderer.section_compiled_and_visible(IN_EMPTY_SECTION, 0),
+        "compiled empty"
+    );
+    renderer.keep_pack_sources(true);
+    assert!(renderer.keeps_pack_sources());
+    assert!(
+        renderer.section_compiled_and_visible(IN_EMPTY_SECTION, 0),
+        "an empty section stays compiled as the sources turn on"
+    );
+    assert!(
+        !renderer.take_dropped_sections(),
+        "only an empty section: none dropped"
+    );
+    renderer.keep_pack_sources(false);
     let hud = HudBatch::scratch([320, 180]);
     let mut result = Results::new();
     let ids = block_ids(0);
