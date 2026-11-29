@@ -67,64 +67,6 @@ impl BlockEntityClientAccess for ClientBlockEntityAccess<'_, '_> {
     }
 }
 
-/// The client ticker a block entity in the client's ticker list runs, read once per visit.
-#[cfg(feature = "client")]
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ClientTick {
-    Beacon,
-    Campfire,
-    PotentSulfur,
-    Spawner,
-    TrialSpawner,
-    Vault,
-    Mod,
-    /// No client ticker of its own (an animated one ticks by its block state).
-    NoTicker,
-}
-
-#[cfg(feature = "client")]
-impl ClientTick {
-    /// The client ticker of `entity`'s kind; every kind is named, so a new one picks its own.
-    fn of(entity: &BlockEntity) -> Self {
-        match entity {
-            BlockEntity::Beacon(_) => Self::Beacon,
-            BlockEntity::Campfire(_) => Self::Campfire,
-            BlockEntity::PotentSulfur(_) => Self::PotentSulfur,
-            BlockEntity::Spawner(_) => Self::Spawner,
-            BlockEntity::TrialSpawner(_) => Self::TrialSpawner,
-            BlockEntity::Vault(_) => Self::Vault,
-            BlockEntity::Mod(_) => Self::Mod,
-            BlockEntity::Chest(_)
-            | BlockEntity::Furnace(_)
-            | BlockEntity::Brewing(_)
-            | BlockEntity::Sign(_)
-            | BlockEntity::Jukebox(_)
-            | BlockEntity::Lectern(_)
-            | BlockEntity::Sculk(_)
-            | BlockEntity::CreakingHeart(_)
-            | BlockEntity::Banner(_)
-            | BlockEntity::CopperGolemStatue(_)
-            | BlockEntity::Crafter(_)
-            | BlockEntity::Beehive(_)
-            | BlockEntity::CommandBlock(_)
-            | BlockEntity::Skull(_)
-            | BlockEntity::EndGateway(_)
-            | BlockEntity::EndPortal
-            | BlockEntity::DaylightDetector
-            | BlockEntity::Bell
-            | BlockEntity::Conduit(_)
-            | BlockEntity::EnchantingTable
-            | BlockEntity::Brushable(_)
-            | BlockEntity::Shelf(_)
-            | BlockEntity::ChiseledBookshelf(_)
-            | BlockEntity::StructureBlock(_)
-            | BlockEntity::JigsawBlock(_)
-            | BlockEntity::TestBlock(_)
-            | BlockEntity::TestInstanceBlock(_) => Self::NoTicker,
-        }
-    }
-}
-
 /// A client tick of this client's resident mod block entity (`ClientLevel.tickBlockEntities`):
 /// the scope lends read-only views of the resident copy sequentially with the mutable
 /// `ClientHost`. Never called on a server, and never again once removed or unloaded.
@@ -153,20 +95,18 @@ impl crate::game::ClientGame<'_> {
         let mut anim = self.begin_block_entity_anims();
         for &ticker in tickers.iter() {
             let key @ (x, y, z) = ticker.0;
-            // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`). One read of
-            // the slot and the block entity, as the server's pass reads them.
-            let Some(entity) = self.common.world.block_entities.live_entity(ticker) else {
+            // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`).
+            if !self.common.world.block_entities.is_live(ticker) {
                 continue;
-            };
-            let tick = ClientTick::of(entity);
+            }
             // A mod's block entity ticks by its own type, whatever its block is named
             // (`BlockEntityTicker` of the registered type): never a vanilla animation.
-            let animated = if tick == ClientTick::Mod {
-                None
-            } else {
-                self.client
+            let animated = match self.common.world.block_entities.get(&key) {
+                Some(BlockEntity::Mod(_)) => None,
+                _ => self
+                    .client
                     .be_anims
-                    .ticker(self.common.world.block(x, y, z).0)
+                    .ticker(self.common.world.block(x, y, z).0),
             };
             // One outside the border waits (`LevelChunk.isTicking`).
             if !self.common.border.contains(f64::from(x), f64::from(z)) {
@@ -176,20 +116,20 @@ impl crate::game::ClientGame<'_> {
                 self.tick_block_entity_anim([x, y, z], kind, &mut anim);
                 continue;
             }
-            match tick {
-                ClientTick::Beacon => self.client_tick_beacon(key),
-                ClientTick::Campfire => self.client_tick_campfire(key),
-                ClientTick::PotentSulfur => self.client_tick_potent_sulfur(key),
-                ClientTick::Spawner => self.client_tick_spawner(key),
-                ClientTick::TrialSpawner => self.client_tick_trial_spawner(key),
+            match self.common.world.block_entities.get(&key) {
+                Some(BlockEntity::Beacon(_)) => self.client_tick_beacon(key),
+                Some(BlockEntity::Campfire(_)) => self.client_tick_campfire(key),
+                Some(BlockEntity::PotentSulfur(_)) => self.client_tick_potent_sulfur(key),
+                Some(BlockEntity::Spawner(_)) => self.client_tick_spawner(key),
+                Some(BlockEntity::TrialSpawner(_)) => self.client_tick_trial_spawner(key),
                 // VaultBlock.getTicker on the client: VaultBlockEntity.Client.tick.
-                ClientTick::Vault => self.client_tick_vault(key),
-                ClientTick::Mod => {
+                Some(BlockEntity::Vault(_)) => self.client_tick_vault(key),
+                Some(BlockEntity::Mod(_)) => {
                     if let Some(level) = level {
                         self.client_tick_mod_block_entity(level, key);
                     }
                 }
-                ClientTick::NoTicker => {}
+                _ => {}
             }
         }
         self.finish_block_entity_anims();

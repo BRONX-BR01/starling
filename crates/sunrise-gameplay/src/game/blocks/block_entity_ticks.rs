@@ -371,7 +371,7 @@ impl ServerGame<'_> {
             }
             // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`): one read of the
             // slot and the block entity.
-            let Some(entity) = this.world.block_entities.live_entity(ticker) else {
+            let Some((entity, _)) = this.world.block_entities.live_entity(ticker) else {
                 continue;
             };
             let Some((kind, mod_type)) = TickedKind::with_type(entity) else {
@@ -406,7 +406,7 @@ impl ServerGame<'_> {
                     .world
                     .block_entities
                     .live_entity(ticker)
-                    .and_then(TickedKind::with_type)
+                    .and_then(|(entity, _)| TickedKind::with_type(entity))
                     != Some((kind, mod_type))
             {
                 continue;

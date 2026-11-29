@@ -3,7 +3,6 @@ use super::blocks::BlockHookParts;
 use super::*;
 use std::cell::Cell;
 use std::sync::{PoisonError, RwLock, atomic::AtomicU64};
-use sunrise_core::fast_hash::FxHashMap;
 // no wire: process-local registration and dispatch storage contains trait objects and owning-mod identities.
 /// A part, with the mod that attached it.
 // exhaustive: its fields are private, so mods cannot build or destructure it
@@ -152,9 +151,7 @@ pub struct HookParts {
     pub(crate) blocks: HashMap<Box<str>, Vec<Attached<dyn BlockPart>>>,
     pub(crate) block_keys: HashMap<crate::BlockKey, BlockHookParts>,
     pub(crate) block_entities: HashMap<Box<str>, Vec<Attached<dyn BlockEntityPart>>>,
-    /// By block entity type id. Fx-hashed: `block_entity_tick` reads it once for every ticking
-    /// block entity of a mod, and the ids are the mods' registered ones.
-    pub(crate) block_entity_kinds: FxHashMap<Box<str>, Vec<Attached<dyn BlockEntityPart>>>,
+    pub(crate) block_entity_kinds: HashMap<Box<str>, Vec<Attached<dyn BlockEntityPart>>>,
     pub(crate) items: HashMap<Box<str>, Vec<Attached<dyn ItemPart>>>,
     pub(crate) menus: HashMap<Box<str>, Vec<Attached<dyn MenuPart>>>,
     pub(crate) menu_owners: HashMap<Box<str>, HashMap<usize, Attached<dyn MenuPart>>>,
@@ -618,8 +615,8 @@ impl Parts {
     }
 }
 
-pub(crate) fn attached<'a, 'k, P: ?Sized, S: std::hash::BuildHasher>(
-    table: &'a HashMap<Box<str>, Vec<Attached<P>>, S>,
+pub(crate) fn attached<'a, 'k, P: ?Sized>(
+    table: &'a HashMap<Box<str>, Vec<Attached<P>>>,
     id: impl FnOnce() -> Option<&'k str>,
 ) -> &'a [Attached<P>] {
     if table.is_empty() {

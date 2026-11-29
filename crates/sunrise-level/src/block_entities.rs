@@ -1342,12 +1342,17 @@ impl BlockEntities {
             .is_some_and(|ticker| ticker.slot == slot)
             && self.map.contains_key(&pos)
     }
-    /// [`Self::is_live`] and [`Self::get`] in one visit of each map: the block entity a slot from
-    /// `tickers` ticks, while the slot is live.
-    #[inline]
-    pub fn live_entity(&self, (pos, slot): (Pos, u32)) -> Option<&BlockEntity> {
-        self.live.get(&pos).filter(|ticker| ticker.slot == slot)?;
-        self.map.get(&pos)
+    /// The live block entity and its runtime generation for a slot from `tickers`,
+    /// reading each table once instead of repeating `is_live` + `get` + `generation`.
+    pub fn live_entity(&self, (pos, slot): (Pos, u32)) -> Option<(&BlockEntity, u64)> {
+        if !self
+            .live
+            .get(&pos)
+            .is_some_and(|ticker| ticker.slot == slot)
+        {
+            return None;
+        }
+        Some((self.map.get(&pos)?, *self.generations.get(&pos)?))
     }
     /// Record an invalid visit of the bound mod ticker. Returns the type name on
     /// the first such visit so the caller can log the incompatible block state.
@@ -1797,35 +1802,6 @@ mod tests {
         assert_eq!(order(&mut b, &s), [(2, 0, 0)]);
     }
 
-    /// `live_entity` answers what `is_live` and `get` answer together.
-    #[test]
-    fn a_live_entity_is_a_live_slot_with_its_block_entity() {
-        let mut b = level();
-        let (first, second) = ((0, 0, 0), (1, 0, 0));
-        let s: HashMap<Pos, u32> = [(first, 1), (second, 1)].into_iter().collect();
-        b.insert(first, hopper());
-        b.insert(second, hopper());
-        let slots = b.tickers(|p| s.get(&p).copied().unwrap_or(0));
-        let agrees = |b: &BlockEntities, slot: (Pos, u32)| {
-            let together = b.is_live(slot).then(|| b.get(&slot.0)).flatten();
-            match (b.live_entity(slot), together) {
-                (Some(entity), Some(got)) => std::ptr::eq(entity, got),
-                (None, None) => true,
-                _ => false,
-            }
-        };
-        assert!(slots.iter().all(|&slot| agrees(&b, slot)));
-        assert!(b.live_entity(slots[0]).is_some());
-        // A removed block entity's slot is not live, nor is it once one is placed there again.
-        b.remove(&second);
-        assert!(b.live_entity(slots[1]).is_none());
-        b.insert(second, hopper());
-        let again = b.tickers(|p| s.get(&p).copied().unwrap_or(0));
-        assert!(b.live_entity(slots[1]).is_none());
-        assert!(again.iter().all(|&slot| agrees(&b, slot)));
-        assert!(b.live_entity(*again.last().unwrap()).is_some());
-    }
-
     #[test]
     fn chunk_loads_in_open_hash_map_order() {
         // A few keys: their mixed hashes over 32 slots, read from the top.
@@ -1914,6 +1890,34 @@ mod tests {
         b.insert(r, test_block());
         b.clear();
         assert!(b.boxes.is_empty());
+    }
+
+    #[test]
+    fn live_entity_returns_entry_and_generation_only_for_live_slot() {
+        let mut b = level();
+        let p = (3, 64, -2);
+        let mut s = std::collections::HashMap::from([(p, 1u32)]);
+        b.insert(p, hopper());
+        let tickers = b.tickers(|pos| s.get(&pos).copied().unwrap_or(0));
+        assert_eq!(tickers.len(), 1);
+        let slot = tickers[0];
+        let expected_gen = b.generation(&p).unwrap();
+        let (entity, generation) = b.live_entity(slot).expect("live ticker returns entry");
+        assert!(matches!(entity, BlockEntity::Chest(items) if items.len() == 5));
+        assert_eq!(generation, expected_gen);
+        // Removing and re-inserting allocates a new slot and generation; the old slot is stale.
+        b.remove(&p);
+        assert!(b.live_entity(slot).is_none());
+        b.insert(p, hopper());
+        let new_tickers = b.tickers(|pos| s.get(&pos).copied().unwrap_or(0));
+        assert_eq!(new_tickers.len(), 1);
+        assert!(b.live_entity(slot).is_none());
+        let (_, new_gen) = b.live_entity(new_tickers[0]).expect("new slot is live");
+        assert_ne!(new_gen, expected_gen);
+        // Removed entity is no longer live.
+        s.remove(&p);
+        b.remove(&p);
+        assert!(b.live_entity(new_tickers[0]).is_none());
     }
 }
 
