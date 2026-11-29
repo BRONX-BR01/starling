@@ -143,6 +143,50 @@ impl TriggerQueue {
         }
     }
 
+    /// Drain and apply any queued commands for `entity_id` that target a controller owned by
+    /// `manager` (or unnamed broadcasts). Commands addressed to another controller name stay
+    /// queued so multiple armour/feature layers on the same entity do not starve each other.
+    pub fn drain_entity_matching(
+        &self,
+        entity_id: u32,
+        manager: &mut AnimatableManager,
+        current_tick: f64,
+    ) {
+        let matched = {
+            let mut map = self
+                .entities
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(queue) = map.get_mut(&entity_id) else {
+                return;
+            };
+            let mut take = Vec::new();
+            let mut keep = Vec::new();
+            for cmd in queue.drain(..) {
+                let target_name = match &cmd {
+                    PendingAnimCommand::Trigger {
+                        controller_name, ..
+                    }
+                    | PendingAnimCommand::Stop { controller_name } => controller_name.as_deref(),
+                };
+                if target_name.is_none_or(|name| manager.has_controller(name)) {
+                    take.push(cmd);
+                } else {
+                    keep.push(cmd);
+                }
+            }
+            if keep.is_empty() {
+                map.remove(&entity_id);
+            } else {
+                *queue = keep;
+            }
+            take
+        };
+        if !matched.is_empty() {
+            apply_commands(manager, matched, current_tick);
+        }
+    }
+
     /// Drain and apply any queued commands for `(syncable_id, instance_id)` onto `manager`.
     pub fn drain_singleton(
         &self,

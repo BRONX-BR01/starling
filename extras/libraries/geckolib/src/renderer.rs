@@ -557,27 +557,28 @@ where
         }
     });
     let mut snapshots = BoneSnapshots::from_model(args.model);
-    if let Ok(mut mgr) = mgr_arc.lock() {
-        drain_triggers(&mut mgr);
-        let first_tick = mgr.mark_rendered_at(args.age_ticks);
-        let age_seconds = args.age_ticks / 20.0;
-        for controller in mgr.controllers_mut() {
-            let state = controller.extract_state(
-                args.age_ticks,
-                first_tick,
-                args.partial_tick,
-                args.is_moving,
-                args.geo_state,
-                HashMap::new(),
-                |name| anims.as_ref().and_then(|a| a.get(name).cloned()),
+    let mut mgr = mgr_arc
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    drain_triggers(&mut mgr);
+    let first_tick = mgr.mark_rendered_at(args.age_ticks);
+    let age_seconds = args.age_ticks / 20.0;
+    for controller in mgr.controllers_mut() {
+        let state = controller.extract_state(
+            args.age_ticks,
+            first_tick,
+            args.partial_tick,
+            args.is_moving,
+            args.geo_state,
+            HashMap::new(),
+            |name| anims.as_ref().and_then(|a| a.get(name).cloned()),
+        );
+        if let Some(cs) = state {
+            AnimationProcessor::apply_controller_state_with_life_time(
+                &cs,
+                &mut snapshots,
+                Some(age_seconds),
             );
-            if let Some(cs) = state {
-                AnimationProcessor::apply_controller_state_with_life_time(
-                    &cs,
-                    &mut snapshots,
-                    Some(age_seconds),
-                );
-            }
         }
     }
     snapshots
@@ -886,17 +887,91 @@ impl mod_api::SpecialModelRenderer for GeoItemRenderer {
     }
 }
 
-/// Ready-to-register [`mod_api::EntityRenderLayer`] for GeckoLib animated armour on players,
-/// humanoid mobs, and armour stands (wired to P2 `register_entity_layers` + `StockLayerDraw` and
-/// read-only worn equipment on [`mod_api::EntityRenderState`]).
+/// Decoded subset of vanilla's `minecraft:equippable` component used by
+/// `HumanoidArmorLayer.shouldRender(equippable, slot)` and GeckoLib's `StackForRender.find`.
+struct EquippableData {
+    slot: String,
+    asset_id: Option<String>,
+}
+
+struct EquippableComponent;
+
+impl mod_api::Component for EquippableComponent {
+    type Value = EquippableData;
+
+    fn id(&self) -> &str {
+        "minecraft:equippable"
+    }
+
+    fn decode(&self, value: &mod_api::Tag) -> Option<Self::Value> {
+        let mod_api::Tag::Compound(map) = value else {
+            return None;
+        };
+        let slot = match map.get(&mod_api::JavaString::from("slot")) {
+            Some(mod_api::Tag::String(s)) => s.to_string().ok()?,
+            _ => return None,
+        };
+        let asset_id = match map.get(&mod_api::JavaString::from("asset_id")) {
+            Some(mod_api::Tag::String(s)) => s.to_string().ok(),
+            _ => None,
+        };
+        Some(EquippableData { slot, asset_id })
+    }
+
+    fn encode(&self, value: Self::Value) -> mod_api::Tag {
+        let mut map = mod_api::Compound::new();
+        map.insert(
+            mod_api::JavaString::from("slot"),
+            mod_api::Tag::String(mod_api::JavaString::from(value.slot.as_str())),
+        );
+        if let Some(asset_id) = value.asset_id {
+            map.insert(
+                mod_api::JavaString::from("asset_id"),
+                mod_api::Tag::String(mod_api::JavaString::from(asset_id.as_str())),
+            );
+        }
+        mod_api::Tag::Compound(map)
+    }
+}
+
+/// Vanilla `HumanoidArmorLayer.shouldRender(equippable, slot)` gate mirrored by GeckoLib's
+/// `GeoArmorRenderer.StackForRender.find`: requires `minecraft:equippable` with a matching
+/// equipment slot name (`head`/`chest`/`legs`/`feet`) and a non-empty `asset_id`.
+fn slot_matches_equippable(stack: &mod_api::ItemStack, slot: ArmorLayerSlot) -> bool {
+    let Some(eq) = stack.get(&EquippableComponent) else {
+        return false;
+    };
+    let expected = match slot {
+        ArmorLayerSlot::Head => "head",
+        ArmorLayerSlot::Chest => "chest",
+        ArmorLayerSlot::Legs => "legs",
+        ArmorLayerSlot::Feet => "feet",
+    };
+    eq.slot == expected && eq.asset_id.as_deref().is_some_and(|id| !id.is_empty())
+}
+
+/// Delegate every hidden stock armour pass (`Base`, `Glint`, `Trim`) for `slot`.
 ///
-/// Matches the worn stack in `slot` against `item_id` (mirroring GeckoLib's `GeoArmorRenderer` /
-/// `StackForRender.find`):
-/// - When the entity is wearing `item_id` in `slot`, poses and draws the GeckoLib armour model
-///   synced to the humanoid `FrameModel`.
-/// - When the entity is wearing a different item in `slot`, delegates to
-///   `stock.draw_stock_layer(StockLayer::Armor(slot, Base))` so ordinary armour renders normally.
-/// - When `slot` is empty, draws nothing.
+/// Passes the registrant did not hide already drew on the stock path and return `Err`, which is
+/// intentionally ignored so fallback neither drops vanilla glint/trim nor spams a per-frame warn.
+fn draw_stock_fallback(slot: ArmorLayerSlot, stock: &mut dyn mod_api::StockLayerDraw) {
+    for pass in [
+        mod_api::ArmorLayerPass::Base,
+        mod_api::ArmorLayerPass::Glint,
+        mod_api::ArmorLayerPass::Trim,
+    ] {
+        let _ = stock.draw_stock_layer(mod_api::StockLayer::Armor(slot, pass));
+    }
+}
+
+/// Item-driven GeckoLib armour render layer.
+///
+/// Register with `Hooks::register_entity_layers` alongside hiding
+/// `StockLayer::Armor(slot, Base | Glint | Trim)` for the target entity types. When an entity
+/// wears `item` in `slot` with a matching `minecraft:equippable` component (`slot` + `asset_id`),
+/// this layer draws the GeckoLib armour model; otherwise it delegates all hidden stock armour
+/// passes (`Base`, `Glint`, `Trim`) so vanilla armour keeps its base texture, enchantment glint,
+/// and armour trim.
 pub struct GeoArmorLayer {
     slot: ArmorLayerSlot,
     item: mod_api::ItemKey,
@@ -968,17 +1043,13 @@ impl mod_api::EntityRenderLayer for GeoArmorLayer {
         let Some(worn) = entity.worn_equipment(self.slot) else {
             return Ok(());
         };
-        if worn.item() != self.item {
-            return stock.draw_stock_layer(mod_api::StockLayer::Armor(
-                self.slot,
-                mod_api::ArmorLayerPass::Base,
-            ));
+        if worn.item() != self.item || !slot_matches_equippable(worn, self.slot) {
+            draw_stock_fallback(self.slot, stock);
+            return Ok(());
         }
         let Some(geo_model) = crate::runtime().cache().get_model(&self.model_id) else {
-            return stock.draw_stock_layer(mod_api::StockLayer::Armor(
-                self.slot,
-                mod_api::ArmorLayerPass::Base,
-            ));
+            draw_stock_fallback(self.slot, stock);
+            return Ok(());
         };
         let age = f64::from(entity.age);
         let mut snapshots = if let Some(factory) = &self.controller_factory {
@@ -1004,7 +1075,7 @@ impl mod_api::EntityRenderLayer for GeoArmorLayer {
                 |mgr| {
                     crate::runtime()
                         .triggers()
-                        .drain_entity(entity.id, mgr, age);
+                        .drain_entity_matching(entity.id, mgr, age);
                 },
             )
         } else {
@@ -1341,12 +1412,27 @@ mod tests {
             }
         }
 
-        #[derive(Default)]
         struct CountingStock {
+            hidden: Vec<StockLayer>,
             drawn: Vec<StockLayer>,
+        }
+        impl CountingStock {
+            fn hiding_all(slot: ArmorLayerSlot) -> Self {
+                Self {
+                    hidden: vec![
+                        StockLayer::Armor(slot, ArmorLayerPass::Base),
+                        StockLayer::Armor(slot, ArmorLayerPass::Glint),
+                        StockLayer::Armor(slot, ArmorLayerPass::Trim),
+                    ],
+                    drawn: Vec::new(),
+                }
+            }
         }
         impl StockLayerDraw for CountingStock {
             fn draw_stock_layer(&mut self, layer: StockLayer) -> Result<(), String> {
+                if !self.hidden.contains(&layer) {
+                    return Err(format!("{layer:?} is not hidden"));
+                }
                 self.drawn.push(layer);
                 Ok(())
             }
@@ -1379,6 +1465,20 @@ mod tests {
             "mymod:armor/dragon_armor",
         );
 
+        let with_equippable = |key, slot: &str, asset: Option<&str>| -> mod_api::ItemStack {
+            let mut stack = mod_api::ItemStack::of(key);
+            stack
+                .set(
+                    &EquippableComponent,
+                    EquippableData {
+                        slot: slot.to_owned(),
+                        asset_id: asset.map(str::to_owned),
+                    },
+                )
+                .unwrap();
+            stack
+        };
+
         let make_state = |chest: Option<mod_api::ItemStack>| -> mod_api::EntityRenderState {
             let equipment = chest.map(|s| Box::new([None, Some(s), None, None]));
             mod_api::__private::built::EntityRenderState {
@@ -1402,10 +1502,10 @@ mod tests {
             .into()
         };
 
-        // 1. Wearing matching GeckoLib chestplate -> draws GeckoLib quads, skips stock armour.
-        let matching_stack = mod_api::ItemStack::of(dragon_chest);
+        // 1. Wearing matching GeckoLib chestplate with valid equippable -> draws GeckoLib, skips stock.
+        let matching_stack = with_equippable(dragon_chest, "chest", Some("mymod:dragon"));
         let mut draw = CountingDraw::default();
-        let mut stock = CountingStock::default();
+        let mut stock = CountingStock::hiding_all(ArmorLayerSlot::Chest);
         layer
             .submit(
                 &make_state(Some(matching_stack)),
@@ -1416,39 +1516,245 @@ mod tests {
             .unwrap();
         assert!(
             draw.quads > 0,
-            "matching worn item must draw GeckoLib armour"
+            "matching worn item with valid equippable must draw GeckoLib armour"
         );
         assert!(
             stock.drawn.is_empty(),
             "matching worn item must not draw stock armour"
         );
 
-        // 2. Wearing an ordinary chestplate -> skips GeckoLib, delegates once to stock Chest/Base.
-        let iron_stack = mod_api::ItemStack::of(iron_chest);
+        // 2. Wearing matching item WITHOUT equippable, with WRONG slot, or with NO asset_id ->
+        //    falls back to stock (Base, Glint, Trim), mirroring GeckoLib's StackForRender.find.
+        for (label, bad_stack) in [
+            ("missing equippable", mod_api::ItemStack::of(dragon_chest)),
+            (
+                "wrong equippable slot",
+                with_equippable(dragon_chest, "head", Some("mymod:dragon")),
+            ),
+            (
+                "missing asset_id",
+                with_equippable(dragon_chest, "chest", None),
+            ),
+        ] {
+            let mut draw_bad = CountingDraw::default();
+            let mut stock_bad = CountingStock::hiding_all(ArmorLayerSlot::Chest);
+            layer
+                .submit(
+                    &make_state(Some(bad_stack)),
+                    None,
+                    &mut draw_bad,
+                    &mut stock_bad,
+                )
+                .unwrap();
+            assert_eq!(draw_bad.quads, 0, "{label}: must not draw GeckoLib armour");
+            assert_eq!(
+                stock_bad.drawn,
+                vec![
+                    StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Base),
+                    StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Glint),
+                    StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Trim),
+                ],
+                "{label}: must delegate Base, Glint, Trim to stock"
+            );
+        }
+
+        // 3. Wearing an ordinary chestplate when only Base+Glint were hidden -> delegates Base+Glint
+        //    and ignores unhidden Trim without returning Err (no per-frame warn spam).
+        let iron_stack = with_equippable(iron_chest, "chest", Some("minecraft:iron"));
         let mut draw2 = CountingDraw::default();
-        let mut stock2 = CountingStock::default();
+        let mut stock2 = CountingStock {
+            hidden: vec![
+                StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Base),
+                StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Glint),
+            ],
+            drawn: Vec::new(),
+        };
         layer
             .submit(&make_state(Some(iron_stack)), None, &mut draw2, &mut stock2)
             .unwrap();
-        assert_eq!(
-            draw2.quads, 0,
-            "non-matching worn item must not draw GeckoLib armour"
-        );
+        assert_eq!(draw2.quads, 0);
         assert_eq!(
             stock2.drawn,
-            vec![StockLayer::Armor(
-                ArmorLayerSlot::Chest,
-                ArmorLayerPass::Base
-            )]
+            vec![
+                StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Base),
+                StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Glint),
+            ]
         );
 
-        // 3. Wearing nothing in chest slot -> draws neither GeckoLib nor stock armour.
+        // 4. Wearing nothing in chest slot -> draws neither GeckoLib nor stock armour.
         let mut draw3 = CountingDraw::default();
-        let mut stock3 = CountingStock::default();
+        let mut stock3 = CountingStock::hiding_all(ArmorLayerSlot::Chest);
         layer
             .submit(&make_state(None), None, &mut draw3, &mut stock3)
             .unwrap();
         assert_eq!(draw3.quads, 0);
         assert!(stock3.drawn.is_empty());
+    }
+
+    #[test]
+    fn geo_armor_layers_route_triggers_independently_evict_gone_wearers_and_survive_factory_panic()
+    {
+        use crate::{PlayState, RawAnimation};
+        use mod_api::{EntityRenderLayer, StockLayer, StockLayerDraw};
+
+        #[derive(Default)]
+        struct RecordingDraw {
+            max_y: f32,
+        }
+        impl BlockEntityDrawContext for RecordingDraw {
+            fn push(&mut self) {}
+            fn pop(&mut self) {}
+            fn translate(&mut self, by: [f32; 3]) {
+                self.max_y = self.max_y.max(by[1]);
+            }
+            fn rotate_about(&mut self, _axis: [f32; 3], _degrees: f32, _pivot: [f32; 3]) {}
+            fn scale(&mut self, _by: [f32; 3]) {}
+            fn quad(&mut self, _: &str, _: [[f32; 3]; 4], _: [f32; 4], _: u32) -> bool {
+                true
+            }
+        }
+        struct NoopStock;
+        impl StockLayerDraw for NoopStock {
+            fn draw_stock_layer(&mut self, _: StockLayer) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        // 1. Multiple armour layers on one entity: a trigger for "chest_ctrl" must not be
+        //    consumed by the helmet layer rendered before it.
+        let head_item = mod_api::__private::parts_installation::item_key(50);
+        let chest_item = mod_api::__private::parts_installation::item_key(51);
+        let model = parse_geometry_json(
+            r#"{
+              "format_version": "1.12.0",
+              "minecraft:geometry": [{
+                "description": { "identifier": "geometry.multi_armor" },
+                "bones": [
+                  { "name": "armorHead", "pivot": [0, 24, 0], "cubes": [] },
+                  { "name": "armorBody", "pivot": [0, 24, 0], "cubes": [] }
+                ]
+              }]
+            }"#,
+        )
+        .unwrap();
+        let anims = parse_animations_json(
+            r#"{
+              "format_version": "1.8.0",
+              "animations": {
+                "pulse": { "animation_length": 1.0, "bones": { "armorBody": { "position": [0, 16, 0] } } }
+              }
+            }"#,
+        )
+        .unwrap();
+        crate::runtime()
+            .cache()
+            .insert_model("mymod:armor/multi", Arc::new(model));
+        crate::runtime()
+            .cache()
+            .insert_animations("mymod:armor/multi_anims", Arc::new(anims));
+
+        let head_layer = GeoArmorLayer::new(
+            ArmorLayerSlot::Head,
+            head_item,
+            "mymod:armor/multi",
+            "mymod:armor/multi",
+        )
+        .with_controllers("mymod:armor/multi_anims", || {
+            vec![AnimationController::new("head_ctrl", 0, |_| {
+                PlayState::Stop
+            })]
+        });
+        let chest_layer = GeoArmorLayer::new(
+            ArmorLayerSlot::Chest,
+            chest_item,
+            "mymod:armor/multi",
+            "mymod:armor/multi",
+        )
+        .with_controllers("mymod:armor/multi_anims", || {
+            vec![
+                AnimationController::new("chest_ctrl", 0, |_| PlayState::Stop)
+                    .triggerable_anim("pulse", RawAnimation::begin().then_play("pulse")),
+            ]
+        });
+
+        let make_piece = |key, slot: &str| {
+            let mut s = mod_api::ItemStack::of(key);
+            s.set(
+                &EquippableComponent,
+                EquippableData {
+                    slot: slot.to_owned(),
+                    asset_id: Some("mymod:multi".to_owned()),
+                },
+            )
+            .unwrap();
+            s
+        };
+        let state: mod_api::EntityRenderState = mod_api::__private::built::EntityRenderState {
+            id: 777,
+            partial: 0.0,
+            age: 10.0,
+            yaw: 0.0,
+            pitch: 0.0,
+            position: [0.0; 3],
+            size: [0.6, 1.8],
+            eye_height: 1.62,
+            distance_to_camera_sq: 1.0,
+            living: None,
+            tnt_fuse: None,
+            orb_value: None,
+            painting: None,
+            item_frame: None,
+            attachments: None,
+            equipment: Some(Box::new([
+                Some(make_piece(head_item, "head")),
+                Some(make_piece(chest_item, "chest")),
+                None,
+                None,
+            ])),
+        }
+        .into();
+
+        crate::runtime().triggers().push_entity(
+            777,
+            crate::network::PendingAnimCommand::Trigger {
+                controller_name: Some("chest_ctrl".into()),
+                anim_name: "pulse".into(),
+            },
+        );
+        let mut head_draw = RecordingDraw::default();
+        let mut chest_draw = RecordingDraw::default();
+        head_layer
+            .submit(&state, None, &mut head_draw, &mut NoopStock)
+            .unwrap();
+        chest_layer
+            .submit(&state, None, &mut chest_draw, &mut NoopStock)
+            .unwrap();
+        assert!(
+            chest_draw.max_y >= 0.99,
+            "trigger addressed to chest_ctrl must drive armorBody translation (+16/16 = 1.0) after head_layer runs, got {}",
+            chest_draw.max_y
+        );
+
+        // 2. Cache eviction removes wearers that stop rendering.
+        assert_eq!(head_layer.instances.len(), 1);
+        head_layer.instances.manager_for(888, |_| {});
+        head_layer.instances.manager_for(889, |_| {});
+        head_layer.instances.evict_unseen(1);
+        assert_eq!(
+            head_layer.instances.len(),
+            2,
+            "stale wearer 777 must be evicted while recent wearers remain"
+        );
+
+        // 3. A panicking controller factory must not poison AnimatableInstanceCache.
+        let cache = AnimatableInstanceCache::new();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            cache.manager_for(1, |_| panic!("broken mod factory"));
+        }));
+        assert!(panicked.is_err());
+        let recovered = cache.manager_for(2, |mgr| {
+            mgr.add_controller(AnimationController::new("ok", 0, |_| PlayState::Stop));
+        });
+        assert!(recovered.lock().unwrap().has_controller("ok"));
     }
 }

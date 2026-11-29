@@ -204,6 +204,11 @@ impl AnimatableManager {
         self.controllers.iter_mut().find(|c| c.name() == name)
     }
 
+    /// Whether this manager owns a controller with the given name.
+    pub fn has_controller(&self, name: &str) -> bool {
+        self.controllers.iter().any(|c| c.name() == name)
+    }
+
     /// Trigger a named triggerable animation on `controller_name` (or all controllers if `None`).
     pub fn trigger_anim(
         &mut self,
@@ -262,11 +267,19 @@ pub trait GeoAnimatable: Send + Sync + 'static {
     fn register_controllers(&self, manager: &mut AnimatableManager);
 }
 
+struct CachedInstance {
+    manager: Arc<Mutex<AnimatableManager>>,
+    last_seen: u64,
+}
+
 /// Thread-safe per-instance cache of [`AnimatableManager`]s, keyed by instance ID (`i64`).
 ///
 /// Mirrors GeckoLib's `SingletonAnimatableInstanceCache` / `InstancedAnimatableInstanceCache`.
+/// Runs caller-provided init closures outside the cache lock so a panicking controller factory
+/// never poisons the cache, and evicts wearers/entities that stop being rendered.
 pub struct AnimatableInstanceCache {
-    managers: Mutex<HashMap<i64, Arc<Mutex<AnimatableManager>>>>,
+    managers: Mutex<HashMap<i64, CachedInstance>>,
+    epoch: std::sync::atomic::AtomicU64,
 }
 
 impl Default for AnimatableInstanceCache {
@@ -275,38 +288,96 @@ impl Default for AnimatableInstanceCache {
     }
 }
 
+/// Soft cap above which [`AnimatableInstanceCache::manager_for`] automatically sweeps entries
+/// that have not been touched recently, bounding memory when entities/wearers despawn.
+const CACHE_PRUNE_THRESHOLD: usize = 256;
+const CACHE_IDLE_EPOCHS: u64 = 1024;
+
 impl AnimatableInstanceCache {
     pub fn new() -> Self {
         Self {
             managers: Mutex::new(HashMap::new()),
+            epoch: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
     /// Look up or initialize the [`AnimatableManager`] for `instance_id`.
+    ///
+    /// Runs `init` outside the cache mutex so a panic in a mod's controller factory does not
+    /// poison the cache for subsequent frames or entities.
     pub fn manager_for<F>(&self, instance_id: i64, init: F) -> Arc<Mutex<AnimatableManager>>
     where
         F: FnOnce(&mut AnimatableManager),
     {
-        let mut guard = self.managers.lock().unwrap();
-        Arc::clone(guard.entry(instance_id).or_insert_with(|| {
-            let mut mgr = AnimatableManager::new();
-            init(&mut mgr);
-            Arc::new(Mutex::new(mgr))
-        }))
+        let now = self.epoch.fetch_add(1, Ordering::Relaxed) + 1;
+        {
+            let mut guard = self
+                .managers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(existing) = guard.get_mut(&instance_id) {
+                existing.last_seen = now;
+                return Arc::clone(&existing.manager);
+            }
+        }
+        let mut mgr = AnimatableManager::new();
+        init(&mut mgr);
+        let candidate = Arc::new(Mutex::new(mgr));
+        let mut guard = self
+            .managers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() >= CACHE_PRUNE_THRESHOLD {
+            let cutoff = now.saturating_sub(CACHE_IDLE_EPOCHS);
+            guard.retain(|_, entry| entry.last_seen >= cutoff);
+        }
+        let entry = guard.entry(instance_id).or_insert(CachedInstance {
+            manager: candidate,
+            last_seen: now,
+        });
+        entry.last_seen = now;
+        Arc::clone(&entry.manager)
+    }
+
+    /// Evict cached entries that have not been accessed within the last `max_idle_accesses`
+    /// lookups (e.g. wearers/entities that have left the scene).
+    pub fn evict_unseen(&self, max_idle_accesses: u64) {
+        let now = self.epoch.load(Ordering::Relaxed);
+        let cutoff = now.saturating_sub(max_idle_accesses);
+        let mut guard = self
+            .managers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.retain(|_, entry| entry.last_seen >= cutoff);
+    }
+
+    /// Number of currently cached instances.
+    pub fn len(&self) -> usize {
+        self.managers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    /// Whether the cache holds no instances.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Remove a cached instance (e.g. when an entity/block entity unloads).
     pub fn remove(&self, instance_id: i64) {
-        if let Ok(mut guard) = self.managers.lock() {
-            guard.remove(&instance_id);
-        }
+        self.managers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&instance_id);
     }
 
     /// Clear all cached instances.
     pub fn clear(&self) {
-        if let Ok(mut guard) = self.managers.lock() {
-            guard.clear();
-        }
+        self.managers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 }
 

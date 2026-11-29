@@ -90,8 +90,26 @@ pub(in crate::game) fn mob_render<'a>(m: &'a Mob, id: u32, partial: f32) -> MobR
     }
 }
 
+/// Whether `mob` uses a vanilla `HumanoidRenderState` (`HumanoidMobRenderer` subclasses and
+/// players), so its worn armour slots are projected onto [`EntityRenderState`]. Non-humanoids
+/// (cows, horses, creepers, etc.) leave worn equipment empty even if their raw slots hold items.
+pub(in crate::game) fn is_humanoid_mob(mob: &Mob) -> bool {
+    matches!(
+        mob.kind.anim,
+        sunrise_sim::mobs::anim::Anim::Zombie
+            | sunrise_sim::mobs::anim::Anim::Drowned
+            | sunrise_sim::mobs::anim::Anim::ZombieVillager
+            | sunrise_sim::mobs::anim::Anim::Skeleton
+            | sunrise_sim::mobs::anim::Anim::Piglin
+            | sunrise_sim::mobs::anim::Anim::ZombifiedPiglin
+            | sunrise_sim::mobs::anim::Anim::Humanoid { .. }
+    )
+}
+
 /// Project the four humanoid armour equipment slots (`[head, chest, legs, feet]`) into typed
 /// `mod_api::ItemStack`s for [`EntityRenderState`], allocating nothing when all slots are empty.
+///
+/// A stack whose item key is not registered or whose projection fails is omitted (`None`).
 pub(in crate::game) fn extract_worn_equipment(
     slots: [Option<&sunrise_items::items::ItemStack>; 4],
 ) -> Option<Box<[Option<mod_api::ItemStack>; 4]>> {
@@ -142,12 +160,26 @@ pub fn entity_render_state(m: &Mob, id: u32, partial: f32, camera: DVec3) -> Ent
             .then(|| villager::bed_orientation(m))
             .flatten(),
     };
-    let equipment = extract_worn_equipment([
-        m.extra.slot_stack(sunrise_items::equipment::HEAD),
-        m.extra.slot_stack(sunrise_items::equipment::CHEST),
-        m.extra.slot_stack(sunrise_items::equipment::LEGS),
-        m.extra.slot_stack(sunrise_items::equipment::FEET),
-    ]);
+    let equipment = if is_humanoid_mob(m) {
+        use sunrise_core::equipment_slot::EquipmentSlot;
+        let slots = [
+            EquipmentSlot::Head,
+            EquipmentSlot::Chest,
+            EquipmentSlot::Legs,
+            EquipmentSlot::Feet,
+        ]
+        .map(|slot| sunrise_sim::mobs::finalize::equipment_slot(m, slot));
+        let projected: [Option<std::borrow::Cow<'_, sunrise_items::items::ItemStack>>; 4] =
+            slots.map(|read| read.map(|r| r.project()));
+        extract_worn_equipment([
+            projected[0].as_deref(),
+            projected[1].as_deref(),
+            projected[2].as_deref(),
+            projected[3].as_deref(),
+        ])
+    } else {
+        None
+    };
     mod_api::__private::built::EntityRenderState {
         id,
         partial,
@@ -576,6 +608,7 @@ mod tests {
         let k = std::sync::Arc::make_mut(&mut kind);
         k.id = "minecraft:zombie".into();
         k.species = sunrise_sim::mobs::Species::Zombie;
+        k.anim = sunrise_sim::mobs::anim::Anim::Zombie;
         let mut mob = Mob::new(11, kind, sunrise_core::geometry::Vec3::ZERO, 0.0);
         let bare = entity_render_state(&mob, 11, 0.0, DVec3::ZERO);
         assert!(bare.head_equipment().is_none());
@@ -618,6 +651,46 @@ mod tests {
                 .and_then(|s| mod_api::__private::item_key_id(s.item())),
             Some("minecraft:netherite_chestplate")
         );
+
+        // Non-humanoids (cow, horse, etc.) stay empty even when raw equipment slots hold stacks.
+        for (id, species, anim) in [
+            (
+                "minecraft:cow",
+                sunrise_sim::mobs::Species::Cow,
+                sunrise_sim::mobs::anim::Anim::Quadruped,
+            ),
+            (
+                "minecraft:horse",
+                sunrise_sim::mobs::Species::Horse,
+                sunrise_sim::mobs::anim::Anim::Horse,
+            ),
+        ] {
+            let mut non_hum_kind = sunrise_sim::mobs::sensor_scan_tests::kind();
+            let nk = std::sync::Arc::make_mut(&mut non_hum_kind);
+            nk.id = id.into();
+            nk.species = species;
+            nk.anim = anim;
+            let mut non_hum = Mob::new(12, non_hum_kind, sunrise_core::geometry::Vec3::ZERO, 0.0);
+            non_hum.extra.set_slot_stack(
+                sunrise_items::equipment::HEAD,
+                Some(sunrise_items::items::ItemStack::new(
+                    "minecraft:diamond_chestplate",
+                    1,
+                )),
+            );
+            non_hum.extra.set_slot_stack(
+                sunrise_items::equipment::CHEST,
+                Some(sunrise_items::items::ItemStack::new(
+                    "minecraft:netherite_chestplate",
+                    1,
+                )),
+            );
+            let state = entity_render_state(&non_hum, 12, 0.0, DVec3::ZERO);
+            assert!(state.head_equipment().is_none(), "{id} head must be None");
+            assert!(state.chest_equipment().is_none(), "{id} chest must be None");
+            assert!(state.legs_equipment().is_none(), "{id} legs must be None");
+            assert!(state.feet_equipment().is_none(), "{id} feet must be None");
+        }
     }
 
     #[test]
