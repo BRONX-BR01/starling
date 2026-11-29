@@ -252,7 +252,7 @@ mod tests {
             "test.key"
         }
         fn title(&self) -> &'static str {
-            "sunrise.extras.header.inventory"
+            "sunrise.extras.header.chat"
         }
         fn place(&self) -> added::Place {
             added::Place::Extras
