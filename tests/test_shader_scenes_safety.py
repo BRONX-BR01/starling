@@ -28,6 +28,20 @@ def run_main(argv):
         return ss.main(argv), printed.getvalue()
 
 
+def snapshot(root):
+    """Every file and link under `root`, links not followed: {relative path: its bytes, or ("link", target)}."""
+    tree = {}
+    for folder, dirs, files in os.walk(root):
+        for name in dirs + files:
+            path = Path(folder) / name
+            key = str(path.relative_to(root))
+            if path.is_symlink():
+                tree[key] = ("link", os.readlink(path))
+            elif path.is_file():
+                tree[key] = path.read_bytes()
+    return tree
+
+
 class Fixture:
     """A fresh pair of output folders: `out`, the run's, and `other`, another run's that a link points into."""
 
@@ -113,8 +127,10 @@ class OutputLinkTests(unittest.TestCase):
             return f.out / "world" / rp.RUN_MARK
 
         def owned_world(f):
+            # Seeded with content, so a write before the refusal (a truncated mark) would show.
             (f.out / "world").mkdir()
-            (f.out / "world" / rp.RUN_MARK).write_text("")
+            (f.out / "world" / rp.RUN_MARK).write_text("ours")
+            (f.out / "world" / "notes.txt").write_text("ours")
             return f.out / "world"
 
         def generations(f):
@@ -144,17 +160,19 @@ class OutputLinkTests(unittest.TestCase):
                 f.publish(f.other, "theirs")
                 (f.tmp / "kept.txt").write_text("keep")
                 (f.tmp / "elsewhere").mkdir()
-                theirs = (f.other / "world" / "current.json").read_text()
-                their_generations = sorted((f.other / "world" / "generations").iterdir())
                 link = make(f)
+                save = base.CliTests.save(f.tmp / "ours")
+                before = {name: snapshot(path) for name, path in (("out", f.out), ("other", f.other),
+                                                                  ("elsewhere", f.tmp / "elsewhere"))}
                 with mock.patch.object(ss.uuid, "uuid4", return_value=mock.Mock(hex=FIXED_ID)), \
-                        self.assertRaises(SystemExit) as caught:
-                    f.publish(f.out, "ours")
+                        contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                    ss.publish_world(f.out, save, ss.parse_scenes(base.scene()), f.tmp / "bin")
                 self.assertIn(f"{link} is a symbolic link", str(caught.exception))
+                # Nothing was written anywhere: not in OUT, not in the other run, not behind a link.
                 self.assertEqual((f.tmp / "kept.txt").read_text(), "keep")
-                self.assertEqual(list((f.tmp / "elsewhere").iterdir()), [])
-                self.assertEqual((f.other / "world" / "current.json").read_text(), theirs)
-                self.assertEqual(sorted((f.other / "world" / "generations").iterdir()), their_generations)
+                self.assertEqual({name: snapshot(path) for name, path in (("out", f.out), ("other", f.other),
+                                                                         ("elsewhere", f.tmp / "elsewhere"))},
+                                 before)
 
     def test_a_linked_world_scratch_folder_is_refused(self):
         f = Fixture(self)
@@ -192,8 +210,20 @@ class OutputLinkTests(unittest.TestCase):
     def test_a_path_outside_out_is_refused_and_one_inside_is_kept(self):
         f = Fixture(self)
         with self.assertRaises(SystemExit):
-            rp.inside_out(f.out, f.out / ".." / "other" / "x")
+            rp.inside_out(f.out, f.other / "x")
         self.assertEqual(rp.inside_out(f.out, f.out / "base" / "none"), f.out / "base" / "none")
+
+    def test_a_linked_part_followed_by_dotdot_is_refused(self):
+        """OUT/hop/../base/none: lexically OUT/base/none, but the system follows the link `hop` before the `..`."""
+        f = Fixture(self)
+        (f.other / "deep").mkdir()
+        theirs = f.other_run("base")
+        (f.out / "hop").symlink_to(f.other / "deep", target_is_directory=True)
+        with self.assertRaises(SystemExit) as caught:
+            ss.fresh_folder(f.out, f.out / "hop" / ".." / "base" / "none", True)
+        self.assertIn("`..`", str(caught.exception))
+        self.assertEqual((theirs / "a.png").read_bytes(), b"theirs")
+        self.assertTrue((theirs / rp.RUN_MARK).exists())
 
     def test_an_out_named_none_is_a_path_and_is_resolved(self):
         f = Fixture(self)
@@ -265,7 +295,7 @@ else:
 
 
 class Launches(unittest.TestCase):
-    """Real stand-in launches: readiness, the test's own cleanup, and a Game around them."""
+    """Real stand-in launches: readiness, cleanup of the processes the test started, and a Game around them."""
     QUIT, TERM, KILL = 0.3, 0.5, 5.0
     # stop_game's documented bound (quit + term + 3 kills), and a second for the interpreters' start and the polls.
     BOUND = QUIT + TERM + 3 * KILL + 1.0
@@ -277,19 +307,14 @@ class Launches(unittest.TestCase):
         self.ready = self.tmp / "ready"
         self.ready.mkdir()
         self.env = {**os.environ, "READY": str(self.ready)}
-        self.held, self.started = {}, []
+        self.started = []
         waits = mock.patch.multiple(ss, QUIT_WAIT=self.QUIT, TERM_WAIT=self.TERM, KILL_WAIT=self.KILL)
         waits.start()
         self.addCleanup(waits.stop)
-        # Registered last, so it runs first: whatever a failing test left is killed and reaped here, through pidfds
-        # this test opened itself, not through the code under test.
-        self.addCleanup(self.kill_leftovers)
+        self.addCleanup(self.kill_started)
 
-    def kill_leftovers(self):
-        for fd in filter(None, self.held.values()):
-            with contextlib.suppress(ProcessLookupError):
-                signal.pidfd_send_signal(fd, signal.SIGKILL)
-            os.close(fd)
+    def kill_started(self):
+        """The processes this test started itself are killed and reaped, whatever the code under test did."""
         for proc in self.started:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
@@ -302,48 +327,15 @@ class Launches(unittest.TestCase):
         return path
 
     def wait_ready(self, *names):
-        """The pids of these stand-ins once each said it is ready, each held by a pidfd for the cleanup."""
+        """The pids of these stand-ins once each said it is ready."""
         deadline = time.monotonic() + 60
         pids = []
         for name in names:
             while not (self.ready / name).exists():
                 self.assertLess(time.monotonic(), deadline, f"the {name} stand-in never got ready")
                 time.sleep(0.02)
-            pid = int((self.ready / name).read_text())
-            if name not in self.held:
-                try:
-                    self.held[name] = os.pidfd_open(pid)
-                except ProcessLookupError:
-                    self.held[name] = None  # it has exited already
-            pids.append(pid)
+            pids.append(int((self.ready / name).read_text()))
         return pids
-
-    def launch(self, wrapper):
-        command = [sys.executable, str(self.script("wrapper.py", wrapper)),
-                   str(self.script("child.py", CHILD, executable=True))]
-        status = self.tmp / "status.jsonl"
-        proc = ss.start_game(argparse.Namespace(display="current"), None, command, self.env, self.tmp / "log",
-                             self.tmp, status)
-        self.started.append(proc)
-        return proc, status
-
-    def gone(self, name):
-        """Whether the stand-in `name` has exited, read from the pidfd this test holds (not from /proc)."""
-        fd = self.held[name]
-        if fd is None:
-            return True
-        try:
-            signal.pidfd_send_signal(fd, 0)
-        except ProcessLookupError:
-            return True
-        # A zombie still takes signal 0: it has exited when /proc shows it as one or not at all.
-        return sv.stat_fields(int((self.ready / name).read_text())) is None
-
-    def stop(self, proc, status):
-        started_at = time.monotonic()
-        left = ss.stop_game(proc, status, self.QUIT, self.TERM, self.KILL)
-        self.assertLess(time.monotonic() - started_at, self.BOUND)
-        return left
 
     def game(self, display="headless", **env):
         bins = self.tmp / "bin"
@@ -377,10 +369,81 @@ class Launches(unittest.TestCase):
         return game
 
 
-@unittest.skipUnless(ss.supervised(), "the launch supervisor needs Linux's /proc")
+@unittest.skipUnless(ss.supervised(), "the launch supervisor needs Linux's /proc and working pidfds")
 class ShutdownTests(Launches):
     """stop_game ends the whole launch (the wrapper and everything under it, a detached process included) within its
     bounded waits, whatever the wrapper does with SIGTERM and whether or not the game ignores it."""
+
+    def setUp(self):
+        super().setUp()
+        self.held = {}
+        # Registered last, so it runs first: every process that carries this test's READY folder in its
+        # environment (each stand-in inherits it from its start) is killed, through pidfds this test opens.
+        self.addCleanup(self.kill_ours)
+
+    def kill_ours(self):
+        mark = b"READY=" + str(self.ready).encode() + b"\0"
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            ours = []
+            for pid in sv.live_processes():
+                try:
+                    if mark in (Path("/proc") / str(pid) / "environ").read_bytes():
+                        ours.append(pid)
+                except OSError:
+                    pass
+            if not ours:
+                break
+            for pid in ours:
+                with contextlib.suppress(OSError):
+                    fd = os.pidfd_open(pid)
+                    try:
+                        # Checked again once held: the pid still names one of ours.
+                        if mark in (Path("/proc") / str(pid) / "environ").read_bytes():
+                            signal.pidfd_send_signal(fd, signal.SIGKILL)
+                    finally:
+                        os.close(fd)
+            time.sleep(0.05)
+        for fd in filter(None, self.held.values()):
+            os.close(fd)
+
+    def wait_ready(self, *names):
+        """As Launches', each stand-in also held by a pidfd, for gone()."""
+        pids = super().wait_ready(*names)
+        for name, pid in zip(names, pids):
+            if name not in self.held:
+                try:
+                    self.held[name] = os.pidfd_open(pid)
+                except ProcessLookupError:
+                    self.held[name] = None  # it has exited already
+        return pids
+
+    def launch(self, wrapper, status=None):
+        command = [sys.executable, str(self.script("wrapper.py", wrapper)),
+                   str(self.script("child.py", CHILD, executable=True))]
+        status = status or self.tmp / "status.jsonl"
+        proc = ss.start_game(argparse.Namespace(display="current"), None, command, self.env, self.tmp / "log",
+                             self.tmp, status)
+        self.started.append(proc)
+        return proc, status
+
+    def gone(self, name):
+        """Whether the stand-in `name` has exited, read from the pidfd this test holds."""
+        fd = self.held[name]
+        if fd is None:
+            return True
+        try:
+            signal.pidfd_send_signal(fd, 0)
+        except ProcessLookupError:
+            return True
+        # A zombie still takes signal 0: it has exited when /proc shows it as one or not at all.
+        return sv.stat_fields(int((self.ready / name).read_text())) is None
+
+    def stop(self, proc, status):
+        started_at = time.monotonic()
+        left = ss.stop_game(proc, status, self.QUIT, self.TERM, self.KILL)
+        self.assertLess(time.monotonic() - started_at, self.BOUND)
+        return left
 
     def test_a_game_that_ignores_sigterm_under_a_wrapper_that_waits_for_it_is_killed(self):
         proc, status = self.launch(FORWARDING_WRAPPER)
@@ -406,6 +469,15 @@ class ShutdownTests(Launches):
         self.assertEqual(self.stop(proc, status), [])
         self.assertTrue(self.gone("child"))
 
+    def test_a_status_file_that_cant_be_written_still_stops_everything_and_says_so(self):
+        # A folder where the status file should be: every write to it fails, as on a full disk.
+        status = self.tmp / "status-folder"
+        status.mkdir()
+        proc, status = self.launch(LEAVING_WRAPPER, status=status)
+        self.wait_ready("wrapper", "child")
+        self.assertEqual(self.stop(proc, status), [ss.NO_RECORD])
+        self.assertTrue(self.gone("child"))
+
     def test_a_game_whose_socket_never_opened_is_stopped_with_its_pid_unknown(self):
         game = self.game(ANSWER="error")
         with self.assertRaises(RuntimeError) as caught:
@@ -422,12 +494,20 @@ class ShutdownTests(Launches):
 
     def test_a_quit_that_never_answers_reaches_the_bounded_stop(self):
         game = self.game(QUIT="hang")
+        real_popen = subprocess.Popen
+
+        def popen(command, *a, **k):
+            started = real_popen(command, *a, **k)
+            if "quit" in command:
+                # The reply's timeout starts only once the hanging sunrise-ctl is ready.
+                self.wait_ready("ctl")
+            return started
         with mock.patch.object(ss, "QUIT_REPLY_WAIT", 0.5):
             game.__enter__()
             self.wait_ready("child", "wrapper")
             started_at = time.monotonic()
-            game.__exit__(None, None, None)
-        self.wait_ready("ctl")
+            with mock.patch.object(ss.subprocess, "Popen", popen):
+                game.__exit__(None, None, None)
         # The quit's reply wait, the killed sunrise-ctl's exit (at most KILL_WAIT), then the bounded stop.
         self.assertLess(time.monotonic() - started_at, 0.5 + self.KILL + self.BOUND)
         self.assertEqual(len(self.stop_took), 1)
@@ -437,9 +517,10 @@ class ShutdownTests(Launches):
         self.assertEqual(game.after_cleanup["launch"]["state"], "gone")
 
 
+@unittest.skipUnless(os.name == "posix", "the stand-ins are scripts run by their #! line")
 class UnsupervisedShutdownTests(Launches):
     """Without /proc (not Linux) there is no supervisor: the client --display current started is stopped by itself,
-    bounded, as before."""
+    bounded. Nothing here needs /proc or pidfds: the test cleans up through the Popen it started."""
 
     def setUp(self):
         super().setUp()
@@ -485,24 +566,55 @@ class DiagnosticTests(unittest.TestCase):
             self.assertIn("could not be read", game.before_cleanup["processes"]["error"])
             self.assertFalse(game.sock_dir.exists())
 
-    def test_a_pid_is_signalled_only_while_it_names_the_process_held(self):
+    @unittest.skipUnless(sv.pidfds_work(), "needs working pidfds")
+    def test_a_pidfd_is_kept_only_for_the_process_that_was_listed(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = Path(tmp)
-            (proc / "4242").mkdir()
+            pid = os.getpid()
+            (proc / str(pid)).mkdir()
 
             def started(at):
-                (proc / "4242" / "stat").write_bytes(b"4242 (game) S 1 1 " + b"0 " * 16 + str(at).encode())
+                (proc / str(pid) / "stat").write_bytes(f"{pid} (game) S 1 1 ".encode() + b"0 " * 16
+                                                       + str(at).encode())
+            started(200)  # the pid now names a process that started later than the one listed
+            self.assertIsNone(sv.hold(pid, 100, proc))
             started(100)
-            with mock.patch.object(sv.os, "pidfd_open", None, create=True), \
-                    mock.patch.object(sv.os, "kill") as kill:
-                self.assertIsNone(sv.hold(4242, 99, proc))
-                handle = sv.hold(4242, 100, proc)
-                started(200)  # the process exited and its pid was given to another
-                sv.send(handle, signal.SIGTERM, proc)
-                kill.assert_not_called()
-                started(100)
-                sv.send(handle, signal.SIGTERM, proc)
-                kill.assert_called_once_with(4242, signal.SIGTERM)
+            fd = sv.hold(pid, 100, proc)
+            self.assertIsNotNone(fd)
+            sv.send(fd, 0)
+            os.close(fd)
+
+    def test_the_launch_is_over_only_once_no_child_is_left(self):
+        """A /proc scan that lists nothing never ends the stop while a child is left (waitpid's ECHILD decides)."""
+        supervisor = sv.Supervisor(os.devnull)
+        with mock.patch.object(supervisor, "tree", return_value=[]), \
+                mock.patch.object(supervisor, "reap", side_effect=[False, False, True]) as reap:
+            self.assertEqual(supervisor.stop(5, 5), [])
+        self.assertEqual(reap.call_count, 3)
+        with mock.patch.object(supervisor, "tree", return_value=[]), \
+                mock.patch.object(supervisor, "reap", return_value=False):
+            self.assertIsNone(supervisor.stop(0.1, 0.1))  # a child left that /proc never listed: unknown
+
+    def supervise(self, reaps, pidfds=True):
+        """Supervisor.run on a stand-in system (no prctl, spawn or sleep for real): what it returned, whether it
+        spawned, and how often it reaped."""
+        supervisor = sv.Supervisor(os.devnull)
+        libc = mock.Mock(prctl=mock.Mock(return_value=0))
+        with mock.patch.object(sv.ctypes, "CDLL", return_value=libc), \
+                mock.patch.object(sv, "pidfds_work", return_value=pidfds), \
+                mock.patch.object(sv.os, "posix_spawnp", return_value=4242) as spawn, \
+                mock.patch.object(sv.signal, "signal"), mock.patch.object(sv.time, "sleep"), \
+                mock.patch.object(supervisor, "tree", return_value=[]), \
+                mock.patch.object(supervisor, "reap", side_effect=reaps) as reap:
+            return supervisor.run(["game"], 1, 1), spawn.called, reap.call_count
+
+    def test_a_launch_ends_by_itself_only_once_no_child_is_left(self):
+        self.assertEqual(self.supervise([False, False, True]), (0, True, 3))
+
+    def test_without_working_pidfds_nothing_is_started(self):
+        self.assertEqual(self.supervise([True], pidfds=False), (125, False, 0))
+        with mock.patch.object(sv, "pidfds_work", return_value=False):
+            self.assertFalse(ss.supervised())
 
     def test_a_sunrise_ctl_that_is_never_reaped_is_waited_for_with_a_deadline(self):
         ctl = mock.Mock(communicate=mock.Mock(side_effect=subprocess.TimeoutExpired("sunrise-ctl", 0.1)))

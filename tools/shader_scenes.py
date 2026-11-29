@@ -524,9 +524,8 @@ def fresh_folder(out, folder, replace, mark=RUN_MARK):
     it carries this tool's mark (a folder some earlier run of this tool made). A symbolic link on the way from `out`
     to the folder or its mark is refused before anything is read through it (inside_out), so --replace never
     removes another run's folder that a link points at."""
-    folder = Path(folder)
-    # 🤖 Agent: checks every part from `out` down to the mark, the folder included.
-    inside_out(out, folder / mark)
+    # 🤖 Agent: checks every part from `out` down to the mark, the folder included; only the path checked is used.
+    folder = inside_out(out, Path(folder) / mark).parent
     if folder.exists():
         if not replace:
             raise SystemExit(f"{folder} exists: pass --replace to run it again")
@@ -1082,8 +1081,9 @@ def game_environment(folder, extra_env):
 
 
 def supervised():
-    """Whether launches run under tools/shader_scenes_supervise.py: on Linux, with a /proc to read."""
-    return sys.platform.startswith("linux") and (sv.PROC / "self" / "stat").exists()
+    """Whether launches run under tools/shader_scenes_supervise.py: on Linux, with a /proc to read and working
+    pidfds (the supervisor signals through them alone)."""
+    return sys.platform.startswith("linux") and (sv.PROC / "self" / "stat").exists() and sv.pidfds_work()
 
 
 def start_game(args, scenes, command, env, log_path, cwd, status_path):
@@ -1126,9 +1126,14 @@ def _wait(proc, timeout):
         return False
 
 
+# What stop_game returns, among the pids left, when the supervisor wrote no list of them: what is left is unknown.
+NO_RECORD = "unknown (the launch supervisor left no completion record)"
+
+
 def stop_game(proc, status_path=None, quit_wait=None, term_wait=None, kill_wait=None):
     """Stops a game start_game started, whatever its quit did, and returns the pids still alive once it gave up
-    (none, unless one is stuck in the kernel). Every wait is bounded, the whole stop by quit_wait + term_wait +
+    (none, unless one is stuck in the kernel), with NO_RECORD among them when the supervisor left no record of
+    them. Every wait is bounded, the whole stop by quit_wait + term_wait +
     3 * kill_wait.
 
     Supervised (status_path given): waits up to quit_wait for the launch to end by itself, then asks the supervisor
@@ -1154,9 +1159,10 @@ def stop_game(proc, status_path=None, quit_wait=None, term_wait=None, kill_wait=
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(proc.pid, signal.SIGKILL)
             if not _wait(proc, kill_wait):
-                return [proc.pid, *launch_status(status_path).get("left", [])]
+                return [proc.pid, NO_RECORD]
     left = launch_status(status_path).get("left")
-    return list(left) if isinstance(left, list) else []
+    # 🤖 Agent: no completion record (a write that failed, a supervisor killed or refused): not a clean stop.
+    return list(left) if isinstance(left, list) else [NO_RECORD]
 
 
 def wait_for_socket(game, proc, timeout):

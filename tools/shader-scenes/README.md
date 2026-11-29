@@ -148,8 +148,10 @@ first view in the End and any view after an End view in another dimension: End v
   then SIGKILL and waits. Each wait is bounded (`QUIT_REPLY_WAIT`, `QUIT_WAIT`, `TERM_WAIT`, `KILL_WAIT` in
   `tools/shader_scenes.py`), and a process is signalled through a pidfd, so a reused pid never names another
   process. A game that ignores SIGTERM, a wrapper that forwards it and keeps waiting, or a game whose pid was never
-  found (its socket never opened) is still stopped. Without `/proc` (not Linux) the started process alone is
-  stopped the same way, bounded.
+  found (its socket never opened) is still stopped. The launch counts as ended only once the supervisor has no child
+  left, never on a `/proc` scan alone. Without `/proc` or working pidfds (not Linux, an old kernel, a sandbox that
+  refuses them) there is no supervisor: the started process alone is stopped the same way, bounded. A stop whose
+  supervisor left no completion record is reported as not clean.
 - Exit status of `compare` and `run`: 0 when every view of every pack is valid and equal, 1 when the comparison
   completed with every view valid and some differ, 2 when any view is invalid or missing; `capture` exits 2 when a
   pack it ran has a view without a record. Every step exits 3 when it can't be set up or the command line is wrong
@@ -167,7 +169,7 @@ generations and their pointer (`OUT/world/generations/`, `OUT/world/current.json
 ignored: the readiness wait writes no trace.
 A side's folder for a pack, the world and the report are never overwritten unless this tool made them (they carry a
 mark), and the first two only with `--replace`. Nothing is written, truncated or removed through a symbolic link
-inside `OUT`: a linked `OUT/base`, `OUT/head`, pack folder, mark, `OUT/world` (or its `generations/` or
+inside `OUT`, nor through a path with `..` in it: a linked `OUT/base`, `OUT/head`, pack folder, mark, `OUT/world` (or its `generations/` or
 `current.json`), `OUT/build` or `OUT/report` is refused before anything changes (`OUT` itself may be a link: the
 tool resolves it once). Outside `OUT`: Sunrise's control socket in a fresh `/tmp/ssc-*`
 folder (a socket path must stay short), removed after the run.

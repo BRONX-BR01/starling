@@ -28,11 +28,14 @@ SAME, DIFFERENT, INVALID, SETUP_FAILED = 0, 1, 2, 3
 
 
 def inside_out(out, path):
-    """`path`, checked before the tool writes or removes it: it lies under `out` (the --out folder, absolute; the
-    command line resolves it) and no part of it from `out` down, `path` itself included, is a symbolic link. A
-    linked part (to another run's output, or anywhere else) is refused as a setup error, so nothing the tool writes,
-    truncates or removes ever lands outside `out` through a link."""
-    # 🤖 Agent: lexical, not resolved: resolving would follow the very links this refuses.
+    """`path`, checked before the tool writes or removes it, to be used as returned: it lies under `out` (the --out
+    folder, absolute; the command line resolves it), has no `..` part and no part of it from `out` down, `path`
+    itself included, is a symbolic link. A linked part (to another run's output, or anywhere else) is refused as a
+    setup error, so nothing the tool writes, truncates or removes ever lands outside `out` through a link."""
+    # 🤖 Agent: lexical, not resolved: resolving would follow the very links this refuses. A `..` is refused rather
+    # than folded away, since the system follows a link before it (`link/..`) and the lexical form would not.
+    if ".." in Path(out).parts or ".." in Path(path).parts:
+        raise SystemExit(f"{path}: a path with `..` in it is not written to; name the folder without it")
     root = Path(os.path.abspath(out))
     path = Path(os.path.abspath(path))
     try:
