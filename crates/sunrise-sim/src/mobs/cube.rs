@@ -191,6 +191,20 @@ pub(super) fn set_wanted(m: &mut Mob, speed: f64) {
     m.ai.mov.speed_modifier = speed;
     m.ai.mov.operation = Operation::MoveTo;
 }
+/// `SlimeMoveControl.setDirection(yRot, aggressive)` then `setWantedMovement(speed)`,
+/// for a mod: false, with nothing changed, unless the mob is a cube mob
+/// (slime, magma cube or sulfur cube).
+pub fn steer(m: &mut Mob, y_rot: f32, aggressive: bool, speed: f64) -> bool {
+    if !matches!(
+        m.species(),
+        Species::Slime | Species::MagmaCube | Species::SulfurCube
+    ) {
+        return false;
+    }
+    set_direction(m, y_rot, aggressive);
+    set_wanted(m, speed);
+    true
+}
 /// AbstractCubeMob.jumpFromGround (and MagmaCube's size boost).
 pub fn jump(m: &mut Mob, w: &MobWorld) {
     let boost = if m.species() == Species::MagmaCube {

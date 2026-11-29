@@ -752,6 +752,31 @@ impl crate::game::ServerGame<'_> {
             .is_some()
     }
 
+    /// `SlimeMoveControl.setDirection` and `setWantedMovement`: the yaw,
+    /// aggressive flag and speed a slime, magma cube or sulfur cube hops by.
+    /// False for any other mob, a non-finite yaw or speed, a stale or
+    /// unavailable mob, a client, and the dragon.
+    #[inline(always)]
+    pub fn mob_set_slime_direction(
+        &mut self,
+        mob: MobRef,
+        yaw: f32,
+        aggressive: bool,
+        speed: f64,
+    ) -> bool {
+        if !yaw.is_finite() || !speed.is_finite() {
+            return false;
+        }
+        let Some(Target::Mob(id)) = self.native_entity_target(mob.entity()) else {
+            return false;
+        };
+        self.common
+            .mobs
+            .iter_mut()
+            .find(|m| m.id == id && !m.removed)
+            .is_some_and(|m| mobs::cube::steer(m, yaw, aggressive, speed))
+    }
+
     /// `Mob.restrictTo(pos, radius)`: the home area the mob keeps to — its
     /// own stroll and wander goals pick their positions inside it, as a
     /// lead's and a guardian's home do. Radius `-1` clears the restriction
