@@ -371,7 +371,7 @@ pub type TextFieldCallback = dyn FnMut(&str, &mut dyn ClientHost) + Send + 'stat
 
 /// Display formatter for a mounted [`TextField`] (`EditBox.TextFormatter`): given a visible run
 /// of the value and the character offset where it starts, the text drawn in its place.
-// no wire: in-process callback the client calls while drawing and narrating a mounted text field.
+// no wire: in-process callback the client calls while drawing a mounted text field.
 pub type TextFieldFormatter = dyn Fn(&str, usize) -> Text + Send + 'static;
 
 /// Extracted fields of a [`TextField`] for the engine's screen widget store.
@@ -539,10 +539,11 @@ impl TextField {
 
     /// Draw the value through `formatter` (`EditBox.addFormatter`): it gets each visible run of
     /// the value and the character offset where the run starts, and returns the text drawn in
-    /// its place, for example one `*` per character for a secret, or colours. Narration reads
-    /// the formatted text too, so a masked value is not spoken. The stored value, `on_change`,
-    /// `on_submit` and copying the selection are untouched. One formatter per field; a mod that
-    /// needs several composes them.
+    /// its place, for example one `*` per character for a secret, or colours. Only drawing goes
+    /// through the formatter: narration reads the raw value, as vanilla's
+    /// `EditBox.updateWidgetNarration` does. The stored value, `on_change`, `on_submit` and
+    /// copying the selection are untouched. One formatter per field; a mod that needs several
+    /// composes them.
     pub fn formatter(mut self, formatter: impl Fn(&str, usize) -> Text + Send + 'static) -> Self {
         self.formatter = Some(Box::new(formatter));
         self

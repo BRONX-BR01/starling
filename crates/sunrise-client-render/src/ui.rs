@@ -2185,7 +2185,7 @@ pub struct EditBoxDrawStyle<'a> {
     pub tab_order_group: i32,
     pub tooltip_hint: Option<&'a str>,
     /// `EditBox.TextFormatter`: each visible run of the value and its character offset, to the
-    /// text drawn (and narrated) in its place.
+    /// text drawn in its place. Narration reads the raw value.
     pub formatter: Option<&'a dyn Fn(&str, usize) -> Text>,
 }
 
@@ -2556,11 +2556,11 @@ impl EditBox {
             );
         }
         crate::widgets::narratable(|| {
-            // A formatter speaks for the value too: a masked secret is not narrated.
-            let value = formatter.map_or_else(|| self.value.clone(), |f| f(&self.value, 0).plain());
+            // EditBox.updateWidgetNarration reads the raw value; the formatter only shapes
+            // what is drawn.
             let mut n = crate::widgets::Narratable::edit_box(
                 self.message.clone(),
-                value,
+                self.value.clone(),
                 [self.x, self.y, self.width, self.height],
             )
             .focused(self.focused && active)
