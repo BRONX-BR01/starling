@@ -109,38 +109,6 @@ impl ClientGame<'_> {
                 ids.first().is_none_or(|&removed| id != removed as u32)
             }
         };
-        if notify_leave {
-            let mut record_extra = |id: u32, kind: &str| {
-                if !left.iter().any(|(lid, _)| *lid == id) {
-                    left.push((id, kind.to_owned()));
-                }
-            };
-            for m in &self.common.entities.mobs {
-                if !keep(m.id) {
-                    record_extra(m.id, &m.kind.id);
-                }
-            }
-            for o in &self.common.entities.orbs {
-                if !keep(o.id) {
-                    record_extra(o.id, "minecraft:experience_orb");
-                }
-            }
-            for d in &self.common.entities.dropped {
-                if !keep(d.id) {
-                    record_extra(d.id, "minecraft:item");
-                }
-            }
-            for f in &self.common.entities.falling {
-                if !keep(f.id) {
-                    record_extra(f.id, "minecraft:falling_block");
-                }
-            }
-            for t in &self.common.entities.tnts {
-                if !keep(t.id) {
-                    record_extra(t.id, "minecraft:tnt");
-                }
-            }
-        }
         self.common.entities.mobs.retain(|m| keep(m.id));
         self.common.entities.orbs.retain(|o| keep(o.id));
         self.common.entities.dropped.retain(|d| keep(d.id));
