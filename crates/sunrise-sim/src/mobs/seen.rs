@@ -302,6 +302,7 @@ impl Seen {
                                attacker,
                                from,
                                direct,
+                               direct_on_fire,
                                attacker_species,
                            }| {
             (
@@ -309,6 +310,7 @@ impl Seen {
                 attacker,
                 from.map(|from| from.map(f64::to_bits)),
                 direct,
+                direct_on_fire,
                 attacker_species,
             )
         };
