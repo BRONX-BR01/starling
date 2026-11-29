@@ -163,6 +163,14 @@ impl TriggerQueue {
     ///   tick (`current_tick > first_tick`), it is dropped rather than queued forever.
     /// - An unnamed broadcast (`controller_name: None`) is delivered once to every layer/renderer
     ///   on the entity on the current tick and dropped once the next tick begins.
+    ///
+    /// Matches GeckoLib 26.3's one-shot delivery (`EntityAnimTriggerPacket.receiveMessage`,
+    /// `StopTriggeredEntityAnimPacket.receiveMessage`, `AnimatableManager.tryTriggerAnimation` /
+    /// `stopTriggeredAnimation`), where each packet is dispatched once and unmatched commands are
+    /// never retained across ticks. Because Sunrise's `GeoEntityRenderer` and each `GeoArmorLayer`
+    /// drain lazily during the entity's render pass at the same `age` tick, retaining an entry
+    /// only while `current_tick <= first_tick` lets every renderer/layer on that entity observe
+    /// it once without leaking unmatched commands into later ticks.
     pub fn drain_entity_matching(
         &self,
         entity_id: u32,

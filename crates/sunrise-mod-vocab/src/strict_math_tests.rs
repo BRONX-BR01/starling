@@ -87,3 +87,19 @@ fn java_math_matches_native_engine_paths() {
     assert_eq!(api::round(-2.5), engine::round(-2.5));
     assert_eq!(api::round_f32(-2.5), engine::round_f32(-2.5));
 }
+
+#[test]
+fn mth_matches_sunrise_core_trig() {
+    use crate::mth as api;
+    use sunrise_core::geometry::trig as engine;
+    assert_eq!(api::DEG_TO_RAD.to_bits(), engine::DEG_TO_RAD.to_bits());
+    assert_eq!(api::RAD_TO_DEG.to_bits(), engine::RAD_TO_DEG.to_bits());
+    for angle in [0.0, 0.5, -0.75, std::f64::consts::FRAC_PI_2, 100.0] {
+        assert_eq!(api::sin(angle).to_bits(), engine::sin(angle).to_bits());
+        assert_eq!(api::cos(angle).to_bits(), engine::cos(angle).to_bits());
+    }
+    assert_eq!(
+        api::atan2(0.5, -0.75).to_bits(),
+        engine::atan2(0.5, -0.75).to_bits()
+    );
+}
