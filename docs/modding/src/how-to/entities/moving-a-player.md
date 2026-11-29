@@ -10,7 +10,8 @@ Entity movement writes live on `EntityRef` and accept either logical side (`&mut
   teleport packets, dismounting, rotation changes or velocity changes.
 - `entity.move_by(host, delta, cause)` (`Entity.move(cause, delta)`): runs collision against blocks,
   entities, moving colliders, collision exclusions and the world border, steps up where allowed, updates
-  ground and fall state, and returns the displacement actually made. On the server, `entity_move` fires
+  ground and fall state (for a server player only the position changes; ground, fall and velocity are
+  untouched), and returns the displacement actually made. On the server, `entity_move` fires
   once with `cause` (a cancelled move returns `Ok([0.0; 3])`).
 - `entity.set_delta_movement(host, velocity)` (`Entity.setDeltaMovement`): replaces the entity's velocity
   in blocks per tick, sending nothing.
@@ -23,9 +24,9 @@ Entity movement writes live on `EntityRef` and accept either logical side (`&mut
 The only numeric bound is finiteness (`MoveWriteError::NotFinite`; nothing is written and no RNG value is
 drawn). When `cause` is `MoveCause::SelfMovement`, `move_by` refuses with
 `MoveWriteError::NotSimulatedHere` on a logical side that cannot simulate movement for that entity
-(`!Entity.canSimulateMovement()`): on a client, remote bodies other than the local player, a vehicle the
-local player drives, and `SERVER_AND_CLIENT` bodies (items, experience orbs, primed TNT, falling blocks,
-projectiles, dying dragons); on a server, a vehicle controlled by a player. Other vanilla causes
+(`!Entity.canSimulateMovement()`): on a client, remote bodies it does not simulate (remote players, mobs
+and boats other than the local player and a vehicle it drives); on a server, a vehicle controlled by a
+player. Other vanilla causes
 (`Player`, `Piston`, `ShulkerBox`, `Shulker`) simulate on both sides. `set_pos`, `set_delta_movement`,
 `push`, `set_on_ground` and `reset_fall_distance` are accepted on both sides without simulation-authority
 refusal; on a client, the next server update overwrites remote bodies.

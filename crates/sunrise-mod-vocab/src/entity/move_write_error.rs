@@ -13,10 +13,9 @@ pub enum MoveWriteError {
     Stale,
     /// [`EntityRef::move_by`] was called with [`MoveCause::SelfMovement`] on a logical side
     /// not permitted to simulate that entity's movement (`!Entity.canSimulateMovement()`):
-    /// on a client, a remote body other than the local player, a vehicle the local player
-    /// drives, or a `SERVER_AND_CLIENT` body (item, experience orb, primed TNT, falling
-    /// block, projectile, dying dragon); on a server, a vehicle controlled by a player
-    /// (`!isLocalInstanceAuthoritative()`). Other causes (`Player`, `Piston`, `ShulkerBox`,
+    /// on a client, a remote body it does not simulate (remote players, mobs and boats other
+    /// than the local player and a vehicle it drives); on a server, a vehicle controlled by a
+    /// player (`!isLocalInstanceAuthoritative()`). Other causes (`Player`, `Piston`, `ShulkerBox`,
     /// `Shulker`) simulate on both sides.
     NotSimulatedHere,
     /// A coordinate or velocity component was `NaN` or infinite, or adding a push delta
@@ -84,15 +83,15 @@ impl EntityRef {
     /// Side: both.
     /// Moves the entity by `delta` blocks as `Entity.move(cause, delta)` does: the block,
     /// entity and world-border collision scan stops it at obstacles, it steps up what its
-    /// step height allows, and its ground and fall state follow the move. Returns the actual
-    /// displacement made (`delta` less what collisions removed).
+    /// step height allows, and its ground and fall state follow the move (for a server player only
+    /// the position changes, collision applied; ground, fall and velocity are untouched). Returns
+    /// the actual displacement made (`delta` less what collisions removed).
     ///
     /// When `cause` is [`MoveCause::SelfMovement`], refuses with
     /// [`MoveWriteError::NotSimulatedHere`] if this logical side cannot simulate movement for
-    /// the entity (`!Entity.canSimulateMovement()`): on a client, remote bodies other than
-    /// the local player, a vehicle the local player drives, and `SERVER_AND_CLIENT` bodies
-    /// (items, experience orbs, primed TNT, falling blocks, projectiles, dying dragons); on a
-    /// server, a vehicle controlled by a player. Non-`SelfMovement` vanilla causes (`Player`,
+    /// the entity (`!Entity.canSimulateMovement()`): on a client, remote bodies it does not
+    /// simulate (remote players, mobs and boats other than the local player and a vehicle it
+    /// drives); on a server, a vehicle controlled by a player. Non-`SelfMovement` vanilla causes (`Player`,
     /// `Piston`, `ShulkerBox`, `Shulker`) simulate on both sides.
     ///
     /// On a server player, this moves only the server copy in place with collision and sends
