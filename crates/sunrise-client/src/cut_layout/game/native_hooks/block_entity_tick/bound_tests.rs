@@ -370,7 +370,7 @@ fn a_panicking_ticker_is_isolated_and_the_pass_goes_on() {
         let mut after = After::default();
         // The panic stays in the mod's call: the pass ends normally, and the mod's ticker is off
         // for the session from the one that panicked on. Whether a poisoned ticker's entry still
-        // gets its after-slot is #TBD-afterslot, so only the entries up to the panic are pinned.
+        // gets its after-slot is #7314, so only the entries up to the panic are pinned.
         game.tick_block_entities_with(&mut after).unwrap();
         assert_eq!(seen(ticker), [1, 2]);
         assert_eq!(after.0[..2], [A, B]);
