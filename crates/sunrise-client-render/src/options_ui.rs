@@ -5083,9 +5083,11 @@ mod tests {
 
     #[test]
     fn video_settings_render_distance_stops_at_vanilla_range_and_keeps_saved_value() {
-        let mut s = Settings::default();
         // The classic page's slider stops at 32, reached from inside its range.
-        s.render_distance = 10;
+        let mut s = Settings {
+            render_distance: 10,
+            ..Settings::default()
+        };
         set_slider(Opt::VanillaRenderDistance, &mut s, 1.0);
         assert_eq!(s.render_distance, 32);
         set_slider(Opt::VanillaRenderDistance, &mut s, 0.0);

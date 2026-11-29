@@ -364,11 +364,11 @@ impl crate::game::ClientGame<'_> {
         if let Some(v) = change.animated_textures {
             s.animated_textures = v;
         }
-        if let Some(v) = change.dither_cutout_mips {
-            if s.dither_cutout_mips != v {
-                s.dither_cutout_mips = v;
-                dither_changed = true;
-            }
+        if let Some(v) = change.dither_cutout_mips
+            && s.dither_cutout_mips != v
+        {
+            s.dither_cutout_mips = v;
+            dither_changed = true;
         }
         if let Some(v) = change.resolution_scale {
             s.resolution_scale = u32::from(v.clamp(50, 200));
