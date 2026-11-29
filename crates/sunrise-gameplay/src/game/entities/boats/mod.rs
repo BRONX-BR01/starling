@@ -716,7 +716,6 @@ impl crate::game::ServerGame<'_> {
         if sneaking
             || self.common.boats[i].out_of_control >= 60.0
             || self.common.riding.is_some()
-            || self.ridden_by_guest(self.common.boats[i].id)
             || !self.boat_has_room(i)
         {
             return false;
