@@ -2949,7 +2949,8 @@ pub(in crate::game) mod tests {
                     game.common.pack.item_models = std::sync::Arc::clone(&renderer.models);
                 }
 
-                // 6. High-bit negative wire entity id: renderer and client mod API agree.
+                // 6. High-bit negative wire entity id: renderer, body-target lookup, and client
+                //    mod API agree for both burnable and fire-immune stacks.
                 let neg_id = i32::MIN + 7;
                 let neg_uuid = 0x6827_0002_u128;
                 spawn_item(game, neg_id, neg_uuid, r#"{id:"minecraft:stick",count:1}"#);
@@ -2961,7 +2962,20 @@ pub(in crate::game) mod tests {
                 assert!(game.dropped_item_is_on_fire(&game.common.entities.dropped[0]));
                 let epoch = game.common.native_lifecycle.epoch().unwrap();
                 let entity_ref = mod_api::EntityRef::new(epoch, neg_id as u32);
+                assert_eq!(
+                    game.native_client_entity_target(entity_ref),
+                    Some(
+                        sunrise_gameplay_common::game::commands_common::Target::Item(neg_id as u32)
+                    )
+                );
                 assert_eq!(game.entity_is_on_fire(entity_ref), Some(true));
+                set_stack(
+                    game,
+                    neg_id,
+                    r#"{id:"minecraft:stick",count:1,components:{"minecraft:damage_resistant":{types:"minecraft:in_fire"}}}"#,
+                );
+                assert!(!game.dropped_item_is_on_fire(&game.common.entities.dropped[0]));
+                assert_eq!(game.entity_is_on_fire(entity_ref), Some(false));
             },
         );
     }
