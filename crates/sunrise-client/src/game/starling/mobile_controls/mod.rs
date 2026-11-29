@@ -944,7 +944,9 @@ impl Game<'_> {
         }
         if name == "mouse.scroll.up" || name == "mouse.scroll.down" {
             if down {
-                let delta = if name == "mouse.scroll.up" { 8.0 } else { 1.0 };
+                // The wheel's direction, as MouseHandler.onScroll gives it: only its sign counts
+                // (up is the slot before), so the old 8-for-minus-one scrolled both ways up.
+                let delta = if name == "mouse.scroll.up" { 1.0 } else { -1.0 };
                 let next = sunrise_client::mouse::ScrollWheelHandler::next_selection(
                     delta,
                     self.selected as i32,
