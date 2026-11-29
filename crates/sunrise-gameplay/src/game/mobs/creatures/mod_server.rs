@@ -5177,7 +5177,16 @@ impl crate::game::ServerGame<'_> {
         let id = u32::try_from(self.common.player.as_ref()?.entity_id).ok()?;
         Some((uuid, id))
     }
+    #[inline(always)]
     pub fn player_view(&self) -> Option<PlayerView> {
+        self.player_view_body()
+    }
+
+    #[expect(
+        clippy::needless_arbitrary_self_type,
+        reason = "Exclude the helper from replacement without forcing inlining"
+    )]
+    fn player_view_body(self: &Self) -> Option<PlayerView> {
         if self.server.lan_acting_fake {
             return None;
         }
@@ -5245,36 +5254,47 @@ impl crate::game::ServerGame<'_> {
             sleep_timer: self.common.sleep_timer,
             passenger: self.common.riding.is_some(),
             riding_vehicle: self.common.riding,
-            vehicle: self.common.riding.and_then(|id| {
-                if let Some(b) = self.common.entities.boats.iter().find(|b| b.core.id == id) {
-                    // A boat's box: 1.375 wide and 0.5625 high around its position.
-                    let w = 0.6875;
-                    return Some(sunrise_sim::mobs::Vehicle {
-                        nautilus: false,
-                        bounds: Aabb::new(
-                            Vec3::new(
-                                b.core.position.x - w,
-                                b.core.position.y,
-                                b.core.position.z - w,
-                            ),
-                            Vec3::new(
-                                b.core.position.x + w,
-                                b.core.position.y + 0.5625,
-                                b.core.position.z + w,
-                            ),
-                        ),
-                        velocity: b.core.velocity,
-                    });
-                }
-                let m = self.common.entities.mobs.iter().find(|m| m.core.id == id)?;
-                matches!(m.species(), Species::Nautilus | Species::ZombieNautilus).then(|| {
-                    sunrise_sim::mobs::Vehicle {
-                        nautilus: true,
-                        bounds: m.bounds(),
-                        velocity: m.core.velocity,
-                    }
-                })
-            }),
+            vehicle: self
+                .common
+                .riding
+                .and_then(|id| self.mob_player_vehicle(id)),
+        })
+    }
+    #[expect(
+        clippy::needless_arbitrary_self_type,
+        reason = "Exclude the helper from replacement without forcing inlining"
+    )]
+    pub(in crate::game) fn mob_player_vehicle(
+        self: &Self,
+        id: u32,
+    ) -> Option<sunrise_sim::mobs::Vehicle> {
+        if let Some(b) = self.common.entities.boats.iter().find(|b| b.core.id == id) {
+            // A boat's box: 1.375 wide and 0.5625 high around its position.
+            let w = 0.6875;
+            return Some(sunrise_sim::mobs::Vehicle {
+                nautilus: false,
+                bounds: Aabb::new(
+                    Vec3::new(
+                        b.core.position.x - w,
+                        b.core.position.y,
+                        b.core.position.z - w,
+                    ),
+                    Vec3::new(
+                        b.core.position.x + w,
+                        b.core.position.y + 0.5625,
+                        b.core.position.z + w,
+                    ),
+                ),
+                velocity: b.core.velocity,
+            });
+        }
+        let m = self.common.entities.mobs.iter().find(|m| m.id == id)?;
+        matches!(m.species(), Species::Nautilus | Species::ZombieNautilus).then(|| {
+            sunrise_sim::mobs::Vehicle {
+                nautilus: true,
+                bounds: m.bounds(),
+                velocity: m.velocity,
+            }
         })
     }
     pub(in crate::game) fn projectile_hit_landed(
@@ -9875,4 +9895,4 @@ thread_local! {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub use borrowed_tick::BORROWED_MOB_YIELDS;
+pub use borrowed_tick::{BORROWED_MOB_REFRESHES, BORROWED_MOB_YIELDS, FORCE_LEGACY_MOB_REFRESH};

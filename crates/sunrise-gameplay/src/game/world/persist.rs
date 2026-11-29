@@ -1555,8 +1555,7 @@ impl crate::game::ServerGame<'_> {
             .retain(|m| !gone.contains(&m.core.id));
         self.common
             .persist
-            .off_level
-            .retain(|id, _| !gone.contains(id));
+            .retain_off_level_payloads(|id, _| !gone.contains(id));
         for &id in gone {
             self.common.release_vehicle_container(id);
         }

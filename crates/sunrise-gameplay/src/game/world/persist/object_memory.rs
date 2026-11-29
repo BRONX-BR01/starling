@@ -1111,7 +1111,9 @@ impl crate::game::ServerGame<'_> {
         id: u32,
         object: OffLevel,
     ) {
-        self.common.persist.off_level.insert(id, object);
+        self.common
+            .persist
+            .insert_refused_object(self.common.dim.key(), id, object);
     }
 
     /// Trace only edges touching off-level objects. A rejected leaf is owned
@@ -1190,13 +1192,13 @@ impl crate::game::ServerGame<'_> {
 
     #[inline(always)]
     fn retire_unreferenced_refused_object(&mut self, id: u32) {
-        self.common.persist.off_level.remove(&id);
+        self.common.persist.take_refused_object(id);
         self.forget_entity(id);
     }
 
     #[inline(always)]
     pub(in crate::game::server_side) fn retire_unreferenced_vehicle(&mut self, id: u32) {
-        self.common.persist.removed_vehicles.remove(&id);
+        self.common.persist.remove_retained_vehicle(id);
         self.forget_entity(id);
     }
 }
