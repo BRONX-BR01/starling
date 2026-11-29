@@ -895,6 +895,54 @@ impl World {
     pub fn block_with_chunk(&self, x: i32, y: i32, z: i32, chunk: Option<&Chunk>) -> BlockStateId {
         chunk.map_or(self.air, |chunk| chunk.block(x & 15, y, z & 15))
     }
+    /// Reads all six cardinal neighbours of `(x, y, z)` in `Direction::ALL`
+    /// order (`Down`, `Up`, `North`, `South`, `West`, `East`) using a single
+    /// chunk and section lookup whenever `(x, y, z)` is interior to its section.
+    #[inline]
+    pub fn cardinal_blocks(&self, x: i32, y: i32, z: i32) -> [BlockStateId; 6] {
+        let (lx, lz) = (x & 15, z & 15);
+        if (1..=14).contains(&lx) && (1..=14).contains(&lz) {
+            let Some(chunk) = self.chunk_at(x >> 4, z >> 4) else {
+                return [self.air; 6];
+            };
+            let rel_y = y - chunk.min_y();
+            let ly = rel_y & 15;
+            if rel_y >= 1
+                && (1..=14).contains(&ly)
+                && let Some(section) = chunk.sections.get((rel_y >> 4) as usize)
+            {
+                let blocks = &section.blocks;
+                if blocks.palette_len() == 1 {
+                    return [BlockStateId(blocks.get(0)); 6];
+                }
+                let idx = (ly as usize) << 8 | (lz as usize) << 4 | (lx as usize);
+                return [
+                    BlockStateId(blocks.get(idx - 256)),
+                    BlockStateId(blocks.get(idx + 256)),
+                    BlockStateId(blocks.get(idx - 16)),
+                    BlockStateId(blocks.get(idx + 16)),
+                    BlockStateId(blocks.get(idx - 1)),
+                    BlockStateId(blocks.get(idx + 1)),
+                ];
+            }
+            return [
+                chunk.block(lx, y - 1, lz),
+                chunk.block(lx, y + 1, lz),
+                chunk.block(lx, y, lz - 1),
+                chunk.block(lx, y, lz + 1),
+                chunk.block(lx - 1, y, lz),
+                chunk.block(lx + 1, y, lz),
+            ];
+        }
+        [
+            self.block(x, y - 1, z),
+            self.block(x, y + 1, z),
+            self.block(x, y, z - 1),
+            self.block(x, y, z + 1),
+            self.block(x - 1, y, z),
+            self.block(x + 1, y, z),
+        ]
+    }
     /// Whether a block of the box `lo..=hi` may match, from the palettes of
     /// the sections it reaches (a palette of the whole registry may hold
     /// anything): `false` means [`Self::block`] matches in none of its cells,
@@ -1625,6 +1673,58 @@ mod tests {
         assert!(world.dirty_sections.contains(&(0, sy, 1)));
         assert!(world.dirty_sections.contains(&(1, sy, 1)));
         assert!(!world.dirty_sections.contains(&(1, sy + 4, 0)));
+    }
+
+    #[test]
+    fn cardinal_blocks_matches_individual_reads_everywhere() {
+        let mut world = World::new(BlockStateId(0), 0);
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                if (cx, cz) == (1, 1) {
+                    continue; // Leave one neighbour unloaded.
+                }
+                let mut chunk = Chunk::empty(cx, cz);
+                Arc::make_mut(&mut chunk.sections[4]).blocks =
+                    crate::chunk::Section::from_blocks(&[7; 4096]); // uniform section at y = 0..16
+                for y in 15..=33 {
+                    for z in 0..16 {
+                        for x in 0..16 {
+                            let v = ((cx + 2) * 1000 + (cz + 2) * 100 + y * 5 + x + z) as u32;
+                            chunk.set(x, y, z, v);
+                        }
+                    }
+                }
+                world.chunks.insert((cx, cz), Arc::new(chunk));
+            }
+        }
+        // Sample interior, uniform section, section boundary, chunk border, build limit, and unloaded.
+        let samples = [
+            (7, 8, 7),
+            (7, 16, 7),
+            (7, 15, 7),
+            (7, 24, 7),
+            (0, 24, 7),
+            (15, 24, 15),
+            (16, 24, 16),
+            (7, -64, 7),
+            (7, 319, 7),
+            (7, 320, 7),
+        ];
+        for (x, y, z) in samples {
+            let expected = [
+                world.block(x, y - 1, z),
+                world.block(x, y + 1, z),
+                world.block(x, y, z - 1),
+                world.block(x, y, z + 1),
+                world.block(x - 1, y, z),
+                world.block(x + 1, y, z),
+            ];
+            assert_eq!(
+                world.cardinal_blocks(x, y, z),
+                expected,
+                "mismatch at ({x}, {y}, {z})"
+            );
+        }
     }
 }
 
