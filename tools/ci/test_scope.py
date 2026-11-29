@@ -106,6 +106,7 @@ READERS = {
         "crates/sunrise-client/src", "crates/sunrise-gameplay-common/src", "crates/sunrise-gameplay/src",
         "crates/sunrise-client-gameplay/src", "crates/sunrise-mod-vocab/src",
     ],
+    "sunrise-items": ["crates/sunrise-core/src/prepared_test_root.rs"],
     "sunrise-mod-api": MOD_API_GEN,
     "sunrise-mod-api-gen": [
         *MOD_API_GEN,
