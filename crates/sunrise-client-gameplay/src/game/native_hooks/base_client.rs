@@ -290,18 +290,55 @@ impl crate::game::ClientGame<'_> {
     }
     /// Item `item`'s icon (`mymod:machine`) with its top left at `at`,
     /// `size` GUI pixels square (16 in a slot); false for an unknown item.
-    pub(in crate::game) fn native_item(
+    /// Resolve `key` once per loaded resource pack to its canonical item id and whether it
+    /// exists in `self.common.res.items()`, reusing the registry's `Arc<str>` allocation.
+    pub(in crate::game) fn cached_gui_item_key(
+        &self,
+        key: mod_api::ItemKey,
+    ) -> Option<(Arc<str>, bool)> {
+        let pack_id = Arc::as_ptr(&self.client.client_pack.item_renderer) as usize;
+        let mut cache = self.client.gui_item_key_cache.borrow_mut();
+        if cache.0 != pack_id {
+            cache.1.clear();
+            cache.0 = pack_id;
+        }
+        if let Some(cached) = cache.1.get(&key) {
+            return cached.clone();
+        }
+        let resolved = mod_api::__private::item_key_id(key).map(|id| {
+            if let Some((canonical, _)) = self.common.res.items().items.get_key_value(id) {
+                (Arc::clone(canonical), true)
+            } else {
+                (Arc::from(id), false)
+            }
+        });
+        cache.1.insert(key, resolved.clone());
+        resolved
+    }
+
+    pub(in crate::game) fn native_item_registered(
         &self,
         batch: &mut HudBatch,
-        item: &str,
+        item: Arc<str>,
         at: [f32; 2],
         size: f32,
     ) -> bool {
-        if self.common.res.items().get(item).is_none() {
-            return false;
-        }
         let start = batch.vertices.len();
-        self.draw_item_model(batch, &ItemStack::new(item, 1), at[0], at[1], 0);
+        self.draw_item_model(
+            batch,
+            &ItemStack {
+                item,
+                count: 1,
+                damage: 0,
+                extra: None,
+            },
+            at[0],
+            at[1],
+            0,
+        );
+        // Intentional: skipping `scale_since` at the native 16px size is the exact path;
+        // `scale_since` at factor 1.0 subtracts and re-adds the pivot in `f32` (1-ULP drift)
+        // and splits tail scissor runs.
         if size != 16.0 {
             batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
         }
@@ -352,15 +389,17 @@ impl crate::game::ClientGame<'_> {
         stack.extra = Some(Box::new(data));
         let start = batch.vertices.len();
         self.draw_item_model(batch, &stack, at[0], at[1], 0);
+        // Intentional: skipping `scale_since` at 16px is the exact path (avoids 1-ULP pivot
+        // drift and tail-scissor splits from `scale_since` at factor 1.0).
         if size != 16.0 {
             batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
         }
         true
     }
     /// Draw a stack and its slot decorations, except the count, at `at`,
-    /// `size` GUI pixels square. False when nothing was drawn: an unknown item
-    /// or an empty stack (air, or a count of 0, as `ItemStack.isEmpty`).
-    pub(in crate::game) fn native_item_stack(
+    /// `size` GUI pixels square, when the caller has already verified `stack.item`
+    /// exists in `self.common.res.items()`. False for an empty stack (air or count 0).
+    pub(in crate::game) fn native_item_stack_registered(
         &self,
         batch: &mut HudBatch,
         stack: &ItemStack,
@@ -372,12 +411,11 @@ impl crate::game::ClientGame<'_> {
         if &*stack.item == "minecraft:air" || stack.count == 0 {
             return false;
         }
-        if self.common.res.items().get(&stack.item).is_none() {
-            return false;
-        }
         let start = batch.vertices.len();
         self.draw_item_model(batch, stack, at[0], at[1], 0);
         self.draw_item_decorations(batch, stack, at[0], at[1], Some(""));
+        // Intentional: skipping `scale_since` at 16px is the exact path (avoids 1-ULP pivot
+        // drift and tail-scissor splits from `scale_since` at factor 1.0).
         if size != 16.0 {
             batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
         }

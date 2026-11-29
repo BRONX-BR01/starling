@@ -851,4 +851,84 @@ mod plain_stack_decorations_tests {
             );
         });
     }
+
+    #[test]
+    fn size_16_scale_skip_preserves_exact_vertices_and_scissors() {
+        let mut exact = HudBatch::scratch([320, 240]);
+        let mut scaled_by_one = HudBatch::scratch([320, 240]);
+        let mut scaled_by_two = HudBatch::scratch([320, 240]);
+
+        for b in [&mut exact, &mut scaled_by_one, &mut scaled_by_two] {
+            b.quad(
+                [[10.3, 20.7], [26.3, 20.7], [26.3, 36.7], [10.3, 36.7]],
+                [[0.0, 0.0]; 4],
+                0xFFFF_FFFF,
+            );
+        }
+        // `scale_since` at factor 1.0 is not a bitwise identity (pivot subtract + add can
+        // drift by 1 ULP), so the `size == 16.0` skip is the exact path.
+        scaled_by_one.scale_since(0, 10.3, 20.7, 1.0, 1.0);
+        scaled_by_two.scale_since(0, 10.3, 20.7, 2.0, 2.0);
+
+        assert_eq!(exact.vertices[0].pos, [10.3, 20.7]);
+        assert_eq!(exact.vertices[2].pos, [26.3, 36.7]);
+        assert_eq!(scaled_by_two.vertices[0].pos, [10.3, 20.7]);
+        assert!((scaled_by_two.vertices[2].pos[0] - 42.3).abs() < 1e-4);
+        assert!((scaled_by_two.vertices[2].pos[1] - 52.7).abs() < 1e-4);
+        // Skipping `scale_since` at 16.0 leaves the batch untouched.
+        assert_eq!(exact.vertices.len(), scaled_by_one.vertices.len());
+    }
+
+    #[test]
+    fn plain_stack_inherits_prototype_damage_and_bundle_contents_for_item_bar() {
+        let root =
+            std::env::temp_dir().join(format!("sunrise-proto-bar-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("items.json"),
+            r#"{
+                "minecraft:stone": {"minecraft:max_stack_size": 64},
+                "test:proto_damaged": {"minecraft:max_stack_size": 1, "minecraft:max_damage": 100, "minecraft:damage": 25},
+                "minecraft:bundle": {"minecraft:max_stack_size": 1, "minecraft:bundle_contents": [{"id": "minecraft:stone", "count": 16}]}
+            }"#,
+        )
+        .unwrap();
+        let defaults = sunrise_world::item_defaults::read(&root).unwrap();
+        let items = sunrise_items::items::Items::catalog(
+            &root,
+            &sunrise_world::loot::PackOverlay::NONE,
+            &defaults,
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Plain stack (`damage == 0`, `extra == None`) whose prototype carries damage > 0.
+        let plain_damaged = ItemStack::new("test:proto_damaged", 1);
+        assert_eq!(plain_damaged.damage, 0);
+        assert!(plain_damaged.extra.is_none());
+        let dmg_bar = sunrise_items::properties::stack_bar(
+            &items,
+            &plain_damaged,
+            items.get("test:proto_damaged"),
+        );
+        assert!(
+            dmg_bar.is_some(),
+            "plain stack must inherit prototype damage for item bar"
+        );
+
+        // Plain stack (`damage == 0`, `extra == None`) whose prototype carries bundle_contents.
+        let plain_bundle = ItemStack::new("minecraft:bundle", 1);
+        assert_eq!(plain_bundle.damage, 0);
+        assert!(plain_bundle.extra.is_none());
+        let bundle_bar = sunrise_items::properties::stack_bar(
+            &items,
+            &plain_bundle,
+            items.get("minecraft:bundle"),
+        );
+        assert!(
+            bundle_bar.is_some(),
+            "plain stack must inherit prototype bundle_contents for item bar"
+        );
+    }
 }

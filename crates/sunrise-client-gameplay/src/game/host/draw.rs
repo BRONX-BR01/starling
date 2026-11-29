@@ -42,11 +42,11 @@ impl DrawContext for GameDrawContext<'_, '_> {
     }
     #[inline]
     fn item_model(&mut self, item: ItemKey, model: &str, at: [f32; 2], size: f32) -> bool {
-        let Some(item) = mod_api::__private::item_key_id(item) else {
+        let Some((item, true)) = self.game.cached_gui_item_key(item) else {
             return false;
         };
         self.game
-            .native_item_model(&mut *self.surface, item, model, at, size)
+            .native_item_model(&mut *self.surface, &item, model, at, size)
     }
     #[inline]
     fn quad(&mut self, points: [[f32; 2]; 4], argb: u32) {
@@ -68,10 +68,11 @@ impl DrawContext for GameDrawContext<'_, '_> {
     }
     #[inline]
     fn item(&mut self, item: ItemKey, at: [f32; 2], size: f32) -> bool {
-        let Some(item) = mod_api::__private::item_key_id(item) else {
+        let Some((item, true)) = self.game.cached_gui_item_key(item) else {
             return false;
         };
-        self.game.native_item(&mut *self.surface, item, at, size)
+        self.game
+            .native_item_registered(&mut *self.surface, item, at, size)
     }
     #[inline]
     fn text(&mut self, text: &str, at: [f32; 2], argb: u32, shadow: bool) {
@@ -127,11 +128,14 @@ impl DrawContext for GameDrawContext<'_, '_> {
     }
     #[inline]
     fn item_stack(&mut self, stack: &ItemStack, at: [f32; 2], size: f32) -> bool {
-        let Ok(stack) = sunrise_gameplay_common::game::api_values::stack_value(stack) else {
+        let Some((item, true)) = self.game.cached_gui_item_key(stack.item()) else {
+            return false;
+        };
+        let Ok(stack) = sunrise_gameplay_common::game::api_values::encode_stack(stack, item) else {
             return false;
         };
         self.game
-            .native_item_stack(&mut *self.surface, &stack, at, size)
+            .native_item_stack_registered(&mut *self.surface, &stack, at, size)
     }
     #[inline]
     fn draw_gui(
@@ -224,7 +228,10 @@ impl DrawContext for GameDrawContext<'_, '_> {
     }
     #[inline]
     fn gui_draw_item_with(&mut self, stack: &ItemStack, at: [f32; 2], text: Option<&str>) {
-        let Ok(stack) = sunrise_gameplay_common::game::api_values::stack_value(stack) else {
+        let Some((item, _)) = self.game.cached_gui_item_key(stack.item()) else {
+            return;
+        };
+        let Ok(stack) = sunrise_gameplay_common::game::api_values::encode_stack(stack, item) else {
             return;
         };
         self.game
