@@ -4,15 +4,27 @@ use super::super::MobWorld;
 use super::Fluids;
 use crate::blocks::Fluid;
 use sunrise_core::geometry::{Aabb, Vec3};
+use sunrise_world::registry::BlockStateId;
 
 impl MobWorld<'_> {
     /// FluidState.getHeight: a full block under the same fluid, else amount / 9.
     pub fn fluid_height(&self, x: i32, y: i32, z: i32) -> (Fluid, f64) {
-        let f = self.facts.get(self.world.block(x, y, z));
+        self.fluid_height_with(|x, y, z| self.world.block(x, y, z), x, y, z)
+    }
+    /// [`Self::fluid_height`] reading blocks through `block_at`, so a caller that holds the
+    /// one chunk its box is in need not look the chunk up for every cell.
+    fn fluid_height_with(
+        &self,
+        block_at: impl Fn(i32, i32, i32) -> BlockStateId,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> (Fluid, f64) {
+        let f = self.facts.get(block_at(x, y, z));
         if f.fluid == Fluid::None {
             return (Fluid::None, 0.0);
         }
-        let above = self.facts.get(self.world.block(x, y + 1, z));
+        let above = self.facts.get(block_at(x, y + 1, z));
         if above.fluid == f.fluid {
             return (f.fluid, 1.0);
         }
@@ -92,17 +104,7 @@ impl MobWorld<'_> {
             Some(chunk) => chunk.block(x & 15, y, z & 15),
             None => self.world.block(x, y, z),
         };
-        let fluid_height_at = |x: i32, y: i32, z: i32| {
-            let f = self.facts.get(block_at(x, y, z));
-            if f.fluid == Fluid::None {
-                return (Fluid::None, 0.0);
-            }
-            let above = self.facts.get(block_at(x, y + 1, z));
-            if above.fluid == f.fluid {
-                return (f.fluid, 1.0);
-            }
-            (f.fluid, f64::from(f.fluid_level) / 9.0)
-        };
+        let fluid_height_at = |x: i32, y: i32, z: i32| self.fluid_height_with(block_at, x, y, z);
         for x in x0..=x1 {
             for y in y0..=y1 {
                 for z in z0..=z1 {
@@ -241,5 +243,59 @@ mod tests {
         assert!(shallow.in_lava && !shallow.eye_in_lava);
         assert!(near(shallow.lava, 2.0 + 8.0 / 9.0 - 2.5));
         assert!(boat.in_water && near(boat.water, depth));
+    }
+    /// A zombie box over a chunk border reads the cells of both chunks. Lava fills x 14..=15
+    /// and water x 16..=17 (chunks 0 and 1), z 0..=4, y 0..=2, so each surface is at 2 + 8/9 and
+    /// the zombie standing at y 1 is 1 + 8/9 deep in each, in both at once; its eyes (y + 1.74)
+    /// are in the water of the column x 16 (the box centre), not the lava. Water alone fills x
+    /// 32..=33 (x 32 is chunk 2's first column, x 31 chunk 1's last): a box centred at x 32 has its eyes and feet in the water, one centred at 31.9
+    /// has its feet in the water of the far chunk and its eyes in the air of the near one.
+    #[test]
+    #[ignore = "daily"]
+    fn a_box_over_a_chunk_border_reads_both_chunks() {
+        let build = |world: &mut crate::world::World,
+                     registry: &sunrise_world::registry::BlockRegistry| {
+            for chunk in 0..=2 {
+                world
+                    .chunks
+                    .insert((chunk, 0), Arc::new(crate::chunk::Chunk::empty(chunk, 0)));
+            }
+            let lava = registry.default_state("minecraft:lava").unwrap();
+            let water = registry.default_state("minecraft:water").unwrap();
+            for z in 0..=4 {
+                for y in 0..=2 {
+                    for (x, state) in [(14, lava), (15, lava), (16, water), (17, water)] {
+                        world.set(x, y, z, state).unwrap();
+                    }
+                    for x in [32, 33] {
+                        world.set(x, y, z, water).unwrap();
+                    }
+                }
+            }
+        };
+        let mut seen = None;
+        let ran = crate::mobs::world::with_built_test_world(&[], build, |w, types| {
+            let kind = Arc::new(types.types["minecraft:zombie"].clone());
+            let at = |x: f64| {
+                let m = Mob::new(1, kind.clone(), Vec3::new(x, 1.0, 2.5), 0.0);
+                w.fluids(m.bounds(), 1.0 + m.eye_height())
+            };
+            seen = Some([at(16.0), at(32.0), at(31.9)]);
+        });
+        if !ran {
+            eprintln!("Prepared mob data unavailable; the chunk border checks did not run");
+            return;
+        }
+        let [both, far, far_feet_only] = seen.expect("the world ran");
+        let depth = 2.0 + 8.0 / 9.0 - 1.0;
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(both.in_water && both.in_lava);
+        assert!(near(both.water, depth) && near(both.lava, depth));
+        assert!(both.eye_in_water && !both.eye_in_lava);
+        assert!(far.in_water && !far.in_lava && near(far.water, depth));
+        assert!(far.eye_in_water);
+        assert!(far_feet_only.in_water && !far_feet_only.in_lava);
+        assert!(near(far_feet_only.water, depth));
+        assert!(!far_feet_only.eye_in_water && !far_feet_only.eye_in_lava);
     }
 }

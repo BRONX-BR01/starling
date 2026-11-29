@@ -712,14 +712,19 @@ impl Mob {
                 super::species::Baby::None => {}
             }
         }
-        // Single dispatch on species-specific pose/size overrides instead of 9 sequential branches.
+        // The size every sized mob (slime, shulker, salmon, polar bear) scales its box by.
+        let size_scale = (self.extra.size > 0).then_some(self.extra.size as f32);
         match species {
+            // Goat.getDefaultDimensions: a long jump scales the box by 0.7.
             super::Species::Goat if pose == mod_api::Pose::LongJumping => {
                 (w, h, e) = (w * 0.7_f32, h * 0.7_f32, e * 0.7_f32);
             }
+            // Camel.getDefaultDimensions: a sitting camel is lower.
             super::Species::Camel | super::Species::CamelHusk if pose == mod_api::Pose::Sitting => {
                 (w, h, e) = super::camel::sitting_dims(self.is_baby());
             }
+            // Warden.getDefaultDimensions returns fixed dimensions while digging
+            // or emerging: EntityDimensions.scale leaves every component alone.
             super::Species::Warden if super::warden::digging_or_emerging(self) => {
                 return (f64::from(w), 1.0, f64::from(0.85_f32));
             }
@@ -732,34 +737,37 @@ impl Mob {
                 let s = 1.0 + 0.15 * self.extra.size as f32;
                 (w, h, e) = (w * s, h * s, e * s);
             }
+            // Shulker.getDefaultDimensions: the last scale, over everything
+            // above, is the lid opening upward on a shell attached to the floor.
             super::Species::Shulker => {
-                if self.extra.size > 0 {
-                    let s = self.extra.size as f32;
+                if let Some(s) = size_scale {
                     (w, h, e) = (w * s, h * s, e * s);
                 }
                 if let Some(s) = super::shulker::peek_height_scale(self) {
                     (h, e) = (h * s, e * s);
                 }
             }
+            // Salmon.getDefaultDimensions: the variant's bounding box scale (small
+            // 0.5, medium 1.0, large 1.5) over the whole fish box.
             super::Species::Salmon => {
-                if self.extra.size > 0 {
-                    let s = self.extra.size as f32;
+                if let Some(s) = size_scale {
                     (w, h, e) = (w * s, h * s, e * s);
                 }
                 let s = super::aquatic::salmon_scale(self.extra.variant);
                 (w, h, e) = (w * s, h * s, e * s);
             }
+            // PolarBear.getDefaultDimensions: the rear-up animation scales the box
+            // by (1, 1 + clientSideStandAnimation / 6), so a bear at full height is
+            // twice as tall, with its eyes twice as high and the same width.
             super::Species::PolarBear => {
-                if self.extra.size > 0 {
-                    let s = self.extra.size as f32;
+                if let Some(s) = size_scale {
                     (w, h, e) = (w * s, h * s, e * s);
                 }
                 let f = super::polar_bear::stand_box_scale(self);
                 (h, e) = (h * f, e * f);
             }
             _ => {
-                if self.extra.size > 0 {
-                    let s = self.extra.size as f32;
+                if let Some(s) = size_scale {
                     (w, h, e) = (w * s, h * s, e * s);
                 }
             }
