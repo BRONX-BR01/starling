@@ -346,7 +346,7 @@ fn body_identity(body: MembershipBody<'_>) -> (BodyTag, u32, JoinSeq) {
         MembershipBody::Tnt(e) => (BodyTag::Tnt, e.id, e.join_seq()),
         MembershipBody::Falling(e) => (BodyTag::Falling, e.id, e.join_seq()),
         MembershipBody::Rocket(e) => (BodyTag::Rocket, e.id, e.join_seq()),
-        MembershipBody::Trident(e) => (BodyTag::Trident, e.id, e.join_seq()),
+        MembershipBody::Trident(e) => (BodyTag::Trident, e.core.id, e.join_seq()),
         MembershipBody::Spawner(e) => (BodyTag::Spawner, e.id, e.join_seq()),
         MembershipBody::Cloud(e) => (BodyTag::Cloud, e.id, e.join_seq()),
         MembershipBody::Bolt(e) => (BodyTag::Bolt, e.id, e.join_seq()),
@@ -786,7 +786,7 @@ fn raw_storage_census(
             dim,
             &sources,
             Kind::Trident,
-            (e.id, e.join_seq()),
+            (e.core.id, e.join_seq()),
             BodyTag::Trident,
             plain,
         ));
@@ -2014,7 +2014,7 @@ fn legacy_kind(game: &ServerGame<'_>, handle: EntityHandle) -> (Kind, u32) {
         EntityHandle::Orb(i) => (Kind::Orb, game.common.entities.orbs[i].id),
         EntityHandle::Projectile(i) => (Kind::Projectile, game.common.entities.projectiles[i].id),
         EntityHandle::Rocket(i) => (Kind::Rocket, game.common.entities.rockets[i].id),
-        EntityHandle::Trident(i) => (Kind::Trident, game.common.entities.tridents[i].id),
+        EntityHandle::Trident(i) => (Kind::Trident, game.common.entities.tridents[i].core.id),
         EntityHandle::General(i) => (Kind::General, game.common.entities.general.rows[i].id),
     }
 }

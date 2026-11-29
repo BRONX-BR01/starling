@@ -284,7 +284,7 @@ macro_rules! define_level_sources {
         ) -> Result<(), WalkError> {
             $(for row in $sources$(.$field)+.iter() {
                 let owner = Owner { dimension, kind: Kind::$kind };
-                visit(LevelBody::new(owner, row.join_seq(), row.id, MembershipBody::$kind(row)))?;
+                visit(LevelBody::new(owner, row.join_seq(), resident_id!($kind, row), MembershipBody::$kind(row)))?;
             })*
             if let Some(row) = $sources.entities.dragon.as_ref() {
                 let owner = Owner { dimension, kind: Kind::Dragon };
