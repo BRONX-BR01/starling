@@ -302,12 +302,15 @@ fn apply_loaded(guest: &mut Guest, level: &Level) {
     if let Some(data) = saved_attachments(level) {
         guest.attachments.read_saved_over(data.clone());
     }
-    draw_loaded_enchantment_seed(guest);
+    if level.player_extra.is_some() {
+        draw_loaded_enchantment_seed(guest);
+    }
 }
 
 /// `Player.readAdditionalSaveData`: a saved `XpSeed` that is missing or 0 is drawn as the data
 /// loads, from the player's own random, before anything can read the loaded player (#6705). A
-/// player with no saved data is never read and keeps 0. Without a body yet, the draw comes from
+/// player with no saved data (no `player_extra`, as `load_owner` applies a new world's level)
+/// is never read and keeps 0. Without a body yet, the draw comes from
 /// the stream the first body will own, which [`Guest::loaded_random`] hands to it.
 fn draw_loaded_enchantment_seed(guest: &mut Guest) {
     use sunrise_core::random::{EntityRandom, RandomSource as _};
@@ -960,6 +963,11 @@ mod tests {
             let offers = crate::stations::enchant_offers(&e, &items, seed, 0, Some(&sword));
             assert_eq!(offers.costs, vanilla_costs(seed), "seed {seed}");
         }
+
+        // A level without a player record (a new world's owner) is applied but loads nothing.
+        let mut fresh = guest();
+        apply_loaded(&mut fresh, &Level::default());
+        assert_eq!((fresh.xp_seed, fresh.loaded_random.is_none()), (0, true));
 
         // An import (an inventory or experience restore) applies a record but loads nothing.
         let mut imported = guest();
