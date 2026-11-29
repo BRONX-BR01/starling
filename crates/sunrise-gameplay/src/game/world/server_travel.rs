@@ -197,6 +197,7 @@ macro_rules! server_ctx {
             collision: Some($s.common.collision),
             border: &$s.common.border,
             streaming: Some(&$s.server.streaming),
+            ticking: Some($s.server.chunk_ticking.tickets.levels()),
         }
     }};
 }
@@ -1865,6 +1866,7 @@ impl crate::game::ServerGame<'_> {
             collision: Some(self.common.collision),
             border: &self.common.border,
             streaming: Some(&self.server.streaming),
+            ticking: Some(self.server.chunk_ticking.tickets.levels()),
         }
     }
 }

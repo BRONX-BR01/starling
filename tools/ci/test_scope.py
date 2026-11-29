@@ -74,8 +74,10 @@ READERS = {
         "crates/sunrise-gameplay/src", "crates/sunrise-mod-vocab/src/hooks", "crates/sunrise-world/src",
         "docs/api/launch-reference.md", "docs/modding/examples/src/worldgen.rs",
     ],
+    # The parked-level import test reads the hub's JVM kit cases.
     "sunrise-gameplay": [
-        "crates/sunrise-core/src/prepared_test_root.rs", "crates/sunrise-mod-vocab/src/hooks", "tests/fixtures",
+        "crates/sunrise-core/src/prepared_test_root.rs", "crates/sunrise-mod-vocab/src/hooks",
+        "crates/sunrise-sim/src/lan/hub/chunk_send_cases.json", "tests/fixtures",
     ],
     # Its prepared-data dailies include the shared prepared-root boundary.
     "sunrise-client-gameplay": [

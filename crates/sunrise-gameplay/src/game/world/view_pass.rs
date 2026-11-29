@@ -112,6 +112,7 @@ impl crate::game::ServerGame<'_> {
             collision: Some(self.common.collision),
             border: &self.common.border,
             streaming: Some(&self.server.streaming),
+            ticking: Some(self.server.chunk_ticking.tickets.levels()),
         };
         host.hub.viewed_pass(&mut ctx);
     }

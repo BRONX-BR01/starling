@@ -372,6 +372,7 @@ pub(crate) mod tests {
             collision: Some(game.common.collision),
             border: &game.common.border,
             streaming: None,
+            ticking: None,
         };
         game.server
             .lan

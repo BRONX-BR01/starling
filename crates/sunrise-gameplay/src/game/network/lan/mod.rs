@@ -1883,6 +1883,7 @@ impl crate::game::ServerGame<'_> {
                 collision: Some(self.common.collision),
                 border: &self.common.border,
                 streaming: Some(&self.server.streaming),
+                ticking: Some(self.server.chunk_ticking.tickets.levels()),
             };
             host.hub.movement_checks = (
                 self.common
@@ -2070,6 +2071,13 @@ impl crate::game::ServerGame<'_> {
     pub fn lan_broadcast_changes(&mut self) -> Option<usize> {
         if let Some(host) = self.server.lan.as_mut() {
             host.hub.broadcast_changes(&mut self.common.world);
+            // `ChunkMap.tick` right after: each player's view follows it.
+            let ticking = self.server.chunk_ticking.tickets.levels();
+            host.hub.update_views(
+                &self.common.world,
+                Some(&self.server.streaming),
+                Some(&ticking),
+            );
         }
         self.common.world.block_log.as_ref().map(Vec::len)
     }
@@ -2386,6 +2394,7 @@ impl crate::game::ServerGame<'_> {
                     collision: Some(self.common.collision),
                     border: &self.common.border,
                     streaming: Some(&self.server.streaming),
+                    ticking: Some(self.server.chunk_ticking.tickets.levels()),
                 };
                 host.hub.movement_checks = (
                     self.common
@@ -2746,6 +2755,7 @@ impl crate::game::ServerGame<'_> {
                     collision: Some(self.common.collision),
                     border: &self.common.border,
                     streaming: Some(&self.server.streaming),
+                    ticking: Some(self.server.chunk_ticking.tickets.levels()),
                 }
             }};
         }

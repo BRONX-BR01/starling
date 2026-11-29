@@ -217,6 +217,10 @@ pub struct Parked {
 }
 
 impl Parked {
+    /// The parked level's ticket levels, for its readiness to send (`lan::hub::LevelNow`).
+    pub(in crate::game) fn ticket_levels(&self) -> sunrise_sim::ticket_levels::Levels {
+        self.chunk_ticking.tickets.levels()
+    }
     #[cfg(test)]
     pub(in crate::game::server_side) fn replace_save_for_test(&mut self, save: Arc<SaveDir>) {
         self.save = save;
