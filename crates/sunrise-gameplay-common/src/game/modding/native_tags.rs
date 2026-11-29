@@ -61,10 +61,6 @@ pub fn snapshot_members<K, T>(
     members(tag, |name| items.tag_members(registry, name), key)
 }
 
-/// Read a tag's member identifiers from the loaded `Items` tag tables for a known built-in
-/// registry (`minecraft:item`, `minecraft:block`, `minecraft:fluid`, `minecraft:entity_type`,
-/// `minecraft:worldgen/biome`, `minecraft:enchantment`, `minecraft:worldgen/structure`,
-/// `minecraft:potion`, `minecraft:damage_type`, `minecraft:world_clock`).
 /// The engine's tag table for a vanilla registry identifier, where Sunrise keeps its tags in
 /// [`Items`].
 fn items_tag_registry(registry: &Identifier) -> Option<TagRegistry> {
@@ -83,6 +79,10 @@ fn items_tag_registry(registry: &Identifier) -> Option<TagRegistry> {
     })
 }
 
+/// Read a tag's member identifiers from the loaded `Items` tag tables for a known built-in
+/// registry (`minecraft:item`, `minecraft:block`, `minecraft:fluid`, `minecraft:entity_type`,
+/// `minecraft:worldgen/biome`, `minecraft:enchantment`, `minecraft:worldgen/structure`,
+/// `minecraft:potion`, `minecraft:damage_type`, `minecraft:world_clock`).
 pub fn registry_tag_from_items(
     items: Option<&Items>,
     registry: &Identifier,
@@ -648,6 +648,19 @@ mod tests {
     struct TagView<'a>(Option<&'a Items>);
     impl_tags!(TagView<'_>, view, view.0);
 
+    /// A view whose side-synced registries answer `minecraft:dialog`, as a client's do.
+    struct SyncedView<'a>(&'a Items);
+    impl_tags!(
+        SyncedView<'_>,
+        view,
+        Some(view.0),
+        None::<&mod_api::__private::BiomeKeys>,
+        CustomTagSource::None,
+        |_registry: &mod_api::Identifier, _tag: &mod_api::Identifier| TagMembers::Unavailable,
+        |registry: &mod_api::Identifier| (registry.as_str() == "minecraft:dialog")
+            .then(|| vec![Identifier::parse("minecraft:pause_screen_additions").unwrap()])
+    );
+
     #[test]
     fn client_custom_tag_membership_refuses_invalid_slots_even_after_a_match() {
         let entry_ids = ["boiler:steam", "chemlib:oxygen"].map(|id| Identifier::parse(id).unwrap());
@@ -982,6 +995,28 @@ mod tests {
             None
         );
         assert_eq!(custom_tag_names(CustomTagSource::None, "boiler:fuel"), None);
+    }
+
+    /// #7327: the side's synced registries are read first, as `registry_tag` reads them, then the
+    /// engine's tables.
+    #[test]
+    fn registry_tag_names_read_the_synced_registries_before_the_engine_tables() {
+        let id = |name| Identifier::parse(name).unwrap();
+        let mut table = Items::empty();
+        table.set_tags(
+            TagRegistry::Block,
+            [("minecraft:logs".into(), vec!["minecraft:oak_log".into()])].into(),
+        );
+        let view = SyncedView(&table);
+        assert_eq!(
+            view.registry_tag_names(&id("minecraft:dialog")),
+            Some(vec![id("minecraft:pause_screen_additions")])
+        );
+        assert_eq!(
+            view.registry_tag_names(&id("minecraft:block")),
+            Some(vec![id("minecraft:logs")])
+        );
+        assert_eq!(view.registry_tag_names(&id("minecraft:fluid")), None);
     }
 
     #[test]
