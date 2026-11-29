@@ -506,6 +506,16 @@ pub fn install(
     home: &Path,
     progress: &dyn Fn(&str, f32),
 ) -> Result<Done, String> {
+    // The game folder's catalog lock, for the whole install (it is the thread's own after this, so the
+    // steps below take it again at once). Another install holds it through its download
+    // (`installed::install`): say so, rather than stay at 0% with nothing downloading.
+    let _held = match browser::try_lock_home(home) {
+        Some(guard) => guard,
+        None => {
+            progress("Waiting for another download to finish", 0.0);
+            browser::lock_home(home).map_err(|e| format!("{}: {e}", home.display()))?
+        }
+    };
     forget_missing(home);
     if project.source == SourceId::Sunrise && project.kind == Kind::Mod {
         let ours = Installed::load(home)
