@@ -585,6 +585,25 @@ impl crate::game::ClientGame<'_> {
                 packed = (packed & 0xFF) | (u32::from(block) * 16) << 8;
             }
             if a.is_arrow() {
+                self.run_stock_render_state_modifiers(a.kind.id(), a.id, || {
+                    let partial = alpha as f32;
+                    let [width, height, eye_height] = a
+                        .size_answer
+                        .filter(|s| s.vanilla == a.kind.dimensions())
+                        .and_then(|s| s.size)
+                        .unwrap_or_else(|| a.kind.dimensions());
+                    crate::game::client_side::native_render_state_modifiers::basic_entity_render_state(
+                        a.id,
+                        partial,
+                        a.age as f32 + partial,
+                        a.previous_yaw + partial * (a.yaw - a.previous_yaw),
+                        a.previous_pitch + partial * (a.pitch - a.previous_pitch),
+                        at,
+                        [width, height],
+                        eye_height,
+                        camera,
+                    )
+                });
                 let Some(model) = self.client.arrow_model.as_ref() else {
                     continue;
                 };

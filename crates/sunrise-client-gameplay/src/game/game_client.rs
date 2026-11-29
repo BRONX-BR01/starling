@@ -302,6 +302,25 @@ impl crate::game::ClientGame<'_> {
             let Some((_, tint)) = self.falling_block_face_sprite(f.state) else {
                 continue;
             };
+            self.run_stock_render_state_modifiers("minecraft:falling_block", f.id, || {
+                let partial = alpha as f32;
+                let at = [
+                    f.previous.x + (f.position.x - f.previous.x) * alpha,
+                    f.previous.y + (f.position.y - f.previous.y) * alpha,
+                    f.previous.z + (f.position.z - f.previous.z) * alpha,
+                ];
+                super::client_side::native_render_state_modifiers::basic_entity_render_state(
+                    f.id,
+                    partial,
+                    f.age as f32 + partial,
+                    f.rotation[0],
+                    f.rotation[1],
+                    at,
+                    [0.98, 0.98],
+                    0.98 * 0.85,
+                    camera,
+                )
+            });
             let light = self.common.world.light(x, y + 1, z);
             let packed = (u32::from(light >> 4) * 16) | ((u32::from(light & 15) * 16) << 8);
             let start = out.len();

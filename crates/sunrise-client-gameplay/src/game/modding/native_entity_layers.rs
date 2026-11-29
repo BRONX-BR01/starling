@@ -828,7 +828,7 @@ impl crate::game::ClientGame<'_> {
         )
     }
 
-    /// [`Self::registered_layer_geometry_with_view`] reading an already-extracted
+    /// Draws registered entity layers for a living entity, reading an already-extracted
     /// [`mod_api::EntityRenderState`] when provided, or extracting once otherwise.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn registered_layer_geometry_with_state(

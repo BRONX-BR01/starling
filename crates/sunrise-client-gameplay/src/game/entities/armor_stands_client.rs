@@ -355,6 +355,27 @@ impl ClientGame<'_> {
             // EntityRenderer: drawn between last tick's position and this one's.
             let at = a.render_position(alpha);
             let p = super::entity_culling::at(at) - camera;
+            self.run_stock_render_state_modifiers(TYPE_ID, a.id, || {
+                let partial = alpha as f32;
+                let eye_height = if a.marker {
+                    0.0
+                } else if a.small {
+                    0.9875 * 0.5
+                } else {
+                    1.975 * 0.9
+                };
+                super::native_render_state_modifiers::basic_entity_render_state(
+                    a.id,
+                    partial,
+                    a.tick_count as f32 + partial,
+                    a.render_yaw(partial),
+                    a.previous_pitch + (a.pitch - a.previous_pitch) * partial,
+                    [at.x, at.y, at.z],
+                    [width as f32, height as f32],
+                    eye_height,
+                    camera,
+                )
+            });
             // setupRotations: 180 - body yaw, plus the wobble for 5 ticks after a hit.
             let wiggle = (self.common.world.game_time - a.last_hit) as f32 + alpha as f32;
             let wobble = if wiggle < 5.0 {
