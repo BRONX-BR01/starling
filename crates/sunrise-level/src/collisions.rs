@@ -661,7 +661,9 @@ impl EntityMovementWorld for SceneCollisions<'_, '_> {
         Ok(false)
     }
     fn has_moving_collider(&mut self, entity: EntityIdentity, bounds: Aabb) -> io::Result<bool> {
-        Ok(crate::moving_colliders::overlaps(entity, bounds))
+        Ok(crate::moving_colliders::any_near_intersecting(
+            entity, bounds,
+        ))
     }
 }
 impl DynamicSupportWorld for SceneCollisions<'_, '_> {

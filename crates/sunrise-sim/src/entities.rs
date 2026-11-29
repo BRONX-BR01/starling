@@ -670,8 +670,26 @@ impl ItemEntity {
         }
         let check_honey =
             !self.ground.on_ground && (self.velocity.y / f64::from(0.98_f32) + 0.08) < -0.08;
+        let air = world.air;
         let single_chunk = (min_x >> 4) == (max_x >> 4) && (min_z >> 4) == (max_z >> 4);
         let mut stuck = None;
+        let mut visit = |pos: [i32; 3], state: sunrise_world::registry::BlockStateId| {
+            if state == air {
+                return;
+            }
+            match &*facts.get(state).name {
+                "minecraft:honey_block" if check_honey => {
+                    self.honey_block_inside(pos);
+                }
+                "minecraft:cobweb" => {
+                    stuck = Some(Vec3::new(0.25, f64::from(0.05_f32), 0.25));
+                }
+                "minecraft:powder_snow" => {
+                    stuck = Some(Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32)));
+                }
+                _ => {}
+            }
+        };
         if single_chunk {
             let Some(chunk) = world.chunks.get(&(min_x >> 4, min_z >> 4)) else {
                 return;
@@ -679,44 +697,13 @@ impl ItemEntity {
             for x in min_x..=max_x {
                 for y in min_y..=max_y {
                     for z in min_z..=max_z {
-                        let state = chunk.block(x & 15, y, z & 15);
-                        if state.0 == 0 {
-                            continue;
-                        }
-                        match &*facts.get(state).name {
-                            "minecraft:honey_block" if check_honey => {
-                                self.honey_block_inside([x, y, z]);
-                            }
-                            "minecraft:cobweb" => {
-                                stuck = Some(Vec3::new(0.25, f64::from(0.05_f32), 0.25));
-                            }
-                            "minecraft:powder_snow" => {
-                                stuck =
-                                    Some(Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32)));
-                            }
-                            _ => {}
-                        }
+                        visit([x, y, z], chunk.block(x & 15, y, z & 15));
                     }
                 }
             }
         } else {
             crate::block_contact::box_cells(b, |p| {
-                let state = world.block(p.x, p.y, p.z);
-                if state.0 == 0 {
-                    return true;
-                }
-                match &*facts.get(state).name {
-                    "minecraft:honey_block" if check_honey => {
-                        self.honey_block_inside([p.x, p.y, p.z]);
-                    }
-                    "minecraft:cobweb" => {
-                        stuck = Some(Vec3::new(0.25, f64::from(0.05_f32), 0.25));
-                    }
-                    "minecraft:powder_snow" => {
-                        stuck = Some(Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32)));
-                    }
-                    _ => {}
-                }
+                visit([p.x, p.y, p.z], world.block(p.x, p.y, p.z));
                 true
             });
         }

@@ -159,6 +159,9 @@ pub fn has_fluid_and_loaded<W: FluidInteractionWorld>(
 }
 const INLINE_FLUIDS: usize = 4;
 
+/// Fixed-capacity inline storage that spills to `Vec` past `N`. Unpopulated
+/// slots (`len..N`) hold a `Copy` filler value and are never exposed because
+/// all reads slice `&buf[..*len]`.
 #[derive(Clone)]
 enum SmallCopyVec<T: Copy, const N: usize> {
     Inline { buf: [T; N], len: usize },
@@ -353,21 +356,6 @@ impl EntityFluidInteraction {
             return Ok(false);
         }
         self.scan_cells(world, ignore_current, a.y, low, high, &mut budget)
-    }
-    /// Variant of [`Self::update`] for callers that have already verified finite
-    /// deflated bounds and `has_fluid_and_loaded` for `low..=high`, avoiding a
-    /// duplicate chunk/section lookup pass.
-    pub fn update_after_loaded_check<W: FluidInteractionWorld>(
-        &mut self,
-        world: &mut W,
-        ignore_current: bool,
-        min_y: f64,
-        low: BlockPos,
-        high: BlockPos,
-        mut budget: usize,
-    ) -> Result<bool, FluidInteractionError<W::Error>> {
-        self.reset_state();
-        self.scan_cells(world, ignore_current, min_y, low, high, &mut budget)
     }
     fn scan_cells<W: FluidInteractionWorld>(
         &mut self,
