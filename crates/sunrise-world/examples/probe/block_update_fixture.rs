@@ -302,9 +302,9 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ticks.add_empty_chunk(ChunkPos::new(x, z))?;
             }
         }
-        // The oracle's `entities`: a shulker box's lid and a moving piston's block entity.
+        // The oracle's `block_entities`: a shulker box's lid and a moving piston's block entity.
         for entity in case
-            .get("entities")
+            .get("block_entities")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
@@ -313,7 +313,9 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(lid) = entity.get("shulker") {
                 level.shulkers.insert(pos, lid.as_str() != Some("opened"));
             } else {
-                let piston = &entity["piston"];
+                let piston = entity.get("piston").unwrap_or_else(|| {
+                    panic!("block entity with neither shulker nor piston: {entity}")
+                });
                 ticks.moving_pistons.push((
                     pos,
                     MovingPiston {

@@ -31,9 +31,11 @@ import net.minecraft.world.ticks.LevelTicks;
  * Drives vanilla block behaviour (updateShape, randomTick, tick, neighbour
  * updates, setBlock cascades and multi-tick runs) over a map-backed headless
  * ServerLevel. Shared by tools/test_block_update_parity.py,
- * test_random_tick_parity.py and test_redstone_parity.py. Block entities do not
- * exist here; entities never exist; every side effect is appended to an event
- * log compared against the Rust port.
+ * test_random_tick_parity.py and test_redstone_parity.py. Block entities start
+ * fresh, made on first use, apart from the shulker box lids and moving pistons a
+ * case sets in `block_entities`; entities exist only where a harness adds them
+ * (VanillaDispenserOracle); every side effect is appended to an event log
+ * compared against the Rust port.
  */
 public final class VanillaBlockUpdateOracle {
     static Object unsafe;
@@ -683,8 +685,9 @@ public final class VanillaBlockUpdateOracle {
         }
         // Block entities whose state changes a block's support shape (both blocks have dynamic shapes):
         // a shulker box's lid, and a moving piston's block entity. Any other entity block gets a fresh one.
-        if (f.has("entities")) {
-            for (var entry : f.getAsJsonArray("entities")) {
+        // Not `entities`: VanillaDispenserOracle builds its level here and keeps its mobs under that key.
+        if (f.has("block_entities")) {
+            for (var entry : f.getAsJsonArray("block_entities")) {
                 var e = entry.getAsJsonObject();
                 BlockPos p = readPos(e.getAsJsonArray("pos"));
                 if (e.has("shulker")) {
@@ -694,7 +697,7 @@ public final class VanillaBlockUpdateOracle {
                         open ? net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity.AnimationStatus.OPENED
                              : net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity.AnimationStatus.CLOSED);
                     set(net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity.class, shulker, "progress", open ? 1.0F : 0.0F);
-                } else {
+                } else if (e.has("piston")) {
                     var piston = e.getAsJsonObject("piston");
                     var moving = new net.minecraft.world.level.block.piston.PistonMovingBlockEntity(p, w.getBlockState(p),
                         Block.stateById(piston.get("state").getAsInt()), Direction.from3DDataValue(piston.get("dir").getAsInt()),
@@ -702,6 +705,8 @@ public final class VanillaBlockUpdateOracle {
                     set(net.minecraft.world.level.block.piston.PistonMovingBlockEntity.class, moving, "progress",
                         piston.get("progress").getAsFloat());
                     w.setBlockEntity(moving);
+                } else {
+                    throw new IllegalStateException("block entity with neither shulker nor piston: " + e);
                 }
             }
         }

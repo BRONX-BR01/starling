@@ -142,7 +142,7 @@ def wire_side_cases(facts):
         for top in (wire, air):
             cells = [[0, 63, 0, stone], [0, 64, 0, wire], [1, 64, 0, beside], [1, 65, 0, top]]
             yield dict(seed=1, mode='shape', pos=[0, 64, 0], dir=5, neighbor=beside, cells=cells,
-                       entities=[{'pos': [1, 64, 0], **entity}] if entity else [])
+                       block_entities=[{'pos': [1, 64, 0], **entity}] if entity else [])
 
     for name, props in [('stone', {}), ('glass', {}), ('oak_slab', {'type': 'bottom'}), ('oak_slab', {'type': 'top'}),
                         ('hopper', {}), ('oak_trapdoor', {'half': 'top', 'open': 'false'}),
