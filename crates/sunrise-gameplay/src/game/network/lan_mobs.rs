@@ -270,13 +270,15 @@ impl ServerGame<'_> {
                         !p.attributes.instance(&handle).is_ok_and(|a| !a.is_dirty())
                     })
             })
-            || !self
-                .common
-                .resident_entities
-                .table
-                .try_borrow()
-                .map_err(|_| ViewLoan::Other)?
-                .is_settled_player(&g.residency)
+            || {
+                let table = self
+                    .common
+                    .resident_entities
+                    .table
+                    .try_borrow()
+                    .map_err(|_| ViewLoan::Other)?;
+                table.membership_enabled() || !table.is_settled_player(&g.residency)
+            }
             || self
                 .common
                 .resident_entities

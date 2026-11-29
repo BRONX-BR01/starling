@@ -208,11 +208,21 @@ fn with_schedule(test: impl FnOnce(&mut ServerGame<'_>, &Witness) + Send + 'stat
 }
 
 fn with_level(test: impl FnOnce(&mut ServerGame<'_>)) {
+    with_level_membership(true, test);
+}
+
+#[inline(always)]
+fn with_parked_level(test: impl FnOnce(&mut ServerGame<'_>)) {
+    with_level_membership(false, test);
+}
+
+#[inline(always)]
+fn with_level_membership(enabled: bool, test: impl FnOnce(&mut ServerGame<'_>)) {
     with_game(|game| {
         game.options.dedicated = Some(Vec::new());
         game.native_level_opened(Dim::Overworld);
         game.build_registries();
-        game.reset_entity_residency();
+        game.reset_entity_residency_with_membership(enabled);
         prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 0));
         game.set_difficulty_forced(2);
         for command in ["forceload add 0 0", "gamerule spawn_mobs false"] {
@@ -993,8 +1003,9 @@ fn check_clean_mob_cuts() {
         });
     });
     mod_platform::testing::with_mods(Arc::from([]), || {
-        with_level(check_parked_guest_view);
-        with_level(check_parked_guest_read_order);
+        with_parked_level(check_parked_guest_view);
+        with_parked_level(check_parked_guest_read_order);
+        with_level(check_membership_guest_loan);
         check_parked_guest_regressions();
     });
     drop(_registration);
@@ -1266,7 +1277,7 @@ fn check_parked_guest_regressions() {
     ] {
         let mut expected = None;
         for forced in [true, false] {
-            with_level(|game| {
+            with_parked_level(|game| {
                 prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 4));
                 let receivers = install_bench_guests(game, 1);
                 game.lan_guest_views();
@@ -1404,6 +1415,43 @@ fn check_parked_guest_regressions() {
             });
         }
     }
+}
+
+#[inline(always)]
+fn check_membership_guest_loan(game: &mut ServerGame<'_>) {
+    use crate::game::server_side::lan_mobs::GUEST_VIEW_LOANS;
+    use sunrise_sim::join_seq::residency::{Change, Event, MembershipOp};
+
+    prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 4));
+    let _receivers = install_bench_guests(game, 1);
+    let first = game.lan_guest_views();
+    let before = guest_table_state(game);
+    let guest = &game.server.lan.as_ref().unwrap().hub.guests[0];
+    let identity = guest.residency.identity().unwrap();
+    let journal = game.common.resident_entities.table.borrow().producer();
+    assert!(journal.membership_enabled());
+    let n = GUEST_VIEW_LOANS.get();
+    let view = game.resume_guest_views();
+    assert_eq!(GUEST_VIEW_LOANS.get(), n + 1);
+    assert_eq!(format!("{view:?}"), format!("{first:?}"));
+
+    let mut ops = Vec::new();
+    journal.copy_membership_ops_into(&mut ops);
+    let expected = [Change::Extract(identity), Change::PutBack(identity)];
+    assert_eq!(
+        ops,
+        expected
+            .repeat(2)
+            .into_iter()
+            .map(|change| {
+                MembershipOp::Legacy(Event {
+                    owner: before.0.owner,
+                    change,
+                })
+            })
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(guest_table_state(game), before);
 }
 
 #[inline(always)]
@@ -1811,7 +1859,7 @@ fn measure_mob_cuts(
     const WARMUP: usize = 200;
     const TICKS: usize = 200;
     let mut result = None;
-    with_level(|game| {
+    with_level_membership(guests == 0, |game| {
         projection_items(game, true);
         assert!(game.player.is_none());
         for z in [0, 3] {
@@ -2331,7 +2379,7 @@ fn parked_guest_views_match_full_turns_across_level_tick() {
         mod_platform::testing::with_mods(Arc::from([]), || {
             let mut expected = None;
             for forced in [true, false] {
-                with_level(|game| {
+                with_parked_level(|game| {
                     projection_items(game, true);
                     for x in [0, 1] {
                         prepare_entity_ticking_neighborhood(game, ChunkPos::new(x, 4));
@@ -2476,7 +2524,7 @@ fn assert_guest_resume_pair(case: &str, expected_loans: usize, edit: impl Fn(&mu
 
     let mut expected = None;
     for forced in [true, false] {
-        with_level(|game| {
+        with_parked_level(|game| {
             prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 4));
             let receivers = install_bench_guests(game, 1);
             game.lan_guest_views();
@@ -3126,7 +3174,7 @@ fn parked_guest_collection_reads_later_guests_after_the_earlier_turn() {
         mod_platform::testing::with_mods(Arc::from([entry]), || {
             let mut expected = None;
             for forced in [true, false] {
-                with_level(|game| {
+                with_parked_level(|game| {
                     prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 4));
                     let receivers = install_bench_guests(game, 7);
                     let guests = &mut game.server.lan.as_mut().unwrap().hub.guests;
