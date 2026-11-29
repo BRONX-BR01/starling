@@ -45,7 +45,10 @@ impl ParsingContext<'_> {
         terminator: &mut Option<usize>,
         is_inside_loop: bool,
     ) -> Result<Option<Span>> {
-        let meta = self.peek(frontend).map_or(self.last_meta, |t| t.meta);
+        let meta = self
+            .peek(frontend)
+            .map(|t| t.meta)
+            .unwrap_or(self.last_meta);
         self.track_recursion(meta, |this| {
             this.parse_statement_inner(frontend, ctx, terminator, is_inside_loop)
         })

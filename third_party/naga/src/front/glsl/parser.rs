@@ -260,7 +260,10 @@ impl<'source> ParsingContext<'source> {
         global_expression_kind_tracker: &mut crate::proc::ExpressionKindTracker,
         enclosing: &crate::front::SymbolTable<String, VariableReference>,
     ) -> Result<(Handle<Expression>, Span)> {
-        let meta = self.peek(frontend).map_or(self.last_meta, |t| t.meta);
+        let meta = self
+            .peek(frontend)
+            .map(|t| t.meta)
+            .unwrap_or(self.last_meta);
         self.track_recursion(meta, |this| {
             let mut ctx = Context::new(frontend, module, true, global_expression_kind_tracker)?;
             ctx.enclosing = Some(enclosing);
