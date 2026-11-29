@@ -44,8 +44,10 @@ class HardwareGpuDailyTests(unittest.TestCase):
                   patch.object(ignored_tests, "has_vulkan", return_value=True),
                   patch.object(ignored_tests, "vulkan_adapter_summaries", return_value=summaries),
                   patch.object(ignored_tests, "built_test_binaries", return_value={}),
-                  patch.object(ignored_tests, "run", side_effect=lambda package, *_args, **_kwargs:
-                               {ordinary.test: True} if package == ordinary.package else {}) as run,
+                  # The ordinary row's package shard passes it; the daily-rows group runs of the same package
+                  # (`only`, its integration-test targets' hardware rows) report nothing.
+                  patch.object(ignored_tests, "run", side_effect=lambda package, *_args, only=None, **_kwargs:
+                               {ordinary.test: True} if package == ordinary.package and only is None else {}) as run,
                   contextlib.redirect_stdout(io.StringIO()) as log):
                 path = Path(scratch) / "report.json"
                 # The fake binaries report no result for any hardware row: red only if they were required.
@@ -57,7 +59,9 @@ class HardwareGpuDailyTests(unittest.TestCase):
                             for name in run_call.kwargs.get("only", ([], []))[1]}
                 excluded = {(run_call.args[0], name) for run_call in run.call_args_list for name in run_call.args[1]}
                 if detected:
-                    self.assertEqual(selected, {("sunrise-core", "gpu::hardware")})
+                    # The rows no package shard runs (sunrise-core's, integration-test targets') go to daily-rows.
+                    self.assertEqual(selected, {(row.package, row.test) for row in rows
+                                                if not ignored_tests.shard_runs(row.package, row.reference)})
                     self.assertFalse(excluded)
                     self.assertEqual(verdict["skipped"], [])
                     self.assertCountEqual(
