@@ -571,12 +571,12 @@ mod tests {
 
     #[test]
     fn entity_render_state_extracts_worn_equipment_and_omits_when_unequipped() {
-        let mut mob = Mob::spawn(
-            sunrise_sim::mobs::Species::Zombie,
-            glam::DVec3::ZERO,
-            0.0,
-            11,
-        );
+        sunrise_gameplay_common::game::api_values::prepare_stack_boundary_tests();
+        let mut kind = sunrise_sim::mobs::sensor_scan_tests::kind();
+        let k = std::sync::Arc::make_mut(&mut kind);
+        k.id = "minecraft:zombie".into();
+        k.species = sunrise_sim::mobs::Species::Zombie;
+        let mut mob = Mob::new(11, kind, sunrise_core::geometry::Vec3::ZERO, 0.0);
         let bare = entity_render_state(&mob, 11, 0.0, DVec3::ZERO);
         assert!(bare.head_equipment().is_none());
         assert!(bare.chest_equipment().is_none());
@@ -586,33 +586,37 @@ mod tests {
         mob.extra.set_slot_stack(
             sunrise_items::equipment::HEAD,
             Some(sunrise_items::items::ItemStack::new(
-                "minecraft:diamond_helmet",
+                "minecraft:diamond_chestplate",
                 1,
             )),
         );
         mob.extra.set_slot_stack(
             sunrise_items::equipment::FEET,
             Some(sunrise_items::items::ItemStack::new(
-                "minecraft:iron_boots",
+                "minecraft:netherite_chestplate",
                 1,
             )),
         );
         let equipped = entity_render_state(&mob, 11, 0.0, DVec3::ZERO);
         assert_eq!(
-            equipped.head_equipment().map(|s| s.item().id()),
-            Some("minecraft:diamond_helmet")
+            equipped
+                .head_equipment()
+                .and_then(|s| mod_api::__private::item_key_id(s.item())),
+            Some("minecraft:diamond_chestplate")
         );
         assert_eq!(
             equipped
                 .worn_equipment(mod_api::ArmorLayerSlot::Head)
-                .map(|s| s.item().id()),
-            Some("minecraft:diamond_helmet")
+                .and_then(|s| mod_api::__private::item_key_id(s.item())),
+            Some("minecraft:diamond_chestplate")
         );
         assert!(equipped.chest_equipment().is_none());
         assert!(equipped.legs_equipment().is_none());
         assert_eq!(
-            equipped.feet_equipment().map(|s| s.item().id()),
-            Some("minecraft:iron_boots")
+            equipped
+                .feet_equipment()
+                .and_then(|s| mod_api::__private::item_key_id(s.item())),
+            Some("minecraft:netherite_chestplate")
         );
     }
 

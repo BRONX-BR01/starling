@@ -434,6 +434,7 @@ mod tests {
             painting: None,
             item_frame: None,
             attachments: None,
+            equipment: None,
             render_data: crate::RenderStateData::default(),
         };
         let (mut bolt, mut dart) = (Light::default(), Light::default());

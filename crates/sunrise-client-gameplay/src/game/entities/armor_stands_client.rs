@@ -1446,13 +1446,15 @@ pub(in crate::game) mod setup_anim_tests {
                     "armor stand layer must receive the posed body FrameModel"
                 );
                 assert_eq!(
-                    entity.head_equipment().map(|s| s.item().id()),
+                    entity
+                        .head_equipment()
+                        .and_then(|s| mod_api::__private::item_key_id(s.item())),
                     Some("minecraft:iron_helmet")
                 );
                 assert_eq!(
                     entity
                         .worn_equipment(ArmorLayerSlot::Chest)
-                        .map(|s| s.item().id()),
+                        .and_then(|s| mod_api::__private::item_key_id(s.item())),
                     Some("minecraft:iron_chestplate")
                 );
                 assert!(entity.legs_equipment().is_none());

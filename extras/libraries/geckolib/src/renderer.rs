@@ -899,7 +899,7 @@ impl mod_api::SpecialModelRenderer for GeoItemRenderer {
 /// - When `slot` is empty, draws nothing.
 pub struct GeoArmorLayer {
     slot: ArmorLayerSlot,
-    item_id: String,
+    item: mod_api::ItemKey,
     model_id: String,
     texture_sprite: String,
     animation_set_id: Option<String>,
@@ -912,13 +912,13 @@ pub struct GeoArmorLayer {
 impl GeoArmorLayer {
     pub fn new(
         slot: ArmorLayerSlot,
-        item_id: impl Into<String>,
+        item: mod_api::ItemKey,
         model_id: impl Into<String>,
         texture_sprite: impl Into<String>,
     ) -> Self {
         Self {
             slot,
-            item_id: item_id.into(),
+            item,
             model_id: model_id.into(),
             texture_sprite: texture_sprite.into(),
             animation_set_id: None,
@@ -968,7 +968,7 @@ impl mod_api::EntityRenderLayer for GeoArmorLayer {
         let Some(worn) = entity.worn_equipment(self.slot) else {
             return Ok(());
         };
-        if worn.item().id() != self.item_id {
+        if worn.item() != self.item {
             return stock.draw_stock_layer(mod_api::StockLayer::Armor(
                 self.slot,
                 mod_api::ArmorLayerPass::Base,
@@ -1329,8 +1329,15 @@ mod tests {
             fn translate(&mut self, _by: [f32; 3]) {}
             fn rotate_about(&mut self, _axis: [f32; 3], _degrees: f32, _pivot: [f32; 3]) {}
             fn scale(&mut self, _by: [f32; 3]) {}
-            fn quad(&mut self, _sprite: &str, _corners: [[f32; 3]; 4], _uv: [f32; 4], _tint: u32) {
+            fn quad(
+                &mut self,
+                _sprite: &str,
+                _corners: [[f32; 3]; 4],
+                _uv: [f32; 4],
+                _tint: u32,
+            ) -> bool {
                 self.quads += 1;
+                true
             }
         }
 
@@ -1363,9 +1370,11 @@ mod tests {
             .cache()
             .insert_model("mymod:armor/dragon_armor", Arc::new(armor_model));
 
+        let dragon_chest = mod_api::__private::parts_installation::item_key(42);
+        let iron_chest = mod_api::__private::parts_installation::item_key(7);
         let layer = GeoArmorLayer::new(
             ArmorLayerSlot::Chest,
-            "mymod:dragon_chestplate",
+            dragon_chest,
             "mymod:armor/dragon_armor",
             "mymod:armor/dragon_armor",
         );
@@ -1394,11 +1403,7 @@ mod tests {
         };
 
         // 1. Wearing matching GeckoLib chestplate -> draws GeckoLib quads, skips stock armour.
-        let matching_stack = mod_api::ItemStack::from_scalars(
-            mod_api::ItemKey::new("mymod:dragon_chestplate"),
-            1,
-            0,
-        );
+        let matching_stack = mod_api::ItemStack::of(dragon_chest);
         let mut draw = CountingDraw::default();
         let mut stock = CountingStock::default();
         layer
@@ -1419,11 +1424,7 @@ mod tests {
         );
 
         // 2. Wearing an ordinary chestplate -> skips GeckoLib, delegates once to stock Chest/Base.
-        let iron_stack = mod_api::ItemStack::from_scalars(
-            mod_api::ItemKey::new("minecraft:iron_chestplate"),
-            1,
-            0,
-        );
+        let iron_stack = mod_api::ItemStack::of(iron_chest);
         let mut draw2 = CountingDraw::default();
         let mut stock2 = CountingStock::default();
         layer
