@@ -13,10 +13,8 @@ fn shape(width: i32, height: i32) -> portal::PortalShape {
         w.put(BlockPos::new(0, y, 0), obsidian);
         w.put(BlockPos::new(width + 1, y, 0), obsidian);
     }
-    let found =
-        w.f.behaviours
-            .portal_shape(&mut w.level, &mut w.ticks, BlockPos::new(1, 1, 0), true);
-    found
+    w.f.behaviours
+        .portal_shape(&mut w.level, &mut w.ticks, BlockPos::new(1, 1, 0), true)
 }
 
 /// PortalShape: MIN_WIDTH 2, MAX_WIDTH 21, MIN_HEIGHT 3, MAX_HEIGHT 21. A frame around 2 by 3 or 21

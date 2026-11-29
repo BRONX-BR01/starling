@@ -2450,13 +2450,12 @@ impl Recipes {
         {
             return None;
         }
-        if let Some(Tag::String(name)) = stack.data().and_then(|d| d.other("minecraft:dye")) {
-            if let Some(index) = sunrise_level::dyes::DYES
+        if let Some(Tag::String(name)) = stack.data().and_then(|d| d.other("minecraft:dye"))
+            && let Some(index) = sunrise_level::dyes::DYES
                 .iter()
                 .position(|(dye, _)| name.0.iter().copied().eq(dye.encode_utf16()))
-            {
-                return Some(index);
-            }
+        {
+            return Some(index);
         }
         self.item_dye(&stack.item)
     }
