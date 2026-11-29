@@ -1,13 +1,16 @@
 use super::*;
+use crate::game::server_side::tick_schedule::{drain_stand_cut, stand_cut_before_mob};
 use std::collections::hash_map::Entry;
 use sunrise_gameplay_common::game::{
     combat_common::PlayerCredit, entity_memory::OffLevel, native_ticks,
 };
 use sunrise_gameplay_common::lan::mob_players::{GuestViews, acts_on_player};
+use sunrise_sim::join_seq::residency::Kind;
 use sunrise_sim::mobs::{
     ai::Pause,
     player_selection::{PlayerSelection, TickPlayer},
 };
+use sunrise_sim::tick_schedule::{TurnFrame, TurnToken};
 
 /// Route each player event to the player selected when it was emitted.
 /// Untagged events retain the previous per-tick guest binding.
@@ -249,6 +252,7 @@ impl crate::game::ServerGame<'_> {
         let laps = state.laps;
         let uuid = state.uuid;
         let level_id = state.level_id;
+        let dimension = self.common.dim.key();
         let round = state.round;
         // Each mob's position updates in its tick, in order, filed and told before the next mob
         // is examined. The small record remains separate from `Mob` because teleports update
@@ -312,10 +316,9 @@ impl crate::game::ServerGame<'_> {
         let mut cursor = 0;
         // Sounds the tick's hits queued, appended to the level's queue once the level is dropped.
         let mut hit_sounds: Vec<super::NativeSound> = Vec::new();
-        let mut resume = None;
+        let mut resume: Option<TurnFrame<Pause>> = None;
         // Keep the suspended move out of the ordinary tick's result.
         let mut movement = None;
-        let mut resume_entity = None;
         let mut resume_air_answer = None;
         let mut resume_selection: Option<PlayerSelection> = None;
         // An invalid removed vehicle is retried once at this rider's own
@@ -432,7 +435,7 @@ impl crate::game::ServerGame<'_> {
                         snapshot[slot].alive = false;
                         snapshot[slot].removed = true;
                         let equipment_finished = matches!(
-                            resume.take(),
+                            resume.take().map(|frame| frame.continuation),
                             Some(Pause::Equipment { .. } | Pause::RegisterBehaviors { .. })
                         );
                         movement = None;
@@ -448,21 +451,20 @@ impl crate::game::ServerGame<'_> {
                         continue;
                     };
                     let m = &mut mobs[i];
-                    if self
-                        .server
-                        .ordered
-                        .armor_stands
-                        .front()
-                        .is_some_and(|&join| join < m.join)
-                    {
-                        stand_cut = Some(m.join);
+                    if let Some(cut) = stand_cut_before_mob(&self.server.ordered.armor_stands, m) {
+                        stand_cut = Some(cut);
                         break;
                     }
                     let retried = retried_rider.take() == Some(m.id);
                     // Checks already ran before Pre or a pause in the tick.
                     let resuming = resume.is_some();
                     let checked = resuming || told_at == Some(cursor);
-                    if blocked.contains(&m.id) || resuming && resume_entity != Some((m.id, m.join))
+                    if blocked.contains(&m.id)
+                        || resuming
+                            && resume
+                                .as_ref()
+                                .map(|frame| (frame.token.id, frame.token.join))
+                                != Some((m.id, m.join))
                     {
                         cursor += 1;
                         resume = None;
@@ -725,7 +727,7 @@ impl crate::game::ServerGame<'_> {
                     // needs a player other than the one it sees.
                     let selection = if resuming {
                         let mut selection = resume_selection.take();
-                        if refreshes_selection(resume.as_ref())
+                        if refreshes_selection(resume.as_ref().map(|frame| &frame.continuation))
                             && let Some(selection) = &mut selection
                         {
                             selection.refresh_views(|player| {
@@ -840,7 +842,7 @@ impl crate::game::ServerGame<'_> {
                     } else {
                         super::super::tick_profile::start_mob(&mobs[i].kind)
                     };
-                    let run_tick = || match resume.take() {
+                    let run_tick = || match resume.take().map(|frame| frame.continuation) {
                         Some(Pause::Breathing { air, known_speed }) => {
                             sunrise_sim::mobs::riders::resume_after_breathing(
                                 &mut mobs,
@@ -1033,8 +1035,17 @@ impl crate::game::ServerGame<'_> {
                             resume_sampled = sampled;
                             resume_guest = seen_guest;
                             resume_selection = selection;
-                            resume_entity = Some((mobs[i].id, mobs[i].join));
-                            pause = Some(paused);
+                            pause = Some(TurnFrame {
+                                token: TurnToken {
+                                    dimension,
+                                    kind: Kind::Mob,
+                                    id: mobs[i].id,
+                                    join: mobs[i].join,
+                                },
+                                parent: None,
+                                seats: (),
+                                continuation: paused,
+                            });
                             sunrise_threads::work::clear_work();
                             break;
                         }
@@ -1249,7 +1260,11 @@ impl crate::game::ServerGame<'_> {
             // can read or replace another actor's velocity. A section-only
             // or a told-alone yield must not change the normal end-of-pass
             // push ordering.
-            let settle = (pause.is_some() && !matches!(pause, Some(Pause::Equipment { .. })))
+            let settle = (pause.is_some()
+                && !matches!(
+                    pause.as_ref().map(|frame| &frame.continuation),
+                    Some(Pause::Equipment { .. })
+                ))
                 || stinging
                 || retry_rider.is_some()
                 || removing_vehicle.is_some()
@@ -1288,7 +1303,10 @@ impl crate::game::ServerGame<'_> {
                     if let Some(host) = game.server.lan.as_mut() {
                         std::mem::swap(&mut host.mob_players, &mut bindings);
                     }
-                    let breeding = matches!(pause, Some(Pause::Breeding { .. }));
+                    let breeding = matches!(
+                        pause.as_ref().map(|frame| &frame.continuation),
+                        Some(Pause::Breeding { .. })
+                    );
                     if let Some(sections) = section_table.as_ref() {
                         std::mem::swap(
                             &mut game.common.native_lifecycle.entity_sections,
@@ -1381,10 +1399,10 @@ impl crate::game::ServerGame<'_> {
                                 }
                             } else if let Some(id) = retry_rider {
                                 game.dismount_mob(id);
-                            } else if let Some((paused, (id, join))) =
-                                pause.as_mut().zip(resume_entity)
-                                && let Some(i) =
-                                    game.common.mob_index.find(&game.common.entities.mobs, id)
+                            } else if let Some((paused, id, join)) = pause.as_mut().map(|frame| {
+                                (&mut frame.continuation, frame.token.id, frame.token.join)
+                            }) && let Some(i) =
+                                game.common.mob_index.find(&game.common.entities.mobs, id)
                                 && game.common.entities.mobs[i].join == join
                                 && !game.common.entities.mobs[i].removed
                             {
@@ -1507,7 +1525,7 @@ impl crate::game::ServerGame<'_> {
                                 game.server_shulker_lid_push(shulker, area, delta);
                             }
                             if let Some(cut) = stand_cut {
-                                *state.stand_result = game.tick_armor_stands_before(cut);
+                                *state.stand_result = drain_stand_cut(game, cut);
                             }
                             if !stinging && let Some((id, kind)) = &tell_post {
                                 game.native_tick_post_one(round, *id, &kind.id);
