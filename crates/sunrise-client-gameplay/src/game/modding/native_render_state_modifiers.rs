@@ -255,6 +255,17 @@ fn run_modifiers(
     }
 }
 
+/// Whether any enabled render-state modifier is registered for `mob`'s type (or player model).
+/// Checks one `AtomicBool` when no modifiers are registered.
+pub(in crate::game) fn has_living_render_state_modifiers(mob: &Mob) -> bool {
+    let player_model = (&*mob.kind.id == PLAYER).then_some(if mob.slim {
+        PlayerModel::Slim
+    } else {
+        PlayerModel::Wide
+    });
+    modifiers_for(&mob.kind.id, player_model).is_some()
+}
+
 impl ClientGame<'_> {
     /// Resolve the startup-registered entity render-state modifiers against `rows` on resource
     /// load. Unknown entity types are logged and skipped; the previous table is dropped outside
@@ -648,7 +659,7 @@ mod tests {
         if super::super::native_entity_refs::tests::run_fresh_cases(
             "game::client_side::native_render_state_modifiers::tests::production_living_draw_runs_modifier_once_for_renderer_and_layer_and_handles_cleared_living",
             "SUNRISE_RENDER_STATE_MODIFIER_CHILD",
-            &["shared-extraction", "cleared-living"],
+            &["shared-extraction", "cleared-living", "stock-only"],
         ) {
             return;
         }
@@ -935,6 +946,66 @@ mod tests {
                             let mut out = Vec::new();
                             game.living_geometry::<false>(&zombie, &frame, &mut out);
                             assert_eq!(layer_calls.load(Ordering::Relaxed), 0);
+                        },
+                    );
+                }
+                "stock-only" => {
+                    let calls = Arc::new(AtomicU64::new(0));
+
+                    struct CountingModifier {
+                        calls: Arc<AtomicU64>,
+                    }
+                    impl EntityRenderStateModifier for CountingModifier {
+                        fn modify(
+                            &self,
+                            _: &dyn ClientHost,
+                            _: Option<EntityRef>,
+                            _: &mut EntityRenderState,
+                        ) {
+                            self.calls.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+
+                    struct StockOnlyMod {
+                        calls: Arc<AtomicU64>,
+                    }
+                    #[mod_api::__subscriptions]
+                    impl Hooks for StockOnlyMod {
+                        fn register_render_state_modifiers(
+                            &self,
+                            _: &RegistrationContext,
+                            event: &mut RegisterRenderStateModifiersEvent<'_>,
+                        ) {
+                            event
+                                .modifiers
+                                .register(
+                                    LayerTarget::Entity("minecraft:zombie".into()),
+                                    Arc::new(CountingModifier {
+                                        calls: Arc::clone(&self.calls),
+                                    }),
+                                )
+                                .unwrap();
+                        }
+                    }
+
+                    mod_platform::testing::with_mods(
+                        vec![ModEntry::new(
+                            "stock_only_mod",
+                            Box::new(StockOnlyMod {
+                                calls: Arc::clone(&calls),
+                            }),
+                        )]
+                        .into(),
+                        || {
+                            register_entity_renderers(ExecutionRole::Client);
+                            register_render_state_modifiers(ExecutionRole::Client);
+                            game.resolve_entity_renderers();
+
+                            // No replacement renderer and no entity layer: modifier still runs.
+                            let zombie = make_mob(44);
+                            let mut out = Vec::new();
+                            game.living_geometry::<false>(&zombie, &frame, &mut out);
+                            assert_eq!(calls.load(Ordering::Relaxed), 1);
                         },
                     );
                 }

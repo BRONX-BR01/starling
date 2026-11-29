@@ -374,9 +374,11 @@ impl ClientGame<'_> {
         let resolved = self.entity_layers(mob);
         let added = resolved.layers;
         let view_camera = explicit_view.map_or(camera, |v| DVec3::from(v.camera.position));
-        // Extract once per preview so replacement renderer and added layers share one record.
+        // Extract once per preview whenever a replacement renderer, added layer, or matching
+        // render-state modifier is active.
         let extracted = (super::native_entity_renderers::living_renderer(mob).is_some()
-            || added.is_some())
+            || added.is_some()
+            || super::native_render_state_modifiers::has_living_render_state_modifiers(mob))
         .then(|| self.extract_living_render_state(mob, mob.id, partial, view_camera, false));
         // A mod's renderer for the type draws in place of the model only: the mods' layers
         // still follow, as in the world.

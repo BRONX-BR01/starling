@@ -3,22 +3,43 @@
 use crate::{ClientHost, EntityRef, EntityRenderState, Identifier, LayerTarget};
 use std::{
     any::{Any, TypeId},
+    cmp::Ordering as CmpOrdering,
     collections::BTreeMap,
     fmt,
     marker::PhantomData,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
 };
 
-static NEXT_KEY_INSTANCE: AtomicU64 = AtomicU64::new(1);
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone)]
 struct KeyToken {
-    id: Identifier,
+    token: Arc<Identifier>,
     type_id: TypeId,
-    instance: u64,
+}
+
+impl KeyToken {
+    fn sort_key(&self) -> (usize, TypeId) {
+        (Arc::as_ptr(&self.token) as usize, self.type_id)
+    }
+}
+
+impl PartialEq for KeyToken {
+    fn eq(&self, other: &Self) -> bool {
+        self.sort_key() == other.sort_key()
+    }
+}
+
+impl Eq for KeyToken {}
+
+impl PartialOrd for KeyToken {
+    fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for KeyToken {
+    fn cmp(&self, other: &Self) -> CmpOrdering {
+        self.sort_key().cmp(&other.sort_key())
+    }
 }
 
 // no wire: process-local typed key for render-state data.
@@ -26,14 +47,13 @@ struct KeyToken {
 /// host-less rendering (`EntityRenderer::submit` or `EntityRenderLayer::submit`).
 ///
 /// Mirrors NeoForge's `ContextKey<T>` with per-instance identity: each [`RenderDataKey::new`]
-/// allocates a distinct key identity (combining `Identifier`, `TypeId`, and instance id), so two
-/// independently constructed keys with the same name never alias or overwrite each other, even
+/// allocates a distinct key identity (combining the key's allocation identity and `TypeId`), so
+/// two independently constructed keys with the same name never alias or overwrite each other, even
 /// across different Rust types. Clone a shared key handle (`key.clone()`) to read back the same
 /// slot from your renderer or layer. Native-only (not exposed on wasm).
 #[non_exhaustive]
 pub struct RenderDataKey<T: Send + Sync + 'static> {
-    id: Identifier,
-    instance: u64,
+    token: Arc<Identifier>,
     marker: PhantomData<fn() -> T>,
 }
 
@@ -44,22 +64,20 @@ impl<T: Send + Sync + 'static> RenderDataKey<T> {
     /// your modifier and submit consumer.
     pub fn new(id: Identifier) -> Self {
         Self {
-            id,
-            instance: NEXT_KEY_INSTANCE.fetch_add(1, Ordering::Relaxed),
+            token: Arc::new(id),
             marker: PhantomData,
         }
     }
 
     /// The namespaced identifier of this key.
     pub fn id(&self) -> &Identifier {
-        &self.id
+        &self.token
     }
 
-    fn token(&self) -> KeyToken {
+    fn key_token(&self) -> KeyToken {
         KeyToken {
-            id: self.id.clone(),
+            token: Arc::clone(&self.token),
             type_id: TypeId::of::<T>(),
-            instance: self.instance,
         }
     }
 }
@@ -67,8 +85,7 @@ impl<T: Send + Sync + 'static> RenderDataKey<T> {
 impl<T: Send + Sync + 'static> Clone for RenderDataKey<T> {
     fn clone(&self) -> Self {
         Self {
-            id: self.id.clone(),
-            instance: self.instance,
+            token: Arc::clone(&self.token),
             marker: PhantomData,
         }
     }
@@ -77,15 +94,15 @@ impl<T: Send + Sync + 'static> Clone for RenderDataKey<T> {
 impl<T: Send + Sync + 'static> fmt::Debug for RenderDataKey<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("RenderDataKey")
-            .field(&self.id)
-            .field(&self.instance)
+            .field(&*self.token)
+            .field(&(Arc::as_ptr(&self.token) as usize))
             .finish()
     }
 }
 
 impl<T: Send + Sync + 'static> PartialEq for RenderDataKey<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.instance == other.instance && self.id == other.id
+        Arc::ptr_eq(&self.token, &other.token)
     }
 }
 
@@ -131,6 +148,10 @@ impl Drop for StoredRenderValue {
                 "RenderStateData::drop",
                 value,
             );
+        } else if let Err(message) = crate::callback_owner::contain_unwind(move || drop(value)) {
+            log::warn!(
+                "Sunrise: unattributed render-state data destructor panicked ({message}); contained"
+            );
         }
     }
 }
@@ -161,7 +182,7 @@ impl RenderStateData {
     pub fn get<T: Send + Sync + 'static>(&self, key: &RenderDataKey<T>) -> Option<&T> {
         self.entries
             .as_ref()?
-            .get(&key.token())?
+            .get(&key.key_token())?
             .downcast_ref::<T>()
     }
 
@@ -174,14 +195,14 @@ impl RenderStateData {
     pub fn insert<T: Send + Sync + 'static>(&mut self, key: &RenderDataKey<T>, value: T) {
         self.entries
             .get_or_insert_with(BTreeMap::new)
-            .insert(key.token(), StoredRenderValue::new(value));
+            .insert(key.key_token(), StoredRenderValue::new(value));
     }
 
     /// Remove any value stored under `key`, returning whether an entry was present.
     pub fn remove<T: Send + Sync + 'static>(&mut self, key: &RenderDataKey<T>) -> bool {
         self.entries
             .as_mut()
-            .and_then(|map| map.remove(&key.token()))
+            .and_then(|map| map.remove(&key.key_token()))
             .is_some()
     }
 }
@@ -191,7 +212,7 @@ impl fmt::Debug for RenderStateData {
         let mut list = f.debug_list();
         if let Some(entries) = &self.entries {
             for key in entries.keys() {
-                list.entry(&key.id);
+                list.entry(&*key.token);
             }
         }
         list.finish()
@@ -279,5 +300,32 @@ mod tests {
         assert_eq!(data.get(&key_u32), None);
         assert_eq!(data.get(&key_u32_other), Some(&99));
         assert_eq!(data.get(&key_str).map(String::as_str), Some("hello"));
+    }
+
+    #[test]
+    fn unattributed_panicking_destructor_is_contained_on_drop_and_overwrite() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct PanickingDrop(Arc<AtomicUsize>);
+        impl Drop for PanickingDrop {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                panic!("hostile destructor without mod attribution");
+            }
+        }
+
+        let drops = Arc::new(AtomicUsize::new(0));
+        let key: RenderDataKey<PanickingDrop> =
+            RenderDataKey::new(Identifier::parse("test:hostile_drop").unwrap());
+
+        let mut data = RenderStateData::default();
+        // Outside any CallbackOwner::call, current_native_mod() is None.
+        data.insert(&key, PanickingDrop(Arc::clone(&drops)));
+        // Overwriting drops the previous last Arc inside the containment boundary.
+        data.insert(&key, PanickingDrop(Arc::clone(&drops)));
+        assert_eq!(drops.load(Ordering::Relaxed), 1);
+        // Dropping RenderStateData drops the remaining Arc inside the containment boundary.
+        drop(data);
+        assert_eq!(drops.load(Ordering::Relaxed), 2);
     }
 }

@@ -204,9 +204,10 @@ impl crate::game::ClientGame<'_> {
         let resolved = self.entity_layers(mob);
         let added = if layers { resolved.layers } else { None };
         // Extract the living EntityRenderState once per view and run render-state modifiers once,
-        // so both a replacement renderer and added entity layers read the same record.
+        // whenever a replacement renderer, added entity layer, or matching modifier is active.
         let extracted = (super::super::native_entity_renderers::living_renderer(mob).is_some()
-            || added.is_some())
+            || added.is_some()
+            || super::super::native_render_state_modifiers::has_living_render_state_modifiers(mob))
         .then(|| self.extract_living_render_state(mob, mob.id, alpha as f32, camera, true));
         // A mod's renderer for the type (`register_entity_renderers`) draws in place of its
         // model and vanilla layers; the mods' layers and post hooks still follow.

@@ -29,9 +29,7 @@ pub enum LayerTarget {
     /// Every entity of a non-player entity type (`minecraft:zombie`, `mymod:golem`).
     ///
     /// With `register_entity_layers`, this targets living entity types. With
-    /// `register_render_state_modifiers`, it targets any known non-player entity type drawn
-    /// through a mod entity renderer or entity layer (excluding stock-only draws with no mod
-    /// renderer or layer).
+    /// `register_render_state_modifiers`, it targets any known non-player entity type.
     Entity(String),
     /// Every player of a player model.
     Player(PlayerModel),
