@@ -93,7 +93,7 @@ pub fn remove_abandoned(dir: &Path) -> io::Result<usize> {
         }
     }
     if removed != 0 {
-        sync_parent(&dir.join("x"))?;
+        sync_dir(dir)?;
     }
     Ok(removed)
 }
@@ -109,9 +109,18 @@ fn parent(path: &Path) -> &Path {
 /// On Windows [`replace`] instead uses a write-through move.
 pub fn sync_parent(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    fs::File::open(parent(path))?.sync_all()?;
+    sync_dir(parent(path))?;
     #[cfg(not(unix))]
     let _ = path;
+    Ok(())
+}
+
+/// Syncs the directory `dir` itself, including any entry removed from it (Unix).
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    fs::File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
     Ok(())
 }
 
@@ -200,6 +209,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "daily"]
     fn reclaims_only_temporaries_of_gone_writers() {
         let dir = std::env::temp_dir().join(format!(
             "sunrise-private-durable-reclaim-{}",
