@@ -468,7 +468,7 @@ impl MobTypes {
                 MobType {
                     species: def.species,
                     item_stack_limits: item_stack_limits.clone(),
-                    attribute_bounds: attribute_bounds.clone(),
+                    attribute_bounds: attribute_bounds.with_defaults(&defaults),
                     width: t["width"].as_f64().unwrap_or(0.6),
                     height: t["height"].as_f64().unwrap_or(1.8),
                     eye_height: t["eye_height"].as_f64().unwrap_or(1.6),
