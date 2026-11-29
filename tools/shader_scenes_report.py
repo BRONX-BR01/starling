@@ -27,6 +27,27 @@ REPORT_MARK = ".shader-scenes-report"
 SAME, DIFFERENT, INVALID, SETUP_FAILED = 0, 1, 2, 3
 
 
+def inside_out(out, path):
+    """`path`, checked before the tool writes or removes it: it lies under `out` (the --out folder, absolute; the
+    command line resolves it) and no part of it from `out` down, `path` itself included, is a symbolic link. A
+    linked part (to another run's output, or anywhere else) is refused as a setup error, so nothing the tool writes,
+    truncates or removes ever lands outside `out` through a link."""
+    # 🤖 Agent: lexical, not resolved: resolving would follow the very links this refuses.
+    root = Path(os.path.abspath(out))
+    path = Path(os.path.abspath(path))
+    try:
+        parts = path.relative_to(root).parts
+    except ValueError:
+        raise SystemExit(f"{path} is outside --out {root}; not writing there") from None
+    current = root
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise SystemExit(f"{current} is a symbolic link: this tool writes only inside --out {root}, never "
+                             "through a link; remove the link or pick another --out")
+    return path
+
+
 # PNG -----------------------------------------------------------------------------------------------------------
 
 # Every way a picture can be damaged is a PictureError naming it (tools/png_exact.py, whose rows and writer are the
@@ -278,6 +299,7 @@ def _compare_pair(task):
 def fresh_report_dir(out):
     """out/report, emptied when an earlier compare made it (it carries REPORT_MARK); never another folder."""
     report_dir = Path(out) / "report"
+    inside_out(out, report_dir / REPORT_MARK)
     if report_dir.exists():
         if not (report_dir / REPORT_MARK).exists():
             raise SystemExit(f"{report_dir} was not made by this tool; not replacing it")

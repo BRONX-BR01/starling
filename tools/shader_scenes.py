@@ -36,6 +36,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -48,7 +49,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.shader_scenes_report import (  # noqa: E402
-    INVALID, RENDERER_KEYS, RUN_MARK, SETUP_FAILED, SIDES, compare, scene_hash, sha256_file, summary)
+    INVALID, RENDERER_KEYS, RUN_MARK, SETUP_FAILED, SIDES, compare, inside_out, scene_hash, sha256_file, summary)
 
 SCENES = ROOT / "tools/shader-scenes/scenes.json"
 FREEZE = "tick freeze"
@@ -89,6 +90,10 @@ LOADING_REFUSAL = "nothing left to load"
 # one): taken again, at most this many times in all.
 CHANGED_REFUSAL = "changed while it ran"
 CAPTURE_ATTEMPTS = 3
+# 🤖 Agent: how long stopping a game waits, each step bounded: for it to exit after its quit (the save included),
+# then after SIGTERM to its whole process group, then after SIGKILL to that group (the kernel ends a killed process
+# without its help; this last wait only bounds one stuck in the kernel).
+QUIT_WAIT, TERM_WAIT, KILL_WAIT = 60, 30, 10
 
 
 # options.txt lines the tool sets over the scene's: PackWatch reads each teleport's feedback in the log, which the
@@ -510,10 +515,13 @@ def stage_pack(pack, game_dir):
 
 # Runs ------------------------------------------------------------------------------------------------------------
 
-def fresh_folder(folder, replace, mark=RUN_MARK):
-    """A fresh folder for a run. An existing one is only removed with --replace, and only when it carries this
-    tool's mark (a folder some earlier run of this tool made)."""
-    folder = Path(folder)
+def fresh_folder(out, folder, replace, mark=RUN_MARK):
+    """A fresh folder for a run, under `out` (--out). An existing one is only removed with --replace, and only when
+    it carries this tool's mark (a folder some earlier run of this tool made). A symbolic link on the way from `out`
+    to the folder or its mark is refused before anything is read through it (inside_out), so --replace never
+    removes another run's folder that a link points at."""
+    folder = inside_out(out, Path(folder))
+    inside_out(out, folder / mark)
     if folder.exists():
         if not replace:
             raise SystemExit(f"{folder} exists: pass --replace to run it again")
@@ -1061,21 +1069,102 @@ def game_environment(folder, extra_env):
 
 
 def start_game(args, scenes, command, env, log_path, cwd):
+    """Starts the game (in its display wrapper) in a session of its own: the wrapper leads a new process group that
+    every process it starts joins, so stop_game can stop all of them even when the wrapper is gone or the game's own
+    pid was never found."""
     with open(log_path, "w") as log:
         return subprocess.Popen(display_command(args, scenes, command), cwd=cwd, env=env, stdout=log,
-                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
 
 
-def stop_game(proc, timeout=60):
+def _stat_fields(pid, proc):
+    """(state, parent pid, process group) of a live process, None when /proc has none (or only a zombie)."""
     try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.terminate()
+        stat = (proc / str(pid) / "stat").read_text()
+    except OSError:
+        return None
+    fields = stat[stat.rfind(")") + 2:].split()
+    if len(fields) < 3 or fields[0] in ("Z", "X"):
+        return None
+    try:
+        return fields[0], int(fields[1]), int(fields[2])
+    except ValueError:
+        return None
+
+
+def live_members(group, pids=(), proc=Path("/proc")):
+    """The live pids of process group `group`, plus those of `pids` still alive (a process that left the
+    group, by setsid or setpgid, is still one we started). Zombies don't count: they have exited."""
+    live = set()
+    for entry in proc.iterdir():
+        if entry.name.isdigit():
+            fields = _stat_fields(int(entry.name), proc)
+            if fields and fields[2] == group:
+                live.add(int(entry.name))
+    return sorted(live | {pid for pid in pids if _stat_fields(pid, proc)})
+
+
+def descendants(pid, proc=Path("/proc")):
+    """Every pid under `pid` (itself left out), nearest first, from /proc's children lists."""
+    queue, seen = [pid], []
+    while queue:
+        current = queue.pop(0)
+        if current in seen:
+            continue
+        seen.append(current)
+        for children in sorted((proc / str(current) / "task").glob("*/children")):
+            try:
+                queue += [int(c) for c in children.read_text().split()]
+            except (OSError, ValueError):
+                pass
+    return seen[1:]
+
+
+def _signal(group, pids, sig, proc=Path("/proc")):
+    """Sends `sig` to process group `group` while it has a live member, and to each of `pids` still alive."""
+    targets = [(os.kill, pid) for pid in live_members(None, pids, proc)]
+    if live_members(group, (), proc):
+        targets.append((os.killpg, group))
+    for kill, target in targets:
         try:
-            proc.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+            kill(target, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def _wait_gone(proc, group, pids, timeout, now=time.monotonic):
+    """Waits up to `timeout` for the started process to exit (reaped) and every other one to be gone; True if so."""
+    deadline = now() + timeout
+    while True:
+        proc.poll()
+        if proc.returncode is not None and not live_members(group, pids):
+            return True
+        if now() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+def stop_game(proc, quit_wait=None, term_wait=None, kill_wait=None):
+    """Stops a game start_game started, whatever its quit did, in a bounded time: waits up to quit_wait for every
+    process of its group to exit, then SIGTERMs the group (and each process that was under the wrapper, in case one
+    left the group) and waits up to term_wait, then SIGKILLs them and waits up to kill_wait. Returns the pids still
+    alive after all three waits (none, unless one is stuck in the kernel); it never waits longer."""
+    quit_wait = QUIT_WAIT if quit_wait is None else quit_wait
+    term_wait = TERM_WAIT if term_wait is None else term_wait
+    kill_wait = KILL_WAIT if kill_wait is None else kill_wait
+    # 🤖 Agent: the group's id is the wrapper's pid (start_new_session); Linux keeps a pid from reuse while a group of
+    # that id has members, so signalling the group never reaches a stranger while one of ours is alive.
+    group = proc.pid
+    under = set(descendants(proc.pid))
+    if _wait_gone(proc, group, under, quit_wait):
+        return []
+    for sig, wait in ((signal.SIGTERM, term_wait), (signal.SIGKILL, kill_wait)):
+        # 🤖 Agent: taken again: a process started since the first list joined the group, and may have left it.
+        under |= set(descendants(proc.pid))
+        _signal(group, under, sig)
+        if _wait_gone(proc, group, under, wait):
+            return []
+    return live_members(group, under) + ([proc.pid] if proc.returncode is None else [])
 
 
 def wait_for_socket(game, proc, timeout):
@@ -1102,32 +1191,18 @@ def find_descendant(pid, exe, proc=Path("/proc")):
     """The pid of the first process under `pid` (itself included) running `exe`, from /proc's children lists; None
     when there is none."""
     want = os.path.realpath(exe)
-    queue, seen = [pid], set()
-    while queue:
-        current = queue.pop(0)
-        if current in seen:
-            continue
-        seen.add(current)
+    for current in [pid, *descendants(pid, proc)]:
         try:
             if os.path.realpath(proc / str(current) / "exe") == want:
                 return current
         except OSError:
             pass
-        for children in sorted((proc / str(current) / "task").glob("*/children")):
-            try:
-                queue += [int(c) for c in children.read_text().split()]
-            except (OSError, ValueError):
-                pass
     return None
 
 
 def pid_state(pid, proc=Path("/proc")):
     """"running", or "gone" when /proc has no live process `pid` (exited, or a zombie its parent has not reaped)."""
-    try:
-        stat = (proc / str(pid) / "stat").read_text()
-    except OSError:
-        return "gone"
-    return "gone" if stat[stat.rfind(")") + 2:].startswith(("Z", "X")) else "running"
+    return "running" if _stat_fields(pid, proc) else "gone"
 
 
 def describe_processes(state):
@@ -1161,14 +1236,19 @@ class Game:
     def processes(self):
         """What the game's processes were doing, by process: the gamescope wrapper we started (its exit status once
         it exited) and the sunrise-client in it (running or gone: gamescope reaps it, so its status is not ours to
-        read); with --display current, sunrise-client is the process we started."""
+        read); with --display current, sunrise-client is the process we started. And the launch's process group
+        (start_game): running while any process the launch started is alive."""
         if self.proc is None:
             return {}
+        # 🤖 Agent: the group start_game made (its id is the started process's pid): running while any process of
+        # the launch is alive, the client's included when its pid was never found.
+        group = {"process group": {"pid": self.proc.pid,
+                                   "state": "running" if live_members(self.proc.pid) else "gone"}}
         if self.args.display == "current":
-            return {"sunrise-client": {"pid": self.proc.pid, "status": self.proc.poll()}}
+            return {"sunrise-client": {"pid": self.proc.pid, "status": self.proc.poll()}, **group}
         return {"gamescope": {"pid": self.proc.pid, "status": self.proc.poll()},
                 "sunrise-client": {"pid": self.client_pid,
-                                   **({"state": pid_state(self.client_pid)} if self.client_pid else {})}}
+                                   **({"state": pid_state(self.client_pid)} if self.client_pid else {})}, **group}
 
     def __enter__(self):
         width, height = self.scenes["size"]
@@ -1200,8 +1280,10 @@ class Game:
                 except (OSError, subprocess.TimeoutExpired):
                     pass
                 finally:
-                    stop_game(self.proc)
+                    left = stop_game(self.proc)
                     self.after_cleanup = self.processes()
+                    if left:
+                        print(f"{self.folder}: processes still alive after SIGKILL: {left}", file=sys.stderr)
             if self.log.exists():
                 shutil.copy(self.log, self.folder / "game.log")
         finally:
@@ -1231,7 +1313,7 @@ def prepare_game_dir(scenes, game_dir, resources):
 
 def run_capture(args, scenes, side, bin_dir, extra_env, pack):
     """One side's run of one pack: every view captured in one game. Returns the run's record (also run.json)."""
-    folder = fresh_folder(Path(args.out) / side / pack_key(pack), args.replace)
+    folder = fresh_folder(args.out, Path(args.out) / side / pack_key(pack), args.replace)
     game_dir = folder / "game"
     prepare_game_dir(scenes, game_dir, args.resources)
     generation = copy_world(args.out, game_dir, scenes)
@@ -1296,7 +1378,7 @@ def run_world(args, scenes, bin_dir):
     # --replace first: it is also the way out of a published world that can't be read.
     if not args.replace and world_generation(out) is not None:
         raise SystemExit(f"{world} has a published world: pass --replace to make it again")
-    scratch = fresh_folder(out / "build" / f"world-run-{uuid.uuid4().hex[:8]}", False)
+    scratch = fresh_folder(out, out / "build" / f"world-run-{uuid.uuid4().hex[:8]}", False)
     prepare_game_dir(scenes, scratch / "game", args.resources)
     env = game_environment(scratch, {})
     env.pop("SUNRISE_STILL")
@@ -1333,19 +1415,23 @@ def publish_world(out, save, scenes, bin_dir):
     OUT/world/current.json is pointed at it, by one atomic rename. Until that rename the previous generation stays
     the published one, and it is kept afterwards (a capture copying it at that moment still finds it whole)."""
     world = Path(out) / "world"
+    world_id = uuid.uuid4().hex
+    folder = world / "generations" / world_id
+    pending = world / f"current.json.{world_id}"
+    # 🤖 Agent: every path written below, checked before the first write (a linked world, mark, generations folder or
+    # pointer would carry the write outside OUT).
+    for path in (world / RUN_MARK, folder, pending, world / "current.json"):
+        inside_out(out, path)
     if world.exists() and not (world / RUN_MARK).exists():
         raise SystemExit(f"{world} was not made by this tool; not publishing into it")
     world.mkdir(parents=True, exist_ok=True)
     (world / RUN_MARK).write_text("")
-    world_id = uuid.uuid4().hex
-    folder = world / "generations" / world_id
     folder.mkdir(parents=True)
     shutil.copytree(save, folder / WORLD, ignore=shutil.ignore_patterns("session.lock"))
     client, _ = binaries(bin_dir)
     (folder / "generation.json").write_text(json.dumps(
         {"world_id": world_id, "scene_hash": scene_hash(scenes), "seed": scenes["seed"],
          "binary_sha256": sha256_file(client), "save_sha256": staged_digest(folder / WORLD)}, indent=2) + "\n")
-    pending = world / f"current.json.{world_id}"
     pending.write_text(json.dumps({"world_id": world_id}) + "\n")
     os.replace(pending, world / "current.json")
     print(f"world published: {folder / WORLD}")

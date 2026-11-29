@@ -1345,15 +1345,15 @@ class CliTests(unittest.TestCase):
 
     def test_run_folders_are_only_replaced_when_this_tool_made_them(self):
         with tempfile.TemporaryDirectory() as out:
-            folder = ss.fresh_folder(Path(out) / "base" / "none", False)
+            folder = ss.fresh_folder(out, Path(out) / "base" / "none", False)
             (folder / "a.png").write_bytes(b"x")
             with self.assertRaises(SystemExit):
-                ss.fresh_folder(folder, False)
-            again = ss.fresh_folder(folder, True)
+                ss.fresh_folder(out, folder, False)
+            again = ss.fresh_folder(out, folder, True)
             self.assertFalse((again / "a.png").exists())
             (again / rp.RUN_MARK).unlink()
             with self.assertRaises(SystemExit):
-                ss.fresh_folder(folder, True)
+                ss.fresh_folder(out, folder, True)
 
     @staticmethod
     def build(tmp):

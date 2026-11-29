@@ -139,13 +139,19 @@ first view in the End and any view after an End view in another dimension: End v
   compared. `run` compares the packs it ran and only those; `compare` on its own compares every run folder under
   `OUT`.
 - When a game stops answering, the run's note names each process and what it was doing before the tool's cleanup
-  (the `gamescope` wrapper: running, or exited with its status; the `sunrise-client` in it: running or gone) and
-  after it.
+  (the `gamescope` wrapper: running, or exited with its status; the `sunrise-client` in it: running or gone; the
+  launch's process group: running while any process of it is) and after it.
+- Each game starts in a session of its own, so the wrapper and everything it starts share one process group.
+  Stopping a game waits for it to exit after its quit, then sends SIGTERM to the whole group and waits, then SIGKILL
+  and waits, each wait bounded (`QUIT_WAIT`, `TERM_WAIT`, `KILL_WAIT` in `tools/shader_scenes.py`): a game that
+  ignores SIGTERM, a wrapper that forwards it and keeps waiting, or a game whose pid was never found (its socket
+  never opened) is still stopped, and the tool never waits past those bounds.
 - Exit status of `compare` and `run`: 0 when every view of every pack is valid and equal, 1 when the comparison
   completed with every view valid and some differ, 2 when any view is invalid or missing; `capture` exits 2 when a
   pack it ran has a view without a record. Every step exits 3 when it can't be set up or the command line is wrong
   (a missing pack or build, a protected `--env` key, a scene file error, an `--out` that is not a folder, a
-  published world that can't be read, a report folder it didn't make, a file it can't read or write); nothing is
+  published world that can't be read, a report folder it didn't make, a symbolic link inside `OUT` on the way to
+something it would write or remove, a file it can't read or write); nothing is
   compared then. Two packs whose names give the same folder name are refused before
   anything runs.
 
@@ -156,7 +162,10 @@ logs, pictures, `run.json`), the world's scratch folder (a fresh `OUT/build/worl
 generations and their pointer (`OUT/world/generations/`, `OUT/world/current.json`) and the report. An inherited `PERF_BENCH_TRACE` is
 ignored: the readiness wait writes no trace.
 A side's folder for a pack, the world and the report are never overwritten unless this tool made them (they carry a
-mark), and the first two only with `--replace`. Outside `OUT`: Sunrise's control socket in a fresh `/tmp/ssc-*`
+mark), and the first two only with `--replace`. Nothing is written, truncated or removed through a symbolic link
+inside `OUT`: a linked `OUT/base`, `OUT/head`, pack folder, mark, `OUT/world` (or its `generations/` or
+`current.json`), `OUT/build` or `OUT/report` is refused before anything changes (`OUT` itself may be a link: the
+tool resolves it once). Outside `OUT`: Sunrise's control socket in a fresh `/tmp/ssc-*`
 folder (a socket path must stay short), removed after the run.
 
 Packs are zips or folders named with `--pack`. They are copied into each game's `shaderpacks/` and loaded; the tool
