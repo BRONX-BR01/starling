@@ -3261,16 +3261,18 @@ mod brain_tick_count_tests {
     use std::sync::Arc;
 
     /// `Sniffer.customServerAiStep` ticks the brain once per AI step (#6470): a memory with a
-    /// time to live counts down by one a tick, and so does every brain-run species'.
+    /// time to live counts down by one a tick, and so does every brain-run species', the
+    /// ghastling (a baby happy ghast, whose brain runs only while it is one) included.
     #[test]
     #[ignore = "daily"]
     fn an_animal_brain_ticks_once_per_ai_step() {
         assert!(crate::mobs::world::with_test_world(&[], |w, types| {
-            for kind in [
-                "minecraft:sniffer",
-                "minecraft:copper_golem",
-                "minecraft:axolotl",
-                "minecraft:tadpole",
+            for (kind, baby) in [
+                ("minecraft:sniffer", false),
+                ("minecraft:copper_golem", false),
+                ("minecraft:axolotl", false),
+                ("minecraft:tadpole", false),
+                ("minecraft:happy_ghast", true),
             ] {
                 let mut m = Mob::new(
                     1,
@@ -3278,6 +3280,10 @@ mod brain_tick_count_tests {
                     Vec3::new(0.5, 80.0, 0.5),
                     0.0,
                 );
+                if baby {
+                    crate::mobs::finalize::set_baby(&mut m, true);
+                    assert!(m.is_baby(), "{kind}");
+                }
                 ensure_brain(&mut m);
                 // `forgetOutdatedMemories` decrements it once per brain tick; nothing the
                 // brain runs in three ticks sets it.
