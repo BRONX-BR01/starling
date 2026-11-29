@@ -1432,8 +1432,9 @@ impl Loading {
             let delta_ticks = now.duration_since(*frame).as_secs_f32() * 20.0;
             *frame = now;
             sunrise_client::widgets::begin_screen(|| win.screen_info());
+            win.advance(delta_ticks);
             win.draw_background(batch, &gui.atlas, Default::default());
-            win.draw_contents(batch, &gui.atlas, delta_ticks);
+            win.draw_contents(batch, &gui.atlas);
             if win.finished(batch.height) {
                 self.menu.win = None;
             }
@@ -1467,6 +1468,17 @@ impl Loading {
                 Some(Ok(loaded)) => loaded.client_pack.as_ref().map(|p| &*p.item_renderer),
                 _ => None,
             };
+            let nav = self
+                .menu
+                .key_focus
+                .filter(|_| self.menu.pending.is_none() && self.menu.win.is_none())
+                .and_then(|t| {
+                    title.nav_focus_at(batch.width.ceil(), batch.height.ceil(), t.center())
+                });
+            let tooltip_focus = sunrise_client::title::TooltipFocus {
+                nav,
+                keyboard_input: nav.is_some(),
+            };
             title.draw_with_items(
                 &gui.atlas,
                 items,
@@ -1474,6 +1486,7 @@ impl Loading {
                 cursor,
                 self.settings.file.bool("hideSplashTexts"),
                 self.settings.file.bool("hideServerAddress"),
+                tooltip_focus,
                 &mut |_, _| {},
             );
         }
