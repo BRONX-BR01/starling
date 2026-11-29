@@ -838,8 +838,8 @@ fn valid_resident_position(world: &sunrise_level::world::World, [x, y, z]: [i32;
 /// or a drain (none: every side does). `Some(None)` where the game has none, and `None` where
 /// that cannot be told: a mod block entity is resident but the declared-buffer table is not
 /// built. The table is built only by the server's block entity pass, so a client view, or a
-/// server before its first pass, cannot resolve the game's buffer. The one rule for both acquisition (the server's `energy_amount`)
-/// and presence ([`builtin_energy`]).
+/// server before its first pass, cannot resolve the game's buffer. The one rule for both
+/// acquisition (the server's `energy_amount`) and presence ([`builtin_energy`]).
 #[inline]
 pub fn mod_energy_buffer<'w>(
     world: &'w World,

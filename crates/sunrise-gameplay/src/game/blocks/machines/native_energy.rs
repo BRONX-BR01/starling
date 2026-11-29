@@ -247,6 +247,18 @@ mod tests {
                 let live = world.view(ticks).previewing(None);
                 assert_eq!(live.has_energy_capability(pos, None), Some(true));
             });
+            // A read level (the one comparator signals and path hooks read) answers the same.
+            let read = sunrise_gameplay_common::game::native_level_signals::ReadLevel::new(
+                &*game,
+                level,
+                &game.world,
+            );
+            assert_eq!(read.has_energy_capability(pos, None), Some(true));
+            assert_eq!(
+                read.has_energy_capability(pos, Some(Direction::Down)),
+                Some(false)
+            );
+            assert_eq!(read.has_energy_capability([1, 64, 0], None), Some(false));
             for id in [13, 14] {
                 game.entities
                     .armor_stands

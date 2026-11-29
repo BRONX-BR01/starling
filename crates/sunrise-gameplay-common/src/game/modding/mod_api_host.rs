@@ -387,6 +387,7 @@ impl mod_api::LevelHost for FireOddsLevel<'_> {
         let at = mod_api::BlockSide { level, pos, side };
         let removed = self.block_entity_removed(pos);
         let site = self.base.fire_capability_site(at, removed)?;
+        // The base state, not the prediction's, as `fire_capability_site` reads it.
         let world = self.base.fire_world();
         let [x, y, z] = pos;
         let game = crate::game::machine_containers::builtin_energy(
