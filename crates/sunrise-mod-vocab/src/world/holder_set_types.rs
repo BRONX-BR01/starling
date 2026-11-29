@@ -121,6 +121,7 @@ pub trait HolderSetKind: Send + Sync + 'static {
 /// Object-safe internal wrapper over a typed [`HolderSetKind`].
 ///
 /// Engine plumbing only: exposed via `__private`, never re-exported from `mod_api`.
+// hidden: the engine's object-safe wrapper over a typed kind, not a mod-facing type.
 #[doc(hidden)]
 pub trait ErasedHolderSetKind: Send + Sync + 'static {
     fn resolve_data(
@@ -277,6 +278,8 @@ impl fmt::Debug for RegisteredHolderSetKind {
 /// exposing the 4 built-in `neoforge:*` kinds followed by all mod-registered kinds.
 ///
 /// Engine plumbing only: exposed via `__private`, never re-exported from `mod_api`.
+// hidden: the engine's synced registry directory, not a mod-facing type.
+// exhaustive: its entries are private; only the engine builds one.
 #[doc(hidden)]
 pub struct HolderSetTypeDirectory {
     entries: Vec<Identifier>,
