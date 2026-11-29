@@ -149,31 +149,13 @@ impl ResidentBlockEntity for ServerBlockEntityData<'_> {
     }
 
     fn set_nbt(&mut self, key: JavaString, value: Option<Tag>) -> bool {
-        const ITEMS_U16: &[u16] = &[
-            b'I' as u16,
-            b't' as u16,
-            b'e' as u16,
-            b'm' as u16,
-            b's' as u16,
-        ];
-        const ID_U16: &[u16] = &[b'i' as u16, b'd' as u16];
-        let raw = key.0.as_slice();
-        let is_items = raw == ITEMS_U16;
-        let is_reserved = match raw.len() {
-            1 => matches!(raw[0], 120..=122), // 'x', 'y', 'z'
-            2 => raw == ID_U16,
-            len if len == sunrise_level::containers::SHAPES_KEY.len() => raw
-                .iter()
-                .copied()
-                .eq(sunrise_level::containers::SHAPES_KEY.encode_utf16()),
-            _ => false,
-        };
-        if is_reserved
+        let is_items = key.0.iter().copied().eq("Items".encode_utf16());
+        if ["id", "x", "y", "z", sunrise_level::containers::SHAPES_KEY]
+            .iter()
+            .any(|reserved| key.0.iter().copied().eq(reserved.encode_utf16()))
             || (is_items && self.slot_count > 0)
-            || value.as_ref().is_some_and(|tag| match tag {
-                Tag::End => true,
-                Tag::Compound(_) | Tag::List(_) => sunrise_game_data::nbt_path::too_deep(tag, 1),
-                _ => false,
+            || value.as_ref().is_some_and(|tag| {
+                matches!(tag, Tag::End) || sunrise_game_data::nbt_path::too_deep(tag, 1)
             })
         {
             return false;
@@ -192,11 +174,7 @@ impl ResidentBlockEntity for ServerBlockEntityData<'_> {
         }
         match value {
             Some(tag) => {
-                if let Some(slot) = entity.nbt.get_mut(&key) {
-                    *slot = tag;
-                } else {
-                    entity.nbt.insert(key, tag);
-                }
+                entity.nbt.insert(key, tag);
             }
             None => {
                 entity.nbt.remove(&key);

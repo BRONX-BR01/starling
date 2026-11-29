@@ -883,18 +883,10 @@ impl Containers<'_> {
         };
         let resident = entity.and_then(|entity| {
             let handle = block_entity_handle(self.world, at.level, at.pos)?;
-            let kind = match entity {
-                BlockEntity::Mod(m) => m.tick_kind().or_else(|| {
-                    mod_api::__private::block_entity_type_key(save::block_entity_id(
-                        entity,
-                        self.name(state),
-                    ))
-                }),
-                _ => mod_api::__private::block_entity_type_key(save::block_entity_id(
-                    entity,
-                    self.name(state),
-                )),
-            };
+            let kind = mod_api::__private::block_entity_type_key(save::block_entity_id(
+                entity,
+                self.name(state),
+            ));
             Some((handle, kind))
         });
         Some(BlockCapabilitySite::new(

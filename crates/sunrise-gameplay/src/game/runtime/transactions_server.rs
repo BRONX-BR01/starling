@@ -185,17 +185,17 @@ impl crate::game::ServerGame<'_> {
     /// Restore lightweight `SimpleEnergyHandler` snapshots taken at this depth.
     fn restore_energy_only(
         &mut self,
-        entries: &mut Vec<sunrise_gameplay_common::game::transactions::KeptEnergy>,
+        entries: &mut HashMap<Pos, sunrise_gameplay_common::game::transactions::KeptEnergy>,
     ) {
         if entries.is_empty() {
             return;
         }
         let key = crate::game::server_side::machines::native_energy::energy_nbt_key();
-        for kept in entries.drain(..) {
-            if self.common.world.block_entities.generation(&kept.pos) != kept.generation {
+        for (pos, kept) in entries.drain() {
+            if self.common.world.block_entities.generation(&pos) != kept.generation {
                 continue;
             }
-            if let Some(BlockEntity::Mod(m)) = self.common.world.block_entities.get_mut(&kept.pos) {
+            if let Some(BlockEntity::Mod(m)) = self.common.world.block_entities.get_mut(&pos) {
                 match kept.energy {
                     Some(tag) => {
                         if let Some(slot) = m.nbt.get_mut(key) {
@@ -233,23 +233,13 @@ impl crate::game::ServerGame<'_> {
                 self.common
                     .transactions
                     .close_retained_originals(level.frame, true);
-                if let Some(outer) = self.common.transactions.levels.last_mut() {
-                    if outer.dimension == level.dimension {
-                        outer.merge_energy_only(&mut level.energy_only);
-                    } else {
-                        for kept in level.energy_only.drain(..) {
-                            self.common
-                                .world
-                                .modified
-                                .insert((kept.pos.0 >> 4, kept.pos.2 >> 4));
-                        }
-                    }
+                if let Some(owner) =
+                    entities::open_in(&mut self.common.transactions, self.common.dim)
+                {
+                    owner.merge_energy_only(&mut level.energy_only);
                 } else {
-                    for kept in level.energy_only.drain(..) {
-                        self.common
-                            .world
-                            .modified
-                            .insert((kept.pos.0 >> 4, kept.pos.2 >> 4));
+                    for (pos, _) in level.energy_only.drain() {
+                        self.common.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
                     }
                 }
                 self.common.transactions.recycle_level(level);
@@ -304,6 +294,7 @@ impl crate::game::ServerGame<'_> {
                     saved_pots: std::mem::take(&mut level.saved_pots),
                     removed_block_entities: std::mem::take(&mut level.removed_block_entities),
                     slots: std::mem::take(&mut level.slots),
+                    energy_only: std::mem::take(&mut level.energy_only),
                     blocks: std::mem::take(&mut level.blocks),
                     connection_groups: std::mem::take(&mut level.connection_groups),
                     item_entities: std::mem::take(&mut level.item_entities),
@@ -1048,11 +1039,8 @@ impl crate::game::ServerGame<'_> {
             }
         }
         // Storage is final. Publish save marks before any callback can unwind or start a save.
-        for kept in level.energy_only.drain(..) {
-            self.common
-                .world
-                .modified
-                .insert((kept.pos.0 >> 4, kept.pos.2 >> 4));
+        for (pos, _) in level.energy_only.drain() {
+            self.common.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
         }
         for (dim, chunk, _) in level.save_chunks {
             let world = if dim == self.common.dim {

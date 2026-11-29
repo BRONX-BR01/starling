@@ -110,11 +110,8 @@ impl ServerGame<'_> {
             let generation = self.common.world.block_entities.generation(&pos);
             self.common.transactions.writes = self.common.transactions.writes.wrapping_add(1);
             if let Some(level) = entities::open_in(&mut self.common.transactions, self.common.dim) {
-                if !level.block_entities.contains_key(&pos)
-                    && !level.energy_only.iter().any(|e| e.pos == pos)
-                {
-                    level.energy_only.push(KeptEnergy {
-                        pos,
+                if !level.block_entities.contains_key(&pos) {
+                    level.energy_only.entry(pos).or_insert(KeptEnergy {
                         energy: old_cloned,
                         generation,
                     });
@@ -438,12 +435,95 @@ mod tests {
             // Its top takes no fill, and nothing moves.
             assert_eq!(moved(game, Some(Direction::Up), 1000, true), Ok(0));
             assert_eq!(held(game), [500, 300]);
-            // An aborted move leaves both as they were.
+            // An aborted move leaves both as they were and marks nothing modified.
+            game.world.modified.clear();
             assert_eq!(
                 moved(game, None, 200, false),
                 Err(mod_api::TransactionError::Aborted(200))
             );
             assert_eq!(held(game), [500, 300]);
+            assert!(
+                game.world.modified.is_empty(),
+                "aborted root energy move must not dirty chunks"
+            );
+
+            // Nested abort inside an outer committing transaction restores both sides.
+            game.world.modified.clear();
+            let outer_ok: Result<(), mod_api::TransactionError<()>> = {
+                let host: &mut dyn ServerHost = game;
+                let source = level.capability(host, &ENERGY, from, None).unwrap();
+                let target = level.capability(host, &ENERGY, to, None).unwrap();
+                host.transaction(|host, _| {
+                    let inner: Result<u32, mod_api::TransactionError<u32>> =
+                        host.transaction(|host, tx| {
+                            let m = move_energy(host, &source, &target, 150, tx).unwrap();
+                            Err(m)
+                        });
+                    assert_eq!(inner, Err(mod_api::TransactionError::Aborted(150)));
+                    Ok(())
+                })
+            };
+            assert_eq!(outer_ok, Ok(()));
+            assert_eq!(held(game), [500, 300]);
+            assert!(
+                game.world.modified.is_empty(),
+                "nested aborted energy move must not dirty chunks"
+            );
+
+            // Inner commit followed by outer abort (same dimension) restores both sides.
+            game.world.modified.clear();
+            let outer_abort: Result<(), mod_api::TransactionError<()>> = {
+                let host: &mut dyn ServerHost = game;
+                let source = level.capability(host, &ENERGY, from, None).unwrap();
+                let target = level.capability(host, &ENERGY, to, None).unwrap();
+                host.transaction(|host, _| {
+                    let inner = host.transaction(|host, tx| {
+                        Ok::<u32, ()>(move_energy(host, &source, &target, 150, tx).unwrap())
+                    });
+                    assert_eq!(inner, Ok(150));
+                    assert_eq!(source.amount(host), 350);
+                    assert_eq!(target.amount(host), 450);
+                    Err(())
+                })
+            };
+            assert!(outer_abort.is_err());
+            assert_eq!(held(game), [500, 300]);
+            assert!(
+                game.world.modified.is_empty(),
+                "outer-aborted same-dim energy move must not dirty chunks"
+            );
+
+            // Inner commit followed by outer abort across dimensions: Overworld outer ->
+            // Nether middle -> Overworld inner commits -> Nether commits -> Overworld outer aborts.
+            game.world.modified.clear();
+            let overworld_dim = game.common.dim;
+            let nether_dim = sunrise_gameplay_common::game::Dim::Nether;
+            let outer_frame = game.open_storage_transaction();
+            // Simulate a cross-dimension middle frame (Nether) between Overworld outer and inner.
+            game.common.dim = nether_dim;
+            let middle_frame = game.open_storage_transaction();
+            game.common.dim = overworld_dim;
+            {
+                let host: &mut dyn ServerHost = game;
+                let source = level.capability(host, &ENERGY, from, None).unwrap();
+                let target = level.capability(host, &ENERGY, to, None).unwrap();
+                let inner = host.transaction(|host, tx| {
+                    Ok::<u32, ()>(move_energy(host, &source, &target, 150, tx).unwrap())
+                });
+                assert_eq!(inner, Ok(150));
+                assert_eq!(source.amount(host), 350);
+                assert_eq!(target.amount(host), 450);
+            }
+            // Close Nether middle frame (commits), then abort Overworld outer frame.
+            game.common.dim = nether_dim;
+            assert!(game.close_storage_frame(middle_frame, true).is_some());
+            game.common.dim = overworld_dim;
+            assert!(game.close_storage_frame(outer_frame, false).is_some());
+            assert_eq!(held(game), [500, 300]);
+            assert!(
+                game.world.modified.is_empty(),
+                "outer-aborted cross-dim energy move must not dirty chunks"
+            );
         });
     }
 
@@ -457,7 +537,8 @@ mod tests {
             Overanswered, Registrar, RegistrationContext, ServerHost, TransactionContext,
             TransactionError, move_energy,
         };
-        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
         use std::time::Instant;
         use sunrise_core::geometry::Direction;
         use sunrise_level::chunk::Chunk;
@@ -505,9 +586,17 @@ mod tests {
             }
         }
 
+        type CapCachePair = (
+            BlockCapabilityCache<dyn EnergyHandler>,
+            BlockCapabilityCache<dyn EnergyHandler>,
+        );
+        type CapCacheMap = FxHashMap<[i32; 3], CapCachePair>;
+
         #[derive(Clone, Default)]
         struct PowahReproMod {
             pushed: Arc<AtomicU64>,
+            use_cache: Arc<AtomicBool>,
+            caches: Arc<Mutex<CapCacheMap>>,
         }
 
         #[mod_api::__subscriptions]
@@ -587,13 +676,39 @@ mod tests {
                     } else {
                         [pos[0] - 1, pos[1], pos[2]]
                     };
-                    let from = level.capability(host, &ENERGY, pos, Some(Direction::East));
-                    let to = level.capability(host, &ENERGY, next_pos, Some(Direction::West));
-                    if let (Some(from), Some(to)) = (from, to)
-                        && let Ok(moved) =
-                            host.transaction(|host, tx| move_energy(host, &from, &to, 500, tx))
-                    {
-                        self.pushed.fetch_add(u64::from(moved), Ordering::Relaxed);
+                    if self.use_cache.load(Ordering::Relaxed) {
+                        let mut caches = self.caches.lock().unwrap();
+                        let (from_cache, to_cache) = caches.entry(pos).or_insert_with(|| {
+                            (
+                                BlockCapabilityCache::new(
+                                    &ENERGY,
+                                    level,
+                                    pos,
+                                    Some(Direction::East),
+                                ),
+                                BlockCapabilityCache::new(
+                                    &ENERGY,
+                                    level,
+                                    next_pos,
+                                    Some(Direction::West),
+                                ),
+                            )
+                        });
+                        if let (Some(from), Some(to)) = (from_cache.get(host), to_cache.get(host))
+                            && let Ok(moved) =
+                                host.transaction(|host, tx| move_energy(host, from, to, 500, tx))
+                        {
+                            self.pushed.fetch_add(u64::from(moved), Ordering::Relaxed);
+                        }
+                    } else {
+                        let from = level.capability(host, &ENERGY, pos, Some(Direction::East));
+                        let to = level.capability(host, &ENERGY, next_pos, Some(Direction::West));
+                        if let (Some(from), Some(to)) = (from, to)
+                            && let Ok(moved) =
+                                host.transaction(|host, tx| move_energy(host, &from, &to, 500, tx))
+                        {
+                            self.pushed.fetch_add(u64::from(moved), Ordering::Relaxed);
+                        }
                     }
                 }
             }
@@ -603,7 +718,7 @@ mod tests {
         let mods: Mods = vec![ModEntry::new("powah_repro", Box::new(part.clone()))].into();
         mod_platform::__private::install(mods.clone());
         sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
-        let base = std::path::PathBuf::from(std::env::var_os("SUNRISE_TEST_RESOURCES").unwrap());
+        let base = crate::game::native_entity_refs::tests::fixture_root();
         let root =
             sunrise_gameplay_common::game::mods::content_root(&base, &Default::default()).unwrap();
 
@@ -759,16 +874,28 @@ mod tests {
             }
             let machine_tick_us = t0.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
 
-            // 5) Full 161-block scene: 200 ticks of tick_block_entities
+            // 5) Full 161-block scene: 200 ticks uncached, then 200 ticks with BlockCapabilityCache.
             let ticks = 200u32;
+            part.use_cache.store(false, Ordering::Relaxed);
             let t0 = Instant::now();
             for _ in 0..ticks {
                 game.tick_block_entities().unwrap();
             }
             let scene_mspt = t0.elapsed().as_secs_f64() * 1e3 / f64::from(ticks);
 
+            part.use_cache.store(true, Ordering::Relaxed);
+            // Prime caches for 5 ticks before measuring steady-state cached MSPT.
+            for _ in 0..5 {
+                game.tick_block_entities().unwrap();
+            }
+            let t0 = Instant::now();
+            for _ in 0..ticks {
+                game.tick_block_entities().unwrap();
+            }
+            let scene_cached_mspt = t0.elapsed().as_secs_f64() * 1e3 / f64::from(ticks);
+
             println!(
-                "BENCH_7308 cap_mod_us={cap_mod_us:.3} cap_game_us={cap_game_us:.3} cache_hit_us={cache_hit_us:.3} tx_move_us={tx_move_us:.3} machine_tick_us={machine_tick_us:.3} scene_161_mspt={scene_mspt:.3}"
+                "BENCH_7308 cap_mod_us={cap_mod_us:.3} cap_game_us={cap_game_us:.3} cache_hit_us={cache_hit_us:.3} tx_move_us={tx_move_us:.3} machine_tick_us={machine_tick_us:.3} scene_161_mspt={scene_mspt:.3} scene_161_cached_mspt={scene_cached_mspt:.3}"
             );
             assert!(part.pushed.load(Ordering::Relaxed) > 0);
         });

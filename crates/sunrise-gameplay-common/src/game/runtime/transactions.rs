@@ -511,7 +511,7 @@ pub struct Level {
     pub slots: HashMap<(Pos, usize), KeptSlot>,
     /// Each mod block entity's `energy` NBT tag before this transaction first moved energy
     /// through `SimpleEnergyHandler`, for an entity not kept whole in `block_entities`.
-    pub energy_only: Vec<KeptEnergy>,
+    pub energy_only: HashMap<Pos, KeptEnergy>,
     /// Each block's original state and the combined update flags of its writes.
     pub blocks: HashMap<Pos, KeptBlock>,
     pub capture_placement: bool,
@@ -632,7 +632,6 @@ pub struct KeptSlot {
 /// A mod block entity's `energy` tag before a transaction first moved energy through it, and the
 /// generation of the block entity it belongs to.
 pub struct KeptEnergy {
-    pub pos: Pos,
     pub energy: Option<sunrise_core::nbt::Tag>,
     pub generation: Option<u64>,
 }
@@ -1176,12 +1175,13 @@ impl Level {
 
     /// Merge child energy-only snapshots into this enclosing frame (before whole block entities).
     #[inline]
-    pub fn merge_energy_only(&mut self, child: &mut Vec<KeptEnergy>) {
-        for kept in child.drain(..) {
-            if !self.block_entities.contains_key(&kept.pos)
-                && !self.energy_only.iter().any(|e| e.pos == kept.pos)
-            {
-                self.energy_only.push(kept);
+    pub fn merge_energy_only(&mut self, child: &mut HashMap<Pos, KeptEnergy>) {
+        if child.is_empty() {
+            return;
+        }
+        for (pos, kept) in child.drain() {
+            if !self.block_entities.contains_key(&pos) {
+                self.energy_only.entry(pos).or_insert(kept);
             }
         }
     }
