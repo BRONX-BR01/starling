@@ -3865,7 +3865,6 @@ impl crate::game::ClientGame<'_> {
         let (mut renderer, clouds) = build_renderer(
             window,
             self.common.options.offscreen,
-            &self.common.pack,
             &self.client.client_pack,
             &self.client.gui,
             sunrise_client::gfx::RendererDevice::Opened(Box::new(device)),
