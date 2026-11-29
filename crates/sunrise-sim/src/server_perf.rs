@@ -258,6 +258,11 @@ impl ServerPerf {
         self.slow.records()
     }
 
+    /// The time origin of the active capture, on the caller’s clock.
+    pub fn capture_origin(&self) -> Option<f64> {
+        self.session.as_ref().map(|session| session.origin)
+    }
+
     pub fn capturing(&self) -> bool {
         self.session.is_some()
     }

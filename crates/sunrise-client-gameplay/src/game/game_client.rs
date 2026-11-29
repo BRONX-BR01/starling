@@ -1934,13 +1934,23 @@ impl crate::game::ClientGame<'_> {
                         sunrise_level::spans::thread_cpu()
                     };
                     sunrise_threads::work::tick_start();
-                    let elapsed = now.duration_since(self.common.previous);
+                    let previous = self.common.previous;
+                    let elapsed = now.duration_since(previous);
                     self.client.frame_ticks = elapsed.as_secs_f32() * 20.0;
                     self.common.previous = now;
                     let booked = self.client.profile.unbooked.take();
+                    let started = self
+                        .client
+                        .profile
+                        .perf
+                        .at(booked.as_ref().map_or(previous, |frame| frame.started));
+                    if !self.client.profile.perf.includes_frame(started) {
+                        sunrise_level::spans::take_raw();
+                    }
                     if let Some(frame) = &booked {
                         self.record_perf_frame(
-                            elapsed.as_secs_f32() * 1000.0,
+                            started,
+                            now.duration_since(frame.started).as_secs_f32() * 1000.0,
                             cpu_at_redraw.zip(frame.cpu_at_redraw).map(|(end, start)| {
                                 end.saturating_sub(start).as_secs_f32() * 1000.0
                             }),
@@ -2148,6 +2158,7 @@ impl crate::game::ClientGame<'_> {
                     self.record_streaming_work(rendered, block_entity_work, &frame_spans);
                     if let Some(gpu_ms) = own_work {
                         self.client.profile.unbooked = Some(profile_capture::UnbookedFrame {
+                            started: now,
                             cpu_at_redraw,
                             gpu_ms,
                             spans: frame_spans,
