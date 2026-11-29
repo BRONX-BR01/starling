@@ -723,7 +723,11 @@ impl crate::game::ServerGame<'_> {
                             // dig clock only: `isDestroyingBlock`, `destroyPos` and the delayed
                             // target stay as an earlier dig left them (none, for a first
                             // START), even when the destroy is refused (#7119).
-                            let _ = self.guest_destroy_at(gi, conn, pos);
+                            // `destroyAndAck` ("insta mine") breaks the block and sends no
+                            // crack packet: the observers never saw a crack to clear.
+                            let _ = self.as_guest_at(gi, conn, |g| {
+                                let _ = g.break_block(pos);
+                            });
                             let (digging, mining, destroy_pos) = previous.unwrap_or_default();
                             // Outside the turn the guest's mining is `play.mining` (a turn
                             // swaps it into `common.mining` and back).
