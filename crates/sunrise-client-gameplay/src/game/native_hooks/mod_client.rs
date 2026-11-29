@@ -243,6 +243,9 @@ pub mod register_client_tooltip_component_factories;
 #[path = "register_entity_layers.rs"]
 pub(in crate::game) mod register_entity_layers;
 
+#[path = "register_render_state_modifiers.rs"]
+pub(in crate::game) mod register_render_state_modifiers;
+
 #[path = "register_gui_layers.rs"]
 pub(in crate::game) mod register_gui_layers;
 

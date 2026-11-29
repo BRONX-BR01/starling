@@ -435,6 +435,8 @@ pub(in crate::game) mod native_render_hooks;
 #[cfg(all(test, feature = "client"))]
 #[path = "modding/native_render_hooks_tests.rs"]
 mod native_render_hooks_tests;
+#[path = "modding/native_render_state_modifiers.rs"]
+pub mod native_render_state_modifiers;
 #[cfg(feature = "client")]
 #[path = "modding/native_section_dirty.rs"]
 pub(in crate::game) mod native_section_dirty;
