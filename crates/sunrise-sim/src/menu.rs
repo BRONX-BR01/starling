@@ -699,10 +699,6 @@ fn same_item(a: &ItemStack, b: &ItemStack) -> bool {
     a.item == b.item
 }
 
-fn split(stack: &mut ItemStack, amount: u32) -> ItemStack {
-    stack.split_off(amount)
-}
-
 /// `LecternBlockEntity.getPageCount`: a written book's pages, else a
 /// writable book's.
 pub fn book_pages(stack: &ItemStack) -> usize {
@@ -2121,7 +2117,7 @@ impl Menu {
         let out = cell
             .as_mut()
             .filter(|c| c.count > 0)
-            .map(|c| split(c, amount));
+            .map(|c| c.split_off(amount));
         tidy(cell);
         // FurnaceResultSlot.remove counts what it gave.
         if slot.role == Role::Output {
@@ -2305,7 +2301,7 @@ impl Menu {
         }
         match self.slot(s).cloned() {
             None => {
-                let part = split(stack, transferable);
+                let part = stack.split_off(transferable);
                 self.set_by_player(env, s, Some(part));
             }
             Some(mut current) if current.same_item_same_components(stack) => {

@@ -236,9 +236,20 @@ pub fn mod_hooks() -> Box<dyn mod_api::Hooks> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mod_api::ClientReloadListener;
+    use std::collections::BTreeMap;
+
+    fn reload_context(entries: &[(&str, &[u8])]) -> mod_api::ClientReloadContext {
+        use mod_api::__private::game::{ReloadContextNew, ReloadFilesNew};
+        let files: BTreeMap<mod_api::Identifier, Vec<u8>> = entries
+            .iter()
+            .map(|(id, bytes)| (mod_api::Identifier::parse(id).unwrap(), bytes.to_vec()))
+            .collect();
+        mod_api::ClientReloadContext::new(ReloadFilesNew::new(files))
+    }
 
     #[test]
-    fn reload_prepares_models_and_animations_and_replaces_cache() {
+    fn reload_listeners_prepare_and_apply_models_and_animations_into_cache() {
         let geo = br#"{
           "format_version": "1.12.0",
           "minecraft:geometry": [{
@@ -257,34 +268,32 @@ mod tests {
           }
         }"#;
 
-        let cache = GeckoLibCache::new();
-        let models = prepare_models(
-            [
-                ("mymod:entity/drake", geo.as_slice()),
-                ("mymod:entity/broken", b"{not valid json"),
-            ]
-            .into_iter(),
-        );
-        let anims = prepare_animations(
-            [
-                ("mymod:entity/drake", anim.as_slice()),
-                ("mymod:entity/broken", b"{not valid json"),
-            ]
-            .into_iter(),
-        );
-        cache.replace_models(models);
-        cache.replace_animations(anims);
+        let model_ctx = reload_context(&[
+            ("mymod:entity/drake", geo.as_slice()),
+            ("mymod:entity/broken", b"{not valid json"),
+        ]);
+        let anim_ctx = reload_context(&[
+            ("mymod:entity/drake", anim.as_slice()),
+            ("mymod:entity/broken", b"{not valid json"),
+        ]);
+
+        // Exercise the real `ClientReloadListener::prepare` -> apply path.
+        let apply_models = ModelsReloadListener.prepare(&model_ctx).unwrap();
+        let apply_anims = AnimationsReloadListener.prepare(&anim_ctx).unwrap();
+        apply_models();
+        apply_anims();
 
         let model_id = DefaultedGeoModel::entity("mymod:drake").model_resource();
         let anim_id = DefaultedGeoModel::entity("mymod:drake").animation_resource();
-        assert!(cache.get_model(&model_id).is_some());
-        assert!(cache.get_animation(&anim_id, "idle").is_some());
-        assert!(cache.get_model("mymod:entity/broken").is_none());
+        assert!(runtime().cache().get_model(&model_id).is_some());
+        assert!(runtime().cache().get_animation(&anim_id, "idle").is_some());
+        assert!(runtime().cache().get_model("mymod:entity/broken").is_none());
 
         // Subsequent reload with an empty pack clears prior entries.
-        cache.replace_models(prepare_models(std::iter::empty()));
-        cache.replace_animations(prepare_animations(std::iter::empty()));
-        assert!(cache.get_model(&model_id).is_none());
-        assert!(cache.get_animation(&anim_id, "idle").is_none());
+        let empty = reload_context(&[]);
+        ModelsReloadListener.prepare(&empty).unwrap()();
+        AnimationsReloadListener.prepare(&empty).unwrap()();
+        assert!(runtime().cache().get_model(&model_id).is_none());
+        assert!(runtime().cache().get_animation(&anim_id, "idle").is_none());
     }
 }

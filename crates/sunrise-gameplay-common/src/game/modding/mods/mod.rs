@@ -542,7 +542,6 @@ pub fn register_components(root: &std::path::Path) -> sunrise_game_data::Result<
     let first = i32::try_from(types.names.len())?;
     sunrise_protocol::item::custom::install(first, names)
         .map_err(|error| format!("invalid native component registration: {error}"))?;
-    mod_api::__private::install_instance_identity_components(instance_identity.clone());
     sunrise_items::item_data::install_instance_identity_components(instance_identity);
     Ok(())
 }

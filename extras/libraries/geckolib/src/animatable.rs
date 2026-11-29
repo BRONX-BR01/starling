@@ -99,6 +99,7 @@ impl DataTickets {
 #[derive(Default)]
 pub struct GeoRenderState {
     data: HashMap<&'static str, Arc<dyn Any + Send + Sync>>,
+    animatable: Option<Arc<dyn Any + Send + Sync>>,
     pub partial_tick: f32,
     pub animatable_age: f64,
     pub packed_light: u32,
@@ -108,10 +109,28 @@ impl GeoRenderState {
     pub fn new(animatable_age: f64, partial_tick: f32, packed_light: u32) -> Self {
         Self {
             data: HashMap::new(),
+            animatable: None,
             partial_tick,
             animatable_age,
             packed_light,
         }
+    }
+
+    /// Attach the animatable instance to this frame's render state so controller state handlers
+    /// and keyframe handlers can inspect it (`AnimationTest::animatable`).
+    pub fn with_animatable<A: Send + Sync + 'static>(mut self, animatable: Arc<A>) -> Self {
+        self.animatable = Some(animatable);
+        self
+    }
+
+    /// Set or replace the animatable instance attached to this render state.
+    pub fn set_animatable<A: Send + Sync + 'static>(&mut self, animatable: Arc<A>) {
+        self.animatable = Some(animatable);
+    }
+
+    /// Access the animatable instance attached to this render state, if present and of type `A`.
+    pub fn animatable<A: Send + Sync + 'static>(&self) -> Option<&A> {
+        self.animatable.as_deref()?.downcast_ref::<A>()
     }
 
     /// Store a typed value under `ticket`.

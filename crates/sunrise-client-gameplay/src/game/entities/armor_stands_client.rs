@@ -603,10 +603,9 @@ impl ClientGame<'_> {
     ) {
         self.armor_stand_vertices_with_camera(
             a,
-            world_partial,
+            world_partial.map(|p| (p, glam::DVec3::ZERO)),
             base,
             packed,
-            glam::DVec3::ZERO,
             skin,
             out,
         );
@@ -615,13 +614,14 @@ impl ClientGame<'_> {
     pub(in crate::game::client_side) fn armor_stand_vertices_with_camera(
         &self,
         a: &ArmorStand,
-        world_partial: Option<f32>,
+        world: Option<(f32, glam::DVec3)>,
         base: glam::Mat4,
         packed: u32,
-        camera: glam::DVec3,
         skin: Option<&mut sunrise_client::mobs::skin::Skin>,
         out: &mut Vec<Vertex>,
     ) {
+        let world_partial = world.map(|(p, _)| p);
+        let camera = world.map_or(glam::DVec3::ZERO, |(_, c)| c);
         if let Some((model, posed, resolved)) =
             self.armor_stand_vertices_base(a, world_partial, base, packed, skin, out)
         {
@@ -1526,10 +1526,9 @@ pub(in crate::game) mod setup_anim_tests {
                     let mut baseline = Vec::new();
                     game.armor_stand_vertices_with_camera(
                         &stand,
-                        Some(0.0),
+                        Some((0.0, test_camera)),
                         base,
                         0xf0f0,
-                        test_camera,
                         None,
                         &mut baseline,
                     );
@@ -1550,10 +1549,9 @@ pub(in crate::game) mod setup_anim_tests {
                             || {
                                 game.armor_stand_vertices_with_camera(
                                     &stand,
-                                    Some(0.0),
+                                    Some((0.0, test_camera)),
                                     base,
                                     0xf0f0,
-                                    test_camera,
                                     None,
                                     &mut layered_verts,
                                 );

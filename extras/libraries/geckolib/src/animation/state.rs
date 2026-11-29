@@ -17,7 +17,7 @@ pub const FLOAT_EPSILON: f64 = 1.0e-5;
 /// units, plus visibility flags).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoneSnapshot {
-    pub bone_name: String,
+    pub bone_name: Arc<str>,
     pub scale: Vec3,
     pub rotation: Vec3,
     pub translation: Vec3,
@@ -27,7 +27,7 @@ pub struct BoneSnapshot {
 
 impl BoneSnapshot {
     /// Rest snapshot for a bone (identity scale, zero animation offset).
-    pub fn rest(bone_name: impl Into<String>) -> Self {
+    pub fn rest(bone_name: impl Into<Arc<str>>) -> Self {
         Self {
             bone_name: bone_name.into(),
             scale: Vec3::ONE,
@@ -39,32 +39,45 @@ impl BoneSnapshot {
     }
 }
 
-/// Collection of per-bone snapshots for one render pass.
+/// Collection of per-bone snapshots for one render pass, backed by a flat `Vec` sharing the
+/// model's `bone_indices` table (zero `HashMap` or `String` allocations per frame).
 #[derive(Clone, Debug, Default)]
 pub struct BoneSnapshots {
-    map: HashMap<String, BoneSnapshot>,
+    snapshots: Vec<BoneSnapshot>,
+    indices: Arc<HashMap<String, usize>>,
 }
 
 impl BoneSnapshots {
     /// Initialize rest snapshots for every bone in `model`.
     pub fn from_model(model: &BakedGeoModel) -> Self {
-        let mut map = HashMap::new();
-        for bone in model.all_bones() {
-            map.insert(bone.name.clone(), BoneSnapshot::rest(bone.name.clone()));
+        let snapshots = model
+            .bones
+            .iter()
+            .map(|bone| BoneSnapshot::rest(Arc::clone(&bone.name)))
+            .collect();
+        Self {
+            snapshots,
+            indices: Arc::clone(&model.bone_indices),
         }
-        Self { map }
+    }
+
+    /// Look up a bone snapshot by its flat bone index in O(1).
+    pub fn get_index(&self, idx: usize) -> Option<&BoneSnapshot> {
+        self.snapshots.get(idx)
     }
 
     pub fn get(&self, name: &str) -> Option<&BoneSnapshot> {
-        self.map.get(name)
+        let idx = *self.indices.get(name)?;
+        self.snapshots.get(idx)
     }
 
     pub fn get_mut(&mut self, name: &str) -> Option<&mut BoneSnapshot> {
-        self.map.get_mut(name)
+        let idx = *self.indices.get(name)?;
+        self.snapshots.get_mut(idx)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&String, &BoneSnapshot)> {
-        self.map.iter()
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &BoneSnapshot)> {
+        self.snapshots.iter().map(|s| (&*s.bone_name, s))
     }
 }
 

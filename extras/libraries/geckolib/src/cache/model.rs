@@ -3,6 +3,7 @@
 
 use glam::Vec3;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Cube face direction matching Minecraft `Direction`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -100,16 +101,19 @@ pub struct GeoLocator {
     pub rotation: Vec3,
 }
 
-/// A baked bone in a [`BakedGeoModel`] hierarchy.
+/// A baked bone in a flat [`BakedGeoModel`] hierarchy.
+///
+/// Child bones are referenced by index into [`BakedGeoModel::bones`] so `Drop`, `Clone`,
+/// `PartialEq`, and render walks never recurse on the call stack (safe on 100,000-deep chains).
 #[derive(Clone, Debug, PartialEq)]
 pub struct GeoBone {
-    pub name: String,
+    pub name: Arc<str>,
     pub pivot: Vec3,
     /// Base rotation in radians (`-x, -y, +z` per GeckoLib `GeometryBone.bake`).
     pub base_rotation: Vec3,
     pub cubes: Vec<GeoCube>,
     pub locators: Vec<GeoLocator>,
-    pub children: Vec<GeoBone>,
+    pub children: Vec<usize>,
 }
 
 /// Metadata from the Bedrock geometry `description` block.
@@ -137,39 +141,33 @@ impl Default for ModelProperties {
 }
 
 /// A baked GeckoLib model ready for animation and rendering.
+///
+/// All bones live in the flat `bones` arena with indexed child lists so arbitrarily deep bone
+/// hierarchies never recurse in `Drop`, `Clone`, `PartialEq`, or rendering.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BakedGeoModel {
-    pub top_level_bones: Vec<GeoBone>,
+    pub bones: Vec<GeoBone>,
+    pub top_level_bones: Vec<usize>,
+    pub bone_indices: Arc<HashMap<String, usize>>,
     pub locators: HashMap<String, GeoLocator>,
     pub properties: ModelProperties,
 }
 
 impl BakedGeoModel {
-    /// Look up a bone by name anywhere in the hierarchy (iterative, stack-safe on deep chains).
-    pub fn get_bone(&self, name: &str) -> Option<&GeoBone> {
-        let mut stack: Vec<&GeoBone> = self.top_level_bones.iter().rev().collect();
-        while let Some(bone) = stack.pop() {
-            if bone.name == name {
-                return Some(bone);
-            }
-            for child in bone.children.iter().rev() {
-                stack.push(child);
-            }
-        }
-        None
+    /// Look up a bone index by name in O(1).
+    pub fn get_bone_index(&self, name: &str) -> Option<usize> {
+        self.bone_indices.get(name).copied()
     }
 
-    /// Collect all bones in depth-first order (iterative, stack-safe on deep chains).
-    pub fn all_bones(&self) -> Vec<&GeoBone> {
-        let mut out = Vec::new();
-        let mut stack: Vec<&GeoBone> = self.top_level_bones.iter().rev().collect();
-        while let Some(bone) = stack.pop() {
-            out.push(bone);
-            for child in bone.children.iter().rev() {
-                stack.push(child);
-            }
-        }
-        out
+    /// Look up a bone by name anywhere in the hierarchy in O(1).
+    pub fn get_bone(&self, name: &str) -> Option<&GeoBone> {
+        self.get_bone_index(name)
+            .and_then(|idx| self.bones.get(idx))
+    }
+
+    /// All bones in this model as a flat slice (zero allocation).
+    pub fn all_bones(&self) -> &[GeoBone] {
+        &self.bones
     }
 
     /// Look up a locator by name.
