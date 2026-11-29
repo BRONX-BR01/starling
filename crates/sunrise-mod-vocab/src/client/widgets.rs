@@ -42,6 +42,16 @@ pub use text_edit::{
 mod scroll_panel;
 pub use scroll_panel::ScrollPanel;
 
+#[path = "widgets_container_list.rs"]
+mod container_list;
+pub use container_list::{
+    ContainerListEntry, ContainerObjectSelectionList, DEFAULT_OPTIONS_ROW_HEIGHT,
+};
+
+#[cfg(test)]
+#[path = "widgets_container_list_tests.rs"]
+mod container_list_tests;
+
 #[path = "widgets_slider.rs"]
 mod slider;
 pub use slider::Slider;

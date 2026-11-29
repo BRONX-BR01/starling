@@ -116,9 +116,102 @@ impl ScrollPanel {
     }
 
     /// The visible part of the content, in GUI pixels: the panel less the scrollbar column.
-    fn viewport(&self) -> [f32; 4] {
+    pub(crate) fn viewport(&self) -> [f32; 4] {
         let [x, y, w, h] = self.rect;
         [x, y, (w - SCROLLBAR_W - SCROLLBAR_INSET).max(0.0), h]
+    }
+
+    /// Whether `mouse` lies inside the panel's outer rectangle.
+    pub(crate) fn in_rect(&self, mouse: [f32; 2]) -> bool {
+        let [x, y, w, h] = self.rect;
+        mouse[0] >= x && mouse[1] >= y && mouse[0] < x + w && mouse[1] < y + h
+    }
+
+    /// Whether `mouse` lies inside the clipped content viewport (excluding the scrollbar column).
+    pub(crate) fn in_viewport(&self, mouse: [f32; 2]) -> bool {
+        let [x, y, w, h] = self.viewport();
+        mouse[0] >= x && mouse[1] >= y && mouse[0] < x + w && mouse[1] < y + h
+    }
+
+    /// Draw the scrollbar track and thumb when the content overflows the viewport.
+    pub(crate) fn render_scrollbar(&self, draw: &mut dyn DrawContext) {
+        if let Some(thumb) = self.thumb() {
+            draw.gui_nine_slice("widget/scroller_background", self.track(), 0xFFFF_FFFF);
+            draw.gui_nine_slice("widget/scroller", thumb, 0xFFFF_FFFF);
+        }
+    }
+
+    /// Handle a primary-button press on the scrollbar track or thumb.
+    pub(crate) fn handle_scrollbar_click(&mut self, mouse: [f32; 2], button: i32) -> bool {
+        if button != 0 || !self.active || !self.visible || !self.in_rect(mouse) {
+            return false;
+        }
+        let Some(thumb) = self.thumb() else {
+            return false;
+        };
+        let [tx, ty, tw, th] = self.track();
+        let in_track = mouse[0] >= tx && mouse[0] < tx + tw && mouse[1] >= ty && mouse[1] < ty + th;
+        if !in_track {
+            return false;
+        }
+        if mouse[1] >= thumb[1] && mouse[1] < thumb[1] + thumb[3] {
+            self.dragging = Some(mouse[1] - thumb[1]);
+        } else {
+            self.dragging = Some(thumb[3] / 2.0);
+            self.set_from_thumb(mouse[1] - thumb[3] / 2.0);
+        }
+        true
+    }
+
+    /// Continue an active scrollbar thumb drag.
+    pub(crate) fn handle_scrollbar_drag(&mut self, mouse: [f32; 2], button: i32) -> bool {
+        let Some(offset) = self.dragging else {
+            return false;
+        };
+        if button != 0 || !self.active {
+            return false;
+        }
+        self.set_from_thumb(mouse[1] - offset);
+        true
+    }
+
+    /// End an active scrollbar thumb drag.
+    pub(crate) fn handle_scrollbar_release(&mut self, button: i32) -> bool {
+        if button != 0 || self.dragging.is_none() {
+            return false;
+        }
+        self.dragging = None;
+        true
+    }
+
+    /// Apply a vertical mouse-wheel delta when the cursor is inside the panel.
+    pub(crate) fn handle_wheel(&mut self, mouse: [f32; 2], scroll: [f64; 2]) -> bool {
+        if !self.active || !self.visible || !self.in_rect(mouse) {
+            return false;
+        }
+        // A horizontal-only wheel notch is not this panel's vertical scroll.
+        if !scroll[1].is_finite() || scroll[1] == 0.0 {
+            return false;
+        }
+        self.scroll_by(-scroll[1] as f32 * WHEEL_STEP);
+        true
+    }
+
+    /// Handle arrow, Page, Home, and End scroll keys.
+    pub(crate) fn handle_scroll_key(&mut self, key: &str) -> bool {
+        if !self.active || !self.visible {
+            return false;
+        }
+        match key {
+            "key.keyboard.up" => self.scroll_by(-WHEEL_STEP),
+            "key.keyboard.down" => self.scroll_by(WHEEL_STEP),
+            "key.keyboard.page.up" => self.scroll_by(-self.rect[3]),
+            "key.keyboard.page.down" => self.scroll_by(self.rect[3]),
+            "key.keyboard.home" => self.set_scroll(0.0),
+            "key.keyboard.end" => self.set_scroll(self.max_scroll()),
+            _ => return false,
+        }
+        true
     }
 
     /// The scrollbar track.
@@ -218,10 +311,7 @@ impl ScreenWidget for ScrollPanel {
             };
             let _ = draw.with_scissor(viewport, &mut clipped);
         }
-        if let Some(thumb) = self.thumb() {
-            draw.gui_nine_slice("widget/scroller_background", self.track(), 0xFFFF_FFFF);
-            draw.gui_nine_slice("widget/scroller", thumb, 0xFFFF_FFFF);
-        }
+        self.render_scrollbar(draw);
     }
 
     fn mouse_clicked(
@@ -232,28 +322,7 @@ impl ScreenWidget for ScrollPanel {
         _modifiers: u32,
         _double_click: bool,
     ) -> bool {
-        if button != 0 || !self.active || !self.visible {
-            return false;
-        }
-        let [x, y, w, h] = self.rect;
-        if mouse[0] < x || mouse[1] < y || mouse[0] >= x + w || mouse[1] >= y + h {
-            return false;
-        }
-        let Some(thumb) = self.thumb() else {
-            return false;
-        };
-        let [tx, ty, tw, th] = self.track();
-        let in_track = mouse[0] >= tx && mouse[0] < tx + tw && mouse[1] >= ty && mouse[1] < ty + th;
-        if !in_track {
-            return false;
-        }
-        if mouse[1] >= thumb[1] && mouse[1] < thumb[1] + thumb[3] {
-            self.dragging = Some(mouse[1] - thumb[1]);
-        } else {
-            self.dragging = Some(thumb[3] / 2.0);
-            self.set_from_thumb(mouse[1] - thumb[3] / 2.0);
-        }
-        true
+        self.handle_scrollbar_click(mouse, button)
     }
 
     fn mouse_dragged(
@@ -264,14 +333,7 @@ impl ScreenWidget for ScrollPanel {
         _delta: [f32; 2],
         _modifiers: u32,
     ) -> bool {
-        let Some(offset) = self.dragging else {
-            return false;
-        };
-        if button != 0 || !self.active {
-            return false;
-        }
-        self.set_from_thumb(mouse[1] - offset);
-        true
+        self.handle_scrollbar_drag(mouse, button)
     }
 
     fn mouse_released(
@@ -281,11 +343,7 @@ impl ScreenWidget for ScrollPanel {
         button: i32,
         _modifiers: u32,
     ) -> bool {
-        if button != 0 || self.dragging.is_none() {
-            return false;
-        }
-        self.dragging = None;
-        true
+        self.handle_scrollbar_release(button)
     }
 
     fn mouse_scrolled(
@@ -295,19 +353,7 @@ impl ScreenWidget for ScrollPanel {
         scroll: [f64; 2],
         _modifiers: u32,
     ) -> bool {
-        if !self.active || !self.visible {
-            return false;
-        }
-        let [x, y, w, h] = self.rect;
-        if mouse[0] < x || mouse[1] < y || mouse[0] >= x + w || mouse[1] >= y + h {
-            return false;
-        }
-        // A horizontal-only wheel notch is not this panel's vertical scroll.
-        if !scroll[1].is_finite() || scroll[1] == 0.0 {
-            return false;
-        }
-        self.scroll_by(-scroll[1] as f32 * WHEEL_STEP);
-        true
+        self.handle_wheel(mouse, scroll)
     }
 
     fn key_pressed(
@@ -317,19 +363,7 @@ impl ScreenWidget for ScrollPanel {
         _repeat: bool,
         _modifiers: u32,
     ) -> bool {
-        if !self.active || !self.visible {
-            return false;
-        }
-        match key {
-            "key.keyboard.up" => self.scroll_by(-WHEEL_STEP),
-            "key.keyboard.down" => self.scroll_by(WHEEL_STEP),
-            "key.keyboard.page.up" => self.scroll_by(-self.rect[3]),
-            "key.keyboard.page.down" => self.scroll_by(self.rect[3]),
-            "key.keyboard.home" => self.set_scroll(0.0),
-            "key.keyboard.end" => self.set_scroll(self.max_scroll()),
-            _ => return false,
-        }
-        true
+        self.handle_scroll_key(key)
     }
 
     fn tooltip(&self) -> Option<WidgetTooltip> {

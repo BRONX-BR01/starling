@@ -1,0 +1,7 @@
+entries = [
+  "type:client::widgets::ContainerListEntry",
+  "type:client::widgets::ContainerObjectSelectionList",
+  "const:client::widgets::DEFAULT_OPTIONS_ROW_HEIGHT",
+]
+why = "Adds vanilla `ContainerObjectSelectionList` (`OptionsList` counterpart) for mod screens: rows owning interactive child `ScreenWidget`s built on `ScrollPanel`'s shared viewport, scrollbar, wheel, and thumb-drag core, with clipped pointer dispatch, Tab/arrow focus traversal into and out of rows, and child tooltip/narration forwarding. New surface only: no existing call changes."
+migrate = "Nothing to change for existing mods. Rebuild native mods against the updated SDK to mount `ContainerObjectSelectionList` with `ScreenWidgets::add_widget`."

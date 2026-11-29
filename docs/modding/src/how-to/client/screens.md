@@ -496,6 +496,16 @@ footer separators immediately above and below the panel.
 [`Slider`] and [`ScrollPanel`] own in-process callbacks (the change/content functions), so neither
 is a wire type; a mod mounts them rather than serialising them.
 
+For a scrollable list of rows that own interactive child widgets (vanilla
+`ContainerObjectSelectionList` / `OptionsList`), mount [`ContainerObjectSelectionList`] with
+`event.widgets.add_widget(Box::new(ContainerObjectSelectionList::new(rect, DEFAULT_OPTIONS_ROW_HEIGHT).entries(...)))`.
+Each [`ContainerListEntry`] owns child `ScreenWidget`s in row-local coordinates (`single`, `pair`,
+or `new`). The list reuses [`ScrollPanel`]'s viewport, scrollbar, wheel rate, and thumb drag;
+clips rendering and pointer hit-testing to the viewport; translates child drawing and mouse
+positions per row; forwards hovered/focused child tooltips; and steps Tab/arrow focus across
+active children, scrolling each focused row into view and returning focus to the screen past
+either end.
+
 ### Opening a mod screen and synchronous transitions
 
 `ClientHost::mod_screen_open(mod_id)` follows vanilla's `Gui.setScreen` and NeoForge's
