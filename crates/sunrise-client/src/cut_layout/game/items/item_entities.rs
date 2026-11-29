@@ -27,7 +27,8 @@ pub(crate) mod destroyed_contents_tests {
     #[ignore = "daily"]
     fn spilled_stacks_rise_from_their_own_randoms() {
         let mut resources = None;
-        let mut game = server_game(&mut resources);
+        let mut fixture = server_game(&mut resources);
+        let game = fixture.game_mut();
         let at = Vec3::new(8.5, 70.0, 8.5);
         let stacks = ["minecraft:stone", "minecraft:dirt", "minecraft:glass"]
             .into_iter()
@@ -35,7 +36,7 @@ pub(crate) mod destroyed_contents_tests {
             .collect();
         let mut level = game.world.random.clone();
         game.spawn_destroyed_contents(stacks);
-        let motions = spilled_motions(&game);
+        let motions = spilled_motions(&*game);
         assert_eq!(motions.len(), 3);
         for motion in &motions {
             assert_eq!(motion[1], 0.2, "the four-argument constructor rises 0.2");
@@ -57,7 +58,8 @@ pub(crate) mod destroyed_contents_tests {
     #[ignore = "daily"]
     fn a_damaged_shulker_box_spills_its_stacks_upward() {
         let mut resources = None;
-        let mut game = server_game(&mut resources);
+        let mut fixture = server_game(&mut resources);
+        let game = fixture.game_mut();
         game.build_registries();
         game.set_allow_commands(true);
         game.world.chunks.insert(
@@ -112,11 +114,12 @@ pub(crate) mod escape_tests {
     #[ignore = "daily"]
     fn an_item_escapes_a_block_at_its_own_randoms_speed() {
         let mut game_resources = None;
-        let mut game = server_game(&mut game_resources);
+        let mut fixture = server_game(&mut game_resources);
+        let game = fixture.game_mut();
         let feet = sunrise_core::geometry::Vec3::new(8.5, 70.0, 8.5);
         game.player = Some(sunrise_sim::motion::PlayerMotion::new(game.motion, feet));
         crate::game::native_entity_refs::tests::prepare_entity_ticking_neighborhood(
-            &mut game,
+            game,
             sunrise_core::position::ChunkPos::new(0, 0),
         );
         game.update_chunk_tickets();
@@ -212,7 +215,7 @@ pub(crate) mod expire_tests {
 
         fn entity_leave_level(
             &self,
-            _: &mut dyn ServerHost,
+            _: mod_api::HostSide<'_>,
             event: &mut EntityLeaveLevelEvent<'_>,
         ) {
             if self.record_leave {
@@ -363,9 +366,12 @@ pub(crate) mod expire_tests {
     impl mod_api::Hooks for LeaveObserver {
         fn entity_leave_level(
             &self,
-            host: &mut dyn ServerHost,
+            host: mod_api::HostSide<'_>,
             event: &mut EntityLeaveLevelEvent<'_>,
         ) {
+            let mod_api::HostSide::Server(host) = host else {
+                return;
+            };
             let next_age = host
                 .entity(self.0.next_drop.load(Ordering::Relaxed))
                 .and_then(|entity| host.item_entity(entity))
@@ -446,7 +452,7 @@ pub(crate) mod expire_tests {
 
         fn entity_leave_level(
             &self,
-            _: &mut dyn ServerHost,
+            _: mod_api::HostSide<'_>,
             event: &mut EntityLeaveLevelEvent<'_>,
         ) {
             self.0.lock().unwrap().leaves.push(event.entity);
@@ -564,7 +570,7 @@ pub(crate) mod expire_tests {
 
         fn entity_leave_level(
             &self,
-            _: &mut dyn ServerHost,
+            _: mod_api::HostSide<'_>,
             event: &mut EntityLeaveLevelEvent<'_>,
         ) {
             self.0.lock().unwrap().events.push(("leave", event.entity));
@@ -681,9 +687,12 @@ pub(crate) mod expire_tests {
 
         fn entity_leave_level(
             &self,
-            host: &mut dyn ServerHost,
+            host: mod_api::HostSide<'_>,
             event: &mut EntityLeaveLevelEvent<'_>,
         ) {
+            let mod_api::HostSide::Server(host) = host else {
+                return;
+            };
             let still_resident = host.entity(event.entity).is_some();
             self.left
                 .lock()

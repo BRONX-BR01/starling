@@ -118,6 +118,14 @@ impl crate::game::ServerGame<'_> {
         if retire {
             guard.game.world.block_entities.publish_retirement();
         }
+        if commit && guard.game.common.transactions.is_empty() {
+            fn coordinator<'a>(
+                game: &'a mut crate::game::ServerGame<'_>,
+            ) -> &'a mut mod_api::__private::SnapshotJournalCoordinator {
+                &mut game.common.transactions.snapshot_journals
+            }
+            mod_api::__private::drain_root_commits(guard.game, coordinator);
+        }
         Some(if commit {
             StorageSettlement::Committed(owned)
         } else if refused {
@@ -148,10 +156,12 @@ impl crate::game::ServerGame<'_> {
         };
         let outer = self.common.transactions.closing.replace(closing);
         let guard = ClosingPhase::new(self, outer);
+        let mut level = *level;
         let mut merchant_corrections = std::mem::take(&mut level.trades.refused_clicks);
         merchant_corrections.append(&mut level.trades.correct_on_abort);
         let mount_replies = std::mem::take(&mut level.mount_replies);
         let departed = std::mem::take(&mut level.departed);
+        let snapshot_journals = std::mem::take(&mut level.snapshot_journals);
         guard
             .game
             .transactions
@@ -171,6 +181,7 @@ impl crate::game::ServerGame<'_> {
         level.after.clear();
         let _ = std::mem::take(&mut level.lifetimes);
         guard.game.server_tx_roll_back(level);
+        let snapshot_panic = snapshot_journals.abort();
         guard.game.close_departures(departed);
         if let Some(outer) = guard.game.transactions.last_mut() {
             outer.trades.refused_clicks.extend(merchant_corrections);
@@ -180,21 +191,91 @@ impl crate::game::ServerGame<'_> {
             }
         }
         guard.game.settle_mount_replies(mount_replies);
+        mod_api::__private::resume_settlement_panic(snapshot_panic);
     }
+    /// Restore lightweight `SimpleEnergyHandler` snapshots taken at this depth.
+    fn restore_energy_only(
+        &mut self,
+        entries: &mut HashMap<Pos, sunrise_gameplay_common::game::transactions::KeptEnergy>,
+    ) {
+        if entries.is_empty() {
+            return;
+        }
+        let key = crate::game::server_side::machines::native_energy::energy_nbt_key();
+        for (pos, kept) in entries.drain() {
+            if self.common.world.block_entities.generation(&pos) != kept.generation {
+                continue;
+            }
+            if let Some(BlockEntity::Mod(m)) = self.common.world.block_entities.get_mut(&pos) {
+                match kept.energy {
+                    Some(tag) => {
+                        if let Some(slot) = m.nbt.get_mut(key) {
+                            *slot = tag;
+                        } else {
+                            m.nbt.insert(key.clone(), tag);
+                        }
+                    }
+                    None => {
+                        m.nbt.remove(key);
+                    }
+                }
+            }
+        }
+    }
+
     /// What closing `level` does, with the closing phase already set.
-    pub(in crate::game) fn close_level(&mut self, mut level: Level, commit: bool) {
+    pub(in crate::game) fn close_level(&mut self, mut level: Box<Level>, commit: bool) {
         if let Some(scope) = level.packets.take()
             && commit
             && let Some(packets) = scope.finish()
         {
             level.captured_packets.push(packets);
         }
+        debug_assert_eq!(
+            level.dimension,
+            Some(self.dim),
+            "transaction closed in a different level"
+        );
+        // Fast path for transactions that only touched lightweight journals (e.g. energy moves
+        // or read-only checks): skip scanning ~40 empty collections and recycle the `Level`
+        // frame so the next `open_storage_transaction` reuses its pre-initialized empty maps.
+        if level.is_lightweight() && level.lifetimes.is_empty_for_commit() {
+            if commit {
+                self.common
+                    .transactions
+                    .close_retained_originals(level.frame, true);
+                if let Some(owner) =
+                    entities::open_in(&mut self.common.transactions, self.common.dim)
+                {
+                    owner.merge_energy_only(&mut level.energy_only);
+                } else {
+                    for (pos, _) in level.energy_only.drain() {
+                        self.common.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
+                    }
+                }
+                self.common.transactions.recycle_level(level);
+                return;
+            }
+            if JoinSeq::upcoming() == level.lifetimes.mark
+                && self.common.potions.thrown.len() == level.lifetimes.potions
+            {
+                self.common
+                    .transactions
+                    .close_retained_originals(level.frame, false);
+                self.restore_energy_only(&mut level.energy_only);
+                self.common.transactions.recycle_level(level);
+                return;
+            }
+        }
+        let mut level = *level;
         let mut merchant_corrections = std::mem::take(&mut level.trades.refused_clicks);
         if !commit {
             merchant_corrections.append(&mut level.trades.correct_on_abort);
         }
         let mount_replies = std::mem::take(&mut level.mount_replies);
         let departed = std::mem::take(&mut level.departed);
+        let snapshot_journals = std::mem::take(&mut level.snapshot_journals);
+        let mut snapshot_panic = None;
         debug_assert_eq!(
             level.dimension,
             Some(self.dim),
@@ -231,6 +312,7 @@ impl crate::game::ServerGame<'_> {
                     saved_pots: std::mem::take(&mut level.saved_pots),
                     removed_block_entities: std::mem::take(&mut level.removed_block_entities),
                     slots: std::mem::take(&mut level.slots),
+                    energy_only: std::mem::take(&mut level.energy_only),
                     blocks: std::mem::take(&mut level.blocks),
                     connection_groups: std::mem::take(&mut level.connection_groups),
                     item_entities: std::mem::take(&mut level.item_entities),
@@ -360,6 +442,7 @@ impl crate::game::ServerGame<'_> {
                 outer.save_chunks.extend(level.save_chunks);
                 outer.new_maps.append(&mut level.new_maps);
                 outer.after.extend(level.after);
+                outer.snapshot_journals.merge_child(snapshot_journals);
                 // The nearest enclosing transaction of this level takes its entities back; a
                 // parent in another level can't, and with none in this level they are told now.
                 match (level.dimension)
@@ -377,12 +460,17 @@ impl crate::game::ServerGame<'_> {
                 // The commit is in place before the effects run: a join one causes (a placed
                 // item's leftover spawning) never announces what the transaction added and removed.
                 self.commit_entity_journal(lifetimes, |game| game.server_tx_root_commit(level));
+                self.common
+                    .transactions
+                    .snapshot_journals
+                    .enqueue_root_commit(snapshot_journals);
             }
             (false, _) => {
                 // The entities it added go first, so nothing is put back into one.
                 let arrivals = self.roll_back_entity_journal(lifetimes);
                 let dimension = level.dimension;
                 self.server_tx_roll_back(level);
+                snapshot_panic = snapshot_journals.abort();
                 if let Some(enclosing) =
                     dimension.and_then(|dim| entities::open_in(&mut self.common.transactions, dim))
                 {
@@ -401,6 +489,7 @@ impl crate::game::ServerGame<'_> {
             }
         }
         self.settle_mount_replies(mount_replies);
+        mod_api::__private::resume_settlement_panic(snapshot_panic);
     }
 
     /// An unseeded pot loot table may draw from either the level or a named stream.
@@ -982,6 +1071,9 @@ impl crate::game::ServerGame<'_> {
             }
         }
         // Storage is final. Publish save marks before any callback can unwind or start a save.
+        for (pos, _) in level.energy_only.drain() {
+            self.common.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
+        }
         for (dim, chunk, _) in level.save_chunks {
             let world = if dim == self.common.dim {
                 Some(&mut self.common.world)
@@ -1029,7 +1121,7 @@ impl crate::game::ServerGame<'_> {
 
         let mut clean_groups = Vec::new();
         for (pos @ (x, y, z), was) in level.connection_groups {
-            self.common.world.set_connection_group_stored(x, y, z, was);
+            self.common.world.set_connection_cell_stored(x, y, z, was);
             if self
                 .common
                 .world
@@ -1127,8 +1219,8 @@ impl crate::game::ServerGame<'_> {
                 After::ChangedWithoutHook(pos) if !told_silent.insert(pos) => {}
                 After::ChangedHolder { holder, silent }
                     if !told_holders.insert((holder, silent)) => {}
-                After::ConnectionGroup(pos @ (x, y, z), group) => {
-                    self.common.world.set_connection_group(x, y, z, group, true);
+                After::ConnectionCell(pos @ (x, y, z), edit) => {
+                    self.common.world.edit_connection_cell(x, y, z, edit, true);
                     explicit_group_since_block.insert(pos);
                 }
                 After::Block(step) if ordered.contains_key(&step.pos) => {
@@ -1231,7 +1323,7 @@ impl crate::game::ServerGame<'_> {
             }
         }
         for (pos @ (x, y, z), was) in clean_groups {
-            if self.common.world.connection_group(x, y, z) == was
+            if self.common.world.connection_cell(x, y, z) == was
                 && let Some(log) = self.common.world.connection_group_log.as_mut()
             {
                 log.remove(&pos);
@@ -1458,6 +1550,9 @@ impl crate::game::ServerGame<'_> {
                 None => self.server.hoppers.remove(&pos),
             };
         }
+        // After the whole entities: an energy snapshot kept here was captured before any whole
+        // capture of its entity at this depth, so its tag is the older one.
+        self.restore_energy_only(&mut level.energy_only);
         // After the whole entities: a slot kept here was kept before any whole capture of its
         // entity at this depth, so its stack is the older one. Only into the block entity it
         // was taken from: one a write replaced (a `set_block` in the transaction) is left as is.
@@ -1500,10 +1595,8 @@ impl crate::game::ServerGame<'_> {
                 .world
                 .set_stored(pos.0, pos.1, pos.2, block.state);
         }
-        for ((x, y, z), group) in level.connection_groups {
-            self.common
-                .world
-                .set_connection_group_stored(x, y, z, group);
+        for ((x, y, z), cell) in level.connection_groups {
+            self.common.world.set_connection_cell_stored(x, y, z, cell);
         }
         if let Some(random) = level.level_random {
             *self.common.world.random = random;
@@ -1854,11 +1947,11 @@ impl crate::game::ServerGame<'_> {
                 self.server_level_event_at(id, [x, y, z], data)
             }
             After::Payload(payload) => payload.publish(),
-            After::Packet(..) => {
-                debug_assert!(!self.is_logical_server(), "After::Packet is client-only");
+            After::Packet(..) | After::ClientMenuClose { .. } => {
+                debug_assert!(!self.is_logical_server(), "client-only transaction effect");
             }
             // Only reached through a root commit, which replays blocks and connection groups in order.
-            After::Block(_) | After::BulkBlocks(..) | After::ConnectionGroup(..) => {}
+            After::Block(_) | After::BulkBlocks(..) | After::ConnectionCell(..) => {}
             After::RecipeBookSettings(owner, player, book, before) => {
                 let key = book.as_str();
                 let flags = match self.player_storage_home(owner) {
