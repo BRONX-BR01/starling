@@ -136,10 +136,13 @@ impl<S> FakeJournal<S> {
                 } else {
                     journal.snapshots.enqueue_root_commit(participants);
                 }
-                if let Some(was) = back {
-                    (self.restore)(self.host, was);
-                }
-                let mut first_panic = None;
+                // A panicking host restore must not skip the participants' reverts.
+                let mut first_panic = back.and_then(|was| {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        (self.restore)(self.host, was);
+                    }))
+                    .err()
+                });
                 for frame in aborted_participants {
                     if let Some(payload) = frame.abort()
                         && first_panic.is_none()
