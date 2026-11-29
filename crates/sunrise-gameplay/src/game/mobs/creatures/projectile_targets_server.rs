@@ -1118,14 +1118,14 @@ impl<'r> crate::game::ServerGame<'r> {
                     .common
                     .persist
                     .removals
-                    .contains(&Target::General(row.id))
+                    .contains(&Target::General(row.core.id))
                 && (!query.skip_no_physics || !row.no_physics(None))
             {
                 visit(TargetCandidate {
-                    who: Who::Mob(row.id),
+                    who: Who::Mob(row.core.id),
                     bounds: row.bounds(),
-                    position: row.position,
-                    order: TargetOrder::entity(row.position, row.join.get()),
+                    position: row.core.position,
+                    order: TargetOrder::entity(row.core.position, row.core.join.get()),
                 });
             }
         }

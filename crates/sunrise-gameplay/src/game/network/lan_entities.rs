@@ -868,7 +868,11 @@ impl ServerGame<'_> {
             let (p, v) = (row.core.position, row.core.velocity);
             e.position = [p.x, p.y, p.z];
             e.velocity = [v.x, v.y, v.z];
-            e.sync_velocity = self.common.persist.sync_velocity_entities.contains(&row.id);
+            e.sync_velocity = self
+                .common
+                .persist
+                .sync_velocity_entities
+                .contains(&row.core.id);
             [e.yaw, e.pitch] = row.rotation;
             e.head_yaw = row.rotation[0];
             e.general = Some(catalog.tracking(row.type_slot));

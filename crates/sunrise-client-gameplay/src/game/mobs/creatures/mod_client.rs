@@ -585,7 +585,7 @@ impl crate::game::ClientGame<'_> {
                 packed = (packed & 0xFF) | (u32::from(block) * 16) << 8;
             }
             if a.is_arrow() {
-                self.run_stock_render_state_modifiers(a.kind.id(), a.id, || {
+                self.run_stock_render_state_modifiers(a.kind.id(), a.core.id, || {
                     let partial = alpha as f32;
                     let [width, height, eye_height] = a
                         .size_answer
@@ -593,7 +593,7 @@ impl crate::game::ClientGame<'_> {
                         .and_then(|s| s.size)
                         .unwrap_or_else(|| a.kind.dimensions());
                     crate::game::client_side::native_render_state_modifiers::basic_entity_render_state(
-                        a.id,
+                        a.core.id,
                         partial,
                         a.age as f32 + partial,
                         a.previous_yaw + partial * (a.yaw - a.previous_yaw),
@@ -788,7 +788,7 @@ impl crate::game::ClientGame<'_> {
             // renderer's full bright.
             if let Some(stack) = a.item.as_ref() {
                 let mut owner = super::item_draw::owner_at(at, 0.0, a.kind.id());
-                owner.entity_id = Some(a.id);
+                owner.entity_id = Some(a.core.id);
                 let state = self.resolve_item(stack, DisplayContext::Ground, Some(&owner), 0);
                 let pose = glam::Mat4::from_translation(c)
                     * glam::Mat4::from_quat(self.camera_orientation())

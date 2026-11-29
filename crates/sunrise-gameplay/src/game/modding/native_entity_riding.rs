@@ -1998,7 +1998,7 @@ pub mod tests {
         let item = game.entities.dropped.iter().next().unwrap();
         assert_eq!(&*item.stack.item, "minecraft:lead");
         assert_eq!(item.stack.count, 1);
-        assert_eq!(item.position, at);
+        assert_eq!(item.core.position, at);
         game.entities.dropped.clear();
     }
     pub(in crate::game::server_side) fn assert_near(at: [f64; 3], expected: [f64; 3]) {
@@ -2294,7 +2294,7 @@ pub mod tests {
                     .entities
                     .boats
                     .iter()
-                    .position(|b| b.id == 113)
+                    .position(|b| b.core.id == 113)
                     .unwrap();
                 game.entities.boats.update(index, |boat| {
                     boat.leash_pending = Some(Pending::Uuid([0, 0, 0, 99]));

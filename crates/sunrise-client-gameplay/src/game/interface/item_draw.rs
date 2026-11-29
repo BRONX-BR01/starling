@@ -1283,9 +1283,9 @@ impl crate::game::ClientGame<'_> {
                 continue;
             }
             if entity {
-                self.run_stock_render_state_modifiers("minecraft:item", item.id, || {
+                self.run_stock_render_state_modifiers("minecraft:item", item.core.id, || {
                     super::native_render_state_modifiers::basic_entity_render_state(
-                        item.id,
+                        item.core.id,
                         partial,
                         item.age as f32 + partial,
                         0.0,
@@ -1299,7 +1299,7 @@ impl crate::game::ClientGame<'_> {
             }
             // `extractItemGroupRenderState`: GROUND, seeded by the entity id.
             let mut owner = owner_at([q.x, q.y, q.z], 0.0, "minecraft:item");
-            owner.entity_id = Some(item.id);
+            owner.entity_id = Some(item.core.id);
             let state = self.resolve_item(
                 &item.stack,
                 DisplayContext::Ground,

@@ -370,7 +370,7 @@ impl ClientGame<'_> {
             // EntityRenderer: drawn between last tick's position and this one's.
             let at = a.render_position(alpha);
             let p = super::entity_culling::at(at) - camera;
-            self.run_stock_render_state_modifiers(TYPE_ID, a.id, || {
+            self.run_stock_render_state_modifiers(TYPE_ID, a.core.id, || {
                 let partial = alpha as f32;
                 let eye_height = if a.marker {
                     0.0
@@ -380,7 +380,7 @@ impl ClientGame<'_> {
                     1.975 * 0.9
                 };
                 super::native_render_state_modifiers::basic_entity_render_state(
-                    a.id,
+                    a.core.id,
                     partial,
                     a.tick_count as f32 + partial,
                     a.render_yaw(partial),
@@ -410,7 +410,7 @@ impl ClientGame<'_> {
             // it burns.
             let probe = a.light_probe(alpha, |x, y, z| self.common.world.light(x, y, z));
             let light = self.common.world.light(probe[0], probe[1], probe[2]);
-            let packed = a.render_light(light, self.tracked_entity_on_fire(a.id));
+            let packed = a.render_light(light, self.tracked_entity_on_fire(a.core.id));
             let (skinned, pending_layers) = if skinning {
                 let mut models = self.client.skin_models.0.borrow_mut();
                 let mut frame = self.client.skin_frame.borrow_mut();
@@ -491,7 +491,7 @@ impl ClientGame<'_> {
         );
         // GUI preview stands use id 0 (which is the local player's id in world), so only attach
         // an entity holder id for live world stands.
-        owner.entity_id = (world_partial.is_some() && a.id != 0).then_some(a.id);
+        owner.entity_id = (world_partial.is_some() && a.core.id != 0).then_some(a.core.id);
         // `useBabyOffset`: small stands use the baby hand offsets.
         let (ox, oy, oz) = if a.small {
             (0.0, 1.0, -4.5)
@@ -829,7 +829,7 @@ impl ClientGame<'_> {
             self.apply_render_state_modifiers(
                 TYPE_ID,
                 None,
-                (world_partial.is_some() && a.id != 0).then_some(a.id),
+                (world_partial.is_some() && a.core.id != 0).then_some(a.core.id),
                 &mut entity_state,
             );
             let block = [
@@ -1347,7 +1347,7 @@ fn armor_stand_render_state(
         bed_orientation: None,
     };
     mod_api::__private::built::EntityRenderState {
-        id: a.id,
+        id: a.core.id,
         partial,
         age: game_time as f32 + partial,
         yaw: body_rot,

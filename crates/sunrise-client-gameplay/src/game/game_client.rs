@@ -302,15 +302,15 @@ impl crate::game::ClientGame<'_> {
             let Some((_, tint)) = self.falling_block_face_sprite(f.state) else {
                 continue;
             };
-            self.run_stock_render_state_modifiers("minecraft:falling_block", f.id, || {
+            self.run_stock_render_state_modifiers("minecraft:falling_block", f.core.id, || {
                 let partial = alpha as f32;
                 let at = [
-                    f.previous.x + (f.position.x - f.previous.x) * alpha,
-                    f.previous.y + (f.position.y - f.previous.y) * alpha,
-                    f.previous.z + (f.position.z - f.previous.z) * alpha,
+                    f.previous.x + (f.core.position.x - f.previous.x) * alpha,
+                    f.previous.y + (f.core.position.y - f.previous.y) * alpha,
+                    f.previous.z + (f.core.position.z - f.previous.z) * alpha,
                 ];
                 super::client_side::native_render_state_modifiers::basic_entity_render_state(
-                    f.id,
+                    f.core.id,
                     partial,
                     f.age as f32 + partial,
                     f.rotation[0],
@@ -681,7 +681,8 @@ impl crate::game::ClientGame<'_> {
             if self.hides_as_camera(stand.core.id) {
                 continue;
             }
-            if stand.is_on_fire_with_synced(self.tracked_entity_on_fire(stand.id)) && !stand.marker
+            if stand.is_on_fire_with_synced(self.tracked_entity_on_fire(stand.core.id))
+                && !stand.marker
             {
                 let scale = if stand.small { 0.5 } else { 1.0 };
                 let at = stand.render_position(alpha);

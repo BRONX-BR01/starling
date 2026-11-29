@@ -472,9 +472,9 @@ impl ClientGame<'_> {
                 }
             }
             let render_position = Vec3::new(x + offset.x, y + offset.y, z + offset.z);
-            self.run_stock_render_state_modifiers(c.kind.id(), c.id, || {
+            self.run_stock_render_state_modifiers(c.kind.id(), c.core.id, || {
                 super::native_render_state_modifiers::basic_entity_render_state(
-                    c.id,
+                    c.core.id,
                     a,
                     a,
                     yaw,

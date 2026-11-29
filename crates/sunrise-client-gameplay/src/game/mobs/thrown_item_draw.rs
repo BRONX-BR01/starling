@@ -74,7 +74,7 @@ impl ClientGame<'_> {
             return false;
         };
         let mut owner = super::item_draw::owner_at(at, 0.0, a.kind.id());
-        owner.entity_id = Some(a.id);
+        owner.entity_id = Some(a.core.id);
         let state = self.resolve_item(&stack, DisplayContext::Ground, Some(&owner), 0);
         let pose =
             glam::Mat4::from_translation(c) * glam::Mat4::from_quat(self.camera_orientation());

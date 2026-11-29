@@ -198,9 +198,9 @@ impl crate::game::ClientGame<'_> {
             let yaw = b.previous_yaw + (b.yaw - b.previous_yaw) * a;
             if super::native_render_state_modifiers::any_render_state_modifiers() {
                 let kind = b.entity_type();
-                self.run_stock_render_state_modifiers(&kind, b.id, || {
+                self.run_stock_render_state_modifiers(&kind, b.core.id, || {
                     super::native_render_state_modifiers::basic_entity_render_state(
-                        b.id,
+                        b.core.id,
                         a,
                         b.age as f32 + a,
                         yaw,

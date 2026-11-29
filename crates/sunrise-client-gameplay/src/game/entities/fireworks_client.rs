@@ -38,10 +38,10 @@ impl crate::game::ClientGame<'_> {
                 r.previous.y + (r.core.position.y - r.previous.y) * alpha,
                 r.previous.z + (r.core.position.z - r.previous.z) * alpha,
             );
-            self.run_stock_render_state_modifiers("minecraft:firework_rocket", r.id, || {
+            self.run_stock_render_state_modifiers("minecraft:firework_rocket", r.core.id, || {
                 let partial = alpha as f32;
                 super::native_render_state_modifiers::basic_entity_render_state(
-                    r.id,
+                    r.core.id,
                     partial,
                     r.life as f32 + partial,
                     0.0,
@@ -54,7 +54,7 @@ impl crate::game::ClientGame<'_> {
             });
             // `updateForNonLiving`: GROUND, owned by the rocket.
             let mut owner = owner_at(p.to_array(), 0.0, "minecraft:firework_rocket");
-            owner.entity_id = Some(r.id);
+            owner.entity_id = Some(r.core.id);
             let state = self.resolve_item(&r.item, DisplayContext::Ground, Some(&owner), 0);
             if state.is_empty() {
                 continue;
