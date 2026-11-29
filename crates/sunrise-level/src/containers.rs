@@ -409,7 +409,7 @@ impl Skull {
         note_block_sound: Option<String>,
         custom_name: Option<sunrise_core::nbt::Tag>,
     ) -> Self {
-        let skin = profile.as_ref().map(SkullSkin::of);
+        let skin = profile.as_ref().and_then(SkullSkin::of);
         Self {
             profile,
             note_block_sound,
@@ -419,35 +419,40 @@ impl Skull {
     }
 }
 impl SkullSkin {
-    pub fn of(profile: &sunrise_core::nbt::Tag) -> Self {
-        let download = crate::profile_lookup::profile_skin_url_nbt(
-            profile,
-            &crate::profile_lookup::TEXTURE_URIS,
-        )
-        .and_then(|url| {
-            let location =
-                crate::profile_lookup::skin_location(&crate::profile_lookup::texture_hash(&url)?);
-            Some((url, location))
-        });
-        // A `Dynamic` profile (a name or id only) resolves through the
-        // services when the skull is drawn.
-        let dynamic = crate::profile_lookup::dynamic_nbt(profile);
-        // DefaultPlayerSkin.get(id), or getDefaultSkin (slim steve) without an id.
-        let fallback = crate::profile_lookup::profile_uuid_nbt(profile)
-            .or_else(|| {
-                crate::profile_lookup::nbt_text(profile.get("name"))
-                    .map(|name| sunrise_protocol::crypto::offline_uuid(&name))
+    /// The skin of a skull's `profile` NBT, from one decode of it
+    /// ([`crate::profile_lookup::skull_profile_nbt`]). `None` when
+    /// `SkullBlockEntity.loadAdditional` keeps no profile: the owner is null,
+    /// so `SkullBlockRenderer.resolveSkullRenderType` draws the head type's
+    /// own texture, with no skin, lookup or skin patch.
+    pub fn of(profile: &sunrise_core::nbt::Tag) -> Option<Self> {
+        let decoded = crate::profile_lookup::skull_profile_nbt(profile)?;
+        let download = decoded
+            .textures
+            .as_deref()
+            .and_then(|value| {
+                crate::profile_lookup::unpack(
+                    value,
+                    crate::profile_lookup::Signature::Unsigned,
+                    &crate::profile_lookup::TEXTURE_URIS,
+                )
+                .skin
             })
-            .map_or(
-                "entity/player/slim/steve",
-                crate::profile_lookup::default_skin,
-            );
-        Self {
+            .and_then(|url| {
+                let location = crate::profile_lookup::skin_location(
+                    &crate::profile_lookup::texture_hash(&url)?,
+                );
+                Some((url, location))
+            });
+        Some(Self {
             download,
-            dynamic,
+            // A `Dynamic` profile (a name or id only) resolves through the
+            // services when the skull is drawn.
+            dynamic: decoded.dynamic,
             texture: crate::profile_lookup::profile_texture_nbt(profile),
-            fallback,
-        }
+            // `PlayerSkinRenderCache.getOrDefault`: `DefaultPlayerSkin.get` of
+            // the partial profile's id until the skin is there.
+            fallback: crate::profile_lookup::default_skin(decoded.id),
+        })
     }
 }
 /// Stock factories interpret names only in vanilla's namespace. Call after resolving
