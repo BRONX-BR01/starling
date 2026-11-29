@@ -139,13 +139,17 @@ first view in the End and any view after an End view in another dimension: End v
   compared. `run` compares the packs it ran and only those; `compare` on its own compares every run folder under
   `OUT`.
 - When a game stops answering, the run's note names each process and what it was doing before the tool's cleanup
-  (the `gamescope` wrapper: running, or exited with its status; the `sunrise-client` in it: running or gone; the
-  launch's process group: running while any process of it is) and after it.
-- Each game starts in a session of its own, so the wrapper and everything it starts share one process group.
-  Stopping a game waits for it to exit after its quit, then sends SIGTERM to the whole group and waits, then SIGKILL
-  and waits, each wait bounded (`QUIT_WAIT`, `TERM_WAIT`, `KILL_WAIT` in `tools/shader_scenes.py`): a game that
-  ignores SIGTERM, a wrapper that forwards it and keeps waiting, or a game whose pid was never found (its socket
-  never opened) is still stopped, and the tool never waits past those bounds.
+  (the `gamescope` wrapper: running, or exited with its status; the `sunrise-client` in it: running or gone; on
+  Linux, the launch: running while any process it started is alive) and after it. A note that can't be read says
+  so; it never keeps the game from being stopped.
+- On Linux each game runs under `tools/shader_scenes_supervise.py`, a child subreaper: every process the launch
+  starts stays in its tree, one that detaches (`setsid`, a double fork) included. Stopping a game waits for the
+  reply to its quit, then for the launch to end, then the supervisor sends SIGTERM to every process of it and waits,
+  then SIGKILL and waits. Each wait is bounded (`QUIT_REPLY_WAIT`, `QUIT_WAIT`, `TERM_WAIT`, `KILL_WAIT` in
+  `tools/shader_scenes.py`), and a process is signalled through a pidfd, so a reused pid never names another
+  process. A game that ignores SIGTERM, a wrapper that forwards it and keeps waiting, or a game whose pid was never
+  found (its socket never opened) is still stopped. Without `/proc` (not Linux) the started process alone is
+  stopped the same way, bounded.
 - Exit status of `compare` and `run`: 0 when every view of every pack is valid and equal, 1 when the comparison
   completed with every view valid and some differ, 2 when any view is invalid or missing; `capture` exits 2 when a
   pack it ran has a view without a record. Every step exits 3 when it can't be set up or the command line is wrong
@@ -158,7 +162,7 @@ something it would write or remove, a file it can't read or write); nothing is
 ## Where it writes
 
 Everything a run makes goes under `OUT`: the world, each side's folder per pack (game folder, home, XDG folders,
-logs, pictures, `run.json`), the world's scratch folder (a fresh `OUT/build/world-run-*` each time), the world's
+logs, pictures, `run.json`, the launch supervisor's `launch-status.jsonl`), the world's scratch folder (a fresh `OUT/build/world-run-*` each time), the world's
 generations and their pointer (`OUT/world/generations/`, `OUT/world/current.json`) and the report. An inherited `PERF_BENCH_TRACE` is
 ignored: the readiness wait writes no trace.
 A side's folder for a pack, the world and the report are never overwritten unless this tool made them (they carry a
