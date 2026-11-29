@@ -21,7 +21,8 @@ UUID = '00000000-0000-0000-0000-000000000001'
 ZERO = '0000000000000000'
 POS = ','.join([ZERO] * 3)
 HEADER = ('H\tformat=sunrise-state-transcript\tversion=1\tengine=sunrise'
-          f'\tscript_sha256={"a" * 64}\tfixture_sha256={"b" * 64}\tbuild=test\tgame_version=26.3')
+          f'\tscript_sha256={"a" * 64}\tfixture_sha256={"b" * 64}\tbuild=test\tgame_version=26.3'
+          '\tview_distance=4\tsimulation_distance=4')
 
 
 def row(kind, **fields):
@@ -263,14 +264,18 @@ class StateTranscriptCompareTests(unittest.TestCase):
         self.assertEqual(report['groups']['departures']['first_unknown']['field'], 'reason')
         self.assertIsNone(report['earliest'])
 
-    def test_validates_both_optional_distance_fields(self):
-        suffix = '\tview_distance=4\tsimulation_distance=4'
-        data = transcript(point(0)).replace(HEADER, HEADER + suffix)
+    def test_requires_both_distance_fields(self):
+        data = transcript(point(0))
         self.assertEqual(self.cli(data, data)[0], 0)
-        for malformed in ('\tview_distance=4', suffix.replace('distance=4', 'distance=?'),
-                          suffix.replace('simulation_distance=4', 'simulation_distance=12')):
-            with self.subTest(malformed=malformed):
-                self.assertEqual(self.cli(data, data.replace(suffix, malformed))[0], 2)
+        for case, right in [
+            ('missing_both', data.replace('\tview_distance=4\tsimulation_distance=4', '')),
+            ('missing_simulation_distance', data.replace('\tsimulation_distance=4', '')),
+            ('missing_view_distance', data.replace('\tview_distance=4', '')),
+            ('malformed_value', data.replace('view_distance=4', 'view_distance=?')),
+            ('mismatched_simulation_distance', data.replace('simulation_distance=4', 'simulation_distance=12')),
+        ]:
+            with self.subTest(case=case):
+                self.assertEqual(self.cli(data, right)[0], 2)
 
     def test_header_mismatch_rejected(self):
         data = transcript(point(0))
