@@ -926,7 +926,9 @@ mod tests {
             )
             .unwrap();
 
-            game.common.player.as_mut().unwrap().entity_id = 511;
+            let mut player = sunrise_sim::motion::PlayerMotion::new(game.motion, Vec3::ZERO);
+            player.entity_id = 511;
+            game.common.player = Some(player);
             game.server.lan_acting = None;
             game.server.lan_acting_entity = None;
             game.server.lan_acting_uuid = None;
@@ -966,13 +968,16 @@ mod tests {
             bolt.vehicle_order = 0;
             game.common.entities.bolts.push(bolt);
 
-            let seats = ordered_passengers(game, vehicle);
-            let as_tuples: Vec<(i64, u32, bool)> =
-                seats.iter().map(|s| (s.order, s.id, s.player)).collect();
-            assert_eq!(as_tuples, game.seated_passengers(vehicle));
             assert_eq!(
-                seats.iter().map(|s| s.id).collect::<Vec<_>>(),
-                vec![510, 511, 520, 522, 530, 540]
+                game.seated_passengers(vehicle),
+                vec![
+                    (0, 510, true),
+                    (0, 511, true),
+                    (0, 520, false),
+                    (0, 522, false),
+                    (0, 530, false),
+                    (0, 540, false),
+                ]
             );
             assert_eq!(
                 game.passenger_order(vehicle),
@@ -1012,12 +1017,19 @@ mod tests {
                 .bolts
                 .update(bolt_index, |b| b.vehicle_order = 0);
 
-            let mixed = ordered_passengers(game, vehicle);
-            let mixed_tuples: Vec<(i64, u32, bool)> =
-                mixed.iter().map(|s| (s.order, s.id, s.player)).collect();
-            assert_eq!(mixed_tuples, game.seated_passengers(vehicle));
             assert_eq!(
-                mixed.iter().map(|s| s.id).collect::<Vec<_>>(),
+                game.seated_passengers(vehicle),
+                vec![
+                    (-1, 520, false),
+                    (-1, 530, false),
+                    (0, 522, false),
+                    (0, 540, false),
+                    (1, 510, true),
+                    (1, 511, true),
+                ]
+            );
+            assert_eq!(
+                game.passenger_order(vehicle),
                 vec![520, 530, 522, 540, 510, 511]
             );
         });
@@ -1130,6 +1142,10 @@ mod tests {
             .unwrap();
 
             // Local player admitted via residency, riding `vehicle`.
+            game.common.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                game.motion,
+                Vec3::ZERO,
+            ));
             crate::game::native_entity_refs::tests::bind_local_player(game, 810, 0x810);
             game.server.lan_acting = None;
             game.server.lan_acting_entity = None;
@@ -1137,8 +1153,7 @@ mod tests {
             game.common.riding = Some(vehicle);
             game.server.riding_order = 0;
 
-            // Displaced guest: placed in Overworld with stored vehicle, not in residency.
-            let displaced_guest = test_guest(1, 811, Some(vehicle), 0);
+            let hub_guest = test_guest(1, 811, Some(vehicle), 0);
             // Placed guest in another dimension: excluded from same-dimension seat scans.
             let mut nether_guest = test_guest(2, 812, Some(vehicle), 0);
             nether_guest.dimension = "minecraft:the_nether".to_owned();
@@ -1146,7 +1161,7 @@ mod tests {
             let acting_guest = test_guest(3, 813, Some(hub_vehicle), 0);
             {
                 let guests = &mut game.server.lan.as_mut().unwrap().hub.guests;
-                guests.push(displaced_guest);
+                guests.push(hub_guest);
                 guests.push(nether_guest);
                 guests.push(acting_guest);
             }
@@ -1188,6 +1203,8 @@ mod tests {
                 ]
             );
 
+            assert_eq!(game.passenger_order(vehicle), vec![811, 810, 820, 840]);
+
             // Physically lent mob list works with VehicleMobs indexing active.
             let lent = game.common.entities.mobs.lift();
             assert!(!game.has_seated_passengers(mob_only_vehicle));
@@ -1222,9 +1239,12 @@ mod tests {
                 vec![(0, 830, false), (0, 831, false)]
             );
 
-            // Displaced guest: seated lookup sees hub vehicle; ordinary handle-gated lookup does not.
+            assert_eq!(game.vehicle_of_any(811), Some(vehicle));
+            // Hiding the handle leaves the guest's seat in the hub.
+            game.server.held_out.push(811);
             assert_eq!(game.seated_passenger_vehicle(811), Some(vehicle));
             assert_eq!(game.vehicle_of_any(811), None);
+            game.server.held_out.pop();
 
             // Placed guest in another dimension: excluded from placed same-level lookup.
             assert_eq!(game.seated_passenger_vehicle(812), None);
