@@ -57,8 +57,7 @@ impl Default for ModSounds {
     }
 }
 impl ModSounds {
-    /// Queues `sound` to start at the next audio update, `after` ticks from then.
-    /// Queue `sound` for the next audio update. `seed` is the variant seed drawn at the call
+    /// Queues `sound` to start at the next audio update, `after` ticks from then. `seed` is the variant seed drawn at the call
     /// (`ClientLevel.playLocalSound`'s `random.nextLong()`), stored on the queued copy so the
     /// play is cloned once.
     pub fn queue(&self, sound: &SoundPlay, seed: Option<i64>, after: u32) -> SoundRef {
