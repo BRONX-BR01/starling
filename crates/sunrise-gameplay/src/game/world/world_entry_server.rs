@@ -113,6 +113,7 @@ impl crate::game::ServerGame<'_> {
         }
         self.common.adv.tree = advancements;
         self.common.adv.reset_tree();
+        self.refresh_attachment_codec_context();
         self.announce_data_bound(mod_api::TagsUpdateCause::ServerDataLoad { reload: true });
         self.announce_data_maps_updated(mod_api::DataMapsUpdateCause::ServerReload);
     }
@@ -205,6 +206,7 @@ impl crate::game::ServerGame<'_> {
         self.sync_test_registry_ids();
         // Publish wire snapshots only after every fallible open step succeeded.
         sunrise_sim::datapack_net::serve(self.common.mods.datapack_registries.clone());
+        self.refresh_attachment_codec_context();
         sunrise_sim::data_map_net::serve(
             self.server
                 .world_tables

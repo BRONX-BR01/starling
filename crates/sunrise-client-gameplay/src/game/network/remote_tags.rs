@@ -31,7 +31,7 @@ impl ClientGame<'_> {
         self.client_refresh_infiniburn();
         self.refresh_creative_search_tags();
         self.install_remote_tags();
-        self.refresh_face_visibility_tags();
+        self.refresh_tag_meshing();
         if self.common.recipe_tables.server_stations.is_some()
             && tags
                 .registries
@@ -147,18 +147,14 @@ impl ClientGame<'_> {
         self.resolve_enchant_particles();
     }
 
-    /// Recompile tag-based block face rules (`skip_rendering` / `hides_neighbor_face`) against
-    /// the client's synced `minecraft:block` tags and remesh loaded sections when they change.
-    pub(in crate::game::client_side) fn refresh_face_visibility_tags(&mut self) {
-        if !self
-            .client
-            .client_pack
-            .context
-            .mesh
-            .tables
-            .visibility
-            .has_tag_rules()
-        {
+    /// Recompile tag-based face rules and connected-texture neighbour entries against the synced
+    /// `minecraft:block` tags. Remesh loaded sections only when either table changes.
+    pub(in crate::game::client_side) fn refresh_tag_meshing(&mut self) {
+        let old = &self.client.client_pack.context;
+        let connected = &old.mesh.render.connected;
+        let face_tags = old.mesh.tables.visibility.has_tag_rules();
+        let connect_tags = connected.has_tag_entries();
+        if !face_tags && !connect_tags {
             return;
         }
         let block_tags: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> = {
@@ -183,19 +179,24 @@ impl ClientGame<'_> {
                 })
                 .collect()
         };
-        let Some(visibility) = self
-            .client
-            .client_pack
-            .context
-            .mesh
-            .tables
-            .visibility
-            .rebuild_for_tags(self.common.pack.assets.registry, &block_tags)
-        else {
-            return;
+        let registry = self.common.pack.assets.registry;
+        let visibility = if face_tags {
+            old.mesh
+                .tables
+                .visibility
+                .rebuild_for_tags(registry, &block_tags)
+        } else {
+            None
         };
-        let old = &self.client.client_pack.context;
-        let tables = Arc::new(old.mesh.tables.with_visibility(visibility.clone()));
+        let masks = if connect_tags {
+            connected.entry_masks(registry, &block_tags, old.mesh.tables.connect_masks())
+        } else {
+            None
+        };
+        if visibility.is_none() && masks.is_none() {
+            return;
+        }
+        let tables = Arc::new(old.mesh.tables.with_tag_rules(visibility.clone(), masks));
         self.client.client_pack.context =
             Arc::new(sunrise_client_render::streaming::WorkerContext {
                 chunk: old.chunk.clone(),
@@ -204,9 +205,11 @@ impl ClientGame<'_> {
                     ..old.mesh.clone()
                 },
             });
-        self.client_res()
-            .block_entity_render()
-            .set_visibility(visibility);
+        if let Some(visibility) = visibility {
+            self.client_res()
+                .block_entity_render()
+                .set_visibility(visibility);
+        }
         let context = self.worker_context();
         self.client
             .streaming

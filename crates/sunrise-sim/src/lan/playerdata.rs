@@ -12,7 +12,9 @@ use std::{
 use sunrise_protocol::crypto::uuid_string;
 use {
     sunrise_core::nbt::Tag,
-    sunrise_mod_runtime::attachments::{ATTACHMENTS_KEY, attachment_compound},
+    sunrise_mod_runtime::attachments::{
+        ATTACHMENTS_KEY, CodecContext, Holder, attachment_compound,
+    },
 };
 
 /// `PlayerDataStorage`'s player directory (`players/data`), created on first use
@@ -119,12 +121,7 @@ pub fn load(guest: &mut Guest, world: &Path) -> bool {
     let Some(tag) = read_saved(world, guest.uuid) else {
         return false;
     };
-    let mut level = Level {
-        health: 20.0,
-        food: 20,
-        saturation: 5.0,
-        ..Level::default()
-    };
+    let mut level = Level::default();
     level.read_player(&tag);
     level.player_extra = Some(tag);
     apply_loaded(guest, &level);
@@ -162,14 +159,22 @@ pub fn save_owner(
     world: &Path,
     items: &crate::items::Items,
 ) -> bool {
+    save_owner_with_context(guest, level, world, items, CodecContext::empty())
+}
+
+/// [`save_owner`] supplying the server's read-only attachment encode context.
+pub fn save_owner_with_context(
+    guest: &Guest,
+    level: &mut Level,
+    world: &Path,
+    items: &crate::items::Items,
+    encode_context: CodecContext<'_>,
+) -> bool {
     // `MinecraftServer.saveAllChunks`: `saveDataTag(worldData, getSingleplayerProfile().id())`
     // — the server's own profile on every save, never the stale `singleplayer_uuid` a
     // world arrived with (a Realms download, a server world). The player file written is
     // then the owner's own, not another player's the world happened to name.
-    if let Err(error) = try_store(guest, level, None) {
-        log::error!("Sunrise: the owner's playerdata is not saved: {error}");
-        return false;
-    }
+    store_with_context(guest, level, None, encode_context);
     level.player_uuid = Some(uuid_ints(guest.uuid));
     match level.write_player(world, items) {
         Ok(()) => true,
@@ -413,33 +418,38 @@ fn apply_player_fields(guest: &mut Guest, level: &Level) {
 
 /// The shared player compound for logout and autosave snapshots, and for
 /// `player-export`'s record (`arrivals::export_record`).
-pub fn try_player_tag(
+pub fn player_tag_with_context(
     guest: &Guest,
     items: &crate::items::Items,
-) -> Result<Tag, sunrise_mod_runtime::attachments::AttachmentEncodeError> {
+    encode_context: CodecContext<'_>,
+) -> Tag {
     let mut level = Level {
         player_uuid: Some(uuid_ints(guest.uuid)),
         ..Level::default()
     };
-    try_store(guest, &mut level, None)?;
-    Ok(level.player_tag(items))
+    store_with_context(guest, &mut level, None, encode_context);
+    level.player_tag(items)
 }
 
-/// The shared player compound for tests and callers whose attachments are known to encode.
+/// The shared player compound for tests and callers without dynamic registry lookups.
 pub fn player_tag(guest: &Guest, items: &crate::items::Items) -> Tag {
-    try_player_tag(guest, items).expect("player attachments encode cleanly")
+    player_tag_with_context(guest, items, CodecContext::empty())
 }
 
 /// Save a leaving guest, including its saved vehicle tree. Returns whether the file was replaced.
 pub fn save(guest: &Guest, world: &Path, items: &crate::items::Items) -> bool {
+    save_with_context(guest, world, items, CodecContext::empty())
+}
+
+/// [`save`] supplying the server's read-only attachment encode context.
+pub fn save_with_context(
+    guest: &Guest,
+    world: &Path,
+    items: &crate::items::Items,
+    encode_context: CodecContext<'_>,
+) -> bool {
     let file = path(world, guest.uuid);
-    let tag = match try_player_tag(guest, items) {
-        Ok(tag) => tag,
-        Err(error) => {
-            log::error!("Sunrise: {} is not saved: {error}", file.display());
-            return false;
-        }
-    };
+    let tag = player_tag_with_context(guest, items, encode_context);
     match write_dat(&file, tag) {
         Ok(()) => true,
         Err(e) => {
@@ -452,9 +462,18 @@ pub fn save(guest: &Guest, world: &Path, items: &crate::items::Items) -> bool {
 /// [`save`], synced to the disk and saying whether the file was written: a hand-over's commit
 /// point (`player-confirm`) answers only once it is.
 pub fn save_now(guest: &Guest, world: &Path, items: &crate::items::Items) -> Result<(), String> {
+    save_now_with_context(guest, world, items, CodecContext::empty())
+}
+
+/// [`save_now`] supplying the server's read-only attachment encode context.
+pub fn save_now_with_context(
+    guest: &Guest,
+    world: &Path,
+    items: &crate::items::Items,
+    encode_context: CodecContext<'_>,
+) -> Result<(), String> {
     let file = path(world, guest.uuid);
-    let tag = try_player_tag(guest, items)
-        .map_err(|error| format!("{} is not saved: {error}", file.display()))?;
+    let tag = player_tag_with_context(guest, items, encode_context);
     crate::save::write_dat_durable(&file, tag)
         .map_err(|e| format!("{} is not saved: {e}", file.display()))
 }
@@ -500,14 +519,18 @@ pub struct Autosaves {
 
 impl Autosaves {
     pub fn enqueue(&mut self, guest: &Guest, world: &Path, items: &crate::items::Items) {
+        self.enqueue_with_context(guest, world, items, CodecContext::empty());
+    }
+
+    pub fn enqueue_with_context(
+        &mut self,
+        guest: &Guest,
+        world: &Path,
+        items: &crate::items::Items,
+        encode_context: CodecContext<'_>,
+    ) {
         let file = path(world, guest.uuid);
-        let tag = match try_player_tag(guest, items) {
-            Ok(tag) => tag,
-            Err(error) => {
-                log::error!("Sunrise: {} is not saved: {error}", file.display());
-                return;
-            }
-        };
+        let tag = player_tag_with_context(guest, items, encode_context);
         let snapshot = Snapshot {
             uuid: guest.uuid,
             name: guest.name.clone(),
@@ -615,12 +638,13 @@ impl Drop for Autosaves {
 
 /// Put a guest's state in `level`'s player fields; `vehicle` is the
 /// RootVehicle compound of the ride (`ServerPlayer.saveParentVehicle`).
-/// Refuses the update without modifying `level` if any persistent attachment fails to encode.
-pub fn try_store(
+/// Failing attachment encoders are logged at `error` level and skipped without failing the save.
+pub fn store_with_context(
     guest: &Guest,
     level: &mut Level,
     vehicle: Option<Tag>,
-) -> Result<(), sunrise_mod_runtime::attachments::AttachmentEncodeError> {
+    encode_context: CodecContext<'_>,
+) {
     let encoded_attachments = if attachment_compound(
         guest
             .saved
@@ -629,7 +653,19 @@ pub fn try_store(
     )
     .is_ok()
     {
-        Some(guest.attachments.try_to_nbt()?)
+        Some(
+            guest
+                .attachments
+                .to_nbt_for_save(encode_context, |owner, namespace, name, error| {
+                    mod_api::__private::report_attachment_save_error(
+                        Holder::Player(guest.uuid),
+                        owner,
+                        namespace,
+                        name,
+                        error,
+                    );
+                }),
+        )
     } else {
         None
     };
@@ -791,12 +827,11 @@ pub fn try_store(
             put(saved, &guest.equipment[slot]);
         }
     }
-    Ok(())
 }
 
-/// Put a guest's state in `level`'s player fields for tests whose attachments are known to encode.
+/// Put a guest's state in `level`'s player fields without dynamic registry lookups.
 pub fn store(guest: &Guest, level: &mut Level, vehicle: Option<Tag>) {
-    try_store(guest, level, vehicle).expect("player attachments encode cleanly");
+    store_with_context(guest, level, vehicle, CodecContext::empty());
 }
 
 #[cfg(test)]
@@ -1178,8 +1213,8 @@ mod tests {
             name: "keep",
             default: || 0,
             codec: Some(AttachmentCodec {
-                encode: |n: &i32| Ok([("count".into(), Tag::Int(*n))].into()),
-                decode: |c| match c.get(&"count".into()) {
+                encode: |n: &i32, _| Ok(Some([("count".into(), Tag::Int(*n))].into())),
+                decode: |c, _| match c.get(&"count".into()) {
                     Some(Tag::Int(n)) => Ok(*n),
                     _ => Err(AttachmentError::Decode),
                 },
@@ -1203,7 +1238,10 @@ mod tests {
         ));
         let binding = loaded.attachments.bind_index(&index, loaded.uuid);
         assert!(load(&mut loaded, &dir));
-        let copy = loaded.attachments.copy_on_death(|_, _| None);
+        let copy =
+            loaded
+                .attachments
+                .copy_on_death(CodecContext::empty(), |_, _| None, |_, _, _, _| {});
         loaded.attachments.replace_contents(copy);
         assert_eq!(
             keep.get(

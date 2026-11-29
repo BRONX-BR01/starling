@@ -530,8 +530,6 @@ pub mod native_living_body;
 pub mod native_living_travel_tests;
 #[path = "game/modding/native_menu_refs_common.rs"]
 pub mod native_menu_refs_common;
-#[path = "game/modding/native_motion.rs"]
-pub mod native_motion;
 #[path = "game/modding/native_namespaced_id.rs"]
 pub mod native_namespaced_id;
 #[path = "game/modding/native_player_death.rs"]
@@ -937,6 +935,7 @@ pub struct GameLevel<'w> {
         >,
     >,
     pub attachment_query_scopes: &'w sunrise_mod_runtime::attachments::AttachmentQueryScopes,
+    pub attachment_decode_context: sunrise_mod_runtime::attachments::SharedCodecContext,
     pub positions: piston_carry_common::PositionState<'w>,
     pub border: &'w sunrise_core::geometry::border::BorderGeometry,
     pub world: &'w mut World,

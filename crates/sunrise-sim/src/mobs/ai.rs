@@ -2596,7 +2596,7 @@ impl mod_api::InsideEntityAccess for MobInsideAccess<'_, '_, '_> {
         [self.m.position.x, self.m.position.y, self.m.position.z]
     }
 
-    fn velocity(&self) -> [f64; 3] {
+    fn delta_movement(&self) -> [f64; 3] {
         [self.m.velocity.x, self.m.velocity.y, self.m.velocity.z]
     }
 
@@ -2628,7 +2628,7 @@ impl mod_api::InsideEntityAccess for MobInsideAccess<'_, '_, '_> {
         true
     }
 
-    fn set_velocity(&mut self, velocity: [f64; 3]) -> bool {
+    fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool {
         if !velocity.iter().all(|v| v.is_finite()) {
             return false;
         }

@@ -450,6 +450,11 @@ impl crate::game::ClientGame<'_> {
         self.mark_stage(out.len(), "NONE");
     }
     pub fn close_container_client(&mut self) {
+        self.clear_container_screen_state();
+        self.remote_close_container();
+    }
+
+    pub(in crate::game) fn clear_container_screen_state(&mut self) {
         assert!(
             !self.is_logical_server(),
             "close_container_client called on Server role"
@@ -460,7 +465,6 @@ impl crate::game::ClientGame<'_> {
         self.close_station_client();
         self.mount_closed();
         self.client.recipe_ui.0.reset_screen();
-        self.remote_close_container();
     }
     /// Shared window/socket ScreenEvent Pre → the captured screen → cancellable Post.
     /// A declined event is never offered to a replacement screen or its bindings.
@@ -658,7 +662,8 @@ impl crate::game::ClientGame<'_> {
             if self.hides_as_camera(stand.id) {
                 continue;
             }
-            if stand.is_on_fire() && !stand.marker {
+            if stand.is_on_fire_with_synced(self.tracked_entity_on_fire(stand.id)) && !stand.marker
+            {
                 let scale = if stand.small { 0.5 } else { 1.0 };
                 let at = stand.render_position(alpha);
                 if !fire_visible([at.x, at.y, at.z], 0.5 * scale, 1.975 * scale) {
@@ -807,7 +812,9 @@ impl crate::game::ClientGame<'_> {
             }
             // Blaze.isOnFire: a charged blaze burns.
             let blazing = m.species() == sunrise_sim::mobs::Species::Blaze && m.extra.flag;
-            if (m.is_on_fire() || blazing) && !m.removed {
+            if (m.is_on_fire_with_synced(self.tracked_entity_on_fire(m.id)) || blazing)
+                && !m.removed
+            {
                 let at = m.previous.lerp(m.position, alpha);
                 if !fire_visible([at.x, at.y, at.z], m.width(), m.height()) {
                     continue;

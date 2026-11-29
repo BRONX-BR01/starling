@@ -567,6 +567,7 @@ impl crate::game::ServerGame<'_> {
         self.common.pitch = pitch;
         self.common.selected = level.selected_slot.clamp(0, 8) as usize;
         self.bind_chunk_disk_worker(&save, dim);
+        self.install_save_codec_context(&save);
         self.server.streaming = streaming;
         self.server.chunk_spawn_enemies = true;
         self.common.world = world;
@@ -2501,6 +2502,7 @@ impl crate::game::ServerGame<'_> {
             },
             part_state_index: self.common.attachment_indexes.get(&self.common.dim),
             attachment_query_scopes: &self.common.transactions.attachment_query_scopes,
+            attachment_decode_context: self.attachment_codec_context(),
             command_block_transition: None,
             positions: piston_carry_common::PositionState {
                 gateways: &mut self.server.be_anims.level.gateway_servers,

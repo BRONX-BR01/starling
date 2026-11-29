@@ -99,14 +99,15 @@ GROUPS = {
         entity_play_bound_sound entity_game_event entity_broadcast_event"""),
     "entity_position": ("Where an entity is and which way it faces, and moving it between places.", """
         entity_position entity_block_position entity_rotation entity_on_ground entity_on_block
-        entity_distance_to_sqr entity_head_yaw entity_body_yaw entity_direction entity_teleport_to entity_teleport_to_level
-        entity_move_by entity_set_rotation entity_set_head_yaw entity_set_hanging_direction entity_set_item_frame_rotation"""),
+        entity_distance_to_sqr entity_head_yaw entity_body_yaw entity_direction entity_set_pos
+        entity_teleport_to entity_teleport_to_level entity_move_by entity_set_rotation
+        entity_set_head_yaw entity_set_hanging_direction entity_set_item_frame_rotation"""),
     "entity_sight": ("What an entity sees: eyes, view and picking.", """
         entity_eye_height entity_eye_position entity_view_vector entity_up_vector entity_pick"""),
     "entity_physics": ("An entity's box, motion and collision.", """
-        entity_velocity entity_bounding_box entity_dimensions entity_no_physics entity_set_velocity entity_push
-        entity_set_collision_exclusions entity_set_no_physics entity_reset_fall_distance
-        entity_collider entity_set_collider entity_set_collider_transform"""),
+        entity_delta_movement entity_bounding_box entity_dimensions entity_no_physics entity_set_delta_movement
+        entity_push entity_sync_velocity entity_set_collision_exclusions entity_set_no_physics
+        entity_reset_fall_distance entity_collider entity_set_collider entity_set_collider_transform"""),
     "entity_damage": ("Invulnerability, damage cooldowns and hurting an entity.", """
         entity_permanently_invulnerable entity_invulnerable_time entity_damage_cooldown_time
         entity_invulnerable_to_damage entity_entities_team_damage_allowed
