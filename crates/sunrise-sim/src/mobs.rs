@@ -468,7 +468,7 @@ impl MobTypes {
                 MobType {
                     species: def.species,
                     item_stack_limits: item_stack_limits.clone(),
-                    attribute_bounds: attribute_bounds.clone(),
+                    attribute_bounds: attribute_bounds.with_defaults(&defaults),
                     width: t["width"].as_f64().unwrap_or(0.6),
                     height: t["height"].as_f64().unwrap_or(1.8),
                     eye_height: t["eye_height"].as_f64().unwrap_or(1.6),
@@ -1690,16 +1690,10 @@ pub enum MobEvent {
     /// The centre, the radius and the kind of the mob blowing up (it may be
     /// gone from the list by the time the blast is handled), and its `Silent`.
     Explode([f64; 3], f32, Species, bool),
-    /// `Creeper.spawnLingeringCloud`, right after its `Explode`: an `AreaEffectCloud` at the
-    /// creeper with its active effects `(id, remaining ticks, amplifier)`, in their mixed colour.
+    /// `Creeper.spawnLingeringCloud`, after its explosion: copy its active effects.
     LingeringCloud {
         at: [f64; 3],
-        effects: Vec<(&'static str, i32, i32)>,
-        /// The effects among them added hidden (`hideParticles`).
-        hidden: Vec<&'static str>,
-        /// The effects among them that are ambient.
-        ambient: Vec<&'static str>,
-        color: u32,
+        effects: Vec<crate::effects::EffectInstance>,
     },
     /// Damage that bypasses `EnchantmentHelper.doPostAttackEffects` (roars,
     /// beams, retaliation and hot-cube contact).
@@ -2438,7 +2432,11 @@ impl Mob {
     /// Entity.isOnFire: fire-immune mobs never count as burning, even on the
     /// tick a sun or fire check set their timer before `base_tick` clears it.
     pub fn is_on_fire(&self) -> bool {
-        self.fire_ticks > 0 && !self.fire_immune()
+        self.is_on_fire_with_synced(false)
+    }
+    /// `Entity.isOnFire` on a client, where the shared flag can show flames without a countdown.
+    pub fn is_on_fire_with_synced(&self, synced_on_fire: bool) -> bool {
+        (self.fire_ticks > 0 || synced_on_fire) && !self.fire_immune()
     }
     pub fn ignite_for_ticks(&mut self, ticks: i32) {
         if self.mod_fire_immune {
@@ -3769,6 +3767,7 @@ impl Mob {
         }
     }
     /// `Entity.makeBoundingBox(position)`.
+    #[inline]
     pub fn bounds_at(&self, position: Vec3) -> Aabb {
         // Shulker.makeBoundingBox: the lid's lift, not the dimensions.
         if self.kind.species == Species::Shulker {
@@ -4769,8 +4768,8 @@ impl Mob {
     pub fn has_effect(&self, effect: &str) -> bool {
         self.extra.effects.iter().any(|e| e.id == effect)
     }
-    /// `LivingEntity.isCurrentlyGlowing`: the Glowing effect or the `Glowing` tag (on a
-    /// server's client, `glowing` holds shared flag 6 instead).
+    /// `LivingEntity.isCurrentlyGlowing`: the Glowing effect or the saved `Glowing` tag.
+    /// Client rendering also reads shared flag 6 from its tracker.
     pub fn is_currently_glowing(&self) -> bool {
         self.glowing || self.has_effect("minecraft:glowing")
     }
@@ -7558,7 +7557,9 @@ mod silent_voice_tests {
         let ran = with_test_world(&[], |w, types| {
             let mut m = Mob::new(
                 1,
-                Arc::new(types.types["minecraft:cow"].clone()),
+                // A mooshroom: a cow's sounds now come from its sound variant, which this test
+                // world doesn't load, while a mooshroom keeps the plain cow ambient (#7035).
+                Arc::new(types.types["minecraft:mooshroom"].clone()),
                 Vec3::new(0.5, 64.0, 0.5),
                 0.0,
             );
@@ -7582,7 +7583,7 @@ mod silent_voice_tests {
     /// ambient sound. The pitch is still drawn first, as Java evaluates the
     /// arguments of `playSound(event, getSoundVolume(), getVoicePitch())`
     /// before the call, so the random state is the same either way. Without
-    /// the check the silent cow plays `entity.cow.ambient` like the loud one,
+    /// the check the silent mooshroom plays `entity.cow.ambient` like the loud one,
     /// and without drawing first its random state falls two draws behind.
     #[test]
     #[ignore = "daily"]
@@ -7591,7 +7592,8 @@ mod silent_voice_tests {
             return;
         };
         let (quiet, quiet_next) = ambient(true).expect("same data");
-        // Cow.getSoundVolume is 0.4 and the pitch is the voice pitch.
+        // MushroomCow.getAmbientSound is the cow ambient, its volume (AbstractCow.getSoundVolume)
+        // 0.4, and the pitch is the voice pitch.
         assert_eq!(loud.len(), 1);
         assert_eq!(loud[0].0, "entity.cow.ambient");
         assert_eq!(loud[0].1, 0.4);

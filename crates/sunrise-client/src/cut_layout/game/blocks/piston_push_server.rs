@@ -707,7 +707,6 @@ pub(crate) mod h255_mob_piston_ground_tests {
             ground,
             movement,
             Direction::East,
-            &mut std::collections::HashMap::new(),
             &mut Vec::new(),
         );
     }
@@ -741,7 +740,6 @@ pub(crate) mod h255_mob_piston_ground_tests {
                 false,
                 Vec3::new(0.3, 0.0, 0.0),
                 Direction::East,
-                &mut std::collections::HashMap::new(),
                 &mut Vec::new(),
             );
             let p = &game.entities.projectiles[i];
@@ -766,10 +764,7 @@ pub(crate) mod h255_mob_piston_ground_tests {
                 assert!(
                     game.run_command("summon tnt 5.5 200.5 5.5 {fuse:80,Motion:[0d,-0.4d,0d]}")
                 );
-                let mut budget = std::collections::HashMap::new();
-                let push = |game: &mut sunrise_gameplay::game::ServerGame<'_>,
-                            budget: &mut std::collections::HashMap<_, _>,
-                            movement| {
+                let push = |game: &mut sunrise_gameplay::game::ServerGame<'_>, movement| {
                     let tnt = &game.entities.tnts[0];
                     game.move_pushed(
                         MoveWho::Entity(EntityHandle::Tnt(0)),
@@ -779,14 +774,13 @@ pub(crate) mod h255_mob_piston_ground_tests {
                         tnt.ground.on_ground,
                         movement,
                         Direction::Down,
-                        budget,
                         &mut Vec::new(),
                     );
                 };
-                push(game, &mut budget, Vec3::ZERO);
+                push(game, Vec3::ZERO);
                 assert_eq!(game.entities.tnts[0].core.position.y, 200.5);
                 assert_eq!(game.entities.tnts[0].core.velocity.y, -0.4);
-                push(game, &mut budget, Vec3::new(0.0, -0.51, 0.0));
+                push(game, Vec3::new(0.0, -0.51, 0.0));
                 let expected = 0.3510000138133766_f64;
                 assert_eq!(
                     game.entities.tnts[0].core.velocity.y.to_bits(),
@@ -794,7 +788,7 @@ pub(crate) mod h255_mob_piston_ground_tests {
                 );
                 game.entities.tnts[0].core.position.y = 200.5;
                 game.entities.tnts[0].core.velocity.y = -0.4;
-                push(game, &mut budget, Vec3::new(0.0, -0.51, 0.0));
+                push(game, Vec3::new(0.0, -0.51, 0.0));
                 assert_eq!(game.entities.tnts[0].core.position.y, 200.5);
                 assert_eq!(game.entities.tnts[0].core.velocity.y, -0.4);
             });

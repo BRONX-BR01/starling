@@ -288,7 +288,13 @@ impl ServerGame<'_> {
         rider: u32,
     ) -> Option<Vec3> {
         if let Some(seat) = self.seat(vehicle) {
-            return Some(seat.passenger_position(0.0));
+            use sunrise_gameplay_common::game::native_hooks::rider_position::GameHooks as _;
+            return Some(
+                self.common
+                    .general_row(vehicle)
+                    .and_then(|row| self.rider_position_override(row.type_slot, vehicle, rider))
+                    .unwrap_or_else(|| seat.passenger_position(0.0)),
+            );
         }
         if let Some(b) = self
             .common
@@ -522,6 +528,7 @@ impl ServerGame<'_> {
                 let m = &mut self.common.entities.mobs[i];
                 let offset = riders::vehicle_attachment(m, vehicle_width);
                 m.seated(v, offset, vehicle_box);
+                m.extra.passenger = true;
                 sunrise_sim::mobs::living::teleports::set_pos(
                     m,
                     riders::seat(attach, offset, pos, yaw),
@@ -535,7 +542,6 @@ impl ServerGame<'_> {
                     m.previous_body_yaw = prev_body;
                 }
                 m.extra.vehicle_body = Some((v, prev_body, body));
-                m.extra.passenger = true;
                 m.ai.nav.stop();
             }
         }

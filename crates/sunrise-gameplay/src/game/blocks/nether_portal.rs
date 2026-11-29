@@ -1489,13 +1489,13 @@ impl crate::game::ServerGame<'_> {
             if let Tag::Compound(c) = &mut tag {
                 c.remove(&"Passengers".into());
             }
-            if let Err(error) =
-                super::persist::write_attachments(&mut tag, id, &self.common.entity_attachments)
-            {
-                log::error!(
-                    "Sunrise: portal transfer attachment encode failed for entity {id}: {error}"
-                );
-            }
+            let encode_context = self.attachment_codec_context();
+            super::persist::write_attachments(
+                &mut tag,
+                id,
+                &self.common.entity_attachments,
+                encode_context.as_ref(),
+            );
             let state = self.take_transferred_entity_state(id);
             #[cfg(feature = "state-digest")]
             if crate::game::state_transcript::is_recording() {
@@ -1732,13 +1732,13 @@ impl crate::game::ServerGame<'_> {
                 })?;
                 (tag, List::Projectile, i)
             };
-        if let Err(error) =
-            super::persist::write_attachments(&mut tag, id, &self.common.entity_attachments)
-        {
-            log::error!(
-                "Sunrise: portal transfer attachment encode failed for entity {id}: {error}"
-            );
-        }
+        let encode_context = self.attachment_codec_context();
+        super::persist::write_attachments(
+            &mut tag,
+            id,
+            &self.common.entity_attachments,
+            encode_context.as_ref(),
+        );
         let state = self.take_transferred_entity_state(id);
         match list {
             List::Item => {
@@ -2216,16 +2216,13 @@ impl crate::game::ServerGame<'_> {
             }
         }
         let transferred = if f.core.id != 0 {
-            if let Err(error) = super::persist::write_attachments(
+            let encode_context = self.attachment_codec_context();
+            super::persist::write_attachments(
                 &mut tag,
                 f.core.id,
                 &self.common.entity_attachments,
-            ) {
-                log::error!(
-                    "Sunrise: portal transfer attachment encode failed for entity {}: {error}",
-                    f.core.id
-                );
-            }
+                encode_context.as_ref(),
+            );
             let state = self.take_transferred_entity_state(f.core.id);
             self.forget_entity(f.core.id);
             Some(TransferredArrivalState::Entity(state))
