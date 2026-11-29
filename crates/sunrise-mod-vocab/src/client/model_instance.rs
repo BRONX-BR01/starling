@@ -162,7 +162,8 @@ pub trait InstanceGroupContext {
     }
 }
 
-/// Opaque access to the retained-group operations, not to the world or other client services.
+/// Opaque access to the retained-group, prepared-item and text-mesh operations, not to the world
+/// or other client services.
 // hidden: only the handle can open the group backend.
 // exhaustive: crate-private field; only constructed inside this crate.
 // no wire: scoped backend borrow.

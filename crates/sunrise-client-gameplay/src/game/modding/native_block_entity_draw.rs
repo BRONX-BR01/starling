@@ -59,6 +59,11 @@ pub(in crate::game) struct WorldTextLayout {
 }
 
 impl WorldTextLayout {
+    /// How many quads [`Self::emit`] poses.
+    pub(in crate::game) fn quads(&self) -> usize {
+        self.vertices.len() / 6
+    }
+
     /// Each quad's corners through `pose`, in the order the world draws quads, unlit in layer
     /// 0, to `emit` until it returns false, the text `TEXT_OVER_OUTLINE` in front of its rings.
     /// Returns the width drawn, in font pixels (`Font.width`, rounded up).

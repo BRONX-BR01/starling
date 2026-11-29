@@ -4,9 +4,6 @@
 //! and [`WorldDrawContext::draw_text_mesh`](crate::WorldDrawContext::draw_text_mesh).
 use crate::{InstanceGroupContext, TextFormError};
 
-/// The most text meshes one mod holds at once ([`TextMeshError::ModMeshLimit`]).
-pub const TEXT_MESHES_PER_MOD: u32 = 256;
-
 /// A line of text laid out once by
 /// [`ClientTextClientHost::prepare_text`](crate::prelude::ClientTextClientHost::prepare_text):
 /// its styles resolved, put in visual order (bidi reordering, Arabic joining), its glyph quads
@@ -15,10 +12,13 @@ pub const TEXT_MESHES_PER_MOD: u32 = 256;
 /// or [`WorldDrawContext::draw_text_mesh`](crate::WorldDrawContext::draw_text_mesh); prepare a
 /// new one when the text changes and [`Self::destroy`] the old one.
 ///
-/// It goes stale, and its draws answer [`TextMeshError::Stale`], after a resource reload, when
+/// It goes stale after a resource reload, when
 /// the font's glyphs move in the atlas (a font option such as "Force Unicode Font" changed, or
 /// the glyph cache filled and started again), when its mod is disabled, and after
-/// [`Self::destroy`]. A stale handle never becomes valid again, even when its slot is reused.
+/// [`Self::destroy`]. Its draws then answer [`GuiDrawError::StaleTextMesh`](crate::GuiDrawError::StaleTextMesh)
+/// and [`DrawError::StaleTextMesh`](crate::DrawError::StaleTextMesh), and [`Self::destroy`]
+/// [`TextMeshError::Stale`]. A stale handle never becomes valid again, even when its slot is
+/// reused.
 // no wire: local in-process client render-state handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 // exhaustive: private fields; only the engine creates text mesh handles
@@ -32,9 +32,9 @@ impl TextMeshRef {
         Ok(Self(generation, slot))
     }
 
-    /// Retire this mesh and release its vertices now; it no longer counts towards
-    /// [`TEXT_MESHES_PER_MOD`]. What was already drawn this frame stays. Later draws, and
-    /// another destroy, answer [`TextMeshError::Stale`].
+    /// Retire this mesh and release its vertices now. What was already drawn this frame stays.
+    /// Later draws answer stale, and another destroy [`TextMeshError::Stale`]. A mesh whose
+    /// glyphs moved is released too, but answers [`TextMeshError::Stale`].
     pub fn destroy(self, host: &(impl InstanceGroupContext + ?Sized)) -> Result<(), TextMeshError> {
         host.instance_group_backend()
             .ok_or(TextMeshError::Stale)?
@@ -53,7 +53,9 @@ impl crate::__private::game::Fields for TextMeshRef {
     }
 }
 
-/// Why a text mesh was not made or destroyed. A refused call keeps no mesh and changes none.
+/// Why a text mesh was not made or destroyed. A refused
+/// [`prepare_text`](crate::prelude::ClientTextClientHost::prepare_text) keeps no mesh and changes
+/// none; a [`TextMeshRef::destroy`] refused as stale still releases a mesh whose glyphs moved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[derive(sunrise_mod_api_macros::Wire)]
@@ -61,8 +63,6 @@ pub enum TextMeshError {
     /// The mesh was destroyed, its mod was disabled, the resources reloaded or the font's glyphs
     /// moved: prepare it again.
     Stale,
-    /// The calling mod already holds [`TEXT_MESHES_PER_MOD`] meshes: destroy one first.
-    ModMeshLimit,
     /// [`WorldTextOptions::at`](crate::WorldTextOptions::at) is not finite.
     NonFinite,
     /// Called inside a GUI drawing group ([`DrawContext::draw_gui`](crate::DrawContext::draw_gui)):
@@ -77,10 +77,6 @@ impl std::fmt::Display for TextMeshError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Stale => f.write_str("the text mesh is stale"),
-            Self::ModMeshLimit => write!(
-                f,
-                "this mod already holds {TEXT_MESHES_PER_MOD} text meshes"
-            ),
             Self::NonFinite => f.write_str("the text mesh's position is not finite"),
             Self::InDrawGroup => f.write_str("a text mesh cannot be prepared inside a GUI group"),
             Self::Text(error) => write!(f, "text mesh text: {error}"),

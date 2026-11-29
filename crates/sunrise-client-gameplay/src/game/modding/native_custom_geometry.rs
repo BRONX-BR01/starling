@@ -2283,7 +2283,7 @@ pub(in crate::game) fn submit_world_text(
         (0, sunrise_client::block_entity_render::vertex_light(light))
     };
     let tint = (tint != u32::MAX).then(|| sunrise_client::hud_layout::abgr(tint));
-    let mut quads = Vec::new();
+    let mut quads = Vec::with_capacity(layout.quads() * 4);
     let width = layout.emit(pose, |quad| {
         quads.extend(quad.map(|v| Vertex {
             layer,

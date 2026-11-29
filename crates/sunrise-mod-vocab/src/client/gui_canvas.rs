@@ -198,8 +198,10 @@ pub trait GuiCanvas {
     /// in the current pose and scissor, each vertex's colour multiplied by straight-alpha ARGB
     /// `argb` (a fade). With `0xFFFFFFFF` it draws exactly what [`Self::text`] draws for the
     /// mesh's text at its options' `at`, `color` and `shadow`; nothing when their alpha or
-    /// `argb`'s is zero, as [`Self::text`] skips a transparent line. A stale mesh is refused
-    /// with [`GuiDrawError::StaleTextMesh`] and draws nothing.
+    /// `argb`'s is zero, as [`Self::text`] skips a transparent line. Refused, drawing nothing: a
+    /// stale mesh ([`GuiDrawError::StaleTextMesh`]), a canvas with no game to draw in
+    /// ([`GuiDrawError::Unavailable`]), and a vertex the current pose takes out of finite range
+    /// ([`GuiDrawError::NotFinite`]).
     fn draw_text_mesh(&mut self, mesh: TextMeshRef, argb: u32) -> Result<(), GuiDrawError>;
 
     /// Draw the stack's 16-pixel GUI item model with its top-left at `at`, passing `seed` to

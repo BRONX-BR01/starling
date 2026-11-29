@@ -440,10 +440,12 @@ exactly what `GuiCanvas::text` and `WorldDrawContext::text` draw for the same te
 the canvas's pose; the world draw uses all of it. When the text changes, `destroy` the old mesh and
 prepare a new one. A draw answers stale (`GuiDrawError::StaleTextMesh`, `DrawError::StaleTextMesh`)
 after a resource reload or when the font's glyphs move in the atlas: prepare it again then. Prepare
-outside `draw_gui`, and keep at most `TEXT_MESHES_PER_MOD` meshes at once.
+outside `draw_gui`. Wrapped labels (`GuiCanvas::text_with_word_wrap`), `DrawContext::text` and name
+tags are still laid out on each draw.
 
 ```rust,ignore
-use mod_api::{GuiLayerPlacement, RegisterGuiLayersEvent, RegistrationContext, Text, TextMeshRef};
+use mod_api::{GuiDrawError, GuiLayerPlacement, RegisterGuiLayersEvent, RegistrationContext, Text};
+use mod_api::TextMeshRef;
 use mod_api::{WorldTextOptions, prelude::ClientTextClientHost};
 use std::sync::Mutex;
 
@@ -464,8 +466,8 @@ fn register_gui_layers(&self, _: &RegistrationContext, event: &mut RegisterGuiLa
                 },
             };
             let drawn = draw.draw_gui(&mut |canvas| canvas.draw_text_mesh(mesh, 0xFFFF_FFFF));
-            if drawn.is_err() {
-                // Stale: prepare it again next frame.
+            if drawn == Err(GuiDrawError::StaleTextMesh) {
+                // A stale mesh holds nothing: prepare it again next frame.
                 *line = None;
             }
         }),

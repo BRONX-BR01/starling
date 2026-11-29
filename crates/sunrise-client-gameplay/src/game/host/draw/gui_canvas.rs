@@ -540,12 +540,11 @@ impl GuiCanvas for GameGuiCanvas<'_, '_> {
     }
 
     fn draw_text_mesh(&mut self, mesh: TextMeshRef, argb: u32) -> Result<(), GuiDrawError> {
-        use crate::game::client_side::native_text_meshes::GuiForm;
+        use crate::game::client_side::native_text_meshes::{GuiForm, text_mesh};
         let game = self.game.ok_or(GuiDrawError::Unavailable)?;
         let meshes = game.client.text_meshes.borrow();
-        let mesh = meshes
-            .get(mesh, self.atlas.font.epoch())
-            .map_err(|_| GuiDrawError::StaleTextMesh)?;
+        let mesh =
+            text_mesh(&meshes, mesh, self.atlas.font.epoch()).ok_or(GuiDrawError::StaleTextMesh)?;
         let options = mesh.options;
         // GuiGraphicsExtractor.text skips extraction when the default alpha is zero.
         if options.color >> 24 == 0 || argb >> 24 == 0 {

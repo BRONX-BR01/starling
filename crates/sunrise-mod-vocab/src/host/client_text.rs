@@ -75,12 +75,15 @@ pub trait ClientTextClientHost {
 
     /// Side: client.
     /// Lay `text` out once, as [`GuiCanvas::text`] and [`WorldDrawContext::text`] lay it out
-    /// on every call (`Font.drawInBatch`: styles and `§` codes resolved in the current language,
+    /// on every call (`Font.prepareText`, `Font.prepare8xTextOutline` with an outline and
+    /// `Font.prepareBackground`: styles and `§` codes resolved in the current language,
     /// `Language.getVisualOrder`'s bidi reordering and Arabic joining, the glyph quads with
     /// their shadow, the outline's eight ringing copies and the backdrop), and keep the mesh
     /// for [`GuiCanvas::draw_text_mesh`] and [`WorldDrawContext::draw_text_mesh`]: a HUD line,
-    /// a label or a lyric line drawn every frame but changed every few seconds. Vanilla shapes
-    /// on every `drawInBatch`; the mesh moves that work out of each frame's draw.
+    /// a label or a lyric line drawn every frame but changed every few seconds. Vanilla lays
+    /// text out on every draw; the mesh moves that work out of each frame's draw. Wrapped
+    /// labels ([`GuiCanvas::text_with_word_wrap`]), [`DrawContext::text`] and name tags are
+    /// still laid out on each draw.
     ///
     /// `options` are what [`WorldDrawContext::text`] takes. The GUI draw uses
     /// [`WorldTextOptions::at`], [`WorldTextOptions::color`] and [`WorldTextOptions::shadow`],
@@ -90,12 +93,15 @@ pub trait ClientTextClientHost {
     /// again at each draw, so obfuscated glyphs still change and player heads are still asked
     /// for as the per-frame calls do.
     ///
-    /// Refuses a non-finite [`WorldTextOptions::at`] ([`TextMeshError::NonFinite`]), text
-    /// [`GuiCanvas::text`] refuses ([`TextMeshError::Text`]), a call inside a GUI drawing group
-    /// ([`TextMeshError::InDrawGroup`]), and a mod that already holds [`TEXT_MESHES_PER_MOD`]
-    /// meshes ([`TextMeshError::ModMeshLimit`]). The mesh is valid until
-    /// [`TextMeshRef::destroy`], its mod's disabling, the next resource reload, or a move of
-    /// the font's glyphs in the atlas; its draws then answer stale.
+    /// Refuses, in this order: a non-finite [`WorldTextOptions::at`]
+    /// ([`TextMeshError::NonFinite`]), a call inside a GUI drawing group
+    /// ([`TextMeshError::InDrawGroup`]), and text [`GuiCanvas::text`] refuses
+    /// ([`TextMeshError::Text`]), even for a mesh only the world draw will use, though
+    /// [`WorldDrawContext::text`] draws such text. Each call lays the line out twice (once for
+    /// the GUI, once for the world) and looks at every held mesh once, releasing those whose
+    /// glyphs moved. The mesh is valid until [`TextMeshRef::destroy`], its mod's disabling, the
+    /// next resource reload, or a move of the font's glyphs in the atlas; its draws then answer
+    /// stale.
     #[forward_api_inputs]
     fn prepare_text(
         &self,

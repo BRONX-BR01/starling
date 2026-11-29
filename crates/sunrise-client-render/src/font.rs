@@ -691,6 +691,13 @@ impl Region {
         Some((ax, ay))
     }
 }
+/// Whether drawing `text` picks random glyphs, so that it draws differently each time: an
+/// obfuscated character other than a space (`Font.getGlyph`).
+pub fn draws_obfuscated(text: &crate::text::Text) -> bool {
+    text.resolved()
+        .chars()
+        .any(|(c, style)| c != ' ' && style.obfuscated == Some(true))
+}
 /// A value no font has had yet (`Font::epoch`).
 fn next_generation() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -935,6 +942,7 @@ impl Font {
     pub fn drawing(&self) -> bool {
         self.cache.borrow().draw.depth != 0
     }
+
     /// Forget rasterized glyphs (after changing font options).
     pub fn reset_cache(&self) {
         let mut cache = self.cache.borrow_mut();
