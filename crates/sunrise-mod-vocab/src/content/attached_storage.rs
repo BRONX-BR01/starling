@@ -63,7 +63,9 @@ pub type AttachedFluids = AttachedStacks<FluidResource>;
 impl<R: StackedResource> AttachedStacks<R> {
     /// `size` indices of `attachment` on `holder`, each holding up to `capacity` of what `valid`
     /// accepts. Only occupied indices take space. Persistence codecs run at save snapshot time,
-    /// not during in-memory writes.
+    /// not during in-memory writes. `size` and `capacity` are clamped to what the stock codecs
+    /// save as NBT ints (indices up to `i32::MAX`, amounts up to `i32::MAX`), so a stored entry
+    /// always encodes.
     pub fn new(
         attachment: &AttachmentKey<StackList<R>>,
         holder: Holder,
@@ -74,8 +76,8 @@ impl<R: StackedResource> AttachedStacks<R> {
         Self {
             attachment: attachment.clone(),
             holder,
-            size,
-            capacity,
+            size: size.min(i32::MAX as usize + 1),
+            capacity: capacity.min(i32::MAX as u32),
             valid,
         }
     }
