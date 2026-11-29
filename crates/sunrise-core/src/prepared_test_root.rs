@@ -26,11 +26,13 @@ pub(crate) mod configured {
 /// the test fails naming each one that is not; it never returns a value a test could skip on.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn prepared_root(needs: &[&[&str]]) -> PathBuf {
-    let root = configured::prepared_root().unwrap_or_else(|| {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/sunrise-client")
-            .join(sunrise_core::VANILLA_VERSION)
-    });
+    let root = std::env::var_os("SUNRISE_TEST_RESOURCES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../.local/sunrise-client")
+                .join(sunrise_core::VANILLA_VERSION)
+        });
     if root.is_dir() {
         static VERIFIED_ROOTS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
         let verified = VERIFIED_ROOTS.get_or_init(Default::default);
