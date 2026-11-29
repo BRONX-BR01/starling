@@ -135,13 +135,16 @@ impl Launcher {
             catalog.status = crate::ha_launcher::diagnostics::summary(&home);
         }
         crate::ha_launcher::client::android_runtime::graphics_startup::configure(home.clone());
-        if crate::ha_launcher::client::android_runtime::graphics_startup::recover(&home) {
-            catalog.config.renderer =
-                crate::ha_launcher::catalog::RendererMode::VulkanCompatibility;
+        // Vulkan compatibility is Vulkan too (only OpenGL ES opens another API), so a driver that
+        // died opening it goes to OpenGL ES.
+        if crate::ha_launcher::client::android_runtime::graphics_startup::recover(&home)
+            && catalog.config.renderer != crate::ha_launcher::catalog::RendererMode::OpenGl
+        {
+            catalog.config.renderer = crate::ha_launcher::catalog::RendererMode::OpenGl;
             if let Err(error) = catalog.config.save(&home) {
                 log::warn!("Could not save graphics recovery choice: {error}");
             }
-            catalog.status = "Previous Vulkan startup was interrupted. Using Vulkan compatibility; you can change Rendering mode in Settings.".into();
+            catalog.status = "Starling closed in the graphics driver last time. Using OpenGL ES; you can change Rendering mode in Settings.".into();
         }
         crate::ha_launcher::configure_input_mode(catalog.config.input_host);
         crate::ha_launcher::client::ui_theme::set_ui_scale_percent(catalog.config.ui_scale_percent);
@@ -259,18 +262,31 @@ impl Launcher {
             .then(|| {
                 crate::ha_launcher::client::resource_source::ResourceSource::directory(resources)
             });
+        let opengl =
+            self.catalog.config.renderer == crate::ha_launcher::catalog::RendererMode::OpenGl;
+        // Vulkan's start leaves a marker until its first frame is on screen (`graphics_startup`).
+        let marker = (!opengl).then(|| {
+            let marker = self
+                .home
+                .join(crate::ha_launcher::client::android_runtime::graphics_startup::MARKER);
+            let _ = std::fs::write(&marker, "the launcher's renderer was starting\n");
+            marker
+        });
         let mut renderer = game::loading_renderer(
             window.clone(),
             false,
             None,
             None,
             None,
-            if self.catalog.config.renderer == crate::ha_launcher::catalog::RendererMode::OpenGl {
+            if opengl {
                 crate::ha_launcher::client::graphics::GraphicsApi::OpenGl
             } else {
                 crate::ha_launcher::client::graphics::GraphicsApi::Auto
             },
         )?;
+        if let Some(marker) = marker {
+            renderer.forget_start_marker(marker);
+        }
         let panorama = Arc::new(crate::ha_launcher::client::gfx::panorama::Faces::colour([
             0, 0, 0, 255,
         ]));

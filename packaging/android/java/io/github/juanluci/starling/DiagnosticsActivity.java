@@ -44,6 +44,8 @@ public final class DiagnosticsActivity extends Activity {
     private static final String GRAPHICS_FILE = "sunrise-graphics.txt";
     private static final String GRAPHICS_KEY = "graphicsApi:";
     private static final String RENDERER_MARKER = "sunrise-renderer-pending";
+    /** The launcher's own (ha_launcher/mod.rs `graphics_startup::MARKER`), beside android-launcher.json. */
+    private static final String LAUNCHER_MARKER = "sunrise-launcher-renderer-pending";
     private static final String[] APIS = {"auto", "vulkan", "opengl"};
     private static final int[] API_LABELS = {
         R.string.diagnostics_api_auto, R.string.diagnostics_api_vulkan, R.string.diagnostics_api_opengl,
@@ -257,6 +259,7 @@ public final class DiagnosticsActivity extends Activity {
                 out.write(text.toString().getBytes(StandardCharsets.UTF_8));
             }
             new File(folder, RENDERER_MARKER).delete();
+            new File(gameFolder(), LAUNCHER_MARKER).delete();
             chooseLauncherRenderer(api);
         } catch (IOException error) {
             status.setText(getString(R.string.diagnostics_failed, String.valueOf(error.getMessage())));
@@ -280,8 +283,10 @@ public final class DiagnosticsActivity extends Activity {
         try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
             for (String line = in.readLine(); line != null; line = in.readLine()) text.append(line).append('\n');
         } catch (FileNotFoundException missing) {
-            // No launcher settings yet: the launcher starts on its default.
-            return;
+            // No launcher settings yet: the launcher starts on its default, Vulkan, unless OpenGL ES is chosen
+            // here (a launcher whose driver dies before it saves anything, a PowerVR BXM on 29/11).
+            if (!"opengl".equals(api)) return;
+            text.append("{}");
         }
         org.json.JSONObject config;
         try {
@@ -302,6 +307,7 @@ public final class DiagnosticsActivity extends Activity {
             return;
         }
         File part = new File(file.getParentFile(), "android-launcher.partial");
+        file.getParentFile().mkdirs();
         try (OutputStream out = new FileOutputStream(part)) {
             out.write(written.getBytes(StandardCharsets.UTF_8));
         }

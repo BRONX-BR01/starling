@@ -119,12 +119,18 @@ pub(crate) mod client {
         // (`Config::apply_experimental_to_game`), where the game reads them.
         pub fn configure_gpu(_batching: bool) {}
         pub fn set_experimental_leaf_culling(_enabled: bool) {}
-        /// Horizon Android's Vulkan start-up marker; Starling's game keeps its own
-        /// (`graphics::RENDERER_MARKER`) and goes to OpenGL ES by itself after a failed start.
+        /// The launcher's start-up marker, as the game's (`graphics::RENDERER_MARKER`): written
+        /// beside `android-launcher.json` before Vulkan opens and removed with the first frame
+        /// presented (`Renderer::forget_start_marker`). Left behind, the driver died before that
+        /// frame, and the next start opens with OpenGL ES (`Launcher::new`). Without it a driver
+        /// that dies in the first submit closed the launcher at every start (PowerVR BXM-8-256 on
+        /// a HONOR BRC-NX1, 29/11).
         pub mod graphics_startup {
+            pub const MARKER: &str = "sunrise-launcher-renderer-pending";
             pub fn configure(_home: std::path::PathBuf) {}
-            pub fn recover(_home: &std::path::Path) -> bool {
-                false
+            /// Whether the last start died before its first frame (the marker was still there).
+            pub fn recover(home: &std::path::Path) -> bool {
+                std::fs::remove_file(home.join(MARKER)).is_ok()
             }
         }
     }

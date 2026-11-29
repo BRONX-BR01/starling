@@ -33,6 +33,11 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    /// Removes `marker` once the first frame is on screen (`BootRenderer::forget_start_marker`).
+    pub fn forget_start_marker(&mut self, marker: std::path::PathBuf) {
+        self.boot.forget_start_marker(marker);
+    }
+
     pub fn has_presented(&self) -> bool {
         self.shown && !self.suspended && !self.boot.detached
     }
