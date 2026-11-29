@@ -1124,7 +1124,7 @@ impl Level {
         self.connection_groups.entry(pos).or_insert(cell);
     }
 
-    /// True when every heavy journal field on this frame is empty/none, so only `energy_only`
+    /// True when every heavy journal field on this frame is empty/none (snapshot journals included), so only `energy_only`
     /// (and possibly `lifetimes`) may need work at close and the frame can be recycled directly.
     #[inline]
     pub fn is_lightweight(&self) -> bool {
@@ -1133,6 +1133,7 @@ impl Level {
             && self.saved_pots.is_empty()
             && self.slots.is_empty()
             && self.blocks.is_empty()
+            && self.snapshot_journals.is_empty()
             && !self.capture_placement
             && self.connection_groups.is_empty()
             && self.level_random.is_none()
