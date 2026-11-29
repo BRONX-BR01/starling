@@ -61,10 +61,9 @@ impl ClientGame<'_> {
             .as_ref()
             .and_then(|r| r.datapacks.received())
             .cloned()
+            && let Err(error) = self.install_client_datapack_set(&received)
         {
-            if let Err(error) = self.install_client_datapack_set(&received) {
-                log::warn!("Sunrise: client datapack holder-set rebind failed: {error}");
-            }
+            log::warn!("Sunrise: client datapack holder-set rebind failed: {error}");
         }
         self.refresh_face_visibility_tags();
         if self.common.recipe_tables.server_stations.is_some()
