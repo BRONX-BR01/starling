@@ -33,6 +33,16 @@ pub(in crate::game) use sunrise_client_gameplay::remote::projectiles::{
     remote_bullet_tick, remote_projectile_tick,
 };
 
+/// Maps a validated `PrimedTnt.DATA_BLOCK_STATE_ID` value to `PrimedTnt.block_state`,
+/// storing `None` for the default `minecraft:tnt` state.
+#[cfg(feature = "client")]
+fn tnt_block_state(
+    state: BlockStateId,
+    registry: &sunrise_world::registry::BlockRegistry,
+) -> Option<BlockStateId> {
+    (Some(state) != registry.default_state("minecraft:tnt")).then_some(state)
+}
+
 /// `AbstractHurtingProjectile.getTrailParticle`: smoke for every one of them
 /// but the wind charges (no trail) and the dragon's fireball (its own).
 pub(in crate::game) fn has_smoke_trail(kind: &ProjectileKind) -> bool {
@@ -215,9 +225,16 @@ impl crate::game::ClientGame<'_> {
         }
         for (index, _, value) in values {
             if let Some(t) = self.common.entities.tnts.iter_mut().find(|t| t.id == id) {
-                // PrimedTnt.DATA_FUSE_ID.
-                if let (8, Value::Int(fuse)) = (index, value) {
-                    t.fuse = *fuse;
+                // PrimedTnt.DATA_FUSE_ID and DATA_BLOCK_STATE_ID.
+                match (index, value) {
+                    (8, Value::Int(fuse)) => t.fuse = *fuse,
+                    (9, Value::Id(raw)) => {
+                        t.block_state = tnt_block_state(
+                            BlockStateId(*raw as u32),
+                            self.common.pack.assets.registry,
+                        );
+                    }
+                    _ => {}
                 }
             } else if let Some(i) = self.common.entities.falling.iter().position(|f| f.id == id) {
                 // FallingBlockEntity.DATA_START_POS (the model's seed).
@@ -1778,5 +1795,461 @@ mod firework_attach_high_bit_tests {
                 "the rocket attached to 0x8000_0002 is the local player's"
             );
         });
+    }
+}
+
+#[cfg(all(test, feature = "client"))]
+mod tnt_block_state_sync_tests {
+    use super::*;
+    use crate::game::ClientGame;
+    use sunrise_core::nbt::Tag;
+    use sunrise_protocol::{
+        entity_data::serializer,
+        packets::play::{self, Clientbound as C},
+    };
+    use sunrise_world::registry::BlockRegistry;
+
+    #[test]
+    fn tnt_block_state_maps_default_air_and_custom_states() {
+        let unstable = Tag::compound([
+            ("id", Tag::String("minecraft:tnt".into())),
+            (
+                "properties",
+                Tag::compound([("unstable", Tag::String("true".into()))]),
+            ),
+        ]);
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(sunrise_world::DATA_VERSION)),
+            (
+                "states",
+                Tag::List(vec![
+                    Tag::String("minecraft:air".into()),
+                    Tag::String("minecraft:tnt".into()),
+                    Tag::String("minecraft:stone".into()),
+                    unstable,
+                ]),
+            ),
+            (
+                "defaults",
+                Tag::compound([
+                    ("minecraft:air", Tag::Int(0)),
+                    ("minecraft:tnt", Tag::Int(1)),
+                    ("minecraft:stone", Tag::Int(2)),
+                ]),
+            ),
+        ]))
+        .unwrap();
+
+        assert_eq!(
+            tnt_block_state(BlockStateId(2), &registry),
+            Some(BlockStateId(2))
+        );
+        assert_eq!(
+            tnt_block_state(BlockStateId(3), &registry),
+            Some(BlockStateId(3))
+        );
+        assert_eq!(tnt_block_state(BlockStateId(1), &registry), None);
+        assert_eq!(
+            tnt_block_state(BlockStateId(0), &registry),
+            Some(BlockStateId(0))
+        );
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn primed_tnt_block_state_syncs_from_packet_to_client_replica() {
+        if crate::game::native_entity_refs::tests::run_fresh_cases(
+            concat!(
+                module_path!(),
+                "::primed_tnt_block_state_syncs_from_packet_to_client_replica"
+            )
+            .split_once("::")
+            .unwrap()
+            .1,
+            "SUNRISE_TNT_BLOCK_STATE_SYNC_CLIENT_CHILD",
+            &["tnt-replica"],
+        ) {
+            return;
+        }
+        let root = crate::prepared_test_root::prepared_root(&[
+            sunrise_core::prepared_test_support::STREAMING_INPUTS,
+            sunrise_core::prepared_test_support::SERVER_INPUTS,
+            &["entity-models.json", "gameplay-facts.json"],
+        ]);
+        crate::game::native_entity_refs::tests::with_game_role_client(
+            root,
+            sunrise_gameplay_common::game::execution_role::ExecutionRole::Client,
+            |game| {
+                use std::time::{Duration, Instant};
+                use sunrise_client_lib::{multiplayer::Screen, title::Mode};
+                use sunrise_protocol::{
+                    connection::Connection,
+                    packets::{Empty, configuration as cfg, play::Serverbound as S},
+                };
+
+                let connect = |game: &mut ClientGame<'_>| {
+                    let mut server = Connection::local(
+                        crate::game::client_side::native_client_session::tests::logged_client(game),
+                    );
+                    server
+                        .reader
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    crate::game::client_side::native_client_session::tests::finish_login(
+                        game,
+                        &mut server,
+                    );
+                    server
+                        .reader
+                        .set_read_timeout(Some(Duration::from_millis(20)))
+                        .unwrap();
+                    server
+                };
+                let sync_ping = |game: &mut ClientGame<'_>, server: &mut Connection, ping: i32| {
+                    server
+                        .send(&C::Ping(cfg::Ping { id: ping }).encode())
+                        .unwrap();
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while Instant::now() < deadline {
+                        game.poll_remote().unwrap();
+                        while let Ok((id, body)) = server.recv() {
+                            if matches!(S::decode(id, &body), Ok(S::Pong(p)) if p.id == ping) {
+                                return;
+                            }
+                        }
+                        std::thread::yield_now();
+                    }
+                    panic!("client did not answer Ping({ping})");
+                };
+                let assert_decoder_disconnect =
+                    |game: &mut ClientGame<'_>,
+                     server: &mut Connection,
+                     forbidden_pong: Option<i32>| {
+                        let mut saw_forbidden_pong = false;
+                        let deadline = Instant::now() + Duration::from_secs(5);
+                        while game.client.remote.is_some() && Instant::now() < deadline {
+                            game.poll_remote().unwrap();
+                            while let Ok((id, body)) = server.recv() {
+                                if let Some(ping) = forbidden_pong
+                                    && matches!(S::decode(id, &body), Ok(S::Pong(p)) if p.id == ping)
+                                {
+                                    saw_forbidden_pong = true;
+                                }
+                            }
+                            std::thread::yield_now();
+                        }
+                        assert!(
+                            game.client.remote.is_none(),
+                            "invalid BLOCK_STATE wire id must disconnect the session"
+                        );
+                        assert!(
+                            !saw_forbidden_pong,
+                            "bundle trailing Ping must not run after BLOCK_STATE decode error"
+                        );
+                        let Some(Mode::Multiplayer(Screen::Disconnected { reason, .. })) =
+                            game.client.title.0.as_ref().map(|t| &t.mode)
+                        else {
+                            panic!("missing Disconnected screen after invalid BLOCK_STATE decode");
+                        };
+                        assert_ne!(
+                            reason.translation_key(),
+                            Some("disconnect.packetError"),
+                            "invalid BLOCK_STATE must fail at wire decode, not handler level"
+                        );
+                        assert!(
+                            reason.plain().contains(
+                                "io.netty.handler.codec.DecoderException: Failed to decode packet 'clientbound/minecraft:set_entity_data'"
+                            ),
+                            "unexpected disconnect reason: {}",
+                            reason.plain()
+                        );
+                    };
+
+                let mut server = connect(game);
+                let tnt_kind = game
+                    .client
+                    .remote
+                    .as_ref()
+                    .unwrap()
+                    .builtin
+                    .get("minecraft:entity_type")
+                    .unwrap()
+                    .id("minecraft:tnt")
+                    .unwrap();
+                let id = 420_i32;
+                server
+                    .send(
+                        &C::AddEntity(play::AddEntity {
+                            id,
+                            uuid: 0x6870_0001,
+                            kind: tnt_kind,
+                            position: [4.5, 64.0, 4.5],
+                            velocity: [0.0; 3],
+                            pitch: 0,
+                            yaw: 0,
+                            head_yaw: 0,
+                            data: 0,
+                        })
+                        .encode(),
+                    )
+                    .unwrap();
+                sync_ping(game, &mut server, 1);
+
+                let registry = game.common.pack.assets.registry;
+                let default_tnt = registry.default_state("minecraft:tnt").unwrap();
+                let mut unstable_state = registry.state(default_tnt).unwrap().clone();
+                unstable_state
+                    .properties
+                    .insert("unstable".into(), "true".into());
+                let unstable_tnt = registry.id(&unstable_state).unwrap();
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                let air = registry.default_state("minecraft:air").unwrap();
+                let out_of_range = registry.len() as i32;
+                assert_ne!(stone, default_tnt);
+                assert_ne!(unstable_tnt, default_tnt);
+
+                fn tnt<'a>(
+                    game: &'a ClientGame<'_>,
+                    id: i32,
+                ) -> &'a sunrise_gameplay_common::game::tnt_common::PrimedTnt {
+                    game.common
+                        .entities
+                        .tnts
+                        .iter()
+                        .find(|t| t.id == id as u32)
+                        .expect("client replica primed TNT")
+                }
+                assert_eq!(tnt(game, id).block_state, None);
+                assert_eq!(
+                    tnt(game, id).block_state_nbt(registry),
+                    Tag::String("minecraft:tnt".into())
+                );
+
+                server
+                    .send(
+                        &C::SetEntityData(play::SetEntityData {
+                            id,
+                            values: vec![
+                                (8, serializer::INT, Value::Int(35)),
+                                (9, serializer::BLOCK_STATE, Value::Id(stone.0 as i32)),
+                            ],
+                        })
+                        .encode(),
+                    )
+                    .unwrap();
+                sync_ping(game, &mut server, 2);
+                assert_eq!(tnt(game, id).fuse, 35);
+                assert_eq!(tnt(game, id).block_state, Some(stone));
+                assert_eq!(
+                    tnt(game, id).block_state_nbt(registry),
+                    Tag::String("minecraft:stone".into())
+                );
+
+                // Non-default TNT blockstate property (`unstable=true`) is preserved.
+                server
+                    .send(
+                        &C::SetEntityData(play::SetEntityData {
+                            id,
+                            values: vec![(
+                                9,
+                                serializer::BLOCK_STATE,
+                                Value::Id(unstable_tnt.0 as i32),
+                            )],
+                        })
+                        .encode(),
+                    )
+                    .unwrap();
+                sync_ping(game, &mut server, 3);
+                assert_eq!(tnt(game, id).block_state, Some(unstable_tnt));
+
+                // Air (`0`) is an explicit non-default block state, distinct from `minecraft:tnt`.
+                server
+                    .send(
+                        &C::SetEntityData(play::SetEntityData {
+                            id,
+                            values: vec![(9, serializer::BLOCK_STATE, Value::Id(air.0 as i32))],
+                        })
+                        .encode(),
+                    )
+                    .unwrap();
+                sync_ping(game, &mut server, 4);
+                assert_eq!(tnt(game, id).block_state, Some(air));
+                assert_eq!(
+                    tnt(game, id).block_state_nbt(registry),
+                    Tag::String("minecraft:air".into())
+                );
+
+                // Reverting to default TNT maps back to `None`.
+                server
+                    .send(
+                        &C::SetEntityData(play::SetEntityData {
+                            id,
+                            values: vec![(
+                                9,
+                                serializer::BLOCK_STATE,
+                                Value::Id(default_tnt.0 as i32),
+                            )],
+                        })
+                        .encode(),
+                    )
+                    .unwrap();
+                sync_ping(game, &mut server, 5);
+                assert_eq!(tnt(game, id).block_state, None);
+                assert_eq!(
+                    tnt(game, id).block_state_nbt(registry),
+                    Tag::String("minecraft:tnt".into())
+                );
+
+                // Viewed-level `SetEntityData` runs also enforce the active block-state upper bound
+                // so out-of-range positive IDs cannot be stored in viewed entities.
+                std::sync::Arc::make_mut(&mut game.client.remote.as_mut().unwrap().registries)
+                    .registries
+                    .entry("minecraft:dimension_type".into())
+                    .or_default()
+                    .push(("minecraft:the_nether".into(), None));
+                let viewed_payload = |raw: &[u8]| -> Vec<u8> {
+                    let mut r = sunrise_protocol::buf::Reader::new(raw);
+                    let pkt_id = r.varint().unwrap();
+                    match C::decode(pkt_id, r.rest()).unwrap() {
+                        C::CustomPayload(p) => p.data,
+                        other => panic!("expected CustomPayload, got {other:?}"),
+                    }
+                };
+                let viewed_level =
+                    sunrise_protocol::viewed_levels::Level::Bound { slot: 0, epoch: 1 };
+                let open_viewed = viewed_payload(&sunrise_protocol::viewed_levels::open(
+                    viewed_level,
+                    4,
+                    &play::SpawnInfo {
+                        dimension_type: 0,
+                        dimension: "minecraft:the_nether".into(),
+                        seed: 1,
+                        game_type: 0,
+                        previous_game_type: None,
+                        debug: false,
+                        flat: false,
+                        last_death: None,
+                        portal_cooldown: 0,
+                        sea_level: 63,
+                    },
+                ));
+                game.route_viewed_levels(&open_viewed).unwrap();
+                let mut valid_viewed_run = sunrise_protocol::viewed_levels::Run::new(
+                    viewed_level,
+                    &C::AddEntity(play::AddEntity {
+                        id: 90,
+                        uuid: 90,
+                        kind: tnt_kind,
+                        position: [0.5, 64.0, 0.5],
+                        velocity: [0.0; 3],
+                        pitch: 0,
+                        yaw: 0,
+                        head_yaw: 0,
+                        data: 0,
+                    })
+                    .encode(),
+                )
+                .unwrap();
+                valid_viewed_run
+                    .push(
+                        &C::SetEntityData(play::SetEntityData {
+                            id: 90,
+                            values: vec![(9, serializer::BLOCK_STATE, Value::Id(stone.0 as i32))],
+                        })
+                        .encode(),
+                    )
+                    .unwrap();
+                game.route_viewed_levels(&viewed_payload(&valid_viewed_run.finish()))
+                    .unwrap();
+                assert_eq!(
+                    game.client
+                        .remote
+                        .as_ref()
+                        .unwrap()
+                        .viewed
+                        .get(0)
+                        .unwrap()
+                        .entities
+                        .get(90)
+                        .unwrap()
+                        .values
+                        .get(&9),
+                    Some(&(serializer::BLOCK_STATE, Value::Id(stone.0 as i32)))
+                );
+                let bad_viewed_run = sunrise_protocol::viewed_levels::Run::new(
+                    viewed_level,
+                    &C::SetEntityData(play::SetEntityData {
+                        id: 90,
+                        values: vec![(9, serializer::BLOCK_STATE, Value::Id(out_of_range))],
+                    })
+                    .encode(),
+                )
+                .unwrap();
+                assert_eq!(
+                    game.route_viewed_levels(&viewed_payload(&bad_viewed_run.finish())),
+                    Err(
+                        crate::game::client_side::viewed_worlds::routing::RouteError::Codec(
+                            sunrise_protocol::viewed_levels::ViewedLevelsError::MalformedPacket(
+                                sunrise_protocol::ids::play::clientbound::SET_ENTITY_DATA,
+                            )
+                        )
+                    )
+                );
+                assert_eq!(
+                    game.client
+                        .remote
+                        .as_ref()
+                        .unwrap()
+                        .viewed
+                        .get(0)
+                        .unwrap()
+                        .entities
+                        .get(90)
+                        .unwrap()
+                        .values
+                        .get(&9),
+                    Some(&(serializer::BLOCK_STATE, Value::Id(stone.0 as i32)))
+                );
+
+                // Invalid BLOCK_STATE id for a present entity fails wire decoding before bundle
+                // assembly (`IdMap.byIdOrThrow` -> DecoderException), never delivering the bundle.
+                // Frame the full bundle into one buffer so the receive thread closing immediately
+                // after the invalid frame cannot race a trailing write with BrokenPipe.
+                let mut wire = Vec::new();
+                for packet in [
+                    C::BundleDelimiter(Empty),
+                    C::SetEntityData(play::SetEntityData {
+                        id,
+                        values: vec![
+                            (8, serializer::INT, Value::Int(12)),
+                            (9, serializer::BLOCK_STATE, Value::Id(out_of_range)),
+                        ],
+                    }),
+                    C::Ping(cfg::Ping { id: 99 }),
+                    C::BundleDelimiter(Empty),
+                ] {
+                    let contents = server.writer.contents(&packet.encode()).unwrap();
+                    server.writer.frame_into(&contents, &mut wire);
+                }
+                server.writer.write_raw(&wire).unwrap();
+                assert_decoder_disconnect(game, &mut server, Some(99));
+
+                // Invalid BLOCK_STATE ids addressed to an absent entity also fail wire decoding
+                // before entity lookup.
+                for invalid in [-5_i32, out_of_range] {
+                    let mut server = connect(game);
+                    server
+                        .send(
+                            &C::SetEntityData(play::SetEntityData {
+                                id: 9999,
+                                values: vec![(9, serializer::BLOCK_STATE, Value::Id(invalid))],
+                            })
+                            .encode(),
+                        )
+                        .unwrap();
+                    assert_decoder_disconnect(game, &mut server, None);
+                }
+            },
+        );
     }
 }

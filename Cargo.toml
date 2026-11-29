@@ -8,6 +8,9 @@ members = [
     "crates/sunrise-mod-host",
     "crates/sunrise-game",
     "crates/sunrise-official",
+    "extras/mods/*",
+    # Enable once the first library crate lands under extras/libraries/ (Cargo errors on an empty glob):
+    # "extras/libraries/*",
     "crates/sunrise-heartbeat",
 
     "crates/sunrise-core",
@@ -138,6 +141,9 @@ opt-level = 3
 [profile.dev.package.sunrise-game-discovery]
 opt-level = 3
 [profile.dev.package.sunrise-mod-api-gen]
+opt-level = 3
+# The generator and wiring checker walk and resolve the game's sources here.
+[profile.dev.package.sunrise-mod-source]
 opt-level = 3
 [profile.dev.package.sunrise-stage]
 opt-level = 3

@@ -379,15 +379,23 @@ impl ClientGame<'_> {
         let is_player = &*mob.kind.id == "minecraft:player";
         let resolved = self.entity_layers(mob);
         let added = resolved.layers;
+        let view_camera = explicit_view.map_or(camera, |v| DVec3::from(v.camera.position));
+        // Extract once per preview whenever a replacement renderer, added layer, or matching
+        // render-state modifier is active.
+        let extracted = (super::native_entity_renderers::living_renderer(mob).is_some()
+            || added.is_some()
+            || super::native_render_state_modifiers::has_living_render_state_modifiers(mob))
+        .then(|| self.extract_living_render_state(mob, mob.id, partial, view_camera, false));
         // A mod's renderer for the type draws in place of the model only: the mods' layers
         // still follow, as in the world.
-        let modded = self.mod_living_renderer_geometry_with_view(
+        let modded = self.mod_living_renderer_geometry_with_state(
             mob,
             partial,
             camera,
             explicit_view,
             FULL_BRIGHT,
             false,
+            extracted.as_ref(),
             out,
         );
         let hidden = if modded {
@@ -435,7 +443,7 @@ impl ClientGame<'_> {
             },
             hidden,
         };
-        self.mod_layer_geometry_with_view(
+        self.mod_layer_geometry_with_state(
             mob,
             None,
             frame_draw.model(),
@@ -445,6 +453,7 @@ impl ClientGame<'_> {
             camera,
             explicit_view,
             FULL_BRIGHT,
+            extracted.as_ref(),
             out,
         );
     }

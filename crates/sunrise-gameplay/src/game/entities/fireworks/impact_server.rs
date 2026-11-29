@@ -38,6 +38,12 @@ impl crate::game::ServerGame<'_> {
         {
             drop(self.common.entities.rockets.extract(join)?);
             self.common.entities.rockets.retire_extracted(id, join);
+            crate::game::record_departure!(
+                self.common.dim,
+                id,
+                "minecraft:firework_rocket",
+                Some("discarded")
+            );
             return None;
         }
         let r = self.common.entities.rockets[at].clone();

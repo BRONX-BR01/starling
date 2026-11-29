@@ -1084,14 +1084,15 @@ impl crate::game::ServerGame<'_> {
             e.needs_sync = d.needs_sync;
             e.vertical_collision = d.vertical_collision;
             e.horizontal_collision = d.ground.horizontal_collision;
-            // Entity.DATA_SHARED_FLAGS_ID: glowing 0x40 (the Glowing tag).
-            if self
+            // Entity.DATA_SHARED_FLAGS_ID: on fire 0x01 (`Entity.baseTick` ->
+            // `setSharedFlagOnFire`, without `ItemEntity.fireImmune` on the wire) and glowing 0x40.
+            let glowing = self
                 .common
                 .persist_raw(d.id)
-                .and_then(|t| sunrise_sim::save::number(t.get("Glowing")))
-                .is_some_and(|b| b != 0)
-            {
-                e.meta.push((0, serializer::BYTE, Value::Byte(0x40)));
+                .is_some_and(|t| sunrise_sim::entity_nbt::flag(t, "Glowing"));
+            let flags = u8::from(d.synced_fire) | if glowing { 0x40 } else { 0 };
+            if flags != 0 {
+                e.meta.push((0, serializer::BYTE, Value::Byte(flags as i8)));
             }
             // Entity.DATA_NO_GRAVITY, which `setNoGravity` writes: also false by
             // default, so a flag taken away goes out too.
@@ -1653,6 +1654,12 @@ impl crate::game::ServerGame<'_> {
                                     "a leaving player stays listed while their menu closes",
                                 );
                             *guest = host.hub.guests.remove(at);
+                            crate::game::record_departure!(
+                                theirs,
+                                carrier,
+                                "minecraft:player",
+                                Some("unloaded_with_player")
+                            );
                         }
                         if let Err(e) = self.enter_level(back) {
                             log::error!("could not reopen {}: {e}", back.id());
@@ -1877,6 +1884,7 @@ impl crate::game::ServerGame<'_> {
                 collision: Some(self.common.collision),
                 border: &self.common.border,
                 streaming: Some(&self.server.streaming),
+                ticking: Some(self.server.chunk_ticking.tickets.levels()),
             };
             host.hub.movement_checks = (
                 self.common
@@ -2064,6 +2072,13 @@ impl crate::game::ServerGame<'_> {
     pub fn lan_broadcast_changes(&mut self) -> Option<usize> {
         if let Some(host) = self.server.lan.as_mut() {
             host.hub.broadcast_changes(&mut self.common.world);
+            // `ChunkMap.tick` right after: each player's view follows it.
+            let ticking = self.server.chunk_ticking.tickets.levels();
+            host.hub.update_views(
+                &self.common.world,
+                Some(&self.server.streaming),
+                Some(&ticking),
+            );
         }
         self.common.world.block_log.as_ref().map(Vec::len)
     }
@@ -2380,6 +2395,7 @@ impl crate::game::ServerGame<'_> {
                     collision: Some(self.common.collision),
                     border: &self.common.border,
                     streaming: Some(&self.server.streaming),
+                    ticking: Some(self.server.chunk_ticking.tickets.levels()),
                 };
                 host.hub.movement_checks = (
                     self.common
@@ -2572,6 +2588,16 @@ impl crate::game::ServerGame<'_> {
                 return;
             }
         }
+        let motion = self.common.motion;
+        if self
+            .install_guest_body(conn, |g| {
+                let at = prepared.map_or(g.position, |spawn| spawn.position);
+                g.health = g.build_motion(motion, at).health.health();
+            })
+            .is_none()
+        {
+            return;
+        }
         self.initialize_server_player(uuid, conn);
         let Some(host) = self.server.lan.as_mut() else {
             return;
@@ -2581,7 +2607,7 @@ impl crate::game::ServerGame<'_> {
         let root = self.server.world_root.clone();
         let in_place = host.hub.config.dimension.clone();
         let owner = host.owner.as_mut();
-        let Some((known, name)) = host.hub.update_guest(conn, |g| {
+        let Some((known, name, cooldown)) = host.hub.update_guest(conn, |g| {
             // PlayerList.loadPlayerData: the owner gets the world's player file,
             // everyone else their own.
             let known = match owner.filter(|o| o.uuid == g.uuid) {
@@ -2596,10 +2622,24 @@ impl crate::game::ServerGame<'_> {
             }
             // PlayerEvent.LoadFromFile: the player's data is read and applied,
             // the player not yet placed.
-            (known, g.name.clone())
+            g.apply_loaded_motion(true);
+            if let Some(body) = g.motion.as_mut()
+                && g.saved.is_some()
+            {
+                // Entity.load initializes body yaw from the saved view rotation.
+                body.body_yaw = g.yaw;
+            }
+            let cooldown = g
+                .saved
+                .as_ref()
+                .and_then(|tag| sunrise_sim::save::number(tag.get("PortalCooldown")))
+                .unwrap_or(0) as i32;
+            (known, g.name.clone(), cooldown)
         }) else {
             return;
         };
+        host.play.entry(conn).or_default().portal.cooldown = cooldown;
+        self.refresh_parked_guest_protection(conn);
         self.native_player_load_from_file(uuid, &name, &playerdata::directory(&root));
         let Some(host) = self.server.lan.as_mut() else {
             return;
@@ -2621,6 +2661,21 @@ impl crate::game::ServerGame<'_> {
                     g.game_mode = default_mode;
                     // ServerPlayerGameMode.setGameModeForPlayer: the abilities of the mode chosen.
                     g.abilities.update_for_mode(default_mode);
+                }
+                let spectator = g.spectator();
+                if let Some(body) = g.motion.as_mut() {
+                    if let Some(prepared) = prepared {
+                        let [x, y, z] = prepared.position;
+                        body.position = sunrise_core::geometry::Vec3::new(x, y, z);
+                    }
+                    body.yaw = g.yaw;
+                    body.pitch = g.pitch;
+                    body.spectator = spectator;
+                    body.local_spectator = spectator;
+                    body.may_fly = g.abilities.may_fly;
+                    body.flying = g.abilities.flying;
+                    body.flying_speed = g.abilities.flying_speed;
+                    body.invulnerable = g.abilities.invulnerable || g.handover.is_some();
                 }
             })
             .is_none()
@@ -2701,6 +2756,7 @@ impl crate::game::ServerGame<'_> {
                     collision: Some(self.common.collision),
                     border: &self.common.border,
                     streaming: Some(&self.server.streaming),
+                    ticking: Some(self.server.chunk_ticking.tickets.levels()),
                 }
             }};
         }
@@ -3262,10 +3318,13 @@ impl LanHost {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(in crate::game) mod tests {
+    #[cfg(test)]
     use super::{EventTimings, Hub, LanHost, OFFHAND_SLOT, living_flags};
+    #[cfg(test)]
     use sunrise_gameplay_common::game::lan_mob_metadata::{mob_freeze_meta, mob_meta};
+    #[cfg(test)]
     use sunrise_gameplay_common::game::{
         native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _,
         tables::{GameItems as _, WorldTablesExt as _},
@@ -3763,7 +3822,9 @@ pub(in crate::game) mod tests {
         spans::record_here(false);
         assert_eq!(notes, vec![(1000.0, "200 x UseItemOn".into())]);
     }
+    #[cfg(test)]
     use sunrise_protocol::entity_data::{Value, serializer};
+    #[cfg(test)]
     use sunrise_sim::mobs::Mob;
 
     fn sync_test_items(
@@ -4385,6 +4446,7 @@ pub(in crate::game) mod tests {
         assert!(Arc::ptr_eq(&opened, &reused));
     }
 
+    #[cfg(test)]
     fn mob_of(kind: &str) -> Option<Mob> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.local/sunrise-client")
@@ -4399,6 +4461,7 @@ pub(in crate::game) mod tests {
         ))
     }
 
+    #[cfg(test)]
     fn freeze_meta(m: &Mob) -> (Vec<(u8, i32, Value)>, Vec<(u8, i32, Value)>) {
         let (mut meta, mut defaults) = (Vec::new(), Vec::new());
         mob_freeze_meta(m, &mut meta, &mut defaults);
@@ -5195,9 +5258,11 @@ pub(in crate::game) mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(in crate::game) mod sources_tests {
+    #[cfg(test)]
     use super::sync::overlay_key;
+    #[cfg(test)]
     use sunrise_world::loot::PackOverlay;
 
     /// A pack set is told apart by its bytes, so a preload read without

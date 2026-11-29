@@ -196,6 +196,11 @@ impl crate::game::ClientGame<'_> {
             .any(|feature| feature == "minecraft:redstone_experiments");
         let other_entities = entity::entity_lists_of!(self.common, without_carts);
         let loot_clocks = self.common.loot_clock_ticks();
+        let tag_items = self
+            .client
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.tags.as_ref());
 
         let mut level = GameLevel {
             cake_probe: false,
@@ -227,7 +232,8 @@ impl crate::game::ClientGame<'_> {
                 .with_side_tables(
                     sunrise_gameplay_common::game::level_suffocation_of(None, &self.common.res),
                     items,
-                ),
+                )
+                .with_tag_items(tag_items),
             collision: self.common.collision,
             events: &mut self.common.level_events,
             dimension,
