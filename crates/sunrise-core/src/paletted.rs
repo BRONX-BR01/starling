@@ -289,7 +289,7 @@ impl PalettedContainer {
     pub fn is_global(&self) -> bool {
         matches!(self.palette, Palette::Global)
     }
-    #[inline]
+    #[inline(always)]
     fn raw(&self, i: usize) -> usize {
         let (word, shift) = locate(self.bits, i);
         ((self.words[word] >> shift) & mask(self.bits)) as usize
@@ -306,11 +306,10 @@ impl PalettedContainer {
     #[inline]
     pub fn get_run(&self, start: usize, out: &mut [u32]) {
         if out.len() == 2 && !matches!(self.palette, Palette::Single(_)) {
-            let bits = usize::from(self.bits);
-            let per = 64 / bits;
-            let slot = start % per;
-            if slot + 1 < per {
-                let word = self.words[start / per] >> (slot * bits);
+            let bits = u32::from(self.bits);
+            let (word_idx, shift) = locate(self.bits, start);
+            if shift + bits * 2 <= 64 {
+                let word = self.words[word_idx] >> shift;
                 let mask = mask(self.bits);
                 let a = (word & mask) as usize;
                 let b = ((word >> bits) & mask) as usize;
