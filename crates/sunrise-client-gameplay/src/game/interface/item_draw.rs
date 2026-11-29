@@ -745,14 +745,42 @@ impl crate::game::ClientGame<'_> {
         owner: Option<&OwnerState>,
         head_skins: Option<&HeadSkinJournal>,
     ) {
-        let state = self.resolve_item(stack, DisplayContext::Gui, owner, seed);
+        let renderer = &self.client.client_pack.item_renderer;
+        // Match `sunrise_sim::item_models::stack_view`'s `i32` count conversion so
+        // nonpositive signed counts (e.g. `u32::MAX`) never hit the static cache.
+        let plain_cacheable = stack.damage == 0
+            && stack.extra.is_none()
+            && (stack.count as i32) > 0
+            && &*stack.item != "minecraft:air"
+            && renderer.cit.is_none();
+        let hdr_on = self.client.renderer.0.as_ref().is_some_and(|r| r.hdr_on());
+        let cached_state = if plain_cacheable {
+            match renderer.cached_gui_plain_state(&stack.item, hdr_on) {
+                Some(Some(state)) => Some(state),
+                Some(None) => None,
+                None => {
+                    let state = self.resolve_item(stack, DisplayContext::Gui, owner, seed);
+                    Some(renderer.record_gui_plain_state(&stack.item, state, hdr_on))
+                }
+            }
+        } else {
+            None
+        };
+        let owned_state;
+        let state = match &cached_state {
+            Some(state) => state.as_ref(),
+            None => {
+                owned_state = self.resolve_item(stack, DisplayContext::Gui, owner, seed);
+                &owned_state
+            }
+        };
         let host = Host {
             head_skins,
             ..self.item_host()
         };
         item_render::gui::draw_with_frame(
-            &state,
-            &self.client.client_pack.item_renderer,
+            state,
+            renderer,
             &self.client.gui.atlas.sprites,
             &host,
             batch,

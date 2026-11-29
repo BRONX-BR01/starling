@@ -1523,6 +1523,162 @@ fn gui_special_foil_projects_in_slot_and_oversized_target_pose_before_screen_pla
     fs::remove_dir_all(root).ok();
 }
 
+#[test]
+fn gui_drawn_and_atlas_resolved_cache_stay_bit_exact_across_slot_relocation_and_scale_reset() {
+    let root = fixture("gui-atlas-resolved-cache");
+    fs::write(
+        root.join("items.json"),
+        r#"{"minecraft:stone":{"minecraft:item_model":"minecraft:stone"},"minecraft:bow":{"minecraft:item_model":"minecraft:bow"}}"#,
+    )
+    .unwrap();
+    let items_dir = root.join("assets/minecraft/items");
+    fs::create_dir_all(&items_dir).unwrap();
+    fs::write(
+        items_dir.join("stone.json"),
+        r#"{"model":{"type":"minecraft:model","model":"minecraft:item/enchanted_book"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        items_dir.join("bow.json"),
+        r#"{"model":{"type":"minecraft:condition","property":"minecraft:using_item","on_true":{"type":"minecraft:model","model":"minecraft:item/enchanted_book"},"on_false":{"type":"minecraft:model","model":"minecraft:item/enchanted_book"}}}"#,
+    )
+    .unwrap();
+    let data = crate::test_resources::item_data(
+        &root,
+        sunrise_world::native_load_context::DataLoadOrigin::ClientPreload,
+    )
+    .unwrap();
+    let renderer = ItemRenderer::load(
+        &sunrise_assets::resource_source::ResourceRoot::directory(root.clone()),
+        &data,
+    )
+    .unwrap();
+    let sprites = dummy_hud_sprites(&["item/enchanted_book"]);
+    let frame = GlintFrame::default();
+
+    assert!(renderer.models.is_static_plain_item("minecraft:stone"));
+    assert!(!renderer.models.is_static_plain_item("minecraft:bow"));
+
+    // Record static plain item and verify hit.
+    assert!(
+        renderer
+            .cached_gui_plain_state("minecraft:stone", false)
+            .is_none()
+    );
+    let stone_state = state(
+        "minecraft:item/enchanted_book",
+        FoilType::None,
+        DisplayContext::Gui,
+    );
+    let recorded = renderer.record_gui_plain_state("minecraft:stone", stone_state, false);
+    let hit = renderer
+        .cached_gui_plain_state("minecraft:stone", false)
+        .flatten()
+        .expect("static plain item must hit resolved cache");
+    assert!(Arc::ptr_eq(&recorded, &hit));
+
+    // Dynamic item is recorded as Dynamic (`Some(None)`).
+    let bow_state = state(
+        "minecraft:item/enchanted_book",
+        FoilType::None,
+        DisplayContext::Gui,
+    );
+    renderer.record_gui_plain_state("minecraft:bow", bow_state, false);
+    assert!(
+        matches!(
+            renderer.cached_gui_plain_state("minecraft:bow", false),
+            Some(None)
+        ),
+        "dynamic item must be marked Dynamic in resolved cache"
+    );
+
+    // Draw plain + non-plain (foil) items in the same frame, then return to prior scale
+    // after a scale reset (`2.0 -> 3.0 -> 2.0`), verifying bit-exact vertices against fresh renderer.
+    let fresh = renderer.clone_for_tests().unwrap();
+    let foil_state = state(
+        "minecraft:item/enchanted_book",
+        FoilType::Standard,
+        DisplayContext::Gui,
+    );
+    for scale in [2.0_f32, 3.0, 2.0] {
+        let mut batch_cached = crate::hud::HudBatch::scratch([640, 360]);
+        batch_cached.scale = scale;
+        gui::draw_with_frame(
+            &hit,
+            &renderer,
+            &sprites,
+            &NoHost,
+            &mut batch_cached,
+            10.0,
+            20.0,
+            frame,
+        );
+        gui::draw_with_frame(
+            &foil_state,
+            &renderer,
+            &sprites,
+            &NoHost,
+            &mut batch_cached,
+            30.0,
+            20.0,
+            frame,
+        );
+        renderer.end_gui_frame();
+
+        let mut batch_fresh = crate::hud::HudBatch::scratch([640, 360]);
+        batch_fresh.scale = scale;
+        gui::draw_with_frame(
+            &hit,
+            &fresh,
+            &sprites,
+            &NoHost,
+            &mut batch_fresh,
+            10.0,
+            20.0,
+            frame,
+        );
+        gui::draw_with_frame(
+            &foil_state,
+            &fresh,
+            &sprites,
+            &NoHost,
+            &mut batch_fresh,
+            30.0,
+            20.0,
+            frame,
+        );
+        fresh.end_gui_frame();
+
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&batch_cached.vertices),
+            bytemuck::cast_slice::<_, u8>(&batch_fresh.vertices),
+            "plain + non-plain draw at scale={scale} must be bit-exact across scale reset"
+        );
+    }
+
+    // Scale reset clears the atlas's resolved-state cache; HDR toggle also invalidates it.
+    assert!(
+        renderer
+            .cached_gui_plain_state("minecraft:stone", false)
+            .is_none(),
+        "scale reset inside GuiItemAtlasSlots::reset must clear resolved cache"
+    );
+    let stone_state2 = state(
+        "minecraft:item/enchanted_book",
+        FoilType::None,
+        DisplayContext::Gui,
+    );
+    renderer.record_gui_plain_state("minecraft:stone", stone_state2, false);
+    assert!(
+        renderer
+            .cached_gui_plain_state("minecraft:stone", true)
+            .is_none(),
+        "HDR toggle must invalidate resolved cache"
+    );
+
+    fs::remove_dir_all(root).ok();
+}
+
 fn glint_witness_26_3() -> Value {
     let path = std::env::var_os("SUNRISE_ITEM_GLINT_WITNESS")
         .map(PathBuf::from)

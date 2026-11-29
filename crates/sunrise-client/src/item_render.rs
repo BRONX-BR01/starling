@@ -1651,6 +1651,34 @@ impl ItemRenderer {
             .slot_for(state, gui_scale, max_tex)
     }
 
+    /// Look up a cached resolved [`ItemRenderState`] for a plain static GUI item
+    /// (invalidated whenever `GuiItemAtlasSlots` resets or `hdr_on` flips).
+    pub fn cached_gui_plain_state(
+        &self,
+        item: &str,
+        hdr_on: bool,
+    ) -> Option<Option<Arc<ItemRenderState>>> {
+        self.gui_item_atlas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cached_plain_state(item, hdr_on)
+    }
+
+    /// Record a freshly resolved plain GUI item state into the atlas's resolved-state
+    /// cache (or mark it dynamic if its model tree or layers are not statically cacheable).
+    pub fn record_gui_plain_state(
+        &self,
+        item: &str,
+        state: ItemRenderState,
+        hdr_on: bool,
+    ) -> Arc<ItemRenderState> {
+        let is_static_model = self.models.is_static_plain_item(item);
+        self.gui_item_atlas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record_plain_state(item, is_static_model, state, hdr_on)
+    }
+
     /// `ModelBakery` item baking, cached per model.
     pub fn bake(&self, model: &str) -> Arc<BakedItemModel> {
         self.baked_with(model, || {

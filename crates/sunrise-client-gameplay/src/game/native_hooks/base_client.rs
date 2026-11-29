@@ -391,7 +391,9 @@ impl crate::game::ClientGame<'_> {
         }
         let start = batch.vertices.len();
         self.draw_item_model(batch, &ItemStack::new(item, 1), at[0], at[1], 0);
-        batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        if size != 16.0 {
+            batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        }
         true
     }
     /// The small bar `GuiGraphicsExtractor.itemDecorations` draws under an
@@ -439,7 +441,9 @@ impl crate::game::ClientGame<'_> {
         stack.extra = Some(Box::new(data));
         let start = batch.vertices.len();
         self.draw_item_model(batch, &stack, at[0], at[1], 0);
-        batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        if size != 16.0 {
+            batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        }
         true
     }
     /// Draw a stack and its slot decorations, except the count, at `at`,
@@ -463,7 +467,9 @@ impl crate::game::ClientGame<'_> {
         let start = batch.vertices.len();
         self.draw_item_model(batch, stack, at[0], at[1], 0);
         self.draw_item_decorations(batch, stack, at[0], at[1], Some(""));
-        batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        if size != 16.0 {
+            batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        }
         true
     }
     /// Icons a mod puts on map `map` each time it is drawn: held, in an
