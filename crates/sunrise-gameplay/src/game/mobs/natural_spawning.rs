@@ -1250,105 +1250,74 @@ impl sunrise_sim::mobs::spawner::SpawnerLevel for GameLevel<'_, '_> {
         *self.spawner_loaded.borrow_mut() = tree;
         loaded
     }
-    /// `getEntities(EntityTypeTest.forExactClass(..), box)`: every live entity of `id`'s class
-    /// ([`spawner_class`](sunrise_sim::mobs::spawner::spawner_class)) wherever the level keeps it:
-    /// the entity lists, then the lists they leave out (item frames, paintings, cushions, End
-    /// crystals, the entities Sunrise does not simulate, evoker fangs, ominous item spawners,
-    /// area-effect clouds, lightning bolts and leash knots), as `level_candidates` walks them.
-    /// A kind with no box modelled counts by its position. No spawner makes the dragon.
+    /// `getEntities(EntityTypeTest.forExactClass(..), box, EntitySelector.NO_SPECTATORS)`: the
+    /// level's entities as `level_candidates` lists them, of `id`'s class
+    /// ([`spawner_class`](sunrise_sim::mobs::spawner::spawner_class)), whose `getBoundingBox`
+    /// meets `bounds` ([`ServerGame::spawner_count_box`](crate::game::ServerGame)). Mobs and
+    /// players are skipped first: no type outside the mob table shares their classes.
     fn count_spawner_entities(&self, id: &str, bounds: Aabb) -> usize {
         use sunrise_gameplay_common::game::commands_common::Target;
-        use sunrise_gameplay_common::game::entity::{
-            Entity as _, entity_lists_of, for_each_entity,
-        };
-        use sunrise_gameplay_common::game::transactions::entities::EntityRemovalGameExt as _;
         use sunrise_sim::mobs::spawner::spawner_class;
         let class = spawner_class(id);
         let game = self.game;
-        let mut count = 0;
-        for_each_entity!(entity_lists_of!(game), entity => {
-            if !entity.is_removed()
-                && spawner_class(&entity.native_type()) == class
-                && entity.bounds().intersects(bounds)
-            {
-                count += 1;
-            }
-        });
-        let extents = |(lo, hi): ([f64; 3], [f64; 3])| {
-            Aabb::new(
-                Vec3::new(lo[0], lo[1], lo[2]),
-                Vec3::new(hi[0], hi[1], hi[2]),
-            )
+        game.level_candidates(false)
+            .into_iter()
+            .filter(|t| !matches!(t, Target::Mob(_) | Target::Player | Target::Guest(_)))
+            .filter(|&t| {
+                let kind = game.target_type(t);
+                spawner_class(&kind) == class
+                    && game
+                        .spawner_count_box(t, &kind)
+                        .is_some_and(|b| b.intersects(bounds))
+            })
+            .count()
+    }
+}
+impl crate::game::ServerGame<'_> {
+    /// `Entity.getBoundingBox` of `target`, of type `kind`, for a spawner's nearby count: the box
+    /// selectors use, else for the kinds they keep none for, the box vanilla gives them: an
+    /// area-effect cloud's `radius * 2` by 0.5, an interaction's own width and height, and every
+    /// other kind its type's dimensions (evoker fangs 0.5 by 0.8, an ominous item spawner 0.25,
+    /// a marker or a display none) at its position.
+    pub(in crate::game::server_side) fn spawner_count_box(
+        &self,
+        target: sunrise_gameplay_common::game::commands_common::Target,
+        kind: &str,
+    ) -> Option<Aabb> {
+        use sunrise_gameplay_common::game::commands_common::Target;
+        if let Some(bounds) = self.selector_target_bounds(target) {
+            return Some(bounds);
+        }
+        let at = self.target_position(target)?;
+        let declared = || {
+            self.common
+                .res
+                .rest()
+                .spawner_types
+                .get(kind)
+                .map_or((0.0, 0.0), |facts| facts.entity_dimensions())
         };
-        let point = |p: [f64; 3]| extents((p, p));
-        let mut side = |target: Target, kind: &str, b: Aabb| {
-            if spawner_class(kind) == class && b.intersects(bounds) && !game.target_removed(&target)
-            {
-                count += 1;
+        let (width, height) = match target {
+            Target::Cloud(id) => {
+                let cloud = self.common.breath_clouds.iter().find(|c| c.id == id)?;
+                (f64::from(cloud.radius) * 2.0, 0.5)
             }
+            Target::Other(id) => {
+                let other = self.server.others.0.iter().find(|o| o.id == id)?;
+                match other.interaction.as_ref() {
+                    Some(i) => (f64::from(i.width), f64::from(i.height)),
+                    None => declared(),
+                }
+            }
+            _ => declared(),
         };
-        for f in &game.item_frames {
-            let kind = if f.glow {
-                "minecraft:glow_item_frame"
-            } else {
-                "minecraft:item_frame"
-            };
-            side(Target::Frame(f.id), kind, extents(f.bounds()));
-        }
-        for p in &game.paintings {
-            side(
-                Target::Painting(p.id),
-                "minecraft:painting",
-                extents(p.bounds()),
-            );
-        }
-        for c in &game.cushions {
-            side(
-                Target::Cushion(c.id),
-                "minecraft:cushion",
-                extents(c.bounds()),
-            );
-        }
-        for c in &game.crystals {
-            side(Target::Crystal(c.id), "minecraft:end_crystal", c.bounds());
-        }
-        for o in &game.server.others.0 {
-            let at = [o.position.x, o.position.y, o.position.z];
-            side(Target::Other(o.id), &o.kind, point(at));
-        }
-        for f in &game.fangs.list {
-            side(Target::Fangs(f.id), "minecraft:evoker_fangs", point(f.pos));
-        }
-        for s in &game.ominous_spawners {
-            side(
-                Target::Spawner(s.id),
-                "minecraft:ominous_item_spawner",
-                point(s.position),
-            );
-        }
-        for c in game.breath_clouds.iter().filter(|c| c.id != 0) {
-            side(
-                Target::Cloud(c.id),
-                "minecraft:area_effect_cloud",
-                point(c.at),
-            );
-        }
-        for b in game.bolts.iter().filter(|b| b.id != 0) {
-            side(Target::Bolt(b.id), "minecraft:lightning_bolt", point(b.at));
-        }
-        for knot in game.natural_knot_ids() {
-            if let Some(fence) = game.natural_knot(knot) {
-                // LeashFenceKnotEntity.recalculateBoundingBox, at the knot's centre.
-                let state = sunrise_sim::mobs::leash::knot_state(fence);
-                let (p, half) = (state.position, state.width / 2.0);
-                let b = Aabb::new(
-                    Vec3::new(p.x - half, p.y, p.z - half),
-                    Vec3::new(p.x + half, p.y + state.height, p.z + half),
-                );
-                side(Target::Knot(knot), "minecraft:leash_knot", b);
-            }
-        }
-        count
+        Some(spawn_selection::spawn_box(
+            at[0],
+            at[1],
+            at[2],
+            width as f32,
+            height as f32,
+        ))
     }
 }
 fn remap_spawn_links(mob: &mut Mob, links: &HashMap<u32, u32>) {

@@ -344,8 +344,9 @@ impl SpawnerTypeFacts {
 
 /// `EntityTypeTest.forExactClass(entity.getClass())` as a type key, for the nearby count of a
 /// type outside the mob table: the wooden boats are all a `Boat` and the wooden chest boats a
-/// `ChestBoat` (`EntityType.boatFactory`, `chestBoatFactory`); the rafts and every other vanilla
-/// type have a class of their own.
+/// `ChestBoat` (`EntityTypes.boatFactory`, `chestBoatFactory`), the bamboo rafts a `Raft` and a
+/// `ChestRaft` (`raftFactory`, `chestRaftFactory`), and every other vanilla type has a class of
+/// its own.
 pub fn spawner_class(id: &str) -> &str {
     match id {
         "minecraft:bamboo_raft" | "minecraft:bamboo_chest_raft" => id,
@@ -353,6 +354,13 @@ pub fn spawner_class(id: &str) -> &str {
         _ if id.starts_with("minecraft:") && id.ends_with("_boat") => "minecraft:boat",
         _ => id,
     }
+}
+
+/// Whether spawn data of `id` takes the attempt of a type outside the mob table: a type
+/// `EntityType.by` knows that the mob table does not hold. [`SpawnerExt::server_attempt`] takes
+/// that path on the same two answers, so a level that runs the attempts itself routes on this.
+pub fn outside_mob_table<L: SpawnerLevel>(l: &L, id: &str) -> bool {
+    l.spawner_type(id).is_some() && l.mob_type(id).is_none()
 }
 
 /// What a spawner reads from the level besides the spawn rules.
@@ -379,9 +387,10 @@ pub trait SpawnerLevel: NaturalLevel {
     fn load_spawner_entity(&self, _entity: &Compound, _id: &str, _at: [f64; 3]) -> bool {
         false
     }
-    /// [`Self::count_entities`] for the entity [`Self::load_spawner_entity`] loaded: every live
-    /// entity of its exact class ([`spawner_class`]) whose box meets `bounds`, wherever the level
-    /// keeps it.
+    /// [`Self::count_entities`] for the entity [`Self::load_spawner_entity`] loaded
+    /// (`getEntities(EntityTypeTest.forExactClass(..), box, EntitySelector.NO_SPECTATORS)`):
+    /// every live entity of its exact class ([`spawner_class`]) whose bounding box meets
+    /// `bounds`, wherever the level keeps it.
     fn count_spawner_entities(&self, _id: &str, _bounds: Aabb) -> usize {
         0
     }

@@ -153,6 +153,10 @@ pub(crate) mod tests {
         });
     }
 
+    /// The delay the entity tests' spawners draw: `MinSpawnDelay` and `MaxSpawnDelay` both, so
+    /// `BaseSpawner.delay` takes it without a draw and a test can tell it from the 0 it started at.
+    const DELAY: i32 = 321;
+
     /// One server tick of a spawner at `AT` loaded from `snbt` (its saved block entity); the
     /// spawner's delay after it.
     fn tick_spawner_from(game: &mut sunrise_gameplay::game::ServerGame<'_>, snbt: &str) -> i32 {
@@ -177,12 +181,12 @@ pub(crate) mod tests {
         with_spawner_game(|game| {
             let delay = tick_spawner_from(
                 game,
-                "{Delay:0,SpawnCount:4,MaxNearbyEntities:2,\
+                "{Delay:0,MinSpawnDelay:321,MaxSpawnDelay:321,SpawnCount:4,MaxNearbyEntities:2,\
                  SpawnData:{entity:{id:\"minecraft:armor_stand\"}}}",
             );
             assert_eq!(game.armor_stands.len(), 2);
             assert!(game.mobs.is_empty());
-            assert!((200..800).contains(&delay), "{delay}");
+            assert_eq!(delay, DELAY);
         });
     }
 
@@ -225,24 +229,12 @@ pub(crate) mod tests {
         with_spawner_game(|game| {
             let delay = tick_spawner_from(
                 game,
-                "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:tnt\",fuse:40s}}}",
+                "{Delay:0,MinSpawnDelay:321,MaxSpawnDelay:321,SpawnCount:1,\
+                 SpawnData:{entity:{id:\"minecraft:tnt\",fuse:40s}}}",
             );
             assert_eq!(game.tnts.len(), 1);
-            assert!((200..800).contains(&delay), "{delay}");
-        });
-    }
-
-    /// The ender dragon stays as before #6599: no spawner makes one, and the attempt delays.
-    #[test]
-    #[ignore = "daily"]
-    fn a_spawner_leaves_the_ender_dragon_out() {
-        with_spawner_game(|game| {
-            let delay = tick_spawner_from(
-                game,
-                "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:ender_dragon\"}}}",
-            );
-            assert!(game.dragon.is_none());
-            assert!((200..800).contains(&delay), "{delay}");
+            assert_eq!(game.tnts[0].fuse, 40);
+            assert_eq!(delay, DELAY);
         });
     }
 
@@ -276,15 +268,15 @@ pub(crate) mod tests {
     /// (#6599): an armor stand carrying a pig whose data fixes its UUID adds both, and the second
     /// attempt's `tryAddFreshEntityWithPassengers` finds that pig's UUID loaded and delays. (A
     /// stand cannot carry a stand here: the shared loader keeps a passenger only when it is a mob,
-    /// a general type or a lightning bolt, as `/summon` does.)
+    /// a general type or a lightning bolt, as `/summon` does: #TBD-passengers.)
     #[test]
     #[ignore = "daily"]
     fn a_spawner_sees_the_passengers_it_added() {
         with_spawner_game(|game| {
             let delay = tick_spawner_from(
                 game,
-                "{Delay:0,SpawnCount:4,MaxNearbyEntities:6,SpawnData:{entity:{\
-                 id:\"minecraft:armor_stand\",\
+                "{Delay:0,MinSpawnDelay:321,MaxSpawnDelay:321,SpawnCount:4,MaxNearbyEntities:6,\
+                 SpawnData:{entity:{id:\"minecraft:armor_stand\",\
                  Passengers:[{id:\"minecraft:pig\",UUID:[I;1,2,3,4]}]}}}",
             );
             assert_eq!(game.armor_stands.len(), 1);
@@ -294,18 +286,20 @@ pub(crate) mod tests {
                 .filter(|m| m.kind.id == "minecraft:pig")
                 .count();
             assert_eq!(pigs, 1);
-            assert!((200..800).contains(&delay), "{delay}");
+            assert_eq!(delay, DELAY);
         });
     }
 
-    /// Keeps every armor stand out of the level; counts the joins it was asked about, the
-    /// `entities_load` notifications and the lightning strikes by cause.
+    /// Keeps every armor stand out of the level when `cancel` is set; counts the joins it was
+    /// asked about, the `entities_load` notifications and the lightning strikes by cause, and
+    /// logs the stands' joins and the `entity_place` game events in the order they come.
     #[derive(Default)]
     struct Gate {
         joins: std::sync::atomic::AtomicUsize,
         cancel: std::sync::atomic::AtomicBool,
         loads: std::sync::atomic::AtomicUsize,
         strikes: std::sync::Mutex<Vec<String>>,
+        order: std::sync::Mutex<Vec<(&'static str, Option<u32>)>>,
     }
     struct GateMod(std::sync::Arc<Gate>);
     #[mod_api::__subscriptions]
@@ -320,6 +314,11 @@ pub(crate) mod tests {
                 return mod_api::Flow::Continue;
             }
             self.0.joins.fetch_add(1, Ordering::SeqCst);
+            self.0
+                .order
+                .lock()
+                .unwrap()
+                .push(("join", Some(event.subject.id())));
             if self.0.cancel.load(Ordering::SeqCst) {
                 mod_api::Flow::Cancel
             } else {
@@ -341,6 +340,16 @@ pub(crate) mod tests {
             event: &mut mod_api::LightningStrikeEvent<'_>,
         ) -> mod_api::Flow {
             self.0.strikes.lock().unwrap().push(event.cause.to_owned());
+            mod_api::Flow::Continue
+        }
+        fn vanilla_game_event(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            event: &mut mod_api::VanillaGameEventEvent<'_>,
+        ) -> mod_api::Flow {
+            if event.event == "minecraft:entity_place" {
+                self.0.order.lock().unwrap().push(("place", event.cause));
+            }
             mod_api::Flow::Continue
         }
     }
@@ -366,7 +375,7 @@ pub(crate) mod tests {
             let joins = gate.joins.load(Ordering::SeqCst);
             let delay = tick_spawner_from(
                 game,
-                "{Delay:0,SpawnCount:2,MaxNearbyEntities:1,\
+                "{Delay:0,MinSpawnDelay:321,MaxSpawnDelay:321,SpawnCount:2,MaxNearbyEntities:1,\
                  SpawnData:{entity:{id:\"minecraft:armor_stand\"}}}",
             );
             assert!(game.armor_stands.is_empty());
@@ -375,7 +384,38 @@ pub(crate) mod tests {
                 2,
                 "both attempts spawn"
             );
-            assert!((200..800).contains(&delay), "{delay}");
+            // Each kept-out stand's ENTITY_PLACE still goes out, before the next attempt joins.
+            let order: Vec<&str> = gate.order.lock().unwrap().iter().map(|e| e.0).collect();
+            assert_eq!(order, ["join", "place", "join", "place"]);
+            assert_eq!(delay, DELAY);
+        });
+    }
+
+    /// Each attempt's effects go out before the next attempt (#6599), as in vanilla's
+    /// `serverTick`: the first stand joins, then its `gameEvent(ENTITY_PLACE)` with that stand as
+    /// its source, then the second stand's join and event.
+    #[test]
+    #[ignore = "daily"]
+    fn each_spawned_entity_places_itself_before_the_next_attempt() {
+        with_gate(|game, gate| {
+            tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:2,MaxNearbyEntities:6,\
+                 SpawnData:{entity:{id:\"minecraft:armor_stand\"}}}",
+            );
+            assert_eq!(game.armor_stands.len(), 2);
+            let order = gate.order.lock().unwrap().clone();
+            let [
+                ("join", Some(a)),
+                ("place", Some(pa)),
+                ("join", Some(b)),
+                ("place", Some(pb)),
+            ] = order[..]
+            else {
+                panic!("{order:?}");
+            };
+            assert_ne!(a, b);
+            assert_eq!((pa, pb), (a, b), "each event's source is its own stand");
         });
     }
 
@@ -403,7 +443,7 @@ pub(crate) mod tests {
             assert_eq!(game.bolts.len(), 1);
             assert_eq!(gate.loads.load(Ordering::SeqCst), loads);
             assert!(
-                !gate.strikes.lock().unwrap().iter().any(|c| c == "command"),
+                gate.strikes.lock().unwrap().is_empty(),
                 "{:?}",
                 gate.strikes.lock().unwrap()
             );

@@ -392,14 +392,12 @@ impl SpawnerLevel for World<'_> {
             .filter(|(k, b)| k == id && b.intersects(bounds))
             .count()
     }
-    /// `EntityType.create` makes every registered type but the player and the fishing bobber;
-    /// the game makes no ender dragon from a spawner either (not in the corpus).
+    /// `EntityType.create` makes every registered type but the player
+    /// (`EntityType.Builder.createNothing`); the game makes no ender dragon from a spawner yet
+    /// (not in the corpus).
     fn load_spawner_entity(&self, _: &sunrise_core::nbt::Compound, id: &str, _: [f64; 3]) -> bool {
         self.s.entity_types.contains_key(id)
-            && !matches!(
-                id,
-                "minecraft:player" | "minecraft:fishing_bobber" | "minecraft:ender_dragon"
-            )
+            && !matches!(id, "minecraft:player" | "minecraft:ender_dragon")
     }
     fn count_spawner_entities(&self, id: &str, bounds: Aabb) -> usize {
         let class = spawner_class(id);

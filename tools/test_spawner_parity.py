@@ -22,8 +22,8 @@ finalizeSpawn), ids without a namespace, unknown, invalid and missing ids, and
 delays, counts, caps and ranges from the edge values up.
 
 Entity types that are not mobs (#6599: armor stands, wooden boats of the one
-`Boat` class, rafts, minecarts, primed TNT with a configured fuse) spawn
-without any `Mob` step; their cases have entities of the same class already
+`Boat` class, rafts, minecarts, primed TNT with a configured fuse, an ownerless
+fishing hook) spawn without any `Mob` step; their cases have entities of the same class already
 around the spawner (a birch boat counts for an oak boat spawner), nearby caps
 from 0 up and player spawn data, which `loadEntityRecursive` makes nothing of,
 so the attempt delays before the nearby count and the yaw draw.
@@ -232,7 +232,9 @@ NON_MOBS = [
     ('{id:"minecraft:bamboo_raft"}', ['bamboo_raft', 'oak_boat']),
     ('{id:"minecraft:minecart"}', ['minecart', 'chest_minecart']),
     ('{id:"minecraft:tnt",fuse:40s}', ['tnt']),
-    # EntityType.create makes no player: a null entity.
+    # FishingHook::new makes a hook without an owner (it discards itself on its first tick).
+    ('{id:"minecraft:fishing_bobber"}', ['fishing_bobber']),
+    # EntityType.Builder.createNothing makes no player: a null entity.
     ('{id:"minecraft:player"}', ['armor_stand']),
 ]
 

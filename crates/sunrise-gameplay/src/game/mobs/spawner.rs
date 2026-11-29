@@ -132,9 +132,10 @@ impl crate::game::ServerGame<'_> {
             level.spawner = source;
             level.spawner_active = Some(active);
             let data = spawner.begin_server_tick(&level, &mut random, pos, &mut events)?;
-            if data.id().is_some_and(|id| {
-                game.entity_type_exists(&id) && !game.common.res.mob_types().contains_key(&id)
-            }) {
+            if data
+                .id()
+                .is_some_and(|id| sunrise_sim::mobs::spawner::outside_mob_table(&level, &id))
+            {
                 entity_data = Some(data);
                 return None;
             }
@@ -160,37 +161,34 @@ impl crate::game::ServerGame<'_> {
         self.common.world.random = random;
         self.server.rand_sequences = sequences;
         let ids = self.add_planned(planned, created, rides);
-        let entities = match entity_data {
-            Some(data) => self.spawner_entity_attempts(
-                spawner,
-                pos,
-                cart,
-                (source, active),
-                &data,
-                &mut events,
-            ),
-            None => Vec::new(),
-        };
-        self.apply_spawner_events(key, events, &ids, &entities, cart)
+        match entity_data {
+            Some(data) => {
+                self.spawner_entity_attempts(spawner, key, cart, (source, active), &data, events)
+            }
+            None => self.apply_spawner_events(key, events, &ids, &[], cart),
+        }
     }
     /// `serverTick`'s attempts at spawn data of a type outside the mob table, each over a level
-    /// of its own: vanilla's `tryAddFreshEntityWithPassengers` adds the entity and its passengers
-    /// (and tells the joins) before the next attempt reads the level, so that attempt's nearby
-    /// count and `noCollision` see them live, and not an entity a join listener kept out. The
-    /// entities added, by their attempt's event ID.
+    /// of its own, in vanilla's order: `tryAddFreshEntityWithPassengers` adds the entity and its
+    /// passengers (and tells the joins), then `levelEvent(2004)` and `gameEvent(ENTITY_PLACE)`
+    /// go out, all before the next attempt reads the level. So that attempt's nearby count and
+    /// `noCollision` see them live, and not an entity a join listener kept out. A level is built
+    /// per attempt because the join between two attempts needs the game the level borrows.
     fn spawner_entity_attempts(
         &mut self,
         spawner: &mut Spawner,
-        pos: [i32; 3],
+        key: Pos,
         cart: Option<u32>,
         (source, active): (Option<mod_api::Spawner>, bool),
         data: &sunrise_sim::mobs::spawner::SpawnData,
-        events: &mut Vec<SpawnerEvent>,
-    ) -> Vec<(u32, Target)> {
-        let mut entities = Vec::new();
+        mut events: Vec<SpawnerEvent>,
+    ) -> Result<()> {
+        let pos = [key.0, key.1, key.2];
+        let none = HashMap::new();
+        // What the tick did before its loop (getOrCreateNextSpawnData's block update) goes first.
+        self.apply_spawner_events(key, std::mem::take(&mut events), &none, &[], cart)?;
         let mut delay = false;
         for attempt in 0..spawner.spawn_count.max(0) as u32 {
-            let mark = events.len();
             let mut random = std::mem::replace(
                 &mut self.common.world.random,
                 crate::rng_count::placeholder_level(LegacyRandom::new(0)),
@@ -206,10 +204,10 @@ impl crate::game::ServerGame<'_> {
                     l.game.plan_spawner_entity(l, r, attempt)
                 };
                 let outcome =
-                    spawner.server_attempt(&level, &mut random, pos, data, &mut spawn, events);
+                    spawner.server_attempt(&level, &mut random, pos, data, &mut spawn, &mut events);
                 (outcome, level.take_accepted_spawner_entity())
             };
-            let (mut outcome, accepted) = if let Some(cart) = cart {
+            let (outcome, accepted) = if let Some(cart) = cart {
                 self.with_held_entity_read(cart, try_one)
             } else {
                 try_one(self)
@@ -218,38 +216,32 @@ impl crate::game::ServerGame<'_> {
             self.common.world.random = random;
             if let Some(tree) = accepted {
                 let from = self.common.mobs.len();
-                let canceled = self.common.persist.joins_canceled;
                 let target =
                     self.spawn_staged_entity_from(tree, crate::game::persist::FreshTree::Spawner);
                 self.admit_new_mobs(from);
-                if self.common.persist.joins_canceled != canceled
-                    && target.is_none_or(|t| self.target_position(t).is_none())
-                {
-                    // A join listener kept it out after the UUID check: as in vanilla,
-                    // tryAddFreshEntityWithPassengers was true and the attempt's effects stay,
-                    // but nothing is resident for the next attempt.
-                } else if let Some(target) = target {
-                    entities.push((attempt, target));
-                } else {
-                    // The loader made nothing of the staged tree: vanilla's null
-                    // loadEntityRecursive, which delays (here after the yaw draw).
-                    events.truncate(mark);
-                    outcome = SpawnAttempt::Delay;
-                }
+                // tryAddFreshEntityWithPassengers is true past its UUID check, also when a join
+                // listener keeps the entity out or the entity discards itself as it loads (an
+                // item with no stack): the effects go out, and nothing is resident.
+                let placed: Vec<(u32, Target)> = target
+                    .filter(|&t| self.target_position(t).is_some())
+                    .map(|t| (attempt, t))
+                    .into_iter()
+                    .collect();
+                self.apply_spawner_events(key, std::mem::take(&mut events), &none, &placed, cart)?;
             }
             match outcome {
                 SpawnAttempt::Delay => {
-                    spawner.delay(&mut self.common.world.random, events);
-                    return entities;
+                    spawner.delay(&mut self.common.world.random, &mut events);
+                    return self.apply_spawner_events(key, events, &none, &[], cart);
                 }
                 SpawnAttempt::Skipped => {}
                 SpawnAttempt::Spawned => delay = true,
             }
         }
         if delay {
-            spawner.delay(&mut self.common.world.random, events);
+            spawner.delay(&mut self.common.world.random, &mut events);
         }
-        entities
+        self.apply_spawner_events(key, events, &none, &[], cart)
     }
     /// Resolve the provisional ids of the mobs a spawner tick planned.
     pub fn add_planned(
@@ -456,25 +448,22 @@ impl crate::game::ServerGame<'_> {
     }
     /// `EntityType.loadEntityRecursive` of a spawner's data of `id`, a type outside the mob table,
     /// with every member snapped to `position` (`SpawnerLevel::load_spawner_entity`): the tree as
-    /// `/summon` stages it, with the passengers that cannot exist in Peaceful pruned. None for
-    /// the types `EntityType.create` makes nothing of (a player, a fishing bobber) and for the
-    /// ender dragon, which no spawner makes in Sunrise (one dragon a level, as `/summon` keeps).
+    /// `/summon` stages it, with the passengers that cannot exist in Peaceful pruned. None is the
+    /// null entity: a type the world's features leave out, or one `EntityType.create` makes
+    /// nothing of (`EntityType.Builder.createNothing`: the player). Sunrise also makes no ender
+    /// dragon from a spawner yet (#TBD-dragon).
     pub(in crate::game::server_side) fn load_spawner_entity_tree(
         &self,
         entity: &sunrise_core::nbt::Compound,
         id: &str,
         position: [f64; 3],
     ) -> Option<crate::game::persist::StagedEntityTree> {
-        if matches!(
-            id,
-            "minecraft:player" | "minecraft:fishing_bobber" | "minecraft:ender_dragon"
-        ) {
+        if matches!(id, "minecraft:player" | "minecraft:ender_dragon") {
             return None;
         }
-        let mut tag = entity.clone();
-        // Only structure placement can request deferred vanilla finalization.
-        tag.remove(&"sunrise:finalize".into());
-        let mut tag = Tag::Compound(tag);
+        let mut tag = Tag::Compound(entity.clone());
+        // Only structure placement can request deferred vanilla finalization, for any member.
+        crate::game::commands::data::strip_finalize_tree(&mut tag);
         // EntityType.loadEntityRecursive: a passenger that cannot exist in Peaceful is null.
         if self.difficulty_id() == 0 {
             self.prune_peaceful_summon_passengers(&mut tag);
@@ -485,8 +474,9 @@ impl crate::game::ServerGame<'_> {
     }
     /// `tryAddFreshEntityWithPassengers` of the tree the attempt loaded, its root at the attempt's
     /// yaw and no pitch (`snapTo(.., random.nextFloat() * 360, 0)`): refused when a UUID of the
-    /// tree is loaded. Accepted, the level keeps it for [`Self::spawner_entity_attempts`] to add
-    /// before the next attempt, with `attempt` as its event ID.
+    /// tree is loaded (`getSelfAndPassengers` against the loaded entities). Accepted, the level
+    /// keeps it for [`Self::spawner_entity_attempts`] to add before the next attempt, with
+    /// `attempt` as its event ID.
     fn plan_spawner_entity(
         &self,
         l: &super::natural_spawning::GameLevel,
