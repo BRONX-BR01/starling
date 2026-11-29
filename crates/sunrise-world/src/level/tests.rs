@@ -5,7 +5,6 @@ use super::*;
 use crate::chunk::BlockState;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     sync::OnceLock,
 };
 use sunrise_core::geometry::VoxelShape;
@@ -1924,13 +1923,8 @@ fn a_fence_gate_plays_the_open_and_close_sound_of_its_data() {
 #[test]
 #[ignore = "daily"]
 fn fence_gate_sites_play_distinct_sounds() {
-    let root = std::env::var_os("SUNRISE_RESOURCES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.local/sunrise-client")
-                .join(sunrise_core::VANILLA_VERSION)
-        });
+    let root =
+        crate::prepared_test_root::prepared_root(&[&["facts.json", "block-behaviours.json"]]);
     let registry = data::load_registry(&root).expect("prepared registry");
     let mut behaviours = Behaviours::load(&registry, &root).expect("prepared behaviours");
     let state = registry.default_state("minecraft:oak_fence_gate").unwrap();

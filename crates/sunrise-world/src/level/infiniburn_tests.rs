@@ -3,15 +3,9 @@ use super::tests::{Fixture, World, fixture};
 use super::*;
 
 fn tagged_fixture(stone: bool) -> Fixture {
-    // Where the level tests' shared fixture finds them: `SUNRISE_RESOURCES`, else the checkout's
-    // prepared resources (the ignored-test shards set neither variable).
-    let root = std::env::var_os("SUNRISE_RESOURCES")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.local/sunrise-client")
-                .join(sunrise_core::VANILLA_VERSION)
-        });
+    // The same prepared root as the level tests' shared fixture, with the inputs it reads.
+    let root =
+        crate::prepared_test_root::prepared_root(&[&["facts.json", "block-behaviours.json"]]);
     let root = root.as_path();
     let registry = data::load_registry(root).unwrap();
     let mut behaviours = Behaviours::load(&registry, root).unwrap();
