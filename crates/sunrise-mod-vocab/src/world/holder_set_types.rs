@@ -7,7 +7,7 @@
 use crate::{
     DatapackValue, Identifier,
     callback_owner::{CallbackOwner, CallbackValue},
-    wire::{Reader, Wire, Writer},
+    wire::Wire,
     world::custom_registries::RegistryDirectory,
 };
 use std::{any::Any, fmt, sync::Arc};
@@ -129,16 +129,6 @@ pub trait ErasedHolderSetKind: Send + Sync + 'static {
         data: &DatapackValue,
         lookup: &dyn HolderSetLookup,
     ) -> Result<Vec<Identifier>, HolderSetError>;
-
-    fn encode_wire_from_data(&self, data: &DatapackValue) -> Result<Vec<u8>, HolderSetError>;
-
-    fn decode_wire_and_resolve(
-        &self,
-        wire: &[u8],
-        lookup: &dyn HolderSetLookup,
-    ) -> Result<Vec<Identifier>, HolderSetError>;
-
-    fn validate_wire(&self, wire: &[u8]) -> Result<(), HolderSetError>;
 }
 
 pub(crate) struct TypedHolderSetKind<K: HolderSetKind>(pub(crate) K);
@@ -151,32 +141,6 @@ impl<K: HolderSetKind> ErasedHolderSetKind for TypedHolderSetKind<K> {
     ) -> Result<Vec<Identifier>, HolderSetError> {
         let config = self.0.decode(data)?;
         self.0.resolve(&config, lookup)
-    }
-
-    fn encode_wire_from_data(&self, data: &DatapackValue) -> Result<Vec<u8>, HolderSetError> {
-        let config = self.0.decode(data)?;
-        let mut writer = Writer::new();
-        config.put(&mut writer);
-        if let Some(error) = writer.error() {
-            return Err(HolderSetError::new(format!("wire encode failed: {error}")));
-        }
-        Ok(writer.into_bytes())
-    }
-
-    fn decode_wire_and_resolve(
-        &self,
-        wire: &[u8],
-        lookup: &dyn HolderSetLookup,
-    ) -> Result<Vec<Identifier>, HolderSetError> {
-        let config = Reader::decode::<K::Config>(wire)
-            .map_err(|error| HolderSetError::new(format!("wire decode failed: {error}")))?;
-        self.0.resolve(&config, lookup)
-    }
-
-    fn validate_wire(&self, wire: &[u8]) -> Result<(), HolderSetError> {
-        Reader::decode::<K::Config>(wire)
-            .map(|_| ())
-            .map_err(|error| HolderSetError::new(format!("wire decode failed: {error}")))
     }
 }
 
@@ -226,40 +190,6 @@ impl RegisteredHolderSetKind {
         owner
             .call("holder set type", "holder_set_resolve", || {
                 self.kind.value().resolve_data(data, lookup)
-            })
-            .map_err(HolderSetError::new)?
-    }
-
-    /// Decode `data` and encode `Config` to [`Wire`] bytes under the kind's panic fence.
-    pub fn encode_wire_from_data(&self, data: &DatapackValue) -> Result<Vec<u8>, HolderSetError> {
-        let owner = self.kind.owner();
-        owner
-            .call("holder set type", "holder_set_wire_encode", || {
-                self.kind.value().encode_wire_from_data(data)
-            })
-            .map_err(HolderSetError::new)?
-    }
-
-    /// Decode [`Wire`] bytes into `Config` and resolve members under the kind's panic fence.
-    pub fn decode_wire_and_resolve(
-        &self,
-        wire: &[u8],
-        lookup: &dyn HolderSetLookup,
-    ) -> Result<Vec<Identifier>, HolderSetError> {
-        let owner = self.kind.owner();
-        owner
-            .call("holder set type", "holder_set_wire_resolve", || {
-                self.kind.value().decode_wire_and_resolve(wire, lookup)
-            })
-            .map_err(HolderSetError::new)?
-    }
-
-    /// Validate that `wire` decodes cleanly as this kind's `Config` under its panic fence.
-    pub fn validate_wire(&self, wire: &[u8]) -> Result<(), HolderSetError> {
-        let owner = self.kind.owner();
-        owner
-            .call("holder set type", "holder_set_wire_validate", || {
-                self.kind.value().validate_wire(wire)
             })
             .map_err(HolderSetError::new)?
     }

@@ -47,7 +47,5 @@ pub fn holder_set_type_directory() -> Arc<dyn RegistryDirectory> {
     {
         return dir;
     }
-    static BUILTINS: LazyLock<Arc<dyn RegistryDirectory>> =
-        LazyLock::new(|| Arc::new(HolderSetTypeDirectory::builtins_only()));
-    BUILTINS.clone()
+    Arc::new(HolderSetTypeDirectory::builtins_only())
 }

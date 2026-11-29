@@ -22,11 +22,20 @@ pub(in crate::game) const DAMAGE_TYPE: &str = "minecraft:damage_type";
 
 impl ClientGame<'_> {
     /// `ClientboundUpdateTagsPacket` in play.
+    ///
+    /// Rebinds synced enchantment and datapack holder sets against the candidate tag snapshot
+    /// before publishing any tag or table updates; if either rebind fails, the previous
+    /// `registries`, enchantments, datapacks, and tags remain untouched (no partial update).
     pub fn remote_update_tags(&mut self, tags: &UpdateTags) {
+        let previous_registries = self
+            .client
+            .remote
+            .as_ref()
+            .map(|r| Arc::clone(&r.registries));
         if let Some(r) = self.client.remote.as_mut() {
             Arc::make_mut(&mut r.registries).add_tags(tags);
         }
-        if tags.registries.iter().any(|t| {
+        let rebound_enchantments = if tags.registries.iter().any(|t| {
             matches!(
                 t.registry.as_str(),
                 "minecraft:item" | "minecraft:enchantment"
@@ -36,21 +45,23 @@ impl ClientGame<'_> {
             let registries = Arc::clone(&r.registries);
             let builtin = r.builtin.clone();
             match self.bind_remote_enchantments(&registries, Some(&builtin)) {
-                Ok(enchantments) => {
-                    if let Some(r) = self.client.remote.as_mut() {
-                        r.enchantments = enchantments;
-                    }
-                }
+                Ok(enchantments) => Some(enchantments),
                 Err(error) => {
-                    log::warn!("Sunrise: client enchantment holder-set rebind failed: {error}");
+                    if let (Some(r), Some(previous)) =
+                        (self.client.remote.as_mut(), previous_registries)
+                    {
+                        r.registries = previous;
+                    }
+                    log::warn!(
+                        "Sunrise: client UpdateTags enchantment holder-set rebind failed; keeping previous tags and bound sets unchanged: {error}"
+                    );
+                    return;
                 }
             }
-        }
-        self.install_server_items();
-        self.client_refresh_infiniburn();
-        self.refresh_creative_search_tags();
-        self.install_remote_tags();
-        if tags.registries.iter().any(|t| {
+        } else {
+            None
+        };
+        let rebound_datapacks = if tags.registries.iter().any(|t| {
             matches!(
                 t.registry.as_str(),
                 "minecraft:block" | "minecraft:fluid" | "minecraft:worldgen/biome"
@@ -61,10 +72,39 @@ impl ClientGame<'_> {
             .as_ref()
             .and_then(|r| r.datapacks.received())
             .cloned()
-            && let Err(error) = self.install_client_datapack_set(&received)
         {
-            log::warn!("Sunrise: client datapack holder-set rebind failed: {error}");
+            match self.bind_client_datapack_set(&received) {
+                Ok(bound) => Some(bound),
+                Err(error) => {
+                    if let (Some(r), Some(previous)) =
+                        (self.client.remote.as_mut(), previous_registries)
+                    {
+                        r.registries = previous;
+                    }
+                    log::warn!(
+                        "Sunrise: client UpdateTags datapack holder-set rebind failed; keeping previous tags and bound sets unchanged: {error}"
+                    );
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(enchantments) = rebound_enchantments
+            && let Some(r) = self.client.remote.as_mut()
+        {
+            r.enchantments = enchantments;
         }
+        if let Some((bound, values)) = rebound_datapacks
+            && let Some(r) = self.client.remote.as_mut()
+        {
+            r.datapacks.replace_received(bound);
+            r.datapack_vanilla_values = values;
+        }
+        self.install_server_items();
+        self.client_refresh_infiniburn();
+        self.refresh_creative_search_tags();
+        self.install_remote_tags();
         self.refresh_face_visibility_tags();
         if self.common.recipe_tables.server_stations.is_some()
             && tags
@@ -255,3 +295,100 @@ use sunrise_gameplay_common::game::tables::GameItems as _;
 use sunrise_gameplay_common::game::tables::WorldTablesExt as _;
 
 use sunrise_gameplay_common::game::native_data_bound::NativeDataBoundGameExt1 as _;
+
+#[cfg(test)]
+mod update_tags_rebind_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use sunrise_protocol::{
+        packets::configuration::{RegistryTags, TagEntry, UpdateTags},
+        registry::Dynamic,
+    };
+
+    /// Simulates the atomic `UpdateTags` candidate-apply + rollback used by `remote_update_tags`:
+    /// if enchantment holder-set rebinding fails against the candidate tags, `registries` is
+    /// restored to the previous snapshot so no partial tag or enchantment state is published.
+    fn apply_or_rollback(
+        registries: &mut Arc<Dynamic>,
+        update: &UpdateTags,
+        enchantment_json: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let previous = Arc::clone(registries);
+        Arc::make_mut(registries).add_tags(update);
+        let items = vec!["minecraft:diamond_sword".to_owned()];
+        let enchantments = vec!["minecraft:sharpness".to_owned()];
+        let item_tags: HashMap<String, Vec<String>> = registries
+            .tags
+            .get("minecraft:item")
+            .map(|tags| {
+                tags.iter()
+                    .map(|(tag, ids)| {
+                        let names = ids
+                            .iter()
+                            .filter_map(|&id| items.get(id as usize).cloned())
+                            .collect();
+                        (tag.clone(), names)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let binding = sunrise_items::enchant::HolderSetBinding::from_synced(
+            items,
+            enchantments,
+            item_tags,
+            HashMap::new(),
+        );
+        let mut candidate = enchantment_json.clone();
+        if let Err(error) = binding.bind("minecraft:sharpness", &mut candidate) {
+            *registries = previous;
+            return Err(error.to_string());
+        }
+        Ok(candidate)
+    }
+
+    #[test]
+    fn failed_update_tags_rebind_rolls_back_registries_with_no_partial_state() {
+        let mut registries = Arc::new(Dynamic::default());
+        let initial = UpdateTags {
+            registries: vec![RegistryTags {
+                registry: "minecraft:item".into(),
+                tags: vec![TagEntry {
+                    name: "minecraft:swords".into(),
+                    ids: vec![0],
+                }],
+            }],
+        };
+        let enchantment = serde_json::json!({
+            "supported_items": {
+                "type": "neoforge:or",
+                "values": ["#minecraft:swords"]
+            }
+        });
+        let bound = apply_or_rollback(&mut registries, &initial, &enchantment).unwrap();
+        assert_eq!(
+            bound["supported_items"],
+            serde_json::json!(["minecraft:diamond_sword"])
+        );
+
+        // An UpdateTags that introduces an unresolvable custom kind fails rebinding and rolls
+        // `registries` back so the new tag is never published.
+        let broken_enchantment = serde_json::json!({
+            "supported_items": {
+                "type": "unknown:missing_kind"
+            }
+        });
+        let next_tags = UpdateTags {
+            registries: vec![RegistryTags {
+                registry: "minecraft:item".into(),
+                tags: vec![TagEntry {
+                    name: "minecraft:axes".into(),
+                    ids: vec![0],
+                }],
+            }],
+        };
+        assert!(apply_or_rollback(&mut registries, &next_tags, &broken_enchantment).is_err());
+        let item_tags = registries.tags.get("minecraft:item").unwrap();
+        assert!(item_tags.contains_key("minecraft:swords"));
+        assert!(!item_tags.contains_key("minecraft:axes"));
+    }
+}

@@ -9,32 +9,36 @@ use mod_api::{
     __private::RegisteredHolderSetKind, DatapackValue, HolderSetError, HolderSetLookup, Identifier,
 };
 use serde_json::{Map, Number, Value};
-use std::collections::BTreeSet;
+use std::{borrow::Cow, cell::OnceCell, collections::BTreeSet};
 
 /// Load-scoped table of registered custom holder set kinds (`neoforge:holder_set_type`).
 ///
-/// Production loaders capture [`HolderSetKinds::installed`] once per load; unit tests can build
+/// Production loaders borrow [`HolderSetKinds::installed`] without cloning; unit tests can build
 /// an isolated table with [`HolderSetKinds::from_slice`] without mutating process-global state.
 #[derive(Clone, Default)]
 pub struct HolderSetKinds {
-    kinds: Vec<RegisteredHolderSetKind>,
+    kinds: Cow<'static, [RegisteredHolderSetKind]>,
 }
 
 impl HolderSetKinds {
     /// Empty table (only vanilla forms and the four built-in `neoforge:*` kinds are accepted).
     pub fn empty() -> Self {
-        Self { kinds: Vec::new() }
+        Self {
+            kinds: Cow::Borrowed(&[]),
+        }
     }
 
-    /// Capture the current installed mod epoch's registered holder set kinds.
+    /// Borrow the current installed mod epoch's registered holder set kinds without cloning.
     pub fn installed() -> Self {
-        Self::from_slice(mod_api::__private::installed_holder_set_types())
+        Self {
+            kinds: Cow::Borrowed(mod_api::__private::installed_holder_set_types()),
+        }
     }
 
     /// Build a load-scoped table from an explicit slice of registered kinds.
     pub fn from_slice(kinds: &[RegisteredHolderSetKind]) -> Self {
         Self {
-            kinds: kinds.to_vec(),
+            kinds: Cow::Owned(kinds.to_vec()),
         }
     }
 
@@ -106,7 +110,7 @@ pub fn resolve_with_kinds<L: HolderLookup<E> + ?Sized, E: From<String>>(
     lookup: &L,
     kinds: &HolderSetKinds,
 ) -> Result<Vec<L::Id>, E> {
-    decode_iterative(value, lookup, kinds, false, None)
+    decode_iterative(value, lookup, kinds, false, None, &[])
 }
 
 /// `HolderSetCodec.directCodec` with the registry element's inline codec.
@@ -119,7 +123,7 @@ pub(crate) fn resolve_with_inline<L: HolderLookup<E>, E: From<String>>(
     inline: &dyn Fn(&Value) -> Result<L::Id, E>,
 ) -> Result<Vec<L::Id>, E> {
     let kinds = HolderSetKinds::installed();
-    decode_iterative(value, lookup, &kinds, always_list, Some(inline))
+    decode_iterative(value, lookup, &kinds, always_list, Some(inline), &[])
 }
 
 type InlineHolder<'a, Id, E> = &'a dyn Fn(&Value) -> Result<Id, E>;
@@ -137,6 +141,7 @@ fn decode_iterative<L: HolderLookup<E> + ?Sized, E: From<String>>(
     kinds: &HolderSetKinds,
     always_list: bool,
     inline: Option<InlineHolder<'_, L::Id, E>>,
+    active: &[(Identifier, DatapackValue)],
 ) -> Result<Vec<L::Id>, E> {
     let element = |value: &Value| match value {
         Value::String(name) if !name.starts_with('#') => lookup.entry(name),
@@ -193,8 +198,9 @@ fn decode_iterative<L: HolderLookup<E> + ?Sized, E: From<String>>(
                         }
                         _ => {
                             if let Some(registered) = kinds.get(kind) {
-                                results
-                                    .push(resolve_custom_kind(registered, object, lookup, kinds)?);
+                                results.push(resolve_custom_kind(
+                                    registered, object, lookup, kinds, active,
+                                )?);
                             } else if !always_list && inline.is_some() {
                                 results.push(element(value)?);
                             } else {
@@ -351,18 +357,22 @@ fn resolve_custom_kind<L: HolderLookup<E> + ?Sized, E: From<String>>(
     object: &Map<String, Value>,
     lookup: &L,
     kinds: &HolderSetKinds,
+    active: &[(Identifier, DatapackValue)],
 ) -> Result<Vec<L::Id>, E> {
     let registry = canonical_registry_id(lookup);
     // Erase through `&dyn HolderLookup<String, Id = String>` once so nested custom kinds
-    // do not instantiate recursive generic layers.
+    // do not instantiate recursive generic layers, and cache the qualified key set once
+    // per resolve so entry validation is O(log N) per returned id.
     let adapter = ErasedKeyAdapter {
         inner: lookup,
         registry: registry.clone(),
+        known_keys: OnceCell::new(),
         _err: std::marker::PhantomData,
     };
     let resolved_ids =
-        resolve_custom_kind_ids(registered, object, registry, &adapter, kinds).map_err(E::from)?;
-    materialize_resolved_ids(registered, resolved_ids, lookup)
+        resolve_custom_kind_ids(registered, object, registry, &adapter, kinds, active)
+            .map_err(E::from)?;
+    materialize_resolved_ids(registered, resolved_ids, lookup, &adapter)
 }
 
 fn resolve_custom_kind_ids(
@@ -371,32 +381,30 @@ fn resolve_custom_kind_ids(
     registry: Identifier,
     lookup: &dyn HolderLookup<String, Id = String>,
     kinds: &HolderSetKinds,
+    active: &[(Identifier, DatapackValue)],
 ) -> Result<Vec<Identifier>, String> {
     let data = json_object_to_datapack_map(object);
+    if active
+        .iter()
+        .any(|(id, prev_data)| id == &registered.id && prev_data == &data)
+    {
+        return Err(format!(
+            "{} holder set {}: cyclic nested holder set",
+            lookup.what(),
+            registered.id
+        ));
+    }
+    let mut next_active = Vec::with_capacity(active.len() + 1);
+    next_active.extend_from_slice(active);
+    next_active.push((registered.id.clone(), data.clone()));
     let bridge = ErasedBridgeLookup {
         registry,
         lookup,
         kinds,
+        active: &next_active,
     };
     registered
         .resolve_data(&data, &bridge)
-        .map_err(|error| format!("{} holder set {}: {error}", lookup.what(), registered.id))
-}
-
-fn resolve_wire_kind_ids(
-    registered: &RegisteredHolderSetKind,
-    wire: &[u8],
-    registry: Identifier,
-    lookup: &dyn HolderLookup<String, Id = String>,
-    kinds: &HolderSetKinds,
-) -> Result<Vec<Identifier>, String> {
-    let bridge = ErasedBridgeLookup {
-        registry,
-        lookup,
-        kinds,
-    };
-    registered
-        .decode_wire_and_resolve(wire, &bridge)
         .map_err(|error| format!("{} holder set {}: {error}", lookup.what(), registered.id))
 }
 
@@ -404,6 +412,7 @@ fn materialize_resolved_ids<L: HolderLookup<E> + ?Sized, E: From<String>>(
     registered: &RegisteredHolderSetKind,
     resolved_ids: Vec<Identifier>,
     lookup: &L,
+    key_check: &dyn HolderLookup<String, Id = String>,
 ) -> Result<Vec<L::Id>, E> {
     let mut seen_keys = BTreeSet::new();
     let mut out = Vec::new();
@@ -411,7 +420,7 @@ fn materialize_resolved_ids<L: HolderLookup<E> + ?Sized, E: From<String>>(
         if !seen_keys.insert(id.clone()) {
             continue;
         }
-        if !lookup.contains_key(id.as_str()) {
+        if !key_check.contains_key(id.as_str()) {
             return Err(format!(
                 "{} holder set {}: unknown entry {id}",
                 lookup.what(),
@@ -428,6 +437,7 @@ struct ErasedBridgeLookup<'a> {
     registry: Identifier,
     lookup: &'a dyn HolderLookup<String, Id = String>,
     kinds: &'a HolderSetKinds,
+    active: &'a [(Identifier, DatapackValue)],
 }
 
 impl HolderSetLookup for ErasedBridgeLookup<'_> {
@@ -491,7 +501,7 @@ impl HolderSetLookup for ErasedBridgeLookup<'_> {
 
     fn resolve_nested(&self, value: &DatapackValue) -> Result<Vec<Identifier>, HolderSetError> {
         let json = datapack_value_to_json(value)?;
-        let keys = decode_iterative(&json, self.lookup, self.kinds, false, None)
+        let keys = decode_iterative(&json, self.lookup, self.kinds, false, None, self.active)
             .map_err(HolderSetError::new)?;
         keys.into_iter()
             .map(|key| {
@@ -505,7 +515,21 @@ impl HolderSetLookup for ErasedBridgeLookup<'_> {
 struct ErasedKeyAdapter<'a, L: HolderLookup<E> + ?Sized, E> {
     inner: &'a L,
     registry: Identifier,
+    known_keys: OnceCell<Option<BTreeSet<String>>>,
     _err: std::marker::PhantomData<fn() -> E>,
+}
+
+impl<L: HolderLookup<E> + ?Sized, E: From<String>> ErasedKeyAdapter<'_, L, E> {
+    fn known_keys(&self) -> Option<&BTreeSet<String>> {
+        self.known_keys
+            .get_or_init(|| {
+                self.inner.entry_keys().and_then(|res| {
+                    res.ok()
+                        .map(|keys| keys.iter().map(|k| qualify_id(k)).collect())
+                })
+            })
+            .as_ref()
+    }
 }
 
 impl<L: HolderLookup<E> + ?Sized, E: From<String>> HolderLookup<String>
@@ -523,7 +547,7 @@ impl<L: HolderLookup<E> + ?Sized, E: From<String>> HolderLookup<String>
 
     fn entry(&self, id: &str) -> Result<Vec<String>, String> {
         let canonical = qualify_id(id);
-        if self.inner.contains_key(&canonical) {
+        if self.contains_key(&canonical) {
             Ok(vec![canonical])
         } else {
             Err(format!("unknown {} {canonical}", self.inner.what()))
@@ -557,6 +581,9 @@ impl<L: HolderLookup<E> + ?Sized, E: From<String>> HolderLookup<String>
     }
 
     fn contains_key(&self, id: &str) -> bool {
+        if let Some(known) = self.known_keys() {
+            return known.contains(&qualify_id(id));
+        }
         self.inner.contains_key(id)
     }
 
@@ -565,24 +592,6 @@ impl<L: HolderLookup<E> + ?Sized, E: From<String>> HolderLookup<String>
             res.map_err(|_| format!("failed to read tag '{tag}' in '{}'", self.registry))
         })
     }
-}
-
-/// Resolve a custom kind's Wire payload directly against `lookup` (used by holder-set stream codecs).
-pub fn resolve_wire_kind<L: HolderLookup<E> + ?Sized, E: From<String>>(
-    registered: &RegisteredHolderSetKind,
-    wire: &[u8],
-    lookup: &L,
-    kinds: &HolderSetKinds,
-) -> Result<Vec<L::Id>, E> {
-    let registry = canonical_registry_id(lookup);
-    let adapter = ErasedKeyAdapter {
-        inner: lookup,
-        registry: registry.clone(),
-        _err: std::marker::PhantomData,
-    };
-    let resolved_ids =
-        resolve_wire_kind_ids(registered, wire, registry, &adapter, kinds).map_err(E::from)?;
-    materialize_resolved_ids(registered, resolved_ids, lookup)
 }
 
 /// `ids` in order, each first occurrence kept.
@@ -844,29 +853,6 @@ mod tests {
                 let cfg = self.0.decode(data)?;
                 self.0.resolve(&cfg, lookup)
             }
-            fn encode_wire_from_data(
-                &self,
-                data: &DatapackValue,
-            ) -> Result<Vec<u8>, HolderSetError> {
-                let cfg = self.0.decode(data)?;
-                let mut w = mod_api::wire::Writer::new();
-                mod_api::wire::Wire::put(&cfg, &mut w);
-                Ok(w.into_bytes())
-            }
-            fn decode_wire_and_resolve(
-                &self,
-                wire: &[u8],
-                lookup: &dyn HolderSetLookup,
-            ) -> Result<Vec<Identifier>, HolderSetError> {
-                let cfg = mod_api::wire::Reader::decode::<K::Config>(wire)
-                    .map_err(|e| HolderSetError::new(e.to_string()))?;
-                self.0.resolve(&cfg, lookup)
-            }
-            fn validate_wire(&self, wire: &[u8]) -> Result<(), HolderSetError> {
-                mod_api::wire::Reader::decode::<K::Config>(wire)
-                    .map(|_| ())
-                    .map_err(|e| HolderSetError::new(e.to_string()))
-            }
         }
         let owner = mod_api::__private::game::CallbackOwner::for_mod("hs_provider");
         HolderSetKinds::from_slice(&[
@@ -940,5 +926,209 @@ mod tests {
         )
         .unwrap();
         assert!(nested.is_empty());
+    }
+
+    #[test]
+    fn custom_kind_failures_panics_cycles_and_key_caching() {
+        struct Erased<K>(K);
+        impl<K: HolderSetKind> mod_api::__private::ErasedHolderSetKind for Erased<K> {
+            fn resolve_data(
+                &self,
+                data: &DatapackValue,
+                lookup: &dyn HolderSetLookup,
+            ) -> Result<Vec<Identifier>, HolderSetError> {
+                let cfg = self.0.decode(data)?;
+                self.0.resolve(&cfg, lookup)
+            }
+        }
+
+        struct ErrKind;
+        impl HolderSetKind for ErrKind {
+            type Config = ();
+            fn decode(&self, _: &DatapackValue) -> Result<(), HolderSetError> {
+                Ok(())
+            }
+            fn resolve(
+                &self,
+                _: &(),
+                _: &dyn HolderSetLookup,
+            ) -> Result<Vec<Identifier>, HolderSetError> {
+                Err(HolderSetError::new("explicit resolution refusal"))
+            }
+        }
+
+        struct UnknownEntryKind;
+        impl HolderSetKind for UnknownEntryKind {
+            type Config = ();
+            fn decode(&self, _: &DatapackValue) -> Result<(), HolderSetError> {
+                Ok(())
+            }
+            fn resolve(
+                &self,
+                _: &(),
+                _: &dyn HolderSetLookup,
+            ) -> Result<Vec<Identifier>, HolderSetError> {
+                Ok(vec![
+                    Identifier::parse_namespaced("minecraft:not_a_biome").unwrap(),
+                ])
+            }
+        }
+
+        struct PanicKind(Arc<std::sync::atomic::AtomicUsize>);
+        impl HolderSetKind for PanicKind {
+            type Config = ();
+            fn decode(&self, _: &DatapackValue) -> Result<(), HolderSetError> {
+                Ok(())
+            }
+            fn resolve(
+                &self,
+                _: &(),
+                _: &dyn HolderSetLookup,
+            ) -> Result<Vec<Identifier>, HolderSetError> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                panic!("boom inside custom kind");
+            }
+        }
+
+        struct CyclicKind;
+        impl HolderSetKind for CyclicKind {
+            type Config = DatapackValue;
+            fn decode(&self, data: &DatapackValue) -> Result<DatapackValue, HolderSetError> {
+                Ok(data.clone())
+            }
+            fn resolve(
+                &self,
+                cfg: &DatapackValue,
+                lookup: &dyn HolderSetLookup,
+            ) -> Result<Vec<Identifier>, HolderSetError> {
+                let mut fields = match cfg {
+                    DatapackValue::Map(pairs) => pairs.clone(),
+                    _ => Vec::new(),
+                };
+                fields.push((
+                    "type".to_owned(),
+                    DatapackValue::Text("bad:cyclic".to_owned()),
+                ));
+                lookup.resolve_nested(&DatapackValue::Map(fields))
+            }
+        }
+
+        let panic_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ok_owner = mod_api::__private::game::CallbackOwner::for_mod("hs_provider");
+        let bad_owner = mod_api::__private::game::CallbackOwner::for_mod("bad");
+        let kinds = HolderSetKinds::from_slice(&[
+            RegisteredHolderSetKind::new(
+                Identifier::parse_namespaced("hs_provider:tag_without").unwrap(),
+                "hs_provider",
+                ok_owner.clone(),
+                Arc::new(Erased(TagWithoutKind)),
+            ),
+            RegisteredHolderSetKind::new(
+                Identifier::parse_namespaced("hs_provider:err").unwrap(),
+                "hs_provider",
+                ok_owner.clone(),
+                Arc::new(Erased(ErrKind)),
+            ),
+            RegisteredHolderSetKind::new(
+                Identifier::parse_namespaced("hs_provider:unknown_entry").unwrap(),
+                "hs_provider",
+                ok_owner,
+                Arc::new(Erased(UnknownEntryKind)),
+            ),
+            RegisteredHolderSetKind::new(
+                Identifier::parse_namespaced("bad:panic").unwrap(),
+                "bad",
+                bad_owner.clone(),
+                Arc::new(Erased(PanicKind(Arc::clone(&panic_calls)))),
+            ),
+            RegisteredHolderSetKind::new(
+                Identifier::parse_namespaced("bad:cyclic").unwrap(),
+                "bad",
+                bad_owner,
+                Arc::new(Erased(CyclicKind)),
+            ),
+        ]);
+
+        // 1. Unknown kind id.
+        let err =
+            resolve_with_kinds(&json!({"type": "other:missing"}), &Biomes, &kinds).unwrap_err();
+        assert!(err.contains("other:missing"), "{err}");
+
+        // 2. Field failing decode.
+        let err = resolve_with_kinds(
+            &json!({"type": "hs_provider:tag_without", "tag": 123, "without": []}),
+            &Biomes,
+            &kinds,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("hs_provider:tag_without") && err.contains("tag"),
+            "{err}"
+        );
+
+        // 3. Kind returning Err from resolve.
+        let err =
+            resolve_with_kinds(&json!({"type": "hs_provider:err"}), &Biomes, &kinds).unwrap_err();
+        assert!(
+            err.contains("hs_provider:err") && err.contains("explicit resolution refusal"),
+            "{err}"
+        );
+
+        // 4. Unknown entry id returned by resolve.
+        let err = resolve_with_kinds(
+            &json!({"type": "hs_provider:unknown_entry"}),
+            &Biomes,
+            &kinds,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("hs_provider:unknown_entry") && err.contains("minecraft:not_a_biome"),
+            "{err}"
+        );
+
+        // 5. Cyclic kind resolving back to itself is refused without stack overflow.
+        let err = resolve_with_kinds(&json!({"type": "bad:cyclic", "x": 1}), &Biomes, &kinds)
+            .unwrap_err();
+        assert!(
+            err.contains("bad:cyclic") && err.contains("cyclic"),
+            "{err}"
+        );
+
+        // 6. Kind panicking is caught and disables its owner so a second call does not re-enter.
+        let err = resolve_with_kinds(&json!({"type": "bad:panic"}), &Biomes, &kinds).unwrap_err();
+        assert!(err.contains("bad:panic"), "{err}");
+        assert_eq!(panic_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let err2 = resolve_with_kinds(&json!({"type": "bad:panic"}), &Biomes, &kinds).unwrap_err();
+        assert!(err2.contains("bad:panic"), "{err2}");
+        assert_eq!(panic_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // 7. StringLookup universe closure is queried at most once when materializing many IDs.
+        let id_calls = std::cell::Cell::new(0usize);
+        let universe = || {
+            id_calls.set(id_calls.get() + 1);
+            vec![
+                "minecraft:plains".into(),
+                "minecraft:ocean".into(),
+                "minecraft:desert".into(),
+            ]
+        };
+        let lookup = StringLookup {
+            what: "biome",
+            ids: Some(&universe),
+            tag: &|_| Ok(vec![]),
+            entry: &|id| Ok(vec![id.to_owned()]),
+            defined_tag: Some(&|_| Some(Ok(vec![]))),
+        };
+        let reverse_kinds = custom_kinds();
+        let resolved = resolve_with_kinds(
+            &json!({"type": "hs_provider:reverse_all"}),
+            &lookup,
+            &reverse_kinds,
+        )
+        .unwrap();
+        assert_eq!(resolved.len(), 3);
+        // 1 call for `lookup.entries()`, 1 call to populate `ErasedKeyAdapter::known_keys`
+        // (constant, not proportional to the 3 returned IDs).
+        assert_eq!(id_calls.get(), 2);
     }
 }
