@@ -374,23 +374,17 @@ impl crate::game::ClientGame<'_> {
             self.clear_remote_projectiles();
             self.common.entities.dropped.clear();
             self.clear_client_level_particles();
-            let mut old_dim_and_left: Option<(String, Vec<(u32, String)>)> = None;
-            let notify_leave = mod_api::__private::listened(mod_api::HookId::EntityLeaveLevel);
+            let old_dim = self
+                .client
+                .remote
+                .as_mut()
+                .and_then(|r| r.heard_level.replace(spawn.dimension.clone()));
+            if let Some(old_dim) = old_dim {
+                self.notify_all_remote_entities_leave(&old_dim);
+            } else if let Some(r) = self.client.remote.as_mut() {
+                r.entities.clear();
+            }
             if let Some(r) = self.client.remote.as_mut() {
-                let old_dim = r.heard_level.replace(spawn.dimension.clone());
-                if notify_leave && let Some(dim) = old_dim {
-                    let mut left: Vec<(u32, String)> = r
-                        .entities
-                        .drain()
-                        .map(|(id, tracked)| (id as u32, tracked.kind))
-                        .collect();
-                    left.sort_unstable_by_key(|(id, _)| *id);
-                    if !left.is_empty() {
-                        old_dim_and_left = Some((dim, left));
-                    }
-                } else {
-                    r.entities.clear();
-                }
                 r.synced_attributes.clear();
                 r.passenger_vehicles.clear();
                 r.lerps.clear();
@@ -410,11 +404,6 @@ impl crate::game::ClientGame<'_> {
                 // A new ClientLevel: a new chunk storage, centred on 0, 0.
                 r.chunk_center = (0, 0);
                 r.awaiting_viewed_chunk_center = false;
-            }
-            if let Some((old_dim, left)) = old_dim_and_left {
-                for (id, kind) in left {
-                    self.native_entity_leave_level(&old_dim, id, &kind);
-                }
             }
             self.client.pending_uploads.0.clear();
             if let Some(renderer) = self.client.renderer.0.as_mut() {

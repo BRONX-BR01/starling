@@ -109,6 +109,38 @@ impl ClientGame<'_> {
                 ids.first().is_none_or(|&removed| id != removed as u32)
             }
         };
+        if notify_leave {
+            let mut record_extra = |id: u32, kind: &str| {
+                if !left.iter().any(|(lid, _)| *lid == id) {
+                    left.push((id, kind.to_owned()));
+                }
+            };
+            for m in &self.common.entities.mobs {
+                if !keep(m.id) {
+                    record_extra(m.id, &m.kind.id);
+                }
+            }
+            for o in &self.common.entities.orbs {
+                if !keep(o.id) {
+                    record_extra(o.id, "minecraft:experience_orb");
+                }
+            }
+            for d in &self.common.entities.dropped {
+                if !keep(d.id) {
+                    record_extra(d.id, "minecraft:item");
+                }
+            }
+            for f in &self.common.entities.falling {
+                if !keep(f.id) {
+                    record_extra(f.id, "minecraft:falling_block");
+                }
+            }
+            for t in &self.common.entities.tnts {
+                if !keep(t.id) {
+                    record_extra(t.id, "minecraft:tnt");
+                }
+            }
+        }
         self.common.entities.mobs.retain(|m| keep(m.id));
         self.common.entities.orbs.retain(|o| keep(o.id));
         self.common.entities.dropped.retain(|d| keep(d.id));
@@ -117,13 +149,13 @@ impl ClientGame<'_> {
         if let Some(r) = self.client.remote.as_mut() {
             r.passenger_vehicles.retain(|_, seat| keep(seat.vehicle));
         }
-        if !left.is_empty() {
-            let dimension = self
+        if !left.is_empty()
+            && let Some(dimension) = self
                 .client
                 .remote
                 .as_ref()
                 .and_then(|r| r.heard_level.clone())
-                .unwrap_or_else(|| self.common.dim.id().to_owned());
+        {
             for (id, kind) in left {
                 self.native_entity_leave_level(&dimension, id, &kind);
             }
@@ -195,25 +227,20 @@ mod client_entity_leave_level_tests {
         mod_platform::testing::with_mods(mods, || {
             with_client_game(|game| {
                 let _server = logged_client(game);
-                let zombie_type = game
-                    .client
-                    .remote
-                    .as_ref()
-                    .unwrap()
-                    .builtin
-                    .get("minecraft:entity_type")
-                    .and_then(|t| t.id("minecraft:zombie"))
-                    .unwrap();
-                let cow_type = game
-                    .client
-                    .remote
-                    .as_ref()
-                    .unwrap()
-                    .builtin
-                    .get("minecraft:entity_type")
-                    .and_then(|t| t.id("minecraft:cow"))
-                    .unwrap();
-                for (id, kind_id) in [(41, zombie_type), (42, cow_type)] {
+                game.client.remote.as_mut().unwrap().heard_level =
+                    Some("minecraft:overworld".to_owned());
+                let entity_type_id = |game: &crate::game::ClientGame<'_>, name: &str| {
+                    game.client
+                        .remote
+                        .as_ref()
+                        .unwrap()
+                        .builtin
+                        .get("minecraft:entity_type")
+                        .and_then(|t| t.id(name))
+                        .unwrap()
+                };
+                let add = |game: &mut crate::game::ClientGame<'_>, id: i32, kind_name: &str| {
+                    let kind_id = entity_type_id(game, kind_name);
                     game.handle_packet(C::AddEntity(play::AddEntity {
                         id,
                         uuid: id as u128,
@@ -226,42 +253,87 @@ mod client_entity_leave_level_tests {
                         data: 0,
                     }))
                     .unwrap();
-                }
+                };
 
-                // 1. RemoveEntities fires client-side entity_leave_level after removing id 41.
-                game.handle_packet(C::RemoveEntities(play::RemoveEntities { ids: vec![41] }))
-                    .unwrap();
-                assert!(
-                    !game
-                        .client
-                        .remote
-                        .as_ref()
-                        .unwrap()
-                        .entities
-                        .contains_key(&41),
-                    "removed entity must be gone before entity_leave_level runs"
+                // 1. RemoveEntities fires client-side entity_leave_level for mobs, items, and
+                //    projectiles after removing them from the client level.
+                add(game, 41, "minecraft:zombie");
+                add(game, 42, "minecraft:item");
+                add(game, 43, "minecraft:arrow");
+                game.handle_packet(C::RemoveEntities(play::RemoveEntities {
+                    ids: vec![41, 42, 43],
+                }))
+                .unwrap();
+                let remote = game.client.remote.as_ref().unwrap();
+                assert!(!remote.entities.contains_key(&41));
+                assert!(!remote.entities.contains_key(&42));
+                assert!(!remote.entities.contains_key(&43));
+                assert_eq!(
+                    *log.lock().unwrap(),
+                    vec![
+                        (
+                            true,
+                            "minecraft:overworld".to_owned(),
+                            41,
+                            "minecraft:zombie".to_owned()
+                        ),
+                        (
+                            true,
+                            "minecraft:overworld".to_owned(),
+                            42,
+                            "minecraft:item".to_owned()
+                        ),
+                        (
+                            true,
+                            "minecraft:overworld".to_owned(),
+                            43,
+                            "minecraft:arrow".to_owned()
+                        ),
+                    ]
                 );
+
+                // 2. Real level-change path (C::Respawn -> session_client.rs) fires client-side
+                //    entity_leave_level for entities left behind in the old dimension.
+                log.lock().unwrap().clear();
+                add(game, 44, "minecraft:cow");
+                game.handle_packet(C::Respawn(play::Respawn {
+                    spawn: play::SpawnInfo {
+                        dimension_type: 0,
+                        dimension: "minecraft:the_nether".into(),
+                        seed: 0,
+                        game_type: 0,
+                        previous_game_type: None,
+                        debug: false,
+                        flat: false,
+                        last_death: None,
+                        portal_cooldown: 0,
+                        sea_level: 63,
+                    },
+                    keep: 0,
+                }))
+                .unwrap();
                 assert_eq!(
                     *log.lock().unwrap(),
                     vec![(
                         true,
                         "minecraft:overworld".to_owned(),
-                        41,
-                        "minecraft:zombie".to_owned()
+                        44,
+                        "minecraft:cow".to_owned()
                     )]
                 );
 
-                // 2. Unloading the client level fires client-side entity_leave_level for remaining
-                //    tracked entities (id 42).
+                // 3. Real disconnect path (finish_leave_server -> session_client.rs) fires
+                //    client-side entity_leave_level for remaining tracked entities.
                 log.lock().unwrap().clear();
-                game.notify_all_remote_entities_leave("minecraft:overworld");
+                add(game, 45, "minecraft:pig");
+                game.finish_leave_server(None).unwrap();
                 assert_eq!(
                     *log.lock().unwrap(),
                     vec![(
                         true,
-                        "minecraft:overworld".to_owned(),
-                        42,
-                        "minecraft:cow".to_owned()
+                        "minecraft:the_nether".to_owned(),
+                        45,
+                        "minecraft:pig".to_owned()
                     )]
                 );
             });
