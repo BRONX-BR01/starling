@@ -471,7 +471,7 @@ impl Game<'_> {
         if finger {
             self.ui
                 .options
-                .scroll_at(&self.settings, size, self.cursor, amount);
+                .finger_scroll_at(&self.settings, size, self.cursor, amount);
             return Ok(true);
         }
         let (handled, events) =

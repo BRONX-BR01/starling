@@ -2057,9 +2057,12 @@ impl Game<'_> {
                 }
             }
             Gesture::Scroll(y) if self.screen == Screen::Options => {
-                self.ui
-                    .options
-                    .scroll_at(&self.settings, (b.width, b.height), (p[0], p[1]), y);
+                self.ui.options.finger_scroll_at(
+                    &self.settings,
+                    (b.width, b.height),
+                    (p[0], p[1]),
+                    y,
+                );
             }
             Gesture::Scroll(y) => self.handle_window_event(
                 events,

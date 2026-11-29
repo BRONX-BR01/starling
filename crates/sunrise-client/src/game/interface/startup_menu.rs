@@ -1469,7 +1469,7 @@ impl Loading {
                 let size = self.menu_size();
                 let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
                 if self.menu.options_open && finger {
-                    self.menu.options.scroll_at(
+                    self.menu.options.finger_scroll_at(
                         &self.settings,
                         (batch.width, batch.height),
                         self.menu.cursor,

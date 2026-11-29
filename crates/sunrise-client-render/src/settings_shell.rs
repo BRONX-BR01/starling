@@ -1633,6 +1633,10 @@ pub(crate) trait Hosted {
     ) -> (bool, Vec<Output>);
     /// The one way a list scrolls: the wheel, a right stick and a D-pad past the view's edge.
     fn scroll(&mut self, s: &Settings, size: (f32, f32), amount: f32);
+    /// Starling: a finger's drag landed at `at` (touch.rs turns it into wheel steps). On a page
+    /// list that scrolls it moves that list, a page a step as the wheel does; elsewhere the rows
+    /// (`scroll`). Every drag used to move the rows, so a phone never reached the pages below.
+    fn finger_scroll(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32), amount: f32);
     /// Typing in the search field, Tab and the arrows between controls, Left and Right on a
     /// slider or a choice, Enter or Space to press, Escape to leave.
     fn key(
@@ -1745,6 +1749,8 @@ pub(crate) struct Shell<S: Screen> {
     drawn: Option<PageList<S::Page>>,
     /// The first page in view of a page list that scrolls (`PageWindow`).
     page_first: usize,
+    /// Starling: a finger's drag on the page list short of a whole page (`finger_scroll`).
+    page_drag: f32,
     /// The open page is to be scrolled into the page list's view at the next draw.
     reveal_page: bool,
 }
@@ -1776,6 +1782,7 @@ impl<S: Screen + Default> Default for Shell<S> {
             pending: false,
             drawn: None,
             page_first: 0,
+            page_drag: 0.0,
             reveal_page: true,
         }
     }
@@ -2951,6 +2958,31 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         self.picked = None;
         self.scroll
             .wheel(amount, SCROLL_RATE, cols.top, cols.bottom, view.content);
+    }
+    fn finger_scroll(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32), amount: f32) {
+        let view = self.view(s, size);
+        if let Some(window) = self.page_window(&view) {
+            let [x, y, w, _] = view.cols.page(0);
+            if ui::hovered(at, x, y, w, window.room as f32 * PAGE_STEP) {
+                // A wheel step is a page (`SCROLL_RATE` = `PAGE_STEP`): the part of one the finger
+                // has moved waits for the rest.
+                self.page_drag += amount;
+                let steps = self.page_drag.trunc();
+                self.page_drag -= steps;
+                let first = if steps > 0.0 {
+                    window.first.saturating_sub(steps as usize)
+                } else {
+                    (window.first + (-steps) as usize).min(window.count - window.room)
+                };
+                if first != window.first {
+                    self.page_first = first;
+                    self.drawn = None;
+                }
+                return;
+            }
+        }
+        self.page_drag = 0.0;
+        self.scroll(s, size, amount);
     }
     fn key(
         &mut self,

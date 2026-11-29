@@ -5001,6 +5001,23 @@ impl OptionsUi {
         }
     }
     /// The mouse wheel at the cursor.
+    /// Starling: a finger's drag landed at `cursor`. A settings shell's page list under it scrolls
+    /// (`Hosted::finger_scroll`); anything else as `scroll_at`.
+    pub fn finger_scroll_at(
+        &mut self,
+        s: &Settings,
+        size: (f32, f32),
+        cursor: (f32, f32),
+        amount: f32,
+    ) {
+        if self.resource_error.is_none()
+            && let Some(shell) = self.shell_mut()
+        {
+            shell.finger_scroll(s, size, cursor, amount);
+            return;
+        }
+        self.scroll_at(s, size, cursor, amount);
+    }
     pub fn scroll_at(&mut self, s: &Settings, size: (f32, f32), cursor: (f32, f32), amount: f32) {
         if self.resource_error.is_some() {
             return;
