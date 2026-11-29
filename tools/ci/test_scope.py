@@ -122,7 +122,7 @@ READERS = {
         "tools/mixins/narrow-reference-rule.patch",
     ],
     "sunrise-mod-render": MOD_API_GEN,
-    "sunrise-official": ["packaging/windows/exe.rs", "packaging/macos/exe.rs"],
+    "sunrise-official": ["extras", "extras/mods", "packaging/windows/exe.rs", "packaging/macos/exe.rs"],
     "sunrise-perf": ["crates/sunrise-perf-format/tests/fixtures", "tests/fixtures/pacing_slow_frames.hzperf"],
     "sunrise-port-pack": ["docs/modpacks/atm10-mods.csv"],
     "sunrise-prepare": [
@@ -147,7 +147,8 @@ READERS = {
     "sunrise-world": ["crates/sunrise-core/src/prepared_test_root.rs"],
     # Commands (tokens, icons, package), not tests: listed so the scan finds nothing unexplained.
     "xtask": [
-        "crates/sunrise-client/src", "crates/sunrise-mod-vocab/src/hooks", "crates/sunrise-perf/web",
+        "crates/sunrise-client/src", "crates/sunrise-mod-vocab/src/hooks",
+        "extras", "crates/sunrise-perf/web",
         "crates/sunrise-prepare", "crates/sunrise-theme", "docs/media/brand", "mods/sunrise/src/test/java", "packaging",
         "research-lock.json", "tools", "LICENSES/MIT-Horizon.txt",
     ],

@@ -338,6 +338,26 @@ impl MountedScreenWidgets {
         inner.entries.get(idx)?.as_ref().map(|entry| entry.id)
     }
 
+    /// Bounding rectangle `[x, y, width, height]` of the currently focused mounted widget, if any.
+    pub fn focused_rect(&self) -> Option<[f32; 4]> {
+        let inner = self.inner.borrow();
+        let idx = inner.focused?;
+        let entry = inner.entries.get(idx)?.as_ref()?;
+        if entry.disabled {
+            return None;
+        }
+        match &entry.kind {
+            MountedWidgetKind::Button { state, .. } => state.visible.then_some(state.rect),
+            MountedWidgetKind::TextField {
+                edit_box, visible, ..
+            } => visible.then_some([edit_box.x, edit_box.y, edit_box.width, edit_box.height]),
+            MountedWidgetKind::Custom(widget) => {
+                let rect = widget.bounds();
+                (widget.visible() && valid_widget_rect(rect)).then_some(rect)
+            }
+        }
+    }
+
     /// Bump the screen-widget generation, clear focus/drag/override state, and dispose all entries.
     pub fn clear(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
@@ -1463,17 +1483,23 @@ impl crate::game::ClientGame<'_> {
                 self.draw_debug_options(&mut batch);
             } else if self.client.screen == super::Screen::Mod && self.client.title.0.is_some() {
                 // Mod-owned screens have no built-in engine widgets.
-            } else if let Some(title) = &self.client.title.0 {
-                title.draw_with_items(
-                    &self.client.gui.atlas,
-                    Some(&self.client.client_pack.item_renderer),
-                    &mut batch,
-                    self.client.cursor,
-                    self.client.settings.file.bool("hideSplashTexts"),
-                    self.client.settings.file.bool("hideServerAddress"),
-                    sunrise_client::title::TooltipFocus::default(),
-                    &mut |_, _| {},
-                );
+            } else if self.client.title.0.is_some() {
+                let mods = self.client.settings.mods.title_count();
+                if let Some(title) = &mut self.client.title.0 {
+                    title.mods = mods;
+                }
+                if let Some(title) = &self.client.title.0 {
+                    title.draw_with_items(
+                        &self.client.gui.atlas,
+                        Some(&self.client.client_pack.item_renderer),
+                        &mut batch,
+                        self.client.cursor,
+                        self.client.settings.file.bool("hideSplashTexts"),
+                        self.client.settings.file.bool("hideServerAddress"),
+                        sunrise_client::title::TooltipFocus::default(),
+                        &mut |_, _| {},
+                    );
+                }
             } else if self.remote_loading() {
                 let _ = self.remote_overlay(&mut batch);
             } else {
@@ -2585,9 +2611,9 @@ impl crate::game::ClientGame<'_> {
                 self.client.screen_state.0.widgets.clear_links_for(new_idx);
             } else if let Some(t) = widget_target {
                 self.clear_screen_click_focus();
-                self.client.pad.0.menu.origin = Some(t.rect);
-                if self.client.pad.0.menu.keyboard {
-                    self.client.pad.0.menu.focus = Some(t);
+                self.client.menu_focus.origin = Some(t.rect);
+                if self.client.menu_focus.active {
+                    self.client.menu_focus.focus = Some(t);
                 }
             }
         }
@@ -3056,22 +3082,6 @@ impl crate::game::ClientGame<'_> {
         double_click: bool,
     ) -> bool {
         self.mounted_widget_click(None, mouse, button, modifiers, double_click)
-    }
-
-    /// Controller focus names the child; coincident bounds are only a pointer concern.
-    pub(in crate::game::client_side) fn activate_mounted_widget(
-        &mut self,
-        id: ScreenWidgetId,
-        (x, y): (f32, f32),
-    ) -> bool {
-        let generation = self.client.screen_state.0.widgets.generation();
-        let mouse = [x, y];
-        let modifiers = crate::game::client_side::key_codes::glfw_modifiers(self.client.modifiers);
-        let handled = self.mounted_widget_click(Some(id), mouse, 0, modifiers, false);
-        if handled && self.client.screen_state.0.widgets.generation() == generation {
-            self.mounted_widget_mouse_released(mouse, 0, modifiers);
-        }
-        handled
     }
 
     pub(in crate::game) fn mounted_widget_click(
@@ -4124,6 +4134,52 @@ impl ScreenWidgets for crate::game::ClientGame<'_> {
                 handled
             }
         }
+    }
+}
+
+impl crate::game::ClientGame<'_> {
+    /// Activate a focused menu target by widget identity (`ScreenWidgets::press`), covering
+    /// both mounted mod widgets and discovered engine widgets without synthesizing a cursor click.
+    pub(in crate::game) fn press_focused_target(&mut self, target: widgets::Target) -> bool {
+        if let widgets::Kind::Mounted { id, .. } = target.kind {
+            return mod_api::ScreenWidgets::press(self, mod_api::ScreenWidgetId::from_raw(id));
+        }
+        let discovered = self.client.screen_state.0.widgets.inner.borrow().discovered;
+        if !discovered && !widgets::in_override_pass() {
+            let collected = self.discover_screen_widgets();
+            self.reconcile_engine_children(collected);
+            let mut inner = self.client.screen_state.0.widgets.inner.borrow_mut();
+            inner.engine_hits = build_engine_hits(&inner.engine_children, &inner.engine_overrides);
+            inner.discovered = true;
+        }
+        let widget_id = {
+            let inner = self.client.screen_state.0.widgets.inner.borrow();
+            let same = |a: [f32; 4], b: [f32; 4]| {
+                (a[0] - b[0]).abs() < 0.5
+                    && (a[1] - b[1]).abs() < 0.5
+                    && (a[2] - b[2]).abs() < 0.5
+                    && (a[3] - b[3]).abs() < 0.5
+            };
+            inner
+                .engine_children
+                .iter()
+                .find(|slot| {
+                    let ov_rect = inner
+                        .engine_overrides
+                        .overrides
+                        .get(&slot.key)
+                        .and_then(|o| o.rect);
+                    let hit_rect = inner
+                        .engine_hits
+                        .iter()
+                        .find(|h| h.key == slot.key)
+                        .map(|h| h.original_rect);
+                    same(ov_rect.unwrap_or(slot.default_rect), target.rect)
+                        || hit_rect.is_some_and(|r| same(r, target.rect))
+                })
+                .map(|slot| slot.id)
+        };
+        widget_id.is_some_and(|id| mod_api::ScreenWidgets::press(self, id))
     }
 }
 

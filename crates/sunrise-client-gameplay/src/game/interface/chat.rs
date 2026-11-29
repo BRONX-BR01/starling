@@ -1168,8 +1168,7 @@ impl crate::game::ClientGame<'_> {
         let (w, h) = (batch.width, batch.height);
         sunrise_client::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
         let labels = prompt.button_keys().map(|key| Text::translate(key, &[]));
-        let mut layout = self.link_prompt_layout(prompt, (w, h));
-        layout.declare_no(2);
+        let layout = self.link_prompt_layout(prompt, (w, h));
         layout.draw(batch, atlas, self.client.cursor, &labels);
         self.draw_overlay_mounted_widgets(batch, "link_prompt");
     }
@@ -2205,8 +2204,8 @@ pub(in crate::game) mod tests {
         use super::super::key_focus;
         use std::collections::HashMap;
         use sunrise_client::{
+            focus_nav::{FocusDir, focus_step_strict},
             font::Font,
-            gamepad::{Button, focus_step_strict},
             widgets::Kind,
         };
         // The missing-glyph metrics measure without game assets.
@@ -2270,10 +2269,9 @@ pub(in crate::game) mod tests {
             .find(|t| t.kind == Kind::Field)
             .expect("the chat box is a focus target");
         let rects: Vec<_> = targets.iter().map(|t| t.rect).collect();
-        let step =
-            |from: [f32; 4], button| focus_step_strict(from, button, &rects).map(|i| targets[i]);
-        assert_eq!(step(field.rect, Button::DPadUp), Some(bed));
-        assert_eq!(step(bed.rect, Button::DPadDown), Some(field));
+        let step = |from: [f32; 4], dir| focus_step_strict(from, dir, &rects).map(|i| targets[i]);
+        assert_eq!(step(field.rect, FocusDir::Up), Some(bed));
+        assert_eq!(step(bed.rect, FocusDir::Down), Some(field));
     }
 }
 

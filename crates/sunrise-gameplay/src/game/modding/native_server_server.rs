@@ -305,7 +305,11 @@ impl crate::game::ServerGame<'_> {
             .is_some()
     }
 
-    fn player_handle_turn(&self, player: PlayerRef, require_living: bool) -> Option<PlayerTurn> {
+    pub(in crate::game) fn player_handle_turn(
+        &self,
+        player: PlayerRef,
+        require_living: bool,
+    ) -> Option<PlayerTurn> {
         match self.player_handle_read(player)? {
             PlayerRead::Acting { body, .. } => {
                 if require_living {

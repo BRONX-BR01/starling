@@ -364,6 +364,68 @@ pub struct ClientInputOptions {
     pub toggle_sprint: bool,
     /// Whether automatic jumping is enabled.
     pub auto_jump: bool,
+    /// Whether cinematic smooth camera is active (`Options.smoothCamera`).
+    pub smooth_camera: bool,
+}
+
+/// Snapshot of the open screen's vanilla recipe book (`RecipeBookComponent.isVisible`,
+/// `RecipeBookPage.hoveredButton`). Returned by `ClientHost::recipe_book`; `None` when the
+/// open screen has no recipe book.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+// no wire: local client recipe-book snapshot.
+pub struct RecipeBookView {
+    /// Whether the recipe book panel is open (`RecipeBookComponent.isVisible`).
+    pub visible: bool,
+    /// The recipe button currently under the pointer (`RecipeBookPage.hoveredButton`),
+    /// or `None` when the book is hidden or no recipe button is hovered.
+    pub hovered: Option<RecipeEntry>,
+}
+
+impl RecipeBookView {
+    /// Construct a recipe-book view snapshot.
+    pub fn new(visible: bool, hovered: Option<RecipeEntry>) -> Self {
+        Self { visible, hovered }
+    }
+}
+
+/// The hovered recipe button's active entry (`RecipeButton.getCollection` / `getCurrentRecipe`).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+// no wire: local client recipe-book entry snapshot.
+pub struct RecipeEntry {
+    /// The recipe identifier (`minecraft:oak_planks`), or empty if the server sent a display
+    /// with no matching local recipe id.
+    pub id: String,
+    /// The book's display id (`RecipeButton.getCurrentRecipe`, `RecipeDisplayId`), accepted by
+    /// `ClientHost::place_recipe`.
+    pub book_id: i32,
+    /// Whether this entry can be crafted from the open menu's items (`RecipeCollection.isCraftable`).
+    pub craftable: bool,
+    /// How many recipes share this button (`RecipeButton.isOnlyOption` is `alternatives <= 1`;
+    /// 1 for an individual entry in the alternatives overlay).
+    pub alternatives: usize,
+    /// Stacks the recipe's result display cycles through.
+    pub results: Vec<ItemStack>,
+}
+
+impl RecipeEntry {
+    /// Construct a hovered recipe-entry snapshot.
+    pub fn new(
+        id: String,
+        book_id: i32,
+        craftable: bool,
+        alternatives: usize,
+        results: Vec<ItemStack>,
+    ) -> Self {
+        Self {
+            id,
+            book_id,
+            craftable,
+            alternatives,
+            results,
+        }
+    }
 }
 
 /// A snapshot of the client's graphics preferences.
@@ -1271,4 +1333,108 @@ pub struct ClientBossBar {
     pub play_boss_music: bool,
     /// Whether it thickens the fog (`shouldCreateWorldFog`).
     pub create_world_fog: bool,
+}
+
+/// What the player used last to navigate a screen (`net.minecraft.client.InputType`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+// no wire: local client UI input-type state.
+pub enum InputType {
+    /// No input recorded yet.
+    #[default]
+    None,
+    /// Mouse click (`MouseHandler.onButton`).
+    Mouse,
+    /// Arrow-key navigation (`Screen.keyPressed`).
+    KeyboardArrow,
+    /// Tab / Shift+Tab navigation (`Screen.keyPressed`).
+    KeyboardTab,
+}
+
+impl InputType {
+    /// Whether the last input type was mouse (`InputType.isMouse`).
+    pub fn is_mouse(self) -> bool {
+        self == Self::Mouse
+    }
+    /// Whether the last input type was keyboard navigation (`InputType.isKeyboard`).
+    pub fn is_keyboard(self) -> bool {
+        matches!(self, Self::KeyboardArrow | Self::KeyboardTab)
+    }
+}
+
+/// The currently focused widget on the open screen
+/// (`ContainerEventHandler.getCurrentFocusPath()` + `AbstractSliderButton.canChangeValue`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+// no wire: local client UI focus snapshot.
+pub struct ScreenFocus {
+    /// Bounding rectangle `[x, y, width, height]` in GUI pixels (`ScreenRectangle`).
+    pub rect: [f32; 4],
+    /// Whether the focused widget is a slider currently taking horizontal arrow edits
+    /// (`AbstractSliderButton.canChangeValue`).
+    pub slider_editing: bool,
+}
+
+impl ScreenFocus {
+    /// Construct a focus snapshot from its GUI rectangle and slider-edit state.
+    pub fn new(rect: [f32; 4], slider_editing: bool) -> Self {
+        Self {
+            rect,
+            slider_editing,
+        }
+    }
+}
+
+/// One scrollable area drawn on the open screen (`AbstractScrollArea`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+// no wire: local client UI scroll-area geometry.
+pub struct ScreenScrollArea {
+    /// Bounding rectangle `[x, y, width, height]` in GUI pixels (`getRectangle`).
+    pub rect: [f32; 4],
+    /// Current vertical scroll offset in GUI pixels (`scrollAmount`).
+    pub scroll_amount: f32,
+    /// Maximum vertical scroll offset in GUI pixels (`maxScrollAmount`).
+    pub max_scroll_amount: f32,
+}
+
+impl ScreenScrollArea {
+    /// Construct a scroll-area snapshot.
+    pub fn new(rect: [f32; 4], scroll_amount: f32, max_scroll_amount: f32) -> Self {
+        Self {
+            rect,
+            scroll_amount,
+            max_scroll_amount,
+        }
+    }
+    /// Whether this area can still scroll upward toward `0.0` (`AbstractScrollArea.scrollAmount`).
+    pub fn can_scroll_up(&self) -> bool {
+        self.scroll_amount > 0.0
+    }
+    /// Whether this area can still scroll downward toward `max_scroll_amount` (`AbstractScrollArea`).
+    pub fn can_scroll_down(&self) -> bool {
+        self.scroll_amount < self.max_scroll_amount
+    }
+}
+
+/// Container slots (`AbstractContainerMenu.slots`) and scrollable regions
+/// (`AbstractScrollArea`) drawn on the open screen.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+// no wire: local client UI target geometry.
+pub struct ScreenTargets {
+    /// Container or creative inventory slot rectangles `[x, y, width, height]` in GUI pixels.
+    pub slots: Vec<[f32; 4]>,
+    /// Scrollable regions on the current screen.
+    pub scroll_areas: Vec<ScreenScrollArea>,
+}
+
+impl ScreenTargets {
+    /// Construct a targets snapshot.
+    pub fn new(slots: Vec<[f32; 4]>, scroll_areas: Vec<ScreenScrollArea>) -> Self {
+        Self {
+            slots,
+            scroll_areas,
+        }
+    }
 }
