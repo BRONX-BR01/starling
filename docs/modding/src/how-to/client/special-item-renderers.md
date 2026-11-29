@@ -151,7 +151,7 @@ tick. The game does not cache the renderer's draw output.
   `OutlineProperty::AffectsOutline` layer when the setup binds the named outline texture
   (`Sampler0` unless named) to an atlas sprite, and an `OutlineProperty::None` layer (the
   `RenderSetup::new` default) not at all. The setup's other texture bindings and its `pipeline`
-  are not used by item draws yet (#5992): the quads sample the item atlas with the item shaders.
+  are not used by item draws yet: the quads sample the item atlas with the item shaders.
 - `with_pose(transform, |child| ...)` lends a collector at a child pose. The transform is a
   row-major 3×4 affine; the current pose multiplies it on the left, and the composed pose must
   be finite. Model space is in blocks from the model's corner (element coordinates divided by
