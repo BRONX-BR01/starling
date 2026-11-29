@@ -637,7 +637,7 @@ impl crate::game::ServerGame<'_> {
             m.extra.mount = None;
             m.extra.passenger = false;
             m.extra.boarding_cooldown = BOARDING_COOLDOWN;
-            sunrise_sim::mobs::living::teleports::snap_to(m, at);
+            sunrise_sim::mobs::living::teleports::dismount_to(m, at);
             self.snap_mob_passengers(rider);
         }
         self.dismount_general_passengers(id);

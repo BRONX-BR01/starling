@@ -9,6 +9,17 @@
 use super::super::Mob;
 use sunrise_core::geometry::Vec3;
 
+/// Dismount `snapTo` records the raw old position before `Shulker.setPos` rounds it.
+pub fn dismount_to(m: &mut Mob, at: Vec3) {
+    m.previous = at;
+    let at = if m.species() == super::super::Species::Shulker && !m.extra.passenger {
+        super::super::shulker::block_centre(at)
+    } else {
+        at
+    };
+    set_pos(m, at);
+}
+
 /// `snapTo`: the position and the old position (`xo`) move together, and the motion stays.
 pub fn snap_to(m: &mut Mob, at: Vec3) {
     snap_to_with(m, at, None);

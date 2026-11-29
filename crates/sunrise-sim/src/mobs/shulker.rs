@@ -622,6 +622,11 @@ pub fn client_tick(m: &mut Mob) {
     ease_peek(m);
     m.body_yaw = 0.0;
 }
+/// `Shulker.setPos` off a vehicle: the block centre, with y rounded to the nearest block.
+pub fn block_centre(at: Vec3) -> Vec3 {
+    Vec3::new(at.x.floor() + 0.5, (at.y + 0.5).floor(), at.z.floor() + 0.5)
+}
+
 /// `Shulker.setPos`. A shulker's interpolation handler is `NO_OP`, so a move
 /// packet lands here instead of being stepped. Not a passenger: the position
 /// snaps to the block centre. A block change after the first tick closes the
@@ -633,7 +638,7 @@ pub fn client_set_pos(m: &mut Mob, x: f64, y: f64, z: f64) {
     m.position = if m.extra.passenger {
         Vec3::new(x, y, z)
     } else {
-        Vec3::new(x.floor() + 0.5, (y + 0.5).floor(), z.floor() + 0.5)
+        block_centre(Vec3::new(x, y, z))
     };
     // `setPos` sees `tickCount == 0` and starts nothing.
     if m.age == 0 {
@@ -1214,6 +1219,28 @@ mod tests {
         assert_eq!(m.position, Vec3::new(0.5, 3.0, 0.5));
         client_set_pos(&mut m, 2.9, 3.0, -0.2);
         assert_eq!(m.position, Vec3::new(2.5, 3.0, -0.5));
+    }
+
+    #[test]
+    fn dismount_position_respects_shulker_passenger_state() {
+        let mut m = shulker();
+        let at = Vec3::new(63.5, 146.875, -60.5);
+        m.extra.passenger = false;
+        m.extra.mount = None;
+        super::super::living::teleports::dismount_to(&mut m, at);
+        assert_eq!(m.position, Vec3::new(63.5, 147.0, -60.5));
+        assert_eq!(m.previous, at);
+
+        super::super::living::teleports::dismount_to(&mut m, Vec3::new(62.3, 146.4, -60.2));
+        assert_eq!(m.position, Vec3::new(62.5, 146.0, -60.5));
+
+        m.extra.passenger = true;
+        super::super::living::teleports::dismount_to(&mut m, at);
+        assert_eq!(m.position, at);
+
+        let mut other = Mob::new(2, kind(), Vec3::ZERO, 0.0);
+        super::super::living::teleports::dismount_to(&mut other, at);
+        assert_eq!(other.position, at);
     }
 
     /// `Mth.clamp` saturates when the target is below the floor: a negative
