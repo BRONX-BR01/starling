@@ -73,6 +73,9 @@ fn render(
     format: wgpu::TextureFormat,
     hdr_on: bool,
 ) -> Option<Vec<[f32; 4]>> {
+    // Every celestial test draws through here: hold the GPU test lock before any GPU object
+    // exists, so it outlives them all (test_gpu::lock); only CPU data leaves.
+    let _gpu = crate::gfx::test_gpu::lock();
     let (device, queue) = gpu()?;
     let width = row.len() as u32;
     let size = |width| wgpu::Extent3d {
