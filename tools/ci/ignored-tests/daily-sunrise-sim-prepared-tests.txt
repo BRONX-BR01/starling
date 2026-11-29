@@ -24,4 +24,5 @@ sunrise-sim vanillagen::structure_mobs::tests::bastion_chunk_mobs_match_vanilla 
 sunrise-sim vanillagen::structure_mobs::tests::bastion_crossbow_piglin_finalizes_as_structure lib daily resources
 sunrise-sim vanillagen::structure_mobs::tests::mob_save_catalog_keeps_structure_mob_nbt_byte_identical lib daily resources
 sunrise-sim vanillagen::structure_mobs::tests::ocean_ruin_drowned_match_vanilla lib daily child-process
+sunrise-sim vanillagen::structure_mobs::tests::structure_mob_catalog_is_shared_across_dimensions lib daily resources
 sunrise-sim vanillagen::structure_mobs::tests::structure_zombie_preserves_unknown_profession lib daily resources

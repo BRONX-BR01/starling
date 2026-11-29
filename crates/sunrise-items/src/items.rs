@@ -1347,18 +1347,19 @@ impl Items {
         Ok(items)
     }
 
-    /// Item prototypes and codecs for mob finalization and stack saves.
+    /// The item tags and prototypes used by mob finalization and stack saves.
     pub fn catalog_for_mob_saves(
         root: &Path,
         overlay: &PackOverlay,
         defaults: &ItemDefaults,
     ) -> Result<Self> {
-        let mut items = Self::catalog_items(root, overlay, defaults, |items| {
-            items.load_resource_registries(root, overlay, defaults)
-        })?;
-        items.component_defaults = ingredient_defaults::component_defaults(defaults)?;
-        ingredient_defaults::load_component_damage_registry(root, overlay, &mut items)?;
-        Ok(items)
+        let (catalog, _) = Self::catalog_base(root, overlay, defaults)?;
+        Ok(Self {
+            items: catalog.items,
+            item_tags: catalog.item_tags,
+            component_defaults: ingredient_defaults::component_defaults(defaults)?,
+            ..Self::default()
+        })
     }
 
     /// Build the item catalog for recipe sync against the world's loaded damage
@@ -1384,9 +1385,21 @@ impl Items {
         defaults: &ItemDefaults,
         load_registries: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<Self> {
+        let (mut items, block_items) = Self::catalog_base(root, overlay, defaults)?;
+        items.songs = load_songs(root)?;
+        load_registries(&mut items)?;
+        items.block_items = Arc::new(block_items);
+        Ok(items)
+    }
+
+    fn catalog_base(
+        root: &Path,
+        overlay: &PackOverlay,
+        defaults: &ItemDefaults,
+    ) -> Result<(Self, HashMap<String, String>)> {
         let block_items = ingredient_defaults::block_items(root)?;
         let bindings = BlockBindings::load(root)?;
-        let mut items = Self::load_with(
+        let items = Self::load_with(
             root,
             &HashMap::new(),
             &bindings,
@@ -1395,10 +1408,7 @@ impl Items {
             LoadEntityTags::Prepared,
             |id| block_items.contains_key(id),
         )?;
-        items.songs = load_songs(root)?;
-        load_registries(&mut items)?;
-        items.block_items = Arc::new(block_items);
-        Ok(items)
+        Ok((items, block_items))
     }
 
     fn load_with(
