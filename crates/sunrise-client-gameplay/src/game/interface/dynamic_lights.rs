@@ -81,7 +81,7 @@ impl ClientGame<'_> {
                     let (level, item) = brighter(
                         lum,
                         [m.extra.main_hand_id(), m.extra.off_hand_id()],
-                        m.is_on_fire_with_synced(self.tracked_entity_on_fire(m.id)),
+                        m.is_on_fire_with_synced(self.tracked_entity_on_fire(m.core.id)),
                     );
                     if level == 0 {
                         return None;

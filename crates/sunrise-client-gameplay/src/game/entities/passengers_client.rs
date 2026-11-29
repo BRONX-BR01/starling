@@ -112,8 +112,8 @@ impl ClientGame<'_> {
                 continue;
             };
             for &j in js {
-                let position =
-                    self.remote_rider_position_override(vehicle, self.common.entities.mobs[j].id);
+                let position = self
+                    .remote_rider_position_override(vehicle, self.common.entities.mobs[j].core.id);
                 let mob = &mut self.common.entities.mobs[j];
                 match position {
                     Some(position) => Seat::place_mob(mob, position),

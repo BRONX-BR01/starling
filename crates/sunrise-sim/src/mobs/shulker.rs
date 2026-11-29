@@ -636,7 +636,7 @@ fn block_centre(at: Vec3) -> Vec3 {
 /// Applies `Shulker.setPos` and returns whether a post-first-tick block change occurred.
 pub(super) fn set_pos(m: &mut Mob, at: Vec3) -> bool {
     let old = block_pos(m);
-    m.position = if m.extra.passenger {
+    m.core.position = if m.extra.passenger {
         at
     } else {
         block_centre(at)
@@ -1251,15 +1251,15 @@ mod tests {
         m.extra.passenger = false;
         m.extra.mount = None;
         super::super::living::teleports::snap_to(&mut m, at);
-        assert_eq!(m.position, Vec3::new(63.5, 147.0, -60.5));
+        assert_eq!(m.core.position, Vec3::new(63.5, 147.0, -60.5));
         assert_eq!(m.previous, at);
 
         super::super::living::teleports::snap_to(&mut m, Vec3::new(62.3, 146.4, -60.2));
-        assert_eq!(m.position, Vec3::new(62.5, 146.0, -60.5));
+        assert_eq!(m.core.position, Vec3::new(62.5, 146.0, -60.5));
 
         m.extra.passenger = true;
         super::super::living::teleports::snap_to(&mut m, at);
-        assert_eq!(m.position, at);
+        assert_eq!(m.core.position, at);
 
         let mut other = Mob::new(2, kind(), Vec3::ZERO, 0.0);
         super::super::living::teleports::snap_to(&mut other, at);
@@ -1270,7 +1270,7 @@ mod tests {
     fn dismount_into_another_block_resets_peek_and_syncs() {
         let mut m = shulker();
         m.age = 1;
-        m.position = Vec3::new(62.5, 146.0, -60.5);
+        m.core.position = Vec3::new(62.5, 146.0, -60.5);
         m.extra.counter = 30;
         m.extra.passenger = false;
         super::super::living::teleports::snap_to(&mut m, Vec3::new(63.5, 146.875, -60.5));

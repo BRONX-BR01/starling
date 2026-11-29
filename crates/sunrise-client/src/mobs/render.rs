@@ -2347,7 +2347,7 @@ fn posed_body(
     if let Some(c) = custom
         && let Some(animation) = &c.animation
     {
-        animation.run(m, &s, &mut poses, data.synced_flags(m.id));
+        animation.run(m, &s, &mut poses, data.synced_flags(m.core.id));
     }
     let anchors = custom.map_or(Vec::new(), |c| c.anchors.clone());
     Some((model, poses, anchors))
@@ -2416,7 +2416,7 @@ pub fn render_extra_layers(
         .as_deref()
         .and_then(|layer| layer.animation.as_ref())
     {
-        animation.run(m, &s, &mut poses, data.synced_flags(m.id));
+        animation.run(m, &s, &mut poses, data.synced_flags(m.core.id));
     }
     model_posed(
         m,
@@ -2531,7 +2531,7 @@ pub fn render_equipment_layers(
         .as_deref()
         .and_then(|layer| layer.animation.as_ref())
     {
-        animation.run(m, &s, &mut poses, data.synced_flags(m.id));
+        animation.run(m, &s, &mut poses, data.synced_flags(m.core.id));
     }
     model_posed(
         m,
@@ -2586,7 +2586,7 @@ pub fn render_equipment_layers(
                 layer_poses.reset(part);
                 anim::setup(m, &s, &mut layer_poses, &data.mob_data().animations);
                 if let Some(animation) = custom.and_then(|c| c.animation.as_ref()) {
-                    animation.run(m, &s, &mut layer_poses, data.synced_flags(m.id));
+                    animation.run(m, &s, &mut layer_poses, data.synced_flags(m.core.id));
                 }
                 model_posed(
                     m,
@@ -2783,7 +2783,7 @@ fn render_selected(
         .as_deref()
         .and_then(|layer| layer.animation.as_ref())
     {
-        animation.run(m, &s, poses, data.synced_flags(m.id));
+        animation.run(m, &s, poses, data.synced_flags(m.core.id));
     }
     model_posed(
         m,
@@ -2988,7 +2988,7 @@ fn render_selected(
                 layer_poses.reset(part);
                 anim::setup(m, &s, &mut layer_poses, &data.mob_data().animations);
                 if let Some(animation) = custom.and_then(|c| c.animation.as_ref()) {
-                    animation.run(m, &s, &mut layer_poses, data.synced_flags(m.id));
+                    animation.run(m, &s, &mut layer_poses, data.synced_flags(m.core.id));
                 }
                 model_posed(
                     m,
