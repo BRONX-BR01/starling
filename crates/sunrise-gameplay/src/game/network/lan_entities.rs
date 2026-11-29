@@ -11,19 +11,23 @@ use sunrise_sim::lan::{
 };
 use {sunrise_core::nbt::Tag, sunrise_world::registry::BlockStateId};
 
+#[inline(always)]
 pub(in crate::game::server_side) fn candidate_entity_id(next: u32) -> u32 {
     next + 1
 }
 
+#[inline(always)]
 pub(in crate::game::server_side) fn advance_entity_id_counter(next: &mut u32) {
     *next += 1;
 }
 
+#[inline(always)]
 pub(in crate::game::server_side) fn commit_next_entity_id(next: &mut u32) -> u32 {
     advance_entity_id_counter(next);
     *next
 }
 
+#[inline(always)]
 pub(in crate::game::server_side) fn commit_decoded_entity_id(next: &mut u32, decoded_id: u32) {
     *next = decoded_id;
 }
@@ -36,6 +40,7 @@ pub(in crate::game::server_side) fn assign_entity_id(next: &mut u32, id: &mut u3
     *id
 }
 
+#[inline(always)]
 fn assign_thrown_potion_ids(
     next: &mut u32,
     potions: &mut sunrise_gameplay_common::game::potions_common::PotionState,
@@ -45,6 +50,7 @@ fn assign_thrown_potion_ids(
     }
 }
 
+#[inline(always)]
 fn assign_thrown_eye_ids(
     next: &mut u32,
     end: &mut sunrise_gameplay_common::game::end_state::EndState,
@@ -1217,6 +1223,7 @@ fn push_arrow_meta(
     }
 }
 
+#[inline(always)]
 fn fresh_projectile_pairing_state(
     p: &sunrise_sim::projectiles::Projectile,
     kind: &str,

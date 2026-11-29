@@ -53,10 +53,12 @@ use {
     sunrise_sim::projectiles::Projectile, sunrise_sim::projectiles::ProjectileKind,
 };
 
+#[inline(always)]
 pub(in crate::game::server_side) fn commit_dragon_and_part_ids(next: &mut u32) {
     *next += 9;
 }
 
+#[inline(always)]
 fn commit_pending_dragon_part_ids(next: &mut u32) {
     *next += 8;
 }
