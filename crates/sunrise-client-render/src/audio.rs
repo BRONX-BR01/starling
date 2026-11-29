@@ -480,7 +480,8 @@ pub struct Audio {
     pub listener: [f64; 3],
     listener_orientation: ListenerOrientation,
     pub master: f32,
-    /// Seeds of positional plays (the client level random's `nextLong`).
+    /// Client-side sound-seed generator (`Level.soundSeedGenerator`), separate from
+    /// `ClientLevel.random` (`ParticleEngine::level_random`).
     random: LegacyRandom,
     /// A `SoundSource` index the next sound plays on (`/playsound`).
     source_override: Option<usize>,
@@ -2143,9 +2144,14 @@ impl Audio {
         self.backend.decoder = None;
         self.backend.cache = Arc::new(Mutex::new(SoundCache::default()));
     }
-    /// Reserve the seed of a local level request before its cancellable hooks run.
+    /// Reserve the seed of a client `Level.playSound` request (`Level.soundSeedGenerator.nextLong`)
+    /// before its cancellable hooks run.
     pub fn next_sound_seed(&mut self) -> i64 {
         self.random.next_long()
+    }
+    /// The client's sound-seed stream (`Level.soundSeedGenerator`), separate from `ClientLevel.random`.
+    pub fn sound_seed_random(&mut self) -> &mut LegacyRandom {
+        &mut self.random
     }
     /// Play a sound event at a world position, as `ClientLevel.playLocalSound`
     /// (a `SimpleSoundInstance` seeded from the level random), or relative to

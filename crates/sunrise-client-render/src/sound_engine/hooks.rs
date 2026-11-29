@@ -721,6 +721,20 @@ mod tests {
             assert_eq!(result, PlayResult::Started);
             let resolved = engine.instance(id).unwrap().sound.as_ref().unwrap();
             assert_eq!(resolved.location, variant_for(seed_b));
+
+            // Clearing `seed` to `None` switches back to an unseeded random and still resolves.
+            let mut instance2 = SoundInstance::from_play(&play_req, LegacyRandom::new(seed_a));
+            instance2.seed = Some(seed_a);
+            let id2 = engine.add(instance2, true);
+            let result2 = start(&mut engine, &mut backend, id2, |sound| {
+                let sound = sound.as_mut().unwrap();
+                assert_eq!(sound.seed, Some(seed_a));
+                sound.seed = None;
+            });
+            assert_eq!(result2, PlayResult::Started);
+            let started2 = engine.instance(id2).unwrap();
+            assert_eq!(started2.seed, None);
+            assert!(started2.sound.is_some());
         });
     }
 }

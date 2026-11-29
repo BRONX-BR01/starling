@@ -659,4 +659,123 @@ mod tests {
             );
         });
     }
+
+    /// `Level.playSound(Entity, ...)` paths on the client (`client_play_player_bound_sound`,
+    /// `predict_allay_interaction`, and `play_client_local_sound`) draw their seed from the
+    /// client's `Level.soundSeedGenerator` (`Audio::sound_seed_random`) and leave
+    /// `ClientLevel.random` (`ParticleEngine::level_random`) untouched, whereas
+    /// `play_client_player_sound` (`LocalPlayer.playSound` -> `ClientLevel.playLocalSound`)
+    /// draws from `ClientLevel.random` and leaves `Audio::sound_seed_random` untouched.
+    #[test]
+    #[ignore = "daily"]
+    fn client_level_play_sound_paths_use_sound_seed_generator_not_level_random() {
+        use sunrise_core::geometry::Vec3;
+        use sunrise_core::random::{LegacyRandom, RandomSource as _};
+        use sunrise_gameplay_common::game::level_sounds_common::LevelSound;
+        use sunrise_items::items::ItemStack;
+        use sunrise_sim::first_person_sim::Hand;
+        use sunrise_sim::mobs::Mob;
+
+        super::super::native_entity_refs::tests::with_client_game(|game| {
+            let _server = super::super::native_client_session::tests::logged_client(game);
+            game.common.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                game.common.motion,
+                Vec3::new(1.0, 64.0, 1.0),
+            ));
+
+            *game.client.particles.0.level_random() = LegacyRandom::new(0x1111_2222);
+            *game.client.audio.0.sound_seed_random() = LegacyRandom::new(0x3333_4444);
+            let mut expected_level = LegacyRandom::new(0x1111_2222);
+            let mut expected_seeds = LegacyRandom::new(0x3333_4444);
+
+            // 1. Player-bound sound (`InstrumentItem.play` -> `Level.playSound(Player, Entity, ...)`).
+            game.client_play_player_bound_sound(
+                "minecraft:item.goat_horn.sound.0",
+                SoundSource::Records.index(),
+                8.0,
+                1.0,
+                true,
+            );
+            let _ = expected_seeds.next_long();
+            assert_eq!(
+                game.client.particles.0.level_random().state(),
+                expected_level.state(),
+                "client_play_player_bound_sound leaves ClientLevel.random untouched"
+            );
+            assert_eq!(
+                game.client.audio.0.sound_seed_random().state(),
+                expected_seeds.state(),
+                "client_play_player_bound_sound advances soundSeedGenerator"
+            );
+
+            // 2. Allay interaction (`Allay.mobInteract` -> `Level.playSound(Player, Entity, ...)`).
+            let kind = game
+                .common
+                .res
+                .mob_types()
+                .get("minecraft:allay")
+                .expect("allay mob type")
+                .clone();
+            let allay_index = game.common.mobs.len();
+            game.common
+                .mobs
+                .push(Mob::new(99, kind, Vec3::new(2.0, 64.0, 2.0), 0.0));
+            assert!(
+                game.predict_allay_interaction(
+                    allay_index,
+                    Hand::Main,
+                    Some(ItemStack::new("minecraft:apple", 1)),
+                ),
+                "giving an item to an empty-handed allay predicts Give"
+            );
+            let _ = expected_seeds.next_long();
+            assert_eq!(
+                game.client.particles.0.level_random().state(),
+                expected_level.state(),
+                "predict_allay_interaction leaves ClientLevel.random untouched"
+            );
+            assert_eq!(
+                game.client.audio.0.sound_seed_random().state(),
+                expected_seeds.state(),
+                "predict_allay_interaction advances soundSeedGenerator"
+            );
+
+            // 3. `play_client_local_sound` (`Level.playSound(Player, ...)` — block place, sheep dye,
+            //    wax/transform, door/bucket prediction, game-event sounds).
+            game.play_client_local_sound(
+                LevelSound::new(
+                    "minecraft:entity.arrow.hit_player",
+                    [1.0, 65.0, 1.0],
+                    0.18,
+                    0.45,
+                )
+                .in_source(SoundSource::Players),
+            );
+            let _ = expected_seeds.next_long();
+            assert_eq!(
+                game.client.particles.0.level_random().state(),
+                expected_level.state(),
+                "play_client_local_sound leaves ClientLevel.random untouched"
+            );
+            assert_eq!(
+                game.client.audio.0.sound_seed_random().state(),
+                expected_seeds.state(),
+                "play_client_local_sound advances soundSeedGenerator"
+            );
+
+            // 4. `play_client_player_sound` (`LocalPlayer.playSound` -> `ClientLevel.playLocalSound`).
+            game.play_client_player_sound("minecraft:block.honey_block.slide", 1.0, 1.0);
+            let _ = expected_level.next_long();
+            assert_eq!(
+                game.client.particles.0.level_random().state(),
+                expected_level.state(),
+                "play_client_player_sound advances ClientLevel.random"
+            );
+            assert_eq!(
+                game.client.audio.0.sound_seed_random().state(),
+                expected_seeds.state(),
+                "play_client_player_sound leaves soundSeedGenerator untouched"
+            );
+        });
+    }
 }

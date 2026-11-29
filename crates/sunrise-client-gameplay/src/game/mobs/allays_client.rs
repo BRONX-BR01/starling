@@ -74,7 +74,9 @@ impl crate::game::ClientGame<'_> {
             )
             .in_source(SoundSource::ALL[6]);
             sound.emitter = Some(mob.id);
-            let seed = self.next_client_level_random_long();
+            // `Allay.mobInteract` calls `Level.playSound(Player, Entity, ...)`, which draws
+            // `Level.soundSeedGenerator.nextLong()`, not `ClientLevel.random`.
+            let seed = self.client.audio.0.next_sound_seed();
             self.play_client_level_sound(sound, seed);
         }
         match result {
