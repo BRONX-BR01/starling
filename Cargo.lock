@@ -4838,6 +4838,7 @@ dependencies = [
  "sunrise-audio-input",
  "sunrise-border",
  "sunrise-client-input",
+ "sunrise-client-render",
  "sunrise-command",
  "sunrise-connected",
  "sunrise-core",
