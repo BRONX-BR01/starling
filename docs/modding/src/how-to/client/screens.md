@@ -487,12 +487,42 @@ eight-pixel travel so the scroll stays visible.
 The drawing helpers those widgets use are available to a mod's own controls:
 `DrawContext::scrolling_text` centres a label or slides it on the GUI clock,
 `DrawContext::ellipsize` cuts styled text to a width with `...` (trimming without one when even the
-ellipsis does not fit), `DrawContext::sprite_inscribed` fits a sprite at its aspect ratio, and
+ellipsis does not fit), `DrawContext::wrap_text` splits styled text into lines at a width,
+`DrawContext::sprite_inscribed` fits a sprite at its aspect ratio, `DrawContext::sprite_whole`
+stretches a whole sprite into a rectangle, and
 `DrawContext::draw_menu_background_with_piping` draws the list background with vanilla's header and
 footer separators immediately above and below the panel.
 
 [`Slider`] and [`ScrollPanel`] own in-process callbacks (the change/content functions), so neither
 is a wire type; a mod mounts them rather than serialising them.
+
+### Vanilla controls
+
+The remaining vanilla and NeoForge controls are mounted the same way, with
+`event.widgets.add_widget(Box::new(...))`:
+
+- [`Checkbox`] (`Checkbox::new(rect, label, checked)`) flips on a click or Space/Enter and runs
+  `.on_change(|checked, host| ...)`; `set_checked` edits it silently.
+- [`CycleButton`] (`CycleButton::new(rect, values)`) steps through its values on a click or
+  Space/Enter, wrapping at the end, and runs `.on_change(|index, host| ...)`.
+- [`SelectionList`] (`SelectionList::new(rect, entries)`) is an `ObjectSelectionList`: it owns the
+  scrollbar (wheel, drag, arrow/Page/Home/End), selects a visible row on click, activates it on a
+  double click or Enter/Space, and clips both its drawing and its hit-testing to the viewport.
+  `.row_height(px)`, `.on_select(...)` and `.on_activate(...)` configure it; clicks in the
+  scrollbar column are not row hits.
+- [`ImageWidget`] fits a sprite at its aspect ratio inside its rectangle. NeoForge's resizable
+  texture image, [`ResizableImageWidget`], stretches the whole sprite into it and takes
+  `.tint(argb)`. Both are decoration and take no focus.
+- [`SpriteIconButton`] (`SpriteIconButton::new(rect, icon, label, on_press)`, or `icon_only`) draws
+  nine-sliced button art, its sprite icon and its label, and presses on a click or Space/Enter.
+- [`StringWidget`] is one centred, scrolling line; [`MultiLineTextWidget`] wraps styled text to its
+  width, one line per row, and `.centered(false)` left-aligns the lines. Both take `.color(argb)`
+  and no focus.
+- [`SolidColorWidget`] (`SolidColorWidget::new(rect, argb)`) is NeoForge's plain colour fill.
+
+`Button` already covers NeoForge's `ExtendedButton` (vanilla sprites nine-sliced at any size) and
+`UnicodeGlyphButton` (`.glyph_scale(scale)` on its label); `Slider` and `ScrollPanel` above cover
+`AbstractSliderButton`/`ExtendedSlider` and NeoForge's `ScrollPanel`.
 
 ### Opening a mod screen and synchronous transitions
 

@@ -1,0 +1,15 @@
+ids = [
+  "method:DrawContext::wrap_text",
+  "method:DrawContext::sprite_whole",
+  "type:client::widgets::Checkbox",
+  "type:client::widgets::CycleButton",
+  "type:client::widgets::SelectionList",
+  "type:client::widgets::ImageWidget",
+  "type:client::widgets::ResizableImageWidget",
+  "type:client::widgets::SpriteIconButton",
+  "type:client::widgets::StringWidget",
+  "type:client::widgets::MultiLineTextWidget",
+  "type:client::widgets::SolidColorWidget",
+]
+why = "#5437: the rest of the vanilla and NeoForge screen controls a mod screen lacked. `Checkbox` toggles on click or Space/Enter; `CycleButton` steps through its values with a change callback; `SelectionList` is `ObjectSelectionList` with a selected row, clipped drawing and hit-testing, and wheel, scrollbar-drag and keyboard navigation; `ImageWidget` fits a sprite at its aspect ratio while `ResizableImageWidget` stretches a whole sprite with a tint; `SpriteIconButton` draws nine-sliced button art with an icon and label; `StringWidget` and `MultiLineTextWidget` draw single and wrapped styled labels; `SolidColorWidget` fills an ARGB rectangle. `DrawContext` gains `wrap_text` (`textWithWordWrap`'s layout) and `sprite_whole` (`blitSprite` stretched). All are mounted `ScreenWidget`s, so the engine keeps focus, Tab traversal and input dispatch, and colours cross the drawing boundary as ARGB. New surface only: no existing call or widget changes."
+migrate = "Nothing to change for existing mods. Rebuild native mods against the updated SDK to mount the new widgets with ScreenWidgets::add_widget, or to call DrawContext::wrap_text and DrawContext::sprite_whole; `wrap_text` returns `TextFormError`."
