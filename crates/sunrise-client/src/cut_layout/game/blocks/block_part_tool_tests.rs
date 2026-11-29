@@ -105,6 +105,59 @@ fn a_block_part_allows_replaces_or_denies_a_tool_action_and_a_preview_changes_no
                 "{block}: the part hears the real action"
             );
         }
+
+        // Vetoed rotated candidate: a `minecraft:rotated` axe provider draws once
+        // (`next_int_bound(6)`) from the level random before the birch-log part cancels the
+        // action; no block changes, and that exact draw must remain consumed.
+        use serde_json::json;
+        use sunrise_core::random::RandomSource as _;
+        use sunrise_sim::block_transform::Transformers;
+        let rotated_axe = json!([
+            {
+                "block_state_provider": {
+                    "type": "minecraft:rotated",
+                    "state": {
+                        "type": "minecraft:rule_based",
+                        "rules": [{
+                            "if_true": {
+                                "type": "minecraft:matching_blocks",
+                                "blocks": "minecraft:birch_log"
+                            },
+                            "then": { "id": "minecraft:stripped_birch_log" }
+                        }]
+                    }
+                },
+                "sound": "minecraft:item.axe.strip"
+            }
+        ]);
+        let previous_transformers = game.common.res.transformers();
+        let transformers =
+            Transformers::build([("minecraft:axe", &rotated_axe)], registry).unwrap();
+        game.common.res.set_transformers(Arc::new(transformers));
+        let birch_pos = [2, 64, 0];
+        let mut expected = game.world.random.clone();
+        expected.next_int_bound(6).unwrap();
+        let acted = game.as_guest(12, |game| {
+            game.use_block_transformer(&axe, &hit_on(birch_pos))
+                .unwrap()
+        });
+        game.common.res.set_transformers(previous_transformers);
+        assert!(!acted.unwrap(), "birch_log rotated veto: acted");
+        assert_eq!(
+            game.world.block(birch_pos[0], birch_pos[1], birch_pos[2]),
+            state("minecraft:birch_log"),
+            "birch_log rotated veto: block unchanged"
+        );
+        assert_eq!(
+            mod_platform::__private::part_tests::take_tool_simulations(),
+            vec![false],
+            "birch_log rotated veto: part heard real action"
+        );
+        assert_eq!(
+            game.world.random.state(),
+            expected.state(),
+            "level random must advance by exactly the rotation draw when the part vetoes the action"
+        );
     });
 }
 
@@ -202,22 +255,6 @@ fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_nei
                 "update_from_neighbors": false,
                 "consume_on_use": false,
                 "item_damage_per_use": 2
-            },
-            {
-                "block_state_provider": {
-                    "type": "minecraft:rotated",
-                    "state": {
-                        "type": "minecraft:rule_based",
-                        "rules": [{
-                            "if_true": {
-                                "type": "minecraft:matching_blocks",
-                                "blocks": "minecraft:bedrock"
-                            },
-                            "then": { "id": "minecraft:oak_log" }
-                        }]
-                    }
-                },
-                "sound": "minecraft:item.axe.strip"
             }
         ]);
         let transformers = Transformers::build([("test:wand", &wand_rules)], registry).unwrap();
@@ -340,31 +377,6 @@ fn block_transform_applies_consume_on_use_for_stackable_tool_and_update_from_nei
             );
         })
         .unwrap();
-
-        // 6. A `minecraft:rotated` provider with no fixed direction draws once (`next_int_bound(6)`)
-        //    from the level random before its nested rule misses; that exact draw must remain
-        //    consumed on the level random with no extra or discarded draws.
-        use sunrise_core::random::RandomSource as _;
-        game.world
-            .set(6, 64, 0, state("minecraft:cobblestone"))
-            .unwrap();
-        let mut expected = game.world.random.clone();
-        expected.next_int_bound(6).unwrap();
-        game.as_guest(12, |game| {
-            let held = game.common.inventory[0].clone().unwrap();
-            assert!(
-                !game
-                    .use_block_transformer(&held, &hit_on([6, 64, 0]))
-                    .unwrap(),
-                "rotated provider with non-matching nested rule must miss on cobblestone"
-            );
-        })
-        .unwrap();
-        assert_eq!(
-            game.world.random.state(),
-            expected.state(),
-            "level random must advance by exactly the rotation draw on a rotated provider miss"
-        );
     });
 }
 
