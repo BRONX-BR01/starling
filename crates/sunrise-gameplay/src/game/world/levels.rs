@@ -936,6 +936,15 @@ impl Levels {
         }
     }
 
+    pub(in crate::game::server_side) fn install_attachment_codec_context(
+        &self,
+        codec: sunrise_mod_runtime::attachments::SharedCodecContext,
+    ) {
+        for level in self.parked.values() {
+            level.save.install_codec_context(codec.clone());
+        }
+    }
+
     /// The generators of the parked levels, for the world snapshots their workers read.
     pub(in crate::game::server_side) fn parked_terrains(
         &self,
@@ -1145,6 +1154,7 @@ impl crate::game::ServerGame<'_> {
             self.server.save.0.save_failure_reporter().clone(),
         )?;
         self.bind_chunk_disk_worker(&save, dim);
+        self.install_save_codec_context(&save);
         save.install_profession_snapshot(self.stations().professions.clone());
         if let Some(terrain) = &locator {
             terrain.set_mob_maps(self.mob_map_snapshot());
@@ -1313,7 +1323,7 @@ impl crate::game::ServerGame<'_> {
 
     /// Stream the level in place until each chunk its tickets make block
     /// ticking is a ticking chunk (lit, with its neighbours loaded).
-    fn wait_for_ticket_chunks(&mut self, deadline: Instant) {
+    pub(in crate::game::server_side) fn wait_for_ticket_chunks(&mut self, deadline: Instant) {
         // Forced chunks are checked two chunks out (their ticket block ticks one).
         // A `PORTAL` ticket's chunks are streamed as an area of their own (the
         // network tick does it, which hasn't run yet), whose chunks out to its
@@ -1356,6 +1366,11 @@ impl crate::game::ServerGame<'_> {
     /// Exchange the level in place with `p`.
     fn swap_level(&mut self, p: &mut Parked) {
         use std::mem::swap;
+        // Caches registered while this level was in place must re-check once it is parked.
+        self.common
+            .world
+            .capability_generations
+            .invalidate_all_listeners();
         swap(&mut self.common.world, &mut p.world);
         // The carrier first-use gate belongs to the world, not the
         // level: a level swap keeps it.
