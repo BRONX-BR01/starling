@@ -43,6 +43,27 @@ pub trait EntityMovementWorld {
     ) -> Result<(), Self::Error> {
         Ok(())
     }
+    /// Allocation-free check matching `!self.entity_collisions(entity, bounds)?.is_empty()`.
+    fn has_entity_collision(
+        &mut self,
+        entity: EntityIdentity,
+        bounds: Aabb,
+    ) -> Result<bool, Self::Error> {
+        Ok(!self.entity_collisions(entity, bounds)?.is_empty())
+    }
+    /// Allocation-free check matching whether any `moving_colliders` entry intersects `bounds`.
+    fn has_moving_collider(
+        &mut self,
+        entity: EntityIdentity,
+        bounds: Aabb,
+    ) -> Result<bool, Self::Error> {
+        let mut colliders = Colliders::take();
+        self.moving_colliders(entity, bounds, &mut colliders.0)?;
+        Ok(colliders
+            .0
+            .iter()
+            .any(|collider| collider.intersects(bounds)))
+    }
 }
 
 thread_local! {
@@ -187,21 +208,15 @@ where
     )? {
         return Ok(false);
     }
-    if !world
-        .entity_collisions(request.entity, request.bounds)
+    if world
+        .has_entity_collision(request.entity, request.bounds)
         .map_err(CollisionScanError::World)?
-        .is_empty()
     {
         return Ok(false);
     }
-    let mut colliders = Colliders::take();
-    world
-        .moving_colliders(request.entity, request.bounds, &mut colliders.0)
-        .map_err(CollisionScanError::World)?;
-    if colliders
-        .0
-        .iter()
-        .any(|collider| collider.intersects(request.bounds))
+    if world
+        .has_moving_collider(request.entity, request.bounds)
+        .map_err(CollisionScanError::World)?
     {
         return Ok(false);
     }
