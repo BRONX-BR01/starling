@@ -120,7 +120,12 @@ fn prepare_with_role(
     }
     #[cfg(test)]
     let blocks = forward.iter().map(|state| state.block()).collect();
-    let mod_tickers = prepare_mod_tickers(registry, &forward, role);
+    let mod_tickers = prepare_mod_tickers(
+        registry,
+        &forward,
+        role,
+        sunrise_game_data::block_entity_types::current(),
+    );
     Ok(Arc::new(Index {
         forward,
         mod_tickers,
@@ -142,19 +147,12 @@ pub fn mod_ticker_states(side: LogicalSide) -> Arc<ModTickerStates> {
     )
 }
 
-/// Bake `EntityBlock.getTicker` for the registered type and every state of its accepted blocks.
+/// Bake `EntityBlock.getTicker` for each registered type and every state of its accepted blocks,
+/// over an explicit type table so a test bakes without installing one process-wide.
+///
+/// The bake covers both logical sides in a process with a client, and only the server on a
+/// dedicated server (`role`); `None` is a process that may host either.
 fn prepare_mod_tickers(
-    registry: &BlockRegistry,
-    values: &[BlockState],
-    role: Option<crate::game::execution_role::ExecutionRole>,
-) -> [Arc<ModTickerStates>; 2] {
-    use sunrise_game_data::block_entity_types;
-    prepare_mod_tickers_with(registry, values, role, block_entity_types::current())
-}
-
-/// [`prepare_mod_tickers`] over an explicit type table, so a test bakes without installing one
-/// process-wide.
-fn prepare_mod_tickers_with(
     registry: &BlockRegistry,
     values: &[BlockState],
     role: Option<crate::game::execution_role::ExecutionRole>,
@@ -557,7 +555,7 @@ mod integrated_server_ticker_tests {
             Some(ExecutionRole::IntegratedServer),
             None,
         ] {
-            let tables = prepare_mod_tickers_with(&registry, &values, role, types);
+            let tables = prepare_mod_tickers(&registry, &values, role, types);
             assert_eq!(
                 tables[0].get(&entry),
                 Some(&Ticking::Yes),
@@ -569,7 +567,7 @@ mod integrated_server_ticker_tests {
                 "client table for {role:?}"
             );
         }
-        let dedicated = prepare_mod_tickers_with(
+        let dedicated = prepare_mod_tickers(
             &registry,
             &values,
             Some(ExecutionRole::DedicatedServer),
