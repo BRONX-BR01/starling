@@ -2517,7 +2517,6 @@ impl Items {
         };
         ctx.roll_root(Some(id), table, random)
     }
-    #[allow(clippy::too_many_arguments)]
     fn entity_interact_roll<R: RandomSource>(
         &self,
         id: &str,

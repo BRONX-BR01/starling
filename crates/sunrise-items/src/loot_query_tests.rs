@@ -986,8 +986,6 @@ fn an_entity_interact_drop_selects_target_and_interacting_entities() {
                 actor.map(|a| (a, matcher)),
                 None,
                 &mut LegacyRandom::new(0),
-                &mut crate::random_sequences::RandomSequences::default(),
-                0,
             )
             .len()
     };
