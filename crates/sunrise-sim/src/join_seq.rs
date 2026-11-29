@@ -2047,10 +2047,17 @@ mod tests {
         let second = residency::Identity::new(2, list[1].join).unwrap();
         changes(&journal);
         drop(list);
-        assert_eq!(
-            *on_drop.borrow(),
-            [(1, vec![Remove(first), Remove(second)]), (2, vec![])]
-        );
+        // Whichever owner drops first, both removals are already published, in list order, and
+        // the second owner finds nothing left.
+        {
+            let drops = on_drop.borrow();
+            assert_eq!(drops.len(), 2);
+            assert_eq!(drops[0].1, [Remove(first), Remove(second)]);
+            assert!(drops[1].1.is_empty());
+            let mut ids = [drops[0].0, drops[1].0];
+            ids.sort_unstable();
+            assert_eq!(ids, [1, 2]);
+        }
 
         on_drop.borrow_mut().clear();
         let mut slot = ResidentSlot::default();
