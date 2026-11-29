@@ -129,9 +129,10 @@ fn issue_6853_out_of_range_stop_keeps_the_active_dig() {
 /// A hosted game with guest 1 at the origin, in reach of `pos` on an empty chunk, facing it.
 fn dig_game<'a>(
     resources: &'a mut Option<std::sync::Arc<sunrise_gameplay_common::game::Resources>>,
-) -> crate::game::ServerGame<'a> {
-    let mut game = crate::game::game_tests::tests::server_game(resources);
-    let _rx = crate::game::lan::world_spawn_sync_tests::host_for(&mut game);
+) -> crate::game::game_tests::tests::TestServerGame<'a> {
+    let mut fixture = crate::game::game_tests::tests::server_game(resources);
+    let game = fixture.game_mut();
+    let _rx = crate::game::lan::world_spawn_sync_tests::host_for(game);
     game.server.lan.as_mut().unwrap().hub.guests.update(0, |g| {
         g.dimension = "minecraft:overworld".into();
         g.position = [0.5, 64.0, 0.5];
@@ -141,7 +142,7 @@ fn dig_game<'a>(
     game.world
         .chunks
         .insert((0, 0), Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)));
-    game
+    fixture
 }
 
 fn action(game: &mut crate::game::ServerGame<'_>, action: i32, pos: [i32; 3], sequence: i32) {
@@ -167,7 +168,8 @@ fn issue_7119_a_guest_turned_creative_keeps_its_dig_and_breaks_nothing_on_the_ti
         return;
     }
     let mut resources = None;
-    let mut game = dig_game(&mut resources);
+    let mut fixture = dig_game(&mut resources);
+    let game = fixture.game_mut();
     let stone = game
         .pack
         .assets
@@ -176,7 +178,7 @@ fn issue_7119_a_guest_turned_creative_keeps_its_dig_and_breaks_nothing_on_the_ti
         .unwrap();
     let pos = [2, 64, 0];
     game.world.set(pos[0], pos[1], pos[2], stone).unwrap();
-    action(&mut game, 0, pos, 1);
+    action(game, 0, pos, 1);
     assert!(
         game.server.lan.as_ref().unwrap().play[&1].digging.is_some(),
         "the survival START began a dig"
@@ -211,7 +213,8 @@ fn issue_7119_an_instant_start_arms_no_dig() {
         return;
     }
     let mut resources = None;
-    let mut game = dig_game(&mut resources);
+    let mut fixture = dig_game(&mut resources);
+    let game = fixture.game_mut();
     let torch = game
         .pack
         .assets
@@ -220,7 +223,7 @@ fn issue_7119_an_instant_start_arms_no_dig() {
         .unwrap();
     let pos = [2, 64, 0];
     game.world.set(pos[0], pos[1], pos[2], torch).unwrap();
-    action(&mut game, 0, pos, 1);
+    action(game, 0, pos, 1);
     assert!(
         game.common
             .res
@@ -237,7 +240,7 @@ fn issue_7119_an_instant_start_arms_no_dig() {
     }
     // A torch planted in the same place survives the guest's STOP and the next ticks.
     game.world.set(pos[0], pos[1], pos[2], torch).unwrap();
-    action(&mut game, 3, pos, 2);
+    action(game, 3, pos, 2);
     for _ in 0..3 {
         game.tick_guests();
     }
