@@ -13,6 +13,10 @@ pub trait GeoModel: Send + Sync + 'static {
     fn model_resource(&self) -> String;
 
     /// Resource ID of the texture sprite (e.g. `"mymod:entity/dragon"`).
+    ///
+    /// Textures outside standard atlas directories (e.g. `textures/armor/` or `textures/geo/`)
+    /// must be added via a `single` or `directory` entry in `assets/minecraft/atlases/blocks.json`
+    /// (see the crate root docs for an example).
     fn texture_resource(&self) -> String;
 
     /// Resource ID of the `.animation.json` file (e.g. `"mymod:animations/entity/dragon.animation.json"`).
