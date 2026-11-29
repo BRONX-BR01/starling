@@ -327,7 +327,9 @@ mod update_tags_rebind_tests {
     ) -> Vec<(String, Option<sunrise_core::nbt::Tag>)> {
         let definition = serde_json::json!({ "supported_items": supported_items });
         vec![(
-            "minecraft:sharpness".into(),
+            // Not a vanilla id: the client table binds only the server's entries it lacks
+            // (`Enchantments::with_entries`), so a vanilla id would bind nothing.
+            "test:sharper".into(),
             Some(sunrise_game_data::scoreboard::json_to_tag(&definition)),
         )]
     }
