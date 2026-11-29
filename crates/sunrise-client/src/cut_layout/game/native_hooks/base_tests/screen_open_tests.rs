@@ -1279,8 +1279,9 @@ fn child_screen_lifecycle_parent_stack_veto_hdr_chain_and_first_click() {
 
         // 1) Video Settings with Video+ off: startup gate + vanilla Graphics API row intact, no Video+ button.
         with_mods(Arc::from([]), || {
-            // Startup-gate ordering: with no provider mod, saved overrides stay gated to vanilla defaults
-            // before worker_threads() / translucent_batching / hdr_smooth_gradients / render_distance are read.
+            // The gate as a state function: with no provider mod, `gate_render_overrides(false)` gives
+            // the vanilla effective values and `true` restores the saved ones. This does not check that
+            // startup calls it before those settings are read.
             let mut gated = sunrise_client::settings::Settings::default();
             gated.set_render_distance(64);
             gated.sunrise.workers = 6;
@@ -1314,15 +1315,10 @@ fn child_screen_lifecycle_parent_stack_veto_hdr_chain_and_first_click() {
                 "no Video+ button should mount when Video+ is off"
             );
             assert!(
-                widgets
-                    .children()
-                    .iter()
-                    .any(|c| c.message.as_ref().is_some_and(|m| {
-                        let s = format!("{m:?}");
-                        s.contains("Graphics API")
-                            || s.contains("options.graphicsApi")
-                            || s.contains("preferredGraphicsBackend")
-                    })),
+                widgets.children().iter().any(|c| c
+                    .message
+                    .as_ref()
+                    .is_some_and(|m| format!("{m:?}").contains("options.graphicsApi"))),
                 "vanilla Graphics API row must stay on Video Settings when Video+ is off; widgets={:?}",
                 widgets
                     .children()
