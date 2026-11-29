@@ -419,13 +419,13 @@ impl SkullSkin {
         // One decode of the profile picks both the texture and whether it is
         // `Dynamic`. A profile `ResolvableProfile.CODEC` rejects leaves the
         // skull without one (`SkullBlockEntity.loadAdditional`): no skin, no
-        // lookup, no skin patch, and the default skin.
+        // lookup, no skin patch, and `DefaultPlayerSkin.getDefaultSkin`.
         let Some(decoded) = crate::profile_lookup::skull_profile_nbt(profile) else {
             return Self {
                 download: None,
                 dynamic: None,
                 texture: None,
-                fallback: "entity/player/slim/steve",
+                fallback: crate::profile_lookup::DEFAULT_SKIN,
             };
         };
         let download = decoded
@@ -448,14 +448,14 @@ impl SkullSkin {
         // A `Dynamic` profile (a name or id only) resolves through the
         // services when the skull is drawn.
         let dynamic = decoded.dynamic;
-        // DefaultPlayerSkin.get(id), or getDefaultSkin (slim steve) without an id.
+        // DefaultPlayerSkin.get(id), or getDefaultSkin without an id.
         let fallback = crate::profile_lookup::profile_uuid_nbt(profile)
             .or_else(|| {
                 crate::profile_lookup::nbt_text(profile.get("name"))
                     .map(|name| sunrise_protocol::crypto::offline_uuid(&name))
             })
             .map_or(
-                "entity/player/slim/steve",
+                crate::profile_lookup::DEFAULT_SKIN,
                 crate::profile_lookup::default_skin,
             );
         Self {
