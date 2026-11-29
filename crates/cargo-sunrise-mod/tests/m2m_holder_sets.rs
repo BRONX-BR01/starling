@@ -80,7 +80,7 @@ impl mod_api::Hooks for HsProvider {
 }
 "#;
 
-const CONSUMER_SOURCE: &str = r##"
+const CONSUMER_SOURCE: &str = r###"
 #[derive(Default)]
 struct HsConsumer;
 
@@ -176,7 +176,7 @@ impl mod_api::Hooks for HsConsumer {
         .unwrap();
         std::fs::write(
             pack.join("data/hs_consumer/hs_consumer/block_rule/bad_missing.json"),
-            r#"{"allowed":{"type":"hs_provider:tag_without","tag":"#hs_consumer:nonexistent_tag","without":[]}}"#,
+            r##"{"allowed":{"type":"hs_provider:tag_without","tag":"#hs_consumer:nonexistent_tag","without":[]}}"##,
         )
         .unwrap();
         assert!(
@@ -196,7 +196,7 @@ impl mod_api::Hooks for HsConsumer {
         std::process::exit(0);
     }
 }
-"##;
+"###;
 
 #[test]
 #[ignore = "daily"]
