@@ -5420,3 +5420,89 @@ fn closing_overlay_preserves_revealed_screen_widgets_without_reinit() {
         });
     });
 }
+
+/// #7385: a mounted text field's formatter (`EditBox.addFormatter`) draws and narrates in place of
+/// the value. A field holding `hunter2` behind a one-`*`-per-character mask draws exactly as the
+/// stock edit box holding `*******`, narrates `*******`, and keeps `hunter2` as its value.
+#[test]
+#[ignore = "daily"]
+fn a_text_field_formatter_draws_and_narrates_in_place_of_the_value() {
+    if run_fresh_cases(
+        "cut_layout::game::client_side::native_hooks_client::base::screen_widgets_tests::a_text_field_formatter_draws_and_narrates_in_place_of_the_value",
+        "SUNRISE_WIDGET_FORMATTER_CHILD",
+        &["masked"],
+    ) {
+        return;
+    }
+    use std::time::{Duration, Instant};
+    use sunrise_client::widgets;
+    use sunrise_client::widgets::What;
+    use sunrise_client_gameplay::game::screen_widgets::MountedWidgetKind;
+    struct Secret;
+    #[mod_api::__subscriptions]
+    impl Hooks for Secret {
+        fn screen_init_post(&self, _: &dyn ClientHost, event: &mut ScreenInitPostEvent<'_>) {
+            if event.screen.id != "paused" {
+                return;
+            }
+            let field = event.widgets.add_text_field(
+                TextField::new([10.0, 40.0, 120.0, 20.0], 32)
+                    .value("hunter2")
+                    .formatter(|run, _| ApiText::literal("*".repeat(run.chars().count()))),
+            );
+            event.widgets.set_initial_focus(field);
+        }
+    }
+    with_mods(
+        vec![ModEntry::new("secret_field", Box::new(Secret))].into(),
+        || {
+            with_client_game(|game| {
+                game.set_screen(Screen::Paused);
+                game.client.cursor = (1.0, 1.0);
+                let focus_time = Instant::now();
+                game.with_mounted_widget(0, |_, entry| {
+                    let MountedWidgetKind::TextField { edit_box, .. } = &mut entry.kind else {
+                        panic!("expected the secret text field")
+                    };
+                    assert_eq!(edit_box.value, "hunter2", "the value is untouched");
+                    edit_box.reset_blink_at(focus_time);
+                });
+                let visible_at = focus_time + Duration::from_millis(299);
+                widgets::set_narrating(true);
+                widgets::begin_screen(|| widgets::ScreenInfo::new("paused", ""));
+                let mut ours = HudBatch::scratch([320, 240]);
+                game.draw_mounted_screen_widgets_at(&mut ours, visible_at);
+                widgets::end_frame(1);
+                widgets::set_narrating(false);
+                let narration = widgets::take_last_narration();
+
+                let mut stock = HudBatch::scratch([320, 240]);
+                let mut stock_field = sunrise_client::ui::EditBox::new(10.0, 40.0, 120.0, 20.0);
+                stock_field.max_length = 32;
+                stock_field.set_value("*******");
+                stock_field.focused = true;
+                stock_field.reset_blink_at(focus_time);
+                stock_field.draw_at(&mut stock, &game.client.gui.atlas, None, visible_at);
+                assert!(!stock.vertices.is_empty());
+                assert_eq!(
+                    bytemuck::cast_slice::<_, u8>(&ours.vertices),
+                    bytemuck::cast_slice::<_, u8>(&stock.vertices),
+                    "the mask draws as the stock field holding the masked text"
+                );
+                assert!(
+                    narration.items.iter().any(
+                        |item| matches!(&item.what, What::EditBox { value, .. } if value == "*******")
+                    ),
+                    "the masked text is narrated: {:?}",
+                    narration.items.iter().map(|item| &item.what).collect::<Vec<_>>()
+                );
+                assert!(
+                    !narration.items.iter().any(
+                        |item| matches!(&item.what, What::EditBox { value, .. } if value.contains("hunter2"))
+                    ),
+                    "the secret is never narrated"
+                );
+            });
+        },
+    );
+}
