@@ -34,7 +34,7 @@ impl ClientGame<'_> {
         rect: [f32; 4],
         color: u32,
     ) {
-        let [a, r, g, b] = color.to_be_bytes();
+        let color = text_color(color);
         sunrise_client::ui::nine_slice(
             batch,
             &self.client.gui.atlas,
@@ -43,8 +43,28 @@ impl ClientGame<'_> {
             rect[1],
             rect[2],
             rect[3],
-            rgba(r, g, b, a),
+            color,
         );
+    }
+    /// Draw the whole sprite `name` stretched into `rect`, tinted by ARGB `tint`.
+    /// `GuiGraphics.blitSprite`; false when the sprite is unknown or the rectangle has no area.
+    pub(in crate::game) fn native_sprite_whole(
+        &self,
+        batch: &mut HudBatch,
+        name: &str,
+        rect: [f32; 4],
+        tint: Option<u32>,
+    ) -> bool {
+        if !rect.iter().all(|v| v.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
+            return false;
+        }
+        let Some([sw, sh]) = self.gui_sprite_pixels(name) else {
+            return false;
+        };
+        if sw <= 0.0 || sh <= 0.0 {
+            return false;
+        }
+        self.native_sprite(batch, name, [0.0, 0.0, sw, sh], rect, tint)
     }
     /// A vanilla tooltip at the cursor, in GUI pixels.
     pub(in crate::game) fn native_gui_tooltip(
@@ -95,6 +115,19 @@ impl ClientGame<'_> {
         }
         let measure = sunrise_client::screen_draw::Measure(&self.client.gui.atlas.font);
         sunrise_client::screen_draw::ellipsize(&measure, text, width)
+    }
+    /// `GuiGraphicsExtractor.textWithWordWrap`'s layout: the lines `text` wraps to at `width`.
+    pub(in crate::game) fn native_wrap_text(&self, text: &Text, width: f32) -> Vec<Text> {
+        if !width.is_finite() || width <= 0.0 {
+            return Vec::new();
+        }
+        // `ComponentRenderUtils.wrapComponents` takes whole GUI pixels.
+        let width = width.floor() as i32;
+        if width <= 0 {
+            return Vec::new();
+        }
+        let measure = sunrise_client::screen_draw::Measure(&self.client.gui.atlas.font);
+        measure.split(text, width)
     }
     /// Draw sprite `name` at its largest aspect-correct size inside `rect`, centred.
     pub(in crate::game) fn native_sprite_inscribed(
@@ -152,6 +185,13 @@ fn text_color(argb: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn argb_colours_reach_hud_painters_as_abgr() {
+        // A DrawContext colour is 0xAARRGGBB; the HUD batch packs 0xAABBGGRR.
+        assert_eq!(text_color(0xFF33_66CC), 0xFFCC_6633);
+        assert_eq!(text_color(0x8012_3456), 0x8056_3412);
+    }
 
     #[test]
     #[ignore = "daily"]

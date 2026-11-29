@@ -245,9 +245,24 @@ impl DrawContext for GameDrawContext<'_, '_> {
         sunrise_sim::api_text::to_api(&text)
     }
     #[inline]
+    fn wrap_text(
+        &self,
+        text: &Text,
+        width: f32,
+    ) -> Result<Vec<Text>, mod_api::text::TextFormError> {
+        let text = text.try_into_engine(&())?;
+        let lines = self.game.native_wrap_text(&text, width);
+        lines.iter().map(sunrise_sim::api_text::to_api).collect()
+    }
+    #[inline]
     fn sprite_inscribed(&mut self, name: &str, rect: [f32; 4]) -> bool {
         self.game
             .native_sprite_inscribed(&mut *self.surface, name, rect)
+    }
+    #[inline]
+    fn sprite_whole(&mut self, name: &str, dst: [f32; 4], tint: Option<u32>) -> bool {
+        self.game
+            .native_sprite_whole(&mut *self.surface, name, dst, tint)
     }
     #[inline]
     fn tiled_sprite(&mut self, sprite: &str, rect: [f32; 4], size: f32, argb: u32) -> bool {
