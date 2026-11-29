@@ -6547,6 +6547,76 @@ def nautilus_saved_sitting():
 
 
 
+def item_equipment_slot_access():
+    """LivingEntity.createEquipmentSlotAccess: /item refuses a stack in a chest,
+    legs, feet, body or saddle slot unless getEquipmentSlotForItem names that
+    slot, and that is the item's equippable slot only where canUseSlot allows
+    it. Pigs and striders take a saddle grown, AbstractHorse grown and tamed
+    (Horse and Llama allow every slot, a camel is always tamed), a nautilus
+    grown and tamed, happy ghasts and sulfur cubes a body item grown; a sulfur
+    cube puts a swallowable item in its body whatever its age. A player
+    (getSlot 105 and 106) allows every slot (#349)."""
+    owner = 'Owner:[I;1,2,3,4]'
+    cases = [
+        ('pig', 'Age:-24000', 'saddle', 'saddle'),
+        ('pig', '', 'saddle', 'saddle'),
+        ('strider', 'Age:-24000', 'saddle', 'saddle'),
+        ('strider', '', 'saddle', 'saddle'),
+        ('donkey', '', 'saddle', 'saddle'),
+        ('donkey', 'Tame:1b,Age:-24000', 'saddle', 'saddle'),
+        ('donkey', 'Tame:1b', 'saddle', 'saddle'),
+        ('mule', '', 'saddle', 'saddle'),
+        ('camel', '', 'saddle', 'saddle'),
+        ('camel', 'Age:-24000', 'saddle', 'saddle'),
+        ('horse', '', 'saddle', 'saddle'),
+        ('horse', 'Age:-24000', 'saddle', 'saddle'),
+        ('llama', 'Age:-24000', 'armor.body', 'white_carpet'),
+        ('nautilus', '', 'saddle', 'saddle'),
+        ('nautilus', owner, 'saddle', 'saddle'),
+        ('nautilus', owner, 'armor.body', 'iron_nautilus_armor'),
+        ('happy_ghast', 'Age:-24000', 'armor.body', 'white_harness'),
+        ('happy_ghast', '', 'armor.body', 'white_harness'),
+        ('sulfur_cube', 'Age:-24000', 'armor.body', 'wolf_armor'),
+        ('sulfur_cube', '', 'armor.body', 'wolf_armor'),
+        ('sulfur_cube', 'Age:-24000', 'armor.body', 'stone'),
+        ('sulfur_cube', '', 'saddle', 'stone'),
+        ('sulfur_cube', '', 'saddle', 'saddle'),
+        ('zombie', '', 'armor.chest', 'stone'),
+        ('zombie', '', 'armor.chest', 'iron_chestplate'),
+        ('zombie', '', 'saddle', 'saddle'),
+    ]
+    ops = [*setup('/gamemode creative', '/clear @s')]
+    for n, (kind, nbt, slot, item) in enumerate(cases):
+        tag = f'slot_access_{n}'
+        extra = f',{nbt}' if nbt else ''
+        ops += setup(f'/summon minecraft:{kind} {4.5 + 3 * n} 210 40.5 '
+                     f'{{NoAI:1b,NoGravity:1b,Silent:1b,Tags:["{tag}"]{extra}}}')
+        ops += [
+            cmd(f'/item replace entity @e[tag={tag},limit=1] {slot} with minecraft:{item}'),
+            cmd(f'/execute if items entity @e[tag={tag},limit=1] {slot} *'),
+        ]
+    # A copy from a source asks the same predicate.
+    ops += [
+        cmd('/item replace entity @s weapon.mainhand with minecraft:saddle'),
+        cmd('/item replace entity @e[tag=slot_access_0,limit=1] saddle from entity @s weapon.mainhand'),
+        cmd('/item replace entity @e[tag=slot_access_1,limit=1] saddle from entity @s weapon.mainhand'),
+        cmd('/execute if items entity @e[tag=slot_access_0,limit=1] saddle *'),
+    ]
+    for slot, item in [('armor.body', 'stone'), ('saddle', 'stone'), ('armor.body', 'saddle'),
+                       ('saddle', 'wolf_armor'), ('armor.body', 'wolf_armor'),
+                       ('saddle', 'saddle'), ('armor.body', 'stone')]:
+        ops += [
+            cmd(f'/item replace entity @s {slot} with minecraft:{item}'),
+            cmd(f'/execute if items entity @s {slot} minecraft:{item}'),
+        ]
+    ops += [
+        cmd('/item replace entity @s armor.body with minecraft:air'),
+        cmd('/item replace entity @s saddle with minecraft:air'),
+        *setup('/clear @s', *[f'/kill @e[tag=slot_access_{n}]' for n in range(len(cases))]),
+    ]
+    return ops
+
+
 def zombie_nautilus_ignored_age():
     """Ignored zombie-nautilus age keys must not survive raw NBT (#9082).
 
@@ -9449,6 +9519,7 @@ def groups():
         ('client commands', client_commands()),
         ('game state', game_state()),
         ('player state', player_state()),
+        ('item equipment slot access', item_equipment_slot_access()),
         ('experience level boundaries', experience_level_boundaries()),
         ('blocks and border', world_blocks()),
         ('setblock destroy air', setblock_destroy_air()),
