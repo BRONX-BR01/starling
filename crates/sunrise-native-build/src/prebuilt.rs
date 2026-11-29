@@ -1020,7 +1020,7 @@ pub fn compile(
     let mut identities = super::library_record::Identities::default();
     validate_and_seed_builtins(
         &sdk,
-        &projects,
+        projects,
         &resolution.order,
         &libraries,
         &mut identities,
