@@ -250,6 +250,9 @@ pub const HOPPER_SLOTS: usize = 5;
 /// chests hold a `ChestBlockEntity`, shulker boxes of every colour a
 /// `ShulkerBoxBlockEntity`.
 pub fn default_name_key(block: &str) -> Option<&'static str> {
+    // A mod block answers as its stock template, and a mod's own container (whatever
+    // its name ends in) has no stock title.
+    let block = vanilla_factory(crate::block_entity_types::factory_block(block))?;
     Some(match block {
         "minecraft:chest" | "minecraft:trapped_chest" => "container.chest",
         n if n.ends_with("copper_chest") => "container.chest",
@@ -300,6 +303,7 @@ pub fn locked_message(title: &sunrise_core::nbt::Tag) -> sunrise_core::nbt::Tag 
 /// `ChestMenu.threeRows` (a 9x3 menu), `MinecartHopper.createMenu` is a
 /// `HopperMenu` (five slots). `None` for any other entity type.
 pub fn vehicle_menu(entity_type: &str) -> Option<(&'static str, usize)> {
+    let entity_type = vanilla_factory(entity_type)?;
     match entity_type {
         "minecraft:chest_minecart" => Some(("minecraft:generic_9x3", 27)),
         "minecraft:hopper_minecart" => Some(("minecraft:hopper", HOPPER_SLOTS)),
@@ -939,6 +943,9 @@ pub use crate::providers::Providers;
 /// or not (`CopperChestBlock` extends `ChestBlock`). Ender chests are
 /// `EnderChestBlock`s and always single.
 pub fn is_chest_block(name: &str) -> bool {
+    let Some(name) = vanilla_factory(crate::block_entity_types::factory_block(name)) else {
+        return false;
+    };
     matches!(name, "minecraft:chest" | "minecraft:trapped_chest") || name.ends_with("copper_chest")
 }
 
@@ -1009,6 +1016,7 @@ pub fn create_experience(
 /// `ShulkerBoxSlot`s refuse shulker boxes), `DispenserMenu` for dispensers
 /// and droppers, `HopperMenu` for hoppers. None for other blocks.
 pub fn block_menu_type(block: &str) -> Option<&'static str> {
+    let block = vanilla_factory(crate::block_entity_types::factory_block(block))?;
     Some(match block {
         "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" => {
             "minecraft:generic_9x3"
@@ -1293,6 +1301,115 @@ mod tests {
         assert!(entity.fits("minecraft:end_portal"));
         // A stone block is not an end portal.
         assert!(BlockEntity::for_block("minecraft:stone").is_none());
+    }
+}
+
+#[cfg(test)]
+mod vanilla_namespace_tests {
+    use super::*;
+
+    const COPPER: [&str; 8] = [
+        "minecraft:copper_chest",
+        "minecraft:exposed_copper_chest",
+        "minecraft:weathered_copper_chest",
+        "minecraft:oxidized_copper_chest",
+        "minecraft:waxed_copper_chest",
+        "minecraft:waxed_exposed_copper_chest",
+        "minecraft:waxed_weathered_copper_chest",
+        "minecraft:waxed_oxidized_copper_chest",
+    ];
+
+    #[test]
+    fn a_mod_block_ending_like_a_stock_container_keeps_its_own_menu_and_title() {
+        for block in ["mymod:copper_chest", "mymod:red_shulker_box"] {
+            assert_eq!(default_name_key(block), None, "{block}");
+            assert_eq!(block_menu_type(block), None, "{block}");
+        }
+    }
+
+    #[test]
+    fn a_mod_copper_chest_does_not_pair_with_a_neighbouring_chest() {
+        assert!(!is_chest_block("mymod:copper_chest"));
+        let own = ChestHalf {
+            block: "mymod:copper_chest",
+            kind: "left",
+            facing: "north",
+        };
+        let other = ChestHalf {
+            block: "mymod:copper_chest",
+            kind: "right",
+            facing: "north",
+        };
+        assert!(!own.pairs_with(&other));
+    }
+
+    #[test]
+    fn a_mod_entity_ending_like_a_chest_boat_has_no_stock_menu() {
+        assert_eq!(vehicle_menu("mymod:oak_chest_boat"), None);
+        assert_eq!(vehicle_menu("mymod:bamboo_chest_raft"), None);
+    }
+
+    #[test]
+    fn every_vanilla_copper_chest_shulker_box_and_chest_boat_keeps_its_answers() {
+        for block in COPPER {
+            assert_eq!(default_name_key(block), Some("container.chest"), "{block}");
+            assert_eq!(
+                block_menu_type(block),
+                Some("minecraft:generic_9x3"),
+                "{block}"
+            );
+            assert!(is_chest_block(block), "{block}");
+        }
+        for colour in [
+            "",
+            "white_",
+            "orange_",
+            "magenta_",
+            "light_blue_",
+            "yellow_",
+            "lime_",
+            "pink_",
+            "gray_",
+            "light_gray_",
+            "cyan_",
+            "purple_",
+            "blue_",
+            "brown_",
+            "green_",
+            "red_",
+            "black_",
+        ] {
+            let block = format!("minecraft:{colour}shulker_box");
+            assert_eq!(
+                default_name_key(&block),
+                Some("container.shulkerBox"),
+                "{block}"
+            );
+            assert_eq!(
+                block_menu_type(&block),
+                Some("minecraft:shulker_box"),
+                "{block}"
+            );
+            assert!(!is_chest_block(&block), "{block}");
+        }
+        for wood in [
+            "oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "pale_oak", "mangrove",
+            "cherry",
+        ] {
+            let boat = format!("minecraft:{wood}_chest_boat");
+            assert_eq!(
+                vehicle_menu(&boat),
+                Some(("minecraft:generic_9x3", 27)),
+                "{boat}"
+            );
+        }
+        assert_eq!(
+            vehicle_menu("minecraft:bamboo_chest_raft"),
+            Some(("minecraft:generic_9x3", 27))
+        );
+        assert!(is_chest_block("minecraft:chest"));
+        assert!(is_chest_block("minecraft:trapped_chest"));
+        assert!(!is_chest_block("minecraft:ender_chest"));
     }
 }
 
