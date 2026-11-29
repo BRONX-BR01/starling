@@ -55,6 +55,38 @@ pub enum Done {
     ShaderPack,
 }
 
+/// The Mods shelf's list, as its first page found it: the pages after it come from the same list
+/// (#903). The registry's index is read again every few minutes, and its download counts, which
+/// order the list, move with it, so a page searched anew could repeat mods the page before showed
+/// and skip others. A first page (or another search, or a list older than [`PAGES_LAST`]) orders it
+/// again.
+struct Pages(std::sync::Mutex<Option<(String, std::time::Instant, Vec<Project>)>>);
+
+/// How long one browse of the Mods shelf keeps its order.
+const PAGES_LAST: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+static MOD_PAGES: Pages = Pages(std::sync::Mutex::new(None));
+
+impl Pages {
+    fn page(
+        &self,
+        text: &str,
+        offset: usize,
+        limit: usize,
+        all: impl FnOnce() -> Result<Vec<Project>, String>,
+    ) -> Result<Vec<Project>, String> {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let current = kept
+            .as_ref()
+            .is_some_and(|(t, at, _)| offset > 0 && t == text && at.elapsed() < PAGES_LAST);
+        if !current {
+            *kept = Some((text.to_owned(), std::time::Instant::now(), all()?));
+        }
+        let (_, _, list) = kept.as_ref().expect("kept above");
+        Ok(list.iter().skip(offset).take(limit).cloned().collect())
+    }
+}
+
 /// One page of `shelf`. `text` narrows it. `everything` also lists resource packs made for other
 /// versions of the game, each marked ([`caution`]).
 pub fn search(
@@ -67,17 +99,20 @@ pub fn search(
     match shelf {
         Shelf::Mods => {
             // Left out first, then paged: a page that lost all its rows would look like the end.
-            let mut query = Query::new(text, Kind::Mod);
-            query.limit = usize::MAX;
-            Ok(Registry
-                .search(&query)?
-                .into_iter()
-                .filter(|p| p.support().installable())
-                .filter(|p| NATIVE_MODS_BUILD || !is_native_mod(p))
-                .filter(|p| !hidden_native_mod(p))
-                .skip(offset)
-                .take(limit)
-                .collect())
+            let all = || {
+                let mut query = Query::new(text, Kind::Mod);
+                query.limit = usize::MAX;
+                Ok::<_, String>(
+                    Registry
+                        .search(&query)?
+                        .into_iter()
+                        .filter(|p| p.support().installable())
+                        .filter(|p| NATIVE_MODS_BUILD || !is_native_mod(p))
+                        .filter(|p| !hidden_native_mod(p))
+                        .collect(),
+                )
+            };
+            MOD_PAGES.page(text, offset, limit, all)
         }
         Shelf::ResourcePacks => {
             let mut query = Query::new(text, Kind::ResourcePack);
