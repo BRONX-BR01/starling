@@ -618,8 +618,10 @@ impl crate::game::ClientGame<'_> {
                 .entities
                 .carts
                 .iter()
-                .find(|c| c.id == id)
-                .map(|c| sunrise_gameplay_common::game::minecarts::player_cart_seat(c.position))
+                .find(|c| c.core.id == id)
+                .map(|c| {
+                    sunrise_gameplay_common::game::minecarts::player_cart_seat(c.core.position)
+                })
         } else if let Some(at) =
             self.passenger_riding_position(id, None, None, &std::collections::HashMap::new())
         {

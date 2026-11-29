@@ -451,7 +451,7 @@ impl crate::game::ServerGame<'_> {
                     .ok_or_else(stale)?;
                 let fuse_changed = tnt.fuse != fuse;
                 let block_changed = effective(tnt.block_state) != effective(block_state);
-                tnt.position = position;
+                tnt.core.position = position;
                 tnt.previous = position;
                 tnt.core.velocity = entity_nbt::motion(&tag);
                 tnt.rotation = entity_nbt::rotation(&tag);

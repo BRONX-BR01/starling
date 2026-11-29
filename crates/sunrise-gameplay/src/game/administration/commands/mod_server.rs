@@ -1461,7 +1461,13 @@ impl crate::game::ServerGame<'_> {
                 }
             }
             Target::Item(id) => {
-                if let Some(i) = self.common.entities.dropped.iter().position(|i| i.id == id) {
+                if let Some(i) = self
+                    .common
+                    .entities
+                    .dropped
+                    .iter()
+                    .position(|i| i.core.id == id)
+                {
                     #[cfg(feature = "state-digest")]
                     let _reason =
                         crate::game::state_transcript::override_departure_reason("killed");
@@ -1472,7 +1478,7 @@ impl crate::game::ServerGame<'_> {
             Target::Orb(id) => {
                 #[cfg(feature = "state-digest")]
                 if crate::game::state_transcript::is_recording()
-                    && self.common.entities.orbs.iter().any(|o| o.id == id)
+                    && self.common.entities.orbs.iter().any(|o| o.core.id == id)
                 {
                     crate::game::state_transcript::record_departure(
                         self.common.dim,
@@ -1481,7 +1487,7 @@ impl crate::game::ServerGame<'_> {
                         Some("killed"),
                     );
                 }
-                self.common.entities.orbs.retain(|o| o.id != id);
+                self.common.entities.orbs.retain(|o| o.core.id != id);
             }
             Target::Projectile(id) => self.remove_projectile(id),
             Target::Stand(id) => {
@@ -1584,7 +1590,7 @@ impl crate::game::ServerGame<'_> {
             Target::Falling(id) => {
                 #[cfg(feature = "state-digest")]
                 if crate::game::state_transcript::is_recording()
-                    && self.common.entities.falling.iter().any(|f| f.id == id)
+                    && self.common.entities.falling.iter().any(|f| f.core.id == id)
                 {
                     crate::game::state_transcript::record_departure(
                         self.common.dim,
@@ -1593,12 +1599,12 @@ impl crate::game::ServerGame<'_> {
                         Some("killed"),
                     );
                 }
-                self.common.entities.falling.retain(|f| f.id != id);
+                self.common.entities.falling.retain(|f| f.core.id != id);
             }
             Target::Rocket(id) => {
                 #[cfg(feature = "state-digest")]
                 if crate::game::state_transcript::is_recording()
-                    && self.common.entities.rockets.iter().any(|r| r.id == id)
+                    && self.common.entities.rockets.iter().any(|r| r.core.id == id)
                 {
                     crate::game::state_transcript::record_departure(
                         self.common.dim,
@@ -1607,7 +1613,7 @@ impl crate::game::ServerGame<'_> {
                         Some("killed"),
                     );
                 }
-                self.common.entities.rockets.retain(|r| r.id != id);
+                self.common.entities.rockets.retain(|r| r.core.id != id);
             }
             Target::Trident(id) => {
                 #[cfg(feature = "state-digest")]

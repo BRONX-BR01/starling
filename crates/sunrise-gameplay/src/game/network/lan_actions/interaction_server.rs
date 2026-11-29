@@ -264,12 +264,9 @@ impl crate::game::ServerGame<'_> {
         // own view (ServerGamePacketListenerImpl.handleInteract, then
         // Player.attack's `deflectProjectile`, tried before any damage). A
         // shulker bullet outside the tag is hurt instead.
-        if let Some(i) = self
-            .entities
-            .projectiles
-            .iter()
-            .position(|p| p.id != 0 && p.id as i32 == id && self.projectile_is_pickable(p))
-        {
+        if let Some(i) = self.entities.projectiles.iter().position(|p| {
+            p.core.id != 0 && p.core.id as i32 == id && self.projectile_is_pickable(p)
+        }) {
             let deflected = self.as_guest_at(gi, conn, |g| {
                 if packet && !g.within_interaction_range(i) {
                     return false;
@@ -564,7 +561,7 @@ impl crate::game::ServerGame<'_> {
             .entities
             .projectiles
             .iter()
-            .find(|p| p.id != 0 && p.id as i32 == id)
+            .find(|p| p.core.id != 0 && p.core.id as i32 == id)
         {
             return Some(p.bounds());
         }
@@ -583,7 +580,7 @@ impl crate::game::ServerGame<'_> {
             .entities
             .rockets
             .iter()
-            .find(|r| r.id == id)
+            .find(|r| r.core.id == id)
             .map(sunrise_gameplay_common::game::entity::Entity::bounds)
     }
     pub(in crate::game::server_side) fn guest_tick_death(&mut self, gi: usize) {

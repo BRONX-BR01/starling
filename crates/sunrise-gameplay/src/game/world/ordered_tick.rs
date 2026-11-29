@@ -257,8 +257,13 @@ impl crate::game::ServerGame<'_> {
                         && self.entity_position_accessible([at.x, at.y, at.z])
                     {
                         let t = &self.common.entities.tnts[i];
-                        crate::game::record_turn!(self.common.dim, t.id, "minecraft:tnt", None);
-                        let area = t.bounds().expand_towards(t.velocity);
+                        crate::game::record_turn!(
+                            self.common.dim,
+                            t.core.id,
+                            "minecraft:tnt",
+                            None
+                        );
+                        let area = t.bounds().expand_towards(t.core.velocity);
                         obstacles
                             .get_or_insert_with(|| {
                                 sunrise_sim::entities::ObstacleGrid::new(
@@ -287,11 +292,11 @@ impl crate::game::ServerGame<'_> {
                         let f = &self.common.entities.falling[i];
                         crate::game::record_turn!(
                             self.common.dim,
-                            f.id,
+                            f.core.id,
                             "minecraft:falling_block",
                             None
                         );
-                        let area = f.bounds().expand_towards(f.velocity);
+                        let area = f.bounds().expand_towards(f.core.velocity);
                         obstacles
                             .get_or_insert_with(|| {
                                 sunrise_sim::entities::ObstacleGrid::new(
@@ -327,7 +332,7 @@ impl crate::game::ServerGame<'_> {
                     }
                     crate::game::record_turn!(
                         self.common.dim,
-                        self.common.entities.orbs[i].id,
+                        self.common.entities.orbs[i].core.id,
                         "minecraft:experience_orb",
                         None
                     );

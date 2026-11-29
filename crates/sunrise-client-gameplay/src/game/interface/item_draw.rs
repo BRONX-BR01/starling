@@ -1029,7 +1029,7 @@ impl crate::game::ClientGame<'_> {
                 .client
                 .remote
                 .as_ref()
-                .and_then(|r| r.entity_on_fire(item.id as i32))
+                .and_then(|r| r.entity_on_fire(item.core.id as i32))
                 .unwrap_or(false);
         on_fire && sunrise_gameplay_common::game::entity_common::item_can_burn(self, item)
     }
@@ -1062,7 +1062,11 @@ impl crate::game::ClientGame<'_> {
         range_sq: f64,
         now: std::time::Instant,
     ) -> bool {
-        let q = glam::DVec3::new(item.position.x, item.position.y, item.position.z);
+        let q = glam::DVec3::new(
+            item.core.position.x,
+            item.core.position.y,
+            item.core.position.z,
+        );
         if !self.entity_section_visible(q, now) {
             return false;
         }
@@ -1246,7 +1250,7 @@ impl crate::game::ClientGame<'_> {
                 }
                 // Vanilla `ItemPickupParticle` clears `outlineColor` on the captured state.
                 let outline = entity
-                    .then(|| self.thing_outline(item.id, "minecraft:item"))
+                    .then(|| self.thing_outline(item.core.id, "minecraft:item"))
                     .flatten();
                 // Posed on the GPU when every layer can be, its silhouette too when it glows.
                 let skinned = skinning
@@ -2633,7 +2637,7 @@ pub(in crate::game) mod tests {
                 game.client.settings.render_distance = 16;
                 game.client.settings.entity_distance = 1.0;
                 game.client.remote.as_mut().unwrap().view_distance = 16;
-                let item_pos = game.common.entities.dropped[0].position;
+                let item_pos = game.common.entities.dropped[0].core.position;
                 let cam_inside = glam::DVec3::new(item_pos.x, item_pos.y, item_pos.z + 31.0);
                 let mut range_verts = Vec::new();
                 game.dropped_item_geometry(cam_inside, 0.0, &mut range_verts, 0..1);

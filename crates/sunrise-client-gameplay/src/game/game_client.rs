@@ -630,7 +630,7 @@ impl crate::game::ClientGame<'_> {
                 continue;
             }
             if self.dropped_item_is_on_fire(item) {
-                let at = item.previous.lerp(item.position, alpha);
+                let at = item.previous.lerp(item.core.position, alpha);
                 if !self.dropped_item_visible(
                     item,
                     [at.x, at.y, at.z],

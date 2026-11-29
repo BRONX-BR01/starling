@@ -403,7 +403,7 @@ impl crate::game::ServerGame<'_> {
                 // leave. Retire its owning slot so tracking drops the row too.
                 Target::General(id) => {
                     let rows = &mut self.common.entities.general.rows;
-                    if let Some(index) = rows.iter().position(|row| row.id == id) {
+                    if let Some(index) = rows.iter().position(|row| row.core.id == id) {
                         #[cfg(feature = "state-digest")]
                         let kind = crate::game::state_transcript::is_recording().then(|| {
                             sunrise_gameplay_common::game::entity::Entity::native_type(&rows[index])

@@ -1094,7 +1094,7 @@ impl crate::game::ServerGame<'_> {
             // `setSharedFlagOnFire`, without `ItemEntity.fireImmune` on the wire) and glowing 0x40.
             let glowing = self
                 .common
-                .persist_raw(d.id)
+                .persist_raw(d.core.id)
                 .is_some_and(|t| sunrise_sim::entity_nbt::flag(t, "Glowing"));
             let flags = u8::from(d.synced_fire) | if glowing { 0x40 } else { 0 };
             if flags != 0 {

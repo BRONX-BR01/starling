@@ -65,7 +65,7 @@ impl crate::game::ServerGame<'_> {
                     if taken {
                         crate::game::record_departure!(
                             game.common.dim,
-                            shot.id,
+                            shot.core.id,
                             shot.entity_type(),
                             Some("discarded")
                         );

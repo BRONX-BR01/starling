@@ -1631,10 +1631,10 @@ impl crate::game::ServerGame<'_> {
             self.common
                 .entities
                 .projectiles
-                .retire_extracted(arrow.id, arrow.join);
+                .retire_extracted(arrow.core.id, arrow.core.join);
             crate::game::record_departure!(
                 self.common.dim,
-                arrow.id,
+                arrow.core.id,
                 arrow.entity_type(),
                 Some("discarded")
             );
@@ -6658,7 +6658,7 @@ impl crate::game::ServerGame<'_> {
                         keep_flags[i] = false;
                         return;
                     }
-                    crate::game::record_turn!(dim, p.id, p.entity_type(), None);
+                    crate::game::record_turn!(dim, p.core.id, p.entity_type(), None);
                     // The projectile as it was, to fly on if a mod cancels its impact.
                     let before = (hear && !p.stuck).then(|| p.clone());
                     let wind_before = vehicle_winds.before(p);
@@ -6887,7 +6887,7 @@ impl crate::game::ServerGame<'_> {
                 if !keep {
                     crate::game::state_transcript::record_departure(
                         self.common.dim,
-                        p.id,
+                        p.core.id,
                         p.entity_type(),
                         Some("discarded"),
                     );
@@ -8496,7 +8496,7 @@ impl crate::game::ServerGame<'_> {
                 continue;
             }
             crate::game::record_turn!(self.common.dim, pid, p.entity_type(), None);
-            let section_from = p.position;
+            let section_from = p.core.position;
             let before = (self.native_hears_impacts() && !p.stuck).then(|| p.clone());
             let mob_shot = !matches!(p.owner, Some(Who::Player));
             let pvp = !mob_shot && crate::game::lan_pvp::meets_players(&p.kind);
@@ -9174,10 +9174,10 @@ impl crate::game::ServerGame<'_> {
             self.common
                 .entities
                 .projectiles
-                .retire_extracted(arrow.id, arrow.join);
+                .retire_extracted(arrow.core.id, arrow.core.join);
             crate::game::record_departure!(
                 self.common.dim,
-                arrow.id,
+                arrow.core.id,
                 arrow.entity_type(),
                 Some("discarded")
             );

@@ -199,16 +199,21 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game::server_side) fn remove_projectile(&mut self, id: u32) {
         #[cfg(feature = "state-digest")]
         if crate::game::state_transcript::is_recording()
-            && let Some(p) = self.common.entities.projectiles.iter().find(|p| p.id == id)
+            && let Some(p) = self
+                .common
+                .entities
+                .projectiles
+                .iter()
+                .find(|p| p.core.id == id)
         {
             crate::game::state_transcript::record_departure(
                 self.common.dim,
-                p.id,
+                p.core.id,
                 p.entity_type(),
                 None,
             );
         }
-        self.common.entities.projectiles.retain(|p| p.id != id);
+        self.common.entities.projectiles.retain(|p| p.core.id != id);
         self.forget_entity(id);
     }
 
@@ -216,8 +221,8 @@ impl crate::game::ServerGame<'_> {
     /// the `noPhysics` write stored for a shulker bullet leaves with it.
     pub(in crate::game::server_side) fn remove_projectile_at(&mut self, i: usize) -> Projectile {
         let p = self.common.entities.projectiles.remove(i);
-        crate::game::record_departure!(self.common.dim, p.id, p.entity_type(), None);
-        self.forget_entity(p.id);
+        crate::game::record_departure!(self.common.dim, p.core.id, p.entity_type(), None);
+        self.forget_entity(p.core.id);
         p
     }
 

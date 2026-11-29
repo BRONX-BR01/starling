@@ -225,7 +225,7 @@ impl crate::game::ServerGame<'_> {
     /// of a first passenger that isn't a player, else last.
     pub(in crate::game) fn server_boat_seat_of(&self, i: usize, rider: u32) -> Vec3 {
         let b = &self.common.entities.boats[i];
-        let seated = self.seated_passengers(b.id);
+        let seated = self.seated_passengers(b.core.id);
         let (index, count) = match seated.iter().position(|&(_, id, _)| id == rider) {
             Some(index) => (index, seated.len()),
             None => match seated.first() {
@@ -556,7 +556,7 @@ impl crate::game::ServerGame<'_> {
                 .entities
                 .boats
                 .iter()
-                .position(|b| b.id == id)
+                .position(|b| b.core.id == id)
                 .map(|i| {
                     crate::game::record_departure!(
                         self.common.dim,
@@ -571,7 +571,7 @@ impl crate::game::ServerGame<'_> {
                 .entities
                 .carts
                 .iter()
-                .position(|c| c.id == id)
+                .position(|c| c.core.id == id)
                 .map(|i| {
                     crate::game::record_departure!(
                         self.common.dim,

@@ -350,7 +350,7 @@ impl crate::game::ServerGame<'_> {
             .position(|b| b.core.id == vehicle)
             .map(|i| {
                 (
-                    self.common.entities.boats[i].position,
+                    self.common.entities.boats[i].core.position,
                     self.server_boat_seat_of(i, rider),
                 )
             })
@@ -359,8 +359,8 @@ impl crate::game::ServerGame<'_> {
                     .entities
                     .carts
                     .iter()
-                    .find(|c| c.id == vehicle)
-                    .map(|c| (c.position, player_cart_seat(c.position)))
+                    .find(|c| c.core.id == vehicle)
+                    .map(|c| (c.core.position, player_cart_seat(c.core.position)))
             })
             .or_else(|| {
                 self.common

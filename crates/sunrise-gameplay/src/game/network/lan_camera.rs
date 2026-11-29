@@ -107,7 +107,7 @@ impl crate::game::ServerGame<'_> {
                 .entities
                 .projectiles
                 .iter()
-                .find(|p| p.id == id)
+                .find(|p| p.core.id == id)
                 .is_some_and(|p| self.projectile_is_pickable(p)),
             Some(Target::Trident(id)) => self
                 .entities

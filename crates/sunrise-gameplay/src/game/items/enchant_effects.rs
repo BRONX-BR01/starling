@@ -508,11 +508,17 @@ impl ServerGame<'_> {
             .entities
             .armor_stands
             .iter()
-            .find(|stand| stand.id == id)
+            .find(|stand| stand.core.id == id)
         {
             return Some(copy(&stand.random));
         }
-        if let Some(boat) = self.common.entities.boats.iter().find(|boat| boat.id == id) {
+        if let Some(boat) = self
+            .common
+            .entities
+            .boats
+            .iter()
+            .find(|boat| boat.core.id == id)
+        {
             return Some(copy(&boat.random));
         }
         let cart = self
@@ -520,7 +526,7 @@ impl ServerGame<'_> {
             .entities
             .carts
             .iter()
-            .find(|cart| cart.id == id)?;
+            .find(|cart| cart.core.id == id)?;
         Some(copy(&cart.random))
     }
     /// `Player.attack`'s extra knockback: `getKnockback` (the ATTACK_KNOCKBACK
