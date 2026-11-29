@@ -767,7 +767,7 @@ mod tests {
                 id,
                 pos: [10, 65, -3],
                 facing: 2,
-                variant: Arc::from("minecraft:kebab"),
+                variant: Some(Arc::from("minecraft:kebab")),
                 asset: None,
                 width: 1,
                 height: 1,
@@ -791,20 +791,13 @@ mod tests {
             game.client.remote.as_mut().unwrap().entities.insert(
                 id as i32,
                 Tracked {
-                    kind: "minecraft:painting".to_owned(),
-                    position: [10.5, 65.5, -2.5],
-                    previous: [10.5, 65.5, -2.5],
-                    yaw: 180.0,
-                    pitch: 0.0,
                     previous_yaw: 180.0,
-                    previous_pitch: 0.0,
-                    codec_base: [10.5, 65.5, -2.5],
-                    on_fire: false,
-                    mod_fire_immune: false,
-                    silent: false,
-                    vehicle: None,
-                    tick_count: 0,
-                    size_answer: None,
+                    ..Tracked::new(
+                        "minecraft:painting".to_owned(),
+                        [10.5, 65.5, -2.5],
+                        180.0,
+                        0.0,
+                    )
                 },
             );
             let (lo, hi) = game

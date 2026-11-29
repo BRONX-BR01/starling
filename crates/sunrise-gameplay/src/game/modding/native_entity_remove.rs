@@ -1019,9 +1019,12 @@ mod departure_order_tests {
     impl Hooks for Observer {
         fn entity_leave_level(
             &self,
-            host: &mut dyn ServerHost,
+            host: mod_api::HostSide<'_>,
             event: &mut EntityLeaveLevelEvent<'_>,
         ) {
+            let mod_api::HostSide::Server(host) = host else {
+                return;
+            };
             let mut observations = self.0.lock().unwrap();
             let Some((first, second, journal)) = &observations.setup else {
                 return;
