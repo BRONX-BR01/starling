@@ -1073,21 +1073,13 @@ impl PalettedContainer {
             }
             return false;
         }
-        let mut matching = [0u8; 256];
-        for (w_idx, &word_bits) in match_bits.iter().enumerate() {
-            let mut b = word_bits;
-            while b != 0 {
-                let tz = b.trailing_zeros() as usize;
-                matching[(w_idx << 6) | tz] = 1;
-                b &= b - 1;
-            }
-        }
         let mut left = entries;
         for &word in &self.words {
             let take = left.min(per);
             let mut w = word;
             for _ in 0..take {
-                if matching[(w & mask) as usize & 255] != 0 {
+                let idx = (w & mask) as usize;
+                if (match_bits[idx >> 6] >> (idx & 63)) & 1 != 0 {
                     return true;
                 }
                 w >>= bits;
@@ -1999,7 +1991,7 @@ mod tests {
             }
             // All entries match -> true
             assert!(container.has(|_| true), "distinct={distinct}");
-            // count > 4 (both hit and miss via stale-like subset)
+            // A predicate matching a single palette entry (the `count <= 4` path).
             assert!(
                 container.has(|v| v < 10 && v % 2 == 1)
                     == values.iter().any(|&v| v < 10 && v % 2 == 1),
@@ -2020,5 +2012,42 @@ mod tests {
         assert!(global.is_global());
         assert!(global.has(|v| v == 12345));
         assert!(!global.has(|v| v == 54321));
+    }
+
+    #[test]
+    fn has_matches_a_scan_with_stale_entries_and_a_live_value_only_in_the_tail() {
+        // Palettes of 5, 6, 7 and 8 bits, each with five stale entries (set, then overwritten)
+        // and one live value only at the last cell, which for 5, 6 and 7 bits is the partial
+        // tail word. Predicates match exactly 3, 4, 5 and 6 palette entries.
+        for distinct in [20usize, 40, 100, 200] {
+            let mut values = [0u32; 4096];
+            for (i, slot) in values.iter_mut().enumerate() {
+                *slot = (i % distinct) as u32;
+            }
+            let mut container = PalettedContainer::from_values(BLOCKS, &values);
+            for stale in 9000..9005 {
+                container.set(0, stale);
+            }
+            container.set(0, values[0]);
+            container.set(4095, 8888);
+            values[4095] = 8888;
+            for matched in 3..=6usize {
+                // Only stale entries: nothing is live.
+                let stale_only = |v: u32| (9000..9000 + matched as u32).contains(&v);
+                assert_eq!(
+                    container.has(stale_only),
+                    values.iter().any(|&v| stale_only(v)),
+                    "distinct={distinct} matched={matched} stale only"
+                );
+                // The live tail value plus `matched - 1` stale entries.
+                let with_tail =
+                    |v: u32| v == 8888 || (9000..9000 + matched as u32 - 1).contains(&v);
+                assert_eq!(
+                    container.has(with_tail),
+                    values.iter().any(|&v| with_tail(v)),
+                    "distinct={distinct} matched={matched} with tail"
+                );
+            }
+        }
     }
 }
