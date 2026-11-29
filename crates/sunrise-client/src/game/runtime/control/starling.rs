@@ -53,18 +53,40 @@ pub(super) fn account_control(words: &[&str]) -> Result<Option<Value>> {
 
 impl Game<'_> {
     /// A key the phone presses (the back key, the touch controls' keys, the close button), as the
-    /// control socket's `key KEY down` goes: through Sunrise's key path (`socket_key_input`, the
-    /// window's own), so every screen, prompt and editor takes it as a typed key.
+    /// control socket's `key KEY down` goes (`touch_keys_flush`): every screen, prompt and editor
+    /// takes it as a typed key, then the mods' mappings hear it.
     pub(in crate::game) fn control_key_down(&mut self, key: KeyCode) -> Result<()> {
-        self.socket_key_input(key, "down");
+        self.touch.pending_keys.push((key, "down"));
         Ok(())
     }
-    /// The release of a key `control_key_down` pressed: mod key mappings and the game hear it.
+    /// The release of a key `control_key_down` pressed.
     pub(in crate::game) fn control_key_up(&mut self, key: KeyCode) {
-        self.socket_key_input(key, "up");
+        self.touch.pending_keys.push((key, "up"));
     }
     /// A press and its release (the back key, the close button, an on-screen keyboard's key).
     pub(in crate::game) fn control_key_tap(&mut self, key: KeyCode) {
-        self.socket_key_input(key, "tap");
+        self.touch.pending_keys.push((key, "tap"));
+    }
+    /// The keys the touch controls pressed since the last frame, through the control socket's
+    /// `key` command: the screen's key handling, the debug keys, the screenshot shortcut and the
+    /// key mappings, then the mods' (`socket_key_input`). The touch code that presses them has no
+    /// event loop, which a screen's key needs, so they wait for the touch frame. Sending them only
+    /// to the mods (`socket_key_input`, as the second Sunrise sync left it) reached no screen: the
+    /// chat bar's keys, the close button's Escape and the key buttons did nothing (29/11).
+    pub(in crate::game) fn touch_keys_flush(&mut self, event_loop: &dyn EventLoopCtl) {
+        if self.touch.pending_keys.is_empty() {
+            return;
+        }
+        let (reply, _answers) = std::sync::mpsc::channel();
+        for (key, action) in std::mem::take(&mut self.touch.pending_keys) {
+            let Some(name) = sunrise_client::keybinds::key_name(key) else {
+                continue;
+            };
+            if let Err(error) =
+                self.control_command(&format!("key {name} {action}"), &reply, event_loop)
+            {
+                log::debug!("Starling: the touch key {name} {action}: {error}");
+            }
+        }
     }
 }

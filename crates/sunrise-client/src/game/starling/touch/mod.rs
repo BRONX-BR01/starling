@@ -195,6 +195,9 @@ pub(super) struct Touch {
     faces: Vec<ModFace>,
     /// The Sneak button holds sneak now (`touch_sync_sneak`).
     sneaking: bool,
+    /// Keys the touch controls pressed (`control_key_down/up/tap`), sent at the next touch frame
+    /// as the control socket's `key` (`touch_keys_flush`).
+    pub(in crate::game) pending_keys: Vec<(KeyCode, &'static str)>,
 }
 
 /// The chat bar's keys, left to right: history up and down, completion, the cursor; then Paste.
@@ -965,6 +968,7 @@ impl Game<'_> {
 
     /// Once per loop iteration, before the pads are read.
     pub(super) fn touch_frame(&mut self, event_loop: &dyn EventLoopCtl) {
+        self.touch_keys_flush(event_loop);
         #[cfg(target_os = "android")]
         if self.mobile_controls_enabled() {
             self.touch.live = self.touch_playing();

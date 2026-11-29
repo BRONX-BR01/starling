@@ -920,6 +920,20 @@ impl Game<'_> {
                 let _ = self.pad_back();
                 return;
             }
+            // On a screen the action's key goes where a keyboard's would, the screen first: a
+            // hotbar key over a slot moves its stack there, Drop throws it. Its mapping alone
+            // never reached the screen (an inventory's hotbar keys did nothing, 29/11).
+            if self.screen != Screen::Playing
+                && let Some(key) =
+                    sunrise_client::keybinds::key_code(self.settings.keys.get(mapping))
+            {
+                if down {
+                    let _ = self.control_key_down(key);
+                } else {
+                    self.control_key_up(key);
+                }
+                return;
+            }
             let default = sunrise_client::keybinds::KeyBinds::default_of(mapping);
             let result = if let Some(key) = sunrise_client::keybinds::key_code(default) {
                 self.mobile_mapped_key(key, down, key)
