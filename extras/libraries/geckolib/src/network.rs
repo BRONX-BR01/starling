@@ -221,6 +221,14 @@ impl TriggerQueue {
         }
     }
 
+    /// Remove all queued commands for `entity_id` (called on client `entity_leave_level`).
+    pub fn remove_entity(&self, entity_id: u32) {
+        self.entities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&entity_id);
+    }
+
     /// Number of queued entity trigger entries for `entity_id` (for diagnostics/tests).
     pub fn pending_entity_count(&self, entity_id: u32) -> usize {
         self.entities

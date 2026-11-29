@@ -1761,7 +1761,9 @@ impl crate::game::ServerGame<'_> {
         entity: u32,
         kind: &str,
     ) {
-        self.fire_entity_leave_level(dimension, entity, kind);
+        sunrise_gameplay_common::game::native_hooks::fire::FireHooks::fire_entity_leave_level(
+            self, dimension, entity, kind,
+        );
     }
     /// An entity mounts or dismounts a vehicle (NeoForge's `EntityMountEvent`, posted from
     /// `Entity.startRiding` and `removeVehicle`): `entity` of type `kind` (`minecraft:player`,

@@ -100,6 +100,23 @@ impl GeckoLibRuntime {
         caches.push(Arc::downgrade(cache));
     }
 
+    /// Remove `entity_id` from every tracked [`AnimatableInstanceCache`] (called on client
+    /// `entity_leave_level`).
+    pub fn remove_entity_from_caches(&self, entity_id: i64) {
+        let mut caches = self
+            .instance_caches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        caches.retain(|weak| {
+            if let Some(cache) = weak.upgrade() {
+                cache.remove(entity_id);
+                true
+            } else {
+                false
+            }
+        });
+    }
+
     /// Clear every tracked [`AnimatableInstanceCache`] (called on `client_level_unload`).
     pub fn clear_instance_caches(&self) {
         let mut caches = self
@@ -348,6 +365,17 @@ impl mod_api::Hooks for GeckoLibMod {
         runtime().refresh_armor_defaults(ctx);
     }
 
+    fn entity_leave_level(
+        &self,
+        host: mod_api::HostSide<'_>,
+        event: &mut mod_api::EntityLeaveLevelEvent<'_>,
+    ) {
+        if matches!(host, mod_api::HostSide::Client(_)) {
+            runtime().remove_entity_from_caches(i64::from(event.entity));
+            runtime().triggers().remove_entity(event.entity);
+        }
+    }
+
     fn client_level_unload(
         &self,
         _host: &mut dyn mod_api::ClientHost,
@@ -433,5 +461,35 @@ mod tests {
         anims_listener.prepare(&empty).unwrap()();
         assert!(rt.cache().get_model(&model_id).is_none());
         assert!(rt.cache().get_animation(&anim_id, "idle").is_none());
+    }
+
+    #[test]
+    fn client_entity_leave_evicts_only_the_leaving_entity_from_caches_and_triggers() {
+        let rt = GeckoLibRuntime::new();
+        let cache = Arc::new(AnimatableInstanceCache::new());
+        rt.register_instance_cache(&cache);
+        cache.manager_for(41, |_| {});
+        cache.manager_for(42, |_| {});
+        rt.triggers().push_entity(
+            41,
+            network::PendingAnimCommand::Trigger {
+                controller_name: Some("main".into()),
+                anim_name: "idle".into(),
+            },
+        );
+        rt.triggers().push_entity(
+            42,
+            network::PendingAnimCommand::Trigger {
+                controller_name: Some("main".into()),
+                anim_name: "idle".into(),
+            },
+        );
+
+        rt.remove_entity_from_caches(41);
+        rt.triggers().remove_entity(41);
+
+        assert_eq!(cache.len(), 1);
+        assert_eq!(rt.triggers().pending_entity_count(41), 0);
+        assert_eq!(rt.triggers().pending_entity_count(42), 1);
     }
 }
