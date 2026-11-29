@@ -315,16 +315,16 @@ impl ClientGame<'_> {
     /// (#7422).
     fn with_player_equipment(&self, model: &Mob) -> Mob {
         let mut copy = model.clone();
-        // `EquipmentSlot` ordinals: main hand, off hand, then feet, legs, chest, head; the
-        // player's armour slots run head, chest, legs, feet.
+        use sunrise_items::equipment::{CHEST, FEET, HEAD, LEGS, MAINHAND, OFFHAND};
+        // The player's armour slots run head, chest, legs, feet.
         let [head, chest, legs, feet] = &self.common.armor;
         for (slot, stack) in [
-            (0, self.common.held()),
-            (1, self.common.offhand.as_ref()),
-            (2, feet.as_ref()),
-            (3, legs.as_ref()),
-            (4, chest.as_ref()),
-            (5, head.as_ref()),
+            (MAINHAND, self.common.held()),
+            (OFFHAND, self.common.offhand.as_ref()),
+            (FEET, feet.as_ref()),
+            (LEGS, legs.as_ref()),
+            (CHEST, chest.as_ref()),
+            (HEAD, head.as_ref()),
         ] {
             copy.set_equipment_stack(slot, stack.cloned());
         }
