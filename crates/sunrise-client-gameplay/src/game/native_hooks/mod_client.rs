@@ -327,7 +327,7 @@ impl crate::game::ClientGame<'_> {
     }
     /// The staged or shown native screen belonging to this opening, not a
     /// prior opening of the same numeric window id.
-    pub(in crate::game) fn active_native_screen(&self) -> Option<&OpenNativeScreen> {
+    pub fn active_native_screen(&self) -> Option<&OpenNativeScreen> {
         let screen = self.client.mod_screen.0.as_ref()?;
         let remote = &self.client.remote.as_ref()?.menu;
         (!screen.detached
@@ -342,9 +342,21 @@ impl crate::game::ClientGame<'_> {
         if self.client.screen_grab {
             self.capture(false);
         }
+        // A mod's own screen opened over the open menu (`mod_screen_open_over_menu`) keeps
+        // it, as one replacing that screen keeps it, while the menu is still the one it was
+        // opened over; any other screen ends the sub-screen and leaves the menu as it leaves
+        // a replaced container screen.
+        let keeps_menu = screen == Screen::Mod
+            && self
+                .client
+                .native_mod_screen_menu
+                .is_some_and(|kept| self.open_menu_key() == Some(kept));
+        if !keeps_menu {
+            self.client.native_mod_screen_menu = None;
+        }
         // `before` may already have closed it. Overlays that keep Inventory
         // underneath don't pass through this replacement path.
-        if screen != Screen::Inventory {
+        if screen != Screen::Inventory && !keeps_menu {
             if self.active_native_screen().is_some() {
                 self.remote_close_container();
             } else if self
@@ -390,6 +402,11 @@ impl crate::game::ClientGame<'_> {
         let replacing = std::mem::replace(&mut self.client.screen_state.0.replacing, true);
         match self.client.screen {
             Screen::Inventory => self.close_container_client(),
+            // A mod's screen over a kept menu: the menu closes as its container screen's would.
+            Screen::Mod if self.mod_screen_menu().is_some() => {
+                self.client.native_mod_screen_menu = None;
+                self.close_container_client();
+            }
             Screen::Creative => self.close_creative_menu(),
             Screen::Options => self.client.chat_ui.options.discard_draw(),
             _ => {}
@@ -1290,7 +1307,9 @@ impl crate::game::ClientGame<'_> {
         receiver: Option<&ObservedScreen>,
         c: char,
     ) -> bool {
-        if !mod_api::__private::listened(mod_api::HookId::ScreenCharTypedPre) {
+        if self.client.synthetic_input.get()
+            || !mod_api::__private::listened(mod_api::HookId::ScreenCharTypedPre)
+        {
             return false;
         }
         let Some(receiver) = receiver else {
@@ -1343,7 +1362,9 @@ impl crate::game::ClientGame<'_> {
     /// `ScreenEvent.CharacterTyped.Post` for a character that neither mounted
     /// widgets nor any text box took, on the captured receiving screen.
     pub(crate) fn screen_chars_post_on(&mut self, receiver: Option<&ObservedScreen>, c: char) {
-        if !mod_api::__private::listened(mod_api::HookId::ScreenCharTypedPost) {
+        if self.client.synthetic_input.get()
+            || !mod_api::__private::listened(mod_api::HookId::ScreenCharTypedPost)
+        {
             return;
         }
         let Some(receiver) = receiver else {
@@ -1472,6 +1493,9 @@ impl crate::game::ClientGame<'_> {
         pressed: bool,
         repeat: bool,
     ) -> bool {
+        if self.client.synthetic_input.get() {
+            return false;
+        }
         let hook = if pressed {
             mod_api::HookId::ScreenKeyPressedPost
         } else {
@@ -1503,6 +1527,9 @@ impl crate::game::ClientGame<'_> {
         key: KeyCode,
         repeat: bool,
     ) -> bool {
+        if self.client.synthetic_input.get() {
+            return false;
+        }
         let (Some(name), Some(receiver)) = (keybinds::key_name(key), receiver) else {
             return false;
         };
@@ -1521,6 +1548,9 @@ impl crate::game::ClientGame<'_> {
         receiver: Option<&ObservedScreen>,
         key: KeyCode,
     ) -> bool {
+        if self.client.synthetic_input.get() {
+            return false;
+        }
         let (Some(name), Some(receiver)) = (keybinds::key_name(key), receiver) else {
             return false;
         };
@@ -1534,7 +1564,10 @@ impl crate::game::ClientGame<'_> {
         canceled
     }
     pub(in crate::game) fn screen_mouse_dragged(&mut self, delta: [f32; 2]) -> ScreenMousePre {
-        if self.menu_focus_synthetic_pointer() || delta == [0.0; 2] {
+        if self.menu_focus_synthetic_pointer()
+            || self.client.synthetic_input.get()
+            || delta == [0.0; 2]
+        {
             return ScreenMousePre::NotFired;
         }
         let Some(button) = self
@@ -2071,7 +2104,7 @@ impl crate::game::ClientGame<'_> {
         self.screen_view_at(screen, self.screen_rect(batch, screen))
     }
     /// `screen_view` with an explicit panel `rect` for container layout.
-    pub(in crate::game) fn screen_view_at(&self, screen: Screen, rect: [f32; 4]) -> ScreenView<'_> {
+    pub fn screen_view_at(&self, screen: Screen, rect: [f32; 4]) -> ScreenView<'_> {
         // Only the inventory screen shows a server's menu.
         let menu_shown = screen == Screen::Inventory;
         let shown_native = menu_shown.then(|| self.shown_native_screen()).flatten();
@@ -2094,7 +2127,13 @@ impl crate::game::ClientGame<'_> {
                 .filter(|_| menu_shown)
                 .or_else(|| shown_native.and_then(|s| s.menu.title.as_ref())),
             rect,
-            slots: self.slot_count(),
+            // A mod's screen over a kept menu shows none of the covered container screen's
+            // slots (they stay in the menu, as the covered screen's `screen_slot` answers say).
+            slots: if screen == Screen::Mod && self.mod_screen_menu().is_some() {
+                0
+            } else {
+                self.slot_count()
+            },
             mouse: self.cursor(),
             partial_tick: self.common.clock.fraction() as f32,
             regions: self.screen_regions(screen),
@@ -2110,6 +2149,9 @@ impl crate::game::ClientGame<'_> {
         double_click: bool,
         handled: bool,
     ) -> bool {
+        if self.client.synthetic_input.get() {
+            return handled;
+        }
         let screen = receiver.view();
         let mut result = TriState::Default;
         if pressed {
@@ -2134,7 +2176,7 @@ impl crate::game::ClientGame<'_> {
     }
     /// Unhandled scroll/drag notices go to the receiver captured before handling.
     pub(in crate::game) fn screen_mouse_post(&mut self, post: ScreenMousePost) {
-        if post.handled {
+        if post.handled || self.client.synthetic_input.get() {
             return;
         }
         let screen = post.receiver.view();
@@ -2149,6 +2191,13 @@ impl crate::game::ClientGame<'_> {
     }
     pub(in crate::game) fn native_screen_player_slot(&self, slot: usize) -> Option<(f32, f32)> {
         let [x, y] = self.shown_native_screen()?.player_slot_position(slot)?;
+        Some((x, y))
+    }
+
+    /// Where the open mod screen puts equipment slot `slot` (500..505), for a menu type
+    /// declaring `player_equipment`.
+    pub(in crate::game) fn native_screen_equipment_slot(&self, slot: usize) -> Option<(f32, f32)> {
+        let [x, y] = self.shown_native_screen()?.equipment_slot_position(slot)?;
         Some((x, y))
     }
 

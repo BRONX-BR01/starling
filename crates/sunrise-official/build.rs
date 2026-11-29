@@ -70,8 +70,8 @@ fn declared_extra_deps(cargo_toml: &str) -> BTreeSet<String> {
 /// Check whether `sunrise-mod.toml` declares `builtin = true`.
 fn is_builtin_manifest(manifest_toml: &str) -> bool {
     manifest_toml.lines().any(|line| {
-        let trimmed = line.trim();
-        let Some(rest) = trimmed.strip_prefix("builtin") else {
+        let code = line.split('#').next().unwrap_or("").trim();
+        let Some(rest) = code.strip_prefix("builtin") else {
             return false;
         };
         let rest = rest.trim_start();

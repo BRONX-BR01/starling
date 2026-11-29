@@ -2,6 +2,23 @@
 //!
 //! Ported from GeckoLib 26.3 (MIT License, Copyright (c) 2026 GeckoLib) onto Sunrise's typed mod
 //! API, reusing Sunrise's rendering, texture, component, and `Wire` payload systems.
+//!
+//! ## Textures at nonstandard paths
+//!
+//! Sunrise resolves GeckoLib model textures from its sprite atlases rather than intercepting
+//! standalone `SimpleTexture` loads. Textures stored under standard entity/item/block directories
+//! are picked up automatically; textures at nonstandard paths (such as `textures/armor/` or
+//! `textures/geo/`) must be declared in your mod's atlas definition (for example
+//! `assets/minecraft/atlases/blocks.json`) with a `single` or `directory` source:
+//!
+//! ```json
+//! {
+//!   "sources": [
+//!     { "type": "minecraft:directory", "source": "armor", "prefix": "armor/" },
+//!     { "type": "minecraft:single", "resource": "mymod:geo/boss_skin" }
+//!   ]
+//! }
+//! ```
 
 pub mod animatable;
 pub mod animation;
