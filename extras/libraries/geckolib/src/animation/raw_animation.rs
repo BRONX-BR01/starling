@@ -26,12 +26,12 @@ impl Stage {
         }
     }
 
-    /// Create a wait stage of `ticks` ticks.
+    /// Create a wait stage of `ticks` ticks (negative values clamp to `0`).
     pub fn wait(ticks: i32) -> Self {
         Self {
             animation_name: WAIT_ANIMATION_NAME.to_owned(),
             loop_type: LoopType::PlayOnce,
-            wait_ticks: ticks,
+            wait_ticks: ticks.max(0),
         }
     }
 

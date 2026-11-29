@@ -181,7 +181,7 @@ impl Operator {
                     a % b
                 }
             }
-            Self::Pow => a.powf(b),
+            Self::Pow => mod_api::java_math::pow(a, b),
         }
     }
 }

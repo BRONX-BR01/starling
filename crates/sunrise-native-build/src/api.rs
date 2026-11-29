@@ -236,21 +236,6 @@ impl<'a> Project<'a> {
         {
             return Err(ProjectError::ApiDependency { mod_id: mod_id() });
         }
-        // Every built-in library linked in Cargo.toml must also be declared in
-        // sunrise-mod.toml [dependencies]; a valid SDK path alone is not a declaration.
-        for (dep, package, library) in project.builtin_library_entries() {
-            let declared = bundle.manifest.dependencies.contains_key(library)
-                || bundle.manifest.dependencies.contains_key(package);
-            if !declared {
-                return Err(ProjectError::Cargo {
-                    mod_id: mod_id(),
-                    reason: format!(
-                        "E_BUILTIN_DEP_UNDECLARED: {}: Cargo.toml links built-in library `{package}`, which must also be declared in sunrise-mod.toml [dependencies]",
-                        dep.key
-                    ),
-                });
-            }
-        }
         Ok(project)
     }
 
@@ -557,10 +542,43 @@ mod tests {
     }
 
     #[test]
-    fn builtin_library_cargo_dep_requires_matching_manifest_dependency() {
+    fn builtin_library_cargo_dep_requires_matching_manifest_dependency_by_mod_id() {
         let dir = super::super::tests::dir("builtin-lib-dep-check");
-        // 1. Missing sunrise-mod.toml [dependencies] entry: refused with E_BUILTIN_DEP_UNDECLARED.
-        super::super::tests::write_bundle(&dir, "addon_missing", "");
+        // Built-in library whose mod id differs from its crate name (`gecko_id` vs `geckolib`).
+        let mut sdk: super::super::prebuilt::Identity = serde_json::from_str(
+            r#"{
+              "commit": "deadbeef",
+              "rustc": "rustc 1.90.0",
+              "target": "x86_64-unknown-linux-gnu",
+              "side": "client",
+              "registry_lock": "",
+              "registry_patches": {},
+              "native_links": [],
+              "builtin_libraries": [{
+                "id": "gecko_id",
+                "package": "geckolib",
+                "crate": "geckolib",
+                "version": "5.0.0",
+                "side": "both",
+                "dir": "extras/libraries/geckolib"
+              }],
+              "facade_crates": [],
+              "game_features": [],
+              "slices": { "runtime": [], "api": [], "engine": [] }
+            }"#,
+        )
+        .unwrap();
+        let mut libs = std::collections::HashMap::new();
+        libs.insert("geckolib".into(), dir.join("libgeckolib.rlib"));
+
+        // 1. Declaring the crate name (`geckolib`) instead of the mod id (`gecko_id`) is refused.
+        super::super::tests::write_bundle(&dir, "addon_wrong_key", "");
+        let base_toml = fs::read_to_string(dir.join("sunrise-mod.toml")).unwrap();
+        fs::write(
+            dir.join("sunrise-mod.toml"),
+            format!("{base_toml}\n[dependencies]\ngeckolib = \"^5\"\n"),
+        )
+        .unwrap();
         let cargo_toml = "[package]\nname='addon-missing'\nversion='1.0.0'\nedition='2024'\n[dependencies]\nsunrise-mod-api={path='.sunrise/sdk/api/crates/sunrise-mod-api'}\ngeckolib={path='.sunrise/sdk/api/builtin/geckolib'}\n";
         fs::write(dir.join("Cargo.toml"), cargo_toml).unwrap();
         let bundle = Bundle {
@@ -570,22 +588,30 @@ mod tests {
             )
             .unwrap(),
         };
-        let err = Project::read(&bundle)
-            .err()
-            .expect("missing [dependencies] must be refused")
-            .to_string();
+        let project = Project::read(&bundle).unwrap();
+        let mut identities = super::super::library_record::Identities::default();
+        let err = super::super::prebuilt::validate_and_seed_builtins(
+            &sdk,
+            &[project],
+            &[0],
+            &libs,
+            &mut identities,
+        )
+        .unwrap_err();
         assert!(
             err.contains("E_BUILTIN_DEP_UNDECLARED"),
             "expected E_BUILTIN_DEP_UNDECLARED, got: {err}"
         );
 
-        // 2. With matching [dependencies] entry in sunrise-mod.toml: accepted.
+        // 2. Declaring the mod id (`gecko_id`) is accepted, and both required and optional deps
+        //    mix the seeded built-in identity into the dependent's stamped build identity.
+        sdk.builtin_libraries[0].id = "geckolib".into();
         let dir2 = super::super::tests::dir("builtin-lib-dep-ok");
         super::super::tests::write_bundle(&dir2, "addon_ok", "");
-        let base_toml = fs::read_to_string(dir2.join("sunrise-mod.toml")).unwrap();
+        let base_toml2 = fs::read_to_string(dir2.join("sunrise-mod.toml")).unwrap();
         fs::write(
             dir2.join("sunrise-mod.toml"),
-            format!("{base_toml}\n[dependencies]\ngeckolib = \"^5\"\n"),
+            format!("{base_toml2}\n[dependencies]\ngeckolib = \"^5\"\n"),
         )
         .unwrap();
         fs::write(dir2.join("Cargo.toml"), cargo_toml).unwrap();
@@ -596,12 +622,58 @@ mod tests {
             )
             .unwrap(),
         };
-        let project = Project::read(&bundle2).unwrap();
-        assert!(
-            project
-                .builtin_library_dependencies()
-                .contains(&("geckolib".into(), "geckolib".into()))
+        let project2 = Project::read(&bundle2).unwrap();
+        let declared = sunrise_mod_package::dependencies::build_dependencies(
+            &bundle2.manifest,
+            sunrise_mod_package::manifest::Side::Client,
+            |id| id == bundle2.manifest.id,
         );
+        // `build_dependencies` filters out required non-project deps, so `linked_dependency_ids`
+        // must re-include the built-in library mod id so its seeded identity is mixed in.
+        assert!(declared.is_empty());
+        let mut id_a = super::super::library_record::Identities::default();
+        super::super::prebuilt::validate_and_seed_builtins(
+            &sdk,
+            std::slice::from_ref(&project2),
+            &[0],
+            &libs,
+            &mut id_a,
+        )
+        .unwrap();
+        let linked = super::super::prebuilt::linked_dependency_ids(&declared, &project2, &sdk);
+        assert_eq!(linked, vec!["geckolib"]);
+        let stamped_a = id_a.next(
+            sdk.commit(),
+            "addon_ok",
+            "1.0.0",
+            "src",
+            linked.iter().copied(),
+        );
+        assert!(
+            stamped_a.contains("geckolib="),
+            "dependent identity must record seeded geckolib hash: {stamped_a}"
+        );
+
+        // Changing the built-in version changes the stamped dependent identity.
+        sdk.builtin_libraries[0].version = "5.0.1".into();
+        let mut id_b = super::super::library_record::Identities::default();
+        super::super::prebuilt::validate_and_seed_builtins(
+            &sdk,
+            std::slice::from_ref(&project2),
+            &[0],
+            &libs,
+            &mut id_b,
+        )
+        .unwrap();
+        let linked_b = super::super::prebuilt::linked_dependency_ids(&declared, &project2, &sdk);
+        let stamped_b = id_b.next(
+            sdk.commit(),
+            "addon_ok",
+            "1.0.0",
+            "src",
+            linked_b.iter().copied(),
+        );
+        assert_ne!(stamped_a, stamped_b);
     }
 
     #[test]

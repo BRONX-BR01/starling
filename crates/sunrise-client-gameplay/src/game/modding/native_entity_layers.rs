@@ -821,20 +821,26 @@ impl crate::game::ClientGame<'_> {
                 supported: ARMOR_STAND_STOCK_MASK,
             })
     }
+}
 
+/// Arguments for [`ClientGame::run_armor_stand_layers`].
+pub(in crate::game) struct ArmorStandLayerCall<'a> {
+    pub entity: &'a mod_api::EntityRenderState,
+    pub block: [i32; 3],
+    pub pose: glam::Mat4,
+    pub partial: f32,
+    pub light: u32,
+    pub camera: DVec3,
+    pub layers: &'a Layers,
+    pub model: Option<&'a dyn FrameModel>,
+}
+
+impl ClientGame<'_> {
     /// Runs registered entity layers on `minecraft:armor_stand`, lending `model` and an
     /// armour-stand [`StockLayerDraw`] that can redraw any hidden stock layer.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn run_armor_stand_layers(
         &self,
-        entity: &mod_api::EntityRenderState,
-        block: [i32; 3],
-        pose: glam::Mat4,
-        partial: f32,
-        light: u32,
-        camera: DVec3,
-        layers: &Layers,
-        model: Option<&dyn FrameModel>,
+        call: ArmorStandLayerCall<'_>,
         mut draw_stock: impl FnMut(StockLayer, &mut Vec<Vertex>) -> Result<(), String>,
         out: &mut Vec<Vertex>,
     ) {
@@ -849,19 +855,19 @@ impl crate::game::ClientGame<'_> {
                 (self.draw_stock)(layer, self.out)
             }
         }
-        for layer in layers.iter() {
+        for layer in call.layers.iter() {
             let mut stock_out = Vec::new();
             let drew = self.guarded_entity_draw(
                 layer.owner.as_ref(),
                 "entity layer",
                 "EntityRenderLayer::submit",
-                partial,
+                call.partial,
                 ARMOR_STAND,
-                block,
-                pose,
-                light,
+                call.block,
+                call.pose,
+                call.light,
                 None,
-                camera,
+                call.camera,
                 None,
                 out,
                 |draw| {
@@ -869,13 +875,40 @@ impl crate::game::ClientGame<'_> {
                         draw_stock: &mut draw_stock,
                         out: &mut stock_out,
                     };
-                    layer.layer.submit(entity, model, draw, &mut stock)
+                    layer
+                        .layer
+                        .submit(call.entity, call.model, draw, &mut stock)
                 },
             );
             if drew && !stock_out.is_empty() {
                 out.extend_from_slice(&stock_out);
             }
         }
+    }
+
+    /// Test helper: resolves entity layers for `f` and always restores the previous global
+    /// `TABLE`/`ANY` on exit (including on panic).
+    #[cfg(test)]
+    pub(in crate::game) fn with_resolved_entity_layers<R>(
+        &self,
+        rows: &EntityTypeRows,
+        mod_renderers: &BTreeMap<String, RegisteredEntityRenderer>,
+        f: impl FnOnce() -> R,
+    ) -> R {
+        static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _serial = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        struct Restore(Option<LayerTable>, bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                *TABLE.write().unwrap_or_else(PoisonError::into_inner) = self.0.take();
+                ANY.store(self.1, Ordering::Relaxed);
+            }
+        }
+        let prev_table = TABLE.write().unwrap_or_else(PoisonError::into_inner).take();
+        let prev_any = ANY.swap(false, Ordering::Relaxed);
+        let _restore = Restore(prev_table, prev_any);
+        self.resolve_entity_layers(rows, mod_renderers);
+        f()
     }
 
     /// Asks the mods for their layers and stock-layer hides on the renderers this load built

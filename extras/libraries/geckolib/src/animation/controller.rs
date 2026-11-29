@@ -4,7 +4,8 @@ use super::easing::EasingType;
 use super::loop_type::LoopType;
 use super::play_state::PlayState;
 use super::raw_animation::RawAnimation;
-use super::state::{AnimationPoint, AnimationTimeline, ControllerState};
+use super::state::{AnimationPoint, AnimationTimeline, ControllerState, clamp_non_negative};
+use crate::animatable::{DataTicket, GeoRenderState};
 use crate::cache::animation::{
     Animation, CustomInstructionKeyframeData, ParticleKeyframeData, SoundKeyframeData,
 };
@@ -24,6 +25,9 @@ pub struct AnimationTest<'a> {
     pub current_animation: Option<&'a RawAnimation>,
     pub is_playing_triggered: bool,
     pub has_finished: bool,
+    /// Per-frame render state carrying typed [`DataTicket`]s (such as `IS_DEAD_OR_DYING` and
+    /// `ENTITY_MODEL_DATA`) for the animatable being evaluated.
+    pub render_state: &'a GeoRenderState,
     pending_animation: Option<RawAnimation>,
 }
 
@@ -43,15 +47,22 @@ impl<'a> AnimationTest<'a> {
     pub fn is_moving(&self) -> bool {
         self.is_moving
     }
+
+    /// Read a typed [`DataTicket`] value from this frame's [`GeoRenderState`].
+    pub fn get_data<D: Send + Sync + 'static>(&self, ticket: DataTicket<D>) -> Option<&D> {
+        self.render_state.get_data(ticket)
+    }
 }
 
 /// Callback deciding which animation should play on an [`AnimationController`].
 pub type StateHandler = Box<dyn FnMut(&mut AnimationTest<'_>) -> PlayState + Send + Sync>;
 
 /// Callback invoked when a sound/particle/custom keyframe marker is crossed.
-pub type SoundKeyframeHandler = Box<dyn FnMut(&SoundKeyframeData) + Send + Sync>;
-pub type ParticleKeyframeHandler = Box<dyn FnMut(&ParticleKeyframeData) + Send + Sync>;
-pub type CustomKeyframeHandler = Box<dyn FnMut(&CustomInstructionKeyframeData) + Send + Sync>;
+pub type SoundKeyframeHandler = Box<dyn FnMut(&SoundKeyframeData, &GeoRenderState) + Send + Sync>;
+pub type ParticleKeyframeHandler =
+    Box<dyn FnMut(&ParticleKeyframeData, &GeoRenderState) + Send + Sync>;
+pub type CustomKeyframeHandler =
+    Box<dyn FnMut(&CustomInstructionKeyframeData, &GeoRenderState) + Send + Sync>;
 
 /// Manages a single concurrent animation track for a `GeoAnimatable`.
 pub struct AnimationController {
@@ -193,7 +204,7 @@ impl AnimationController {
 
     pub fn with_sound_keyframe_handler<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&SoundKeyframeData) + Send + Sync + 'static,
+        F: FnMut(&SoundKeyframeData, &GeoRenderState) + Send + Sync + 'static,
     {
         self.sound_handler = Some(Box::new(handler));
         self
@@ -201,7 +212,7 @@ impl AnimationController {
 
     pub fn with_particle_keyframe_handler<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&ParticleKeyframeData) + Send + Sync + 'static,
+        F: FnMut(&ParticleKeyframeData, &GeoRenderState) + Send + Sync + 'static,
     {
         self.particle_handler = Some(Box::new(handler));
         self
@@ -209,7 +220,7 @@ impl AnimationController {
 
     pub fn with_custom_instruction_keyframe_handler<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&CustomInstructionKeyframeData) + Send + Sync + 'static,
+        F: FnMut(&CustomInstructionKeyframeData, &GeoRenderState) + Send + Sync + 'static,
     {
         self.custom_handler = Some(Box::new(handler));
         self
@@ -285,6 +296,7 @@ impl AnimationController {
         first_render_tick: f64,
         partial_tick: f32,
         is_moving: bool,
+        render_state: &GeoRenderState,
         mut query_values: HashMap<String, f64>,
         resolve_animation: F,
     ) -> Option<ControllerState>
@@ -307,7 +319,7 @@ impl AnimationController {
         if let Some(timeline) = &self.timeline {
             if self.timeline_time >= 0.0 {
                 self.timeline_time =
-                    (self.timeline_time + time_delta).clamp(0.0, timeline.total_time());
+                    clamp_non_negative(self.timeline_time + time_delta, timeline.total_time());
             }
         } else {
             self.timeline_time = NOT_ANIMATING;
@@ -323,6 +335,7 @@ impl AnimationController {
                 current_animation: self.current_raw.as_ref(),
                 is_playing_triggered: self.is_playing_triggered_animation(),
                 has_finished: self.has_animation_finished(),
+                render_state,
                 pending_animation: None,
             };
             let next_state = (self.state_handler)(&mut test);
@@ -340,12 +353,13 @@ impl AnimationController {
                     first_render_tick,
                     prev_speed,
                     prev_transition_ticks,
+                    render_state,
                     resolve_animation,
                 );
             } else if self.timeline_time >= 0.0
                 || ((time_delta < 0.0) == (self.timeline_time == FINISHED_ANIMATING))
             {
-                self.progress_existing_animation(prev_timeline_time, time_delta);
+                self.progress_existing_animation(prev_timeline_time, time_delta, render_state);
             }
         } else if !was_stopped {
             if self.timeline_time >= 0.0 {
@@ -359,7 +373,7 @@ impl AnimationController {
             && (self.timeline_time >= 0.0
                 || ((time_delta < 0.0) == (self.timeline_time == FINISHED_ANIMATING)))
         {
-            self.progress_existing_animation(prev_timeline_time, time_delta);
+            self.progress_existing_animation(prev_timeline_time, time_delta, render_state);
         }
 
         if !self.is_animating_bones() {
@@ -393,6 +407,7 @@ impl AnimationController {
         first_render_tick: f64,
         prev_speed: f64,
         prev_transition_ticks: i32,
+        render_state: &GeoRenderState,
         resolve_animation: F,
     ) where
         F: FnMut(&str) -> Option<Arc<Animation>>,
@@ -434,12 +449,17 @@ impl AnimationController {
             self.easing_override,
         ));
         if start_offset > first_offset {
-            self.fire_markers(&timeline, first_offset, start_offset);
+            self.fire_markers(&timeline, first_offset, start_offset, render_state);
         }
         self.timeline = Some(timeline);
     }
 
-    fn progress_existing_animation(&mut self, prev_time: f64, time_advanced: f64) {
+    fn progress_existing_animation(
+        &mut self,
+        prev_time: f64,
+        time_advanced: f64,
+        render_state: &GeoRenderState,
+    ) {
         if time_advanced == 0.0 {
             return;
         }
@@ -488,7 +508,7 @@ impl AnimationController {
                     LoopType::PlayOnce | LoopType::Default => false,
                 };
                 if keep_playing {
-                    self.fire_markers(&timeline, prev_time, prev_stage.end_time);
+                    self.fire_markers(&timeline, prev_time, prev_stage.end_time, render_state);
                     self.animation_point = Some(timeline.create_animation_point(
                         self.timeline_time,
                         Some(&point),
@@ -498,7 +518,12 @@ impl AnimationController {
                     if self.timeline_time > prev_stage.start_time
                         && self.timeline_time < pre_loop_time.min(prev_stage.end_time)
                     {
-                        self.fire_markers(&timeline, prev_stage.start_time, self.timeline_time);
+                        self.fire_markers(
+                            &timeline,
+                            prev_stage.start_time,
+                            self.timeline_time,
+                            render_state,
+                        );
                     }
                     return;
                 }
@@ -518,7 +543,7 @@ impl AnimationController {
             }
         }
 
-        self.fire_markers(&timeline, prev_time, self.timeline_time);
+        self.fire_markers(&timeline, prev_time, self.timeline_time, render_state);
         self.animation_point = Some(timeline.create_animation_point(
             self.timeline_time,
             Some(&point),
@@ -539,7 +564,13 @@ impl AnimationController {
         }
     }
 
-    fn fire_markers(&mut self, timeline: &AnimationTimeline, from: f64, to: f64) {
+    fn fire_markers(
+        &mut self,
+        timeline: &AnimationTimeline,
+        from: f64,
+        to: f64,
+        render_state: &GeoRenderState,
+    ) {
         if let Some(handler) = self.sound_handler.as_mut() {
             let markers = timeline.collect_markers_between(from, to, |anim| {
                 anim.keyframe_markers
@@ -549,7 +580,7 @@ impl AnimationController {
                     .collect()
             });
             for m in &markers {
-                handler(m);
+                handler(m, render_state);
             }
         }
         if let Some(handler) = self.particle_handler.as_mut() {
@@ -561,7 +592,7 @@ impl AnimationController {
                     .collect()
             });
             for m in &markers {
-                handler(m);
+                handler(m, render_state);
             }
         }
         if let Some(handler) = self.custom_handler.as_mut() {
@@ -573,7 +604,7 @@ impl AnimationController {
                     .collect()
             });
             for m in &markers {
-                handler(m);
+                handler(m, render_state);
             }
         }
     }

@@ -53,7 +53,8 @@ pub use loading::{
 pub use math::{MathParser, MathValue, MolangContext, MolangError};
 pub use model::{DefaultedGeoModel, GeoModel};
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 /// Embedded `sunrise-mod.toml` manifest, single source of truth for id, version, side, and flags.
 pub const MANIFEST_TOML: &str = include_str!("../sunrise-mod.toml");
@@ -63,18 +64,25 @@ pub const MOD_ID: &str = "geckolib";
 /// Process-wide GeckoLib runtime shared by the built-in mod and any dependent native mod.
 pub struct GeckoLibRuntime {
     cache: GeckoLibCache,
+    triggers: network::TriggerQueue,
 }
 
 impl GeckoLibRuntime {
     fn new() -> Self {
         Self {
             cache: GeckoLibCache::new(),
+            triggers: network::TriggerQueue::new(),
         }
     }
 
     /// The shared baked model and animation cache.
     pub fn cache(&self) -> &GeckoLibCache {
         &self.cache
+    }
+
+    /// Queue of synced animation trigger/stop commands received from server payloads.
+    pub fn triggers(&self) -> &network::TriggerQueue {
+        &self.triggers
     }
 }
 
@@ -85,6 +93,88 @@ pub fn runtime() -> &'static GeckoLibRuntime {
     RUNTIME.get_or_init(GeckoLibRuntime::new)
 }
 
+/// Prepare baked models from `(id, bytes)` pack entries, logging and skipping invalid files
+/// (matching vanilla `SimpleJsonResourceReloadListener`).
+pub(crate) fn prepare_models<'a>(
+    entries: impl Iterator<Item = (&'a str, &'a [u8])>,
+) -> HashMap<String, Arc<BakedGeoModel>> {
+    let mut loaded = HashMap::new();
+    for (id, bytes) in entries {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            log::warn!("geckolib: skipping non-UTF-8 geometry file '{id}'");
+            continue;
+        };
+        match parse_geometry_json(text) {
+            Ok(model) => {
+                loaded.insert(id.to_owned(), Arc::new(model));
+            }
+            Err(err) => {
+                log::warn!("geckolib: skipping invalid geometry '{id}': {err}");
+            }
+        }
+    }
+    loaded
+}
+
+/// Prepare baked animations from `(id, bytes)` pack entries, logging and skipping invalid files.
+pub(crate) fn prepare_animations<'a>(
+    entries: impl Iterator<Item = (&'a str, &'a [u8])>,
+) -> HashMap<String, Arc<BakedAnimations>> {
+    let mut loaded = HashMap::new();
+    for (id, bytes) in entries {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            log::warn!("geckolib: skipping non-UTF-8 animation file '{id}'");
+            continue;
+        };
+        match parse_animations_json(text) {
+            Ok(anims) => {
+                loaded.insert(id.to_owned(), Arc::new(anims));
+            }
+            Err(err) => {
+                log::warn!("geckolib: skipping invalid animation '{id}': {err}");
+            }
+        }
+    }
+    loaded
+}
+
+struct ModelsReloadListener;
+
+impl mod_api::ClientReloadListener for ModelsReloadListener {
+    fn prepare(
+        &self,
+        context: &mod_api::ClientReloadContext,
+    ) -> Result<Box<dyn FnOnce() + Send + 'static>, mod_api::ReloadResourceError> {
+        let loaded = prepare_models(
+            context
+                .list()
+                .filter_map(|id| context.read(id).map(|bytes| (id.as_str(), bytes))),
+        );
+        Ok(Box::new(move || {
+            runtime().cache().replace_models(loaded);
+            runtime().triggers().clear();
+        }))
+    }
+}
+
+struct AnimationsReloadListener;
+
+impl mod_api::ClientReloadListener for AnimationsReloadListener {
+    fn prepare(
+        &self,
+        context: &mod_api::ClientReloadContext,
+    ) -> Result<Box<dyn FnOnce() + Send + 'static>, mod_api::ReloadResourceError> {
+        let loaded = prepare_animations(
+            context
+                .list()
+                .filter_map(|id| context.read(id).map(|bytes| (id.as_str(), bytes))),
+        );
+        Ok(Box::new(move || {
+            runtime().cache().replace_animations(loaded);
+        }))
+    }
+}
+
 /// Built-in GeckoLib mod entry point.
 #[derive(Default)]
 pub struct GeckoLibMod;
@@ -93,10 +183,11 @@ pub struct GeckoLibMod;
 impl mod_api::Hooks for GeckoLibMod {
     fn register(
         &self,
-        _registrar: &mut dyn mod_api::Registrar,
+        registrar: &mut dyn mod_api::Registrar,
         _ctx: &mod_api::RegistrationContext,
     ) {
         let _ = runtime();
+        network::register_payloads(registrar);
     }
 
     fn component_types(
@@ -108,9 +199,92 @@ impl mod_api::Hooks for GeckoLibMod {
             mod_api::ComponentType::new(STACK_ANIMATABLE_ID).per_stack_instance_identity(),
         );
     }
+
+    fn add_client_reload_listeners(
+        &self,
+        _ctx: &dyn mod_api::ClientReloadListenerContext,
+        event: &mut mod_api::AddClientReloadListenersEvent<'_>,
+    ) {
+        let models_id =
+            mod_api::Identifier::parse("geckolib:models").expect("valid geckolib listener id");
+        if let Err(err) = event.listeners.add_listener(
+            models_id,
+            mod_api::FileToIdConverter::new("geckolib/models", ".geo.json")
+                .expect("valid models converter"),
+            Arc::new(ModelsReloadListener),
+        ) {
+            log::warn!("geckolib: failed to register models reload listener: {err}");
+        }
+        let anims_id =
+            mod_api::Identifier::parse("geckolib:animations").expect("valid geckolib listener id");
+        if let Err(err) = event.listeners.add_listener(
+            anims_id,
+            mod_api::FileToIdConverter::new("geckolib/animations", ".animation.json")
+                .expect("valid animations converter"),
+            Arc::new(AnimationsReloadListener),
+        ) {
+            log::warn!("geckolib: failed to register animations reload listener: {err}");
+        }
+    }
 }
 
 /// Hook entry point registered in `sunrise_official::BUILTINS`.
 pub fn mod_hooks() -> Box<dyn mod_api::Hooks> {
     Box::new(GeckoLibMod)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reload_prepares_models_and_animations_and_replaces_cache() {
+        let geo = br#"{
+          "format_version": "1.12.0",
+          "minecraft:geometry": [{
+            "description": { "identifier": "geometry.drake" },
+            "bones": [{ "name": "body", "pivot": [0, 0, 0], "cubes": [] }]
+          }]
+        }"#;
+        let anim = br#"{
+          "format_version": "1.8.0",
+          "animations": {
+            "idle": {
+              "loop": true,
+              "animation_length": 1.0,
+              "bones": { "body": { "position": [4, 0, 0] } }
+            }
+          }
+        }"#;
+
+        let cache = GeckoLibCache::new();
+        let models = prepare_models(
+            [
+                ("mymod:entity/drake", geo.as_slice()),
+                ("mymod:entity/broken", b"{not valid json"),
+            ]
+            .into_iter(),
+        );
+        let anims = prepare_animations(
+            [
+                ("mymod:entity/drake", anim.as_slice()),
+                ("mymod:entity/broken", b"{not valid json"),
+            ]
+            .into_iter(),
+        );
+        cache.replace_models(models);
+        cache.replace_animations(anims);
+
+        let model_id = DefaultedGeoModel::entity("mymod:drake").model_resource();
+        let anim_id = DefaultedGeoModel::entity("mymod:drake").animation_resource();
+        assert!(cache.get_model(&model_id).is_some());
+        assert!(cache.get_animation(&anim_id, "idle").is_some());
+        assert!(cache.get_model("mymod:entity/broken").is_none());
+
+        // Subsequent reload with an empty pack clears prior entries.
+        cache.replace_models(prepare_models(std::iter::empty()));
+        cache.replace_animations(prepare_animations(std::iter::empty()));
+        assert!(cache.get_model(&model_id).is_none());
+        assert!(cache.get_animation(&anim_id, "idle").is_none());
+    }
 }

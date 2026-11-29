@@ -125,6 +125,19 @@ pub struct AnimationPoint {
     points: Vec<[[i32; 3]; 3]>,
 }
 
+/// Safe non-negative clamp matching Java `Mth.clamp(t, 0, max)`: never panics when `max < 0` or NaN.
+#[inline]
+pub(crate) fn clamp_non_negative(value: f64, max: f64) -> f64 {
+    let hi = if max.is_nan() || max < 0.0 { 0.0 } else { max };
+    if value < 0.0 {
+        0.0
+    } else if value > hi {
+        hi
+    } else {
+        value
+    }
+}
+
 impl AnimationPoint {
     /// Construct a fresh [`AnimationPoint`] at `anim_time` seconds.
     pub fn create(
@@ -133,7 +146,7 @@ impl AnimationPoint {
         loop_type: LoopType,
         anim_time: f64,
     ) -> Self {
-        let anim_time = anim_time.clamp(0.0, animation.length);
+        let anim_time = clamp_non_negative(anim_time, animation.length);
         let mut points = vec![[[0i32; 3]; 3]; animation.bone_animations.len()];
         for (i, bone) in animation.bone_animations.iter().enumerate() {
             find_bone_points(bone, &mut points[i], anim_time, false);
@@ -158,7 +171,7 @@ impl AnimationPoint {
                 points: self.points.clone(),
             };
         }
-        let clamped = new_time.clamp(0.0, self.animation.length);
+        let clamped = clamp_non_negative(new_time, self.animation.length);
         let reverse = clamped < self.anim_time;
         let mut points = self.points.clone();
         for (i, bone) in self.animation.bone_animations.iter().enumerate() {

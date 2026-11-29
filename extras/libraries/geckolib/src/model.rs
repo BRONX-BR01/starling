@@ -33,12 +33,13 @@ pub trait GeoModel: Send + Sync + 'static {
     }
 }
 
-/// Convention-based [`GeoModel`] following GeckoLib's standard asset layout:
-/// - `geo/<subtype>/<path>.geo.json`
-/// - `animations/<subtype>/<path>.animation.json`
-/// - `<ns>:<subtype>/<path>` (or custom texture override)
+/// Convention-based [`GeoModel`] matching GeckoLib 26.3's `DefaultedGeoModel`:
+/// - Model resource ID: `<ns>:<subtype>/<path>` (loaded from `assets/<ns>/geckolib/models/<subtype>/<path>.geo.json`)
+/// - Animation resource ID: `<ns>:<subtype>/<path>` (loaded from `assets/<ns>/geckolib/animations/<subtype>/<path>.animation.json`)
+/// - Texture sprite ID: `<ns>:<subtype>/<path>`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DefaultedGeoModel {
+    subtype: String,
     model_path: String,
     texture_path: String,
     animations_path: String,
@@ -48,11 +49,12 @@ impl DefaultedGeoModel {
     /// Build a defaulted model from `"namespace:path"` and a subtype (`"entity"`, `"block"`,
     /// `"item"`, `"armor"`).
     pub fn new(asset_id: &str, subtype: &str) -> Self {
-        let (ns, path) = asset_id.split_once(':').unwrap_or(("minecraft", asset_id));
+        let formatted = format_subpath(asset_id, subtype);
         Self {
-            model_path: format!("{ns}:geo/{subtype}/{path}.geo.json"),
-            texture_path: format!("{ns}:{subtype}/{path}"),
-            animations_path: format!("{ns}:animations/{subtype}/{path}.animation.json"),
+            subtype: subtype.to_owned(),
+            model_path: formatted.clone(),
+            texture_path: formatted.clone(),
+            animations_path: formatted,
         }
     }
 
@@ -76,23 +78,31 @@ impl DefaultedGeoModel {
         Self::new(asset_id, "armor")
     }
 
-    /// Override the model resource path.
-    pub fn with_alt_model(mut self, path: impl Into<String>) -> Self {
-        self.model_path = path.into();
+    /// Override the model resource path (formatted with this model's `subtype/`, matching
+    /// GeckoLib 26.3's `DefaultedGeoModel.withAltModel`).
+    pub fn with_alt_model(mut self, alt_path: &str) -> Self {
+        self.model_path = format_subpath(alt_path, &self.subtype);
         self
     }
 
-    /// Override the texture sprite path.
-    pub fn with_alt_texture(mut self, path: impl Into<String>) -> Self {
-        self.texture_path = path.into();
+    /// Override the texture sprite path (formatted with this model's `subtype/`, matching
+    /// GeckoLib 26.3's `DefaultedGeoModel.withAltTexture`).
+    pub fn with_alt_texture(mut self, alt_path: &str) -> Self {
+        self.texture_path = format_subpath(alt_path, &self.subtype);
         self
     }
 
-    /// Override the animations resource path.
-    pub fn with_alt_animations(mut self, path: impl Into<String>) -> Self {
-        self.animations_path = path.into();
+    /// Override the animations resource path (formatted with this model's `subtype/`, matching
+    /// GeckoLib 26.3's `DefaultedGeoModel.withAltAnimations`).
+    pub fn with_alt_animations(mut self, alt_path: &str) -> Self {
+        self.animations_path = format_subpath(alt_path, &self.subtype);
         self
     }
+}
+
+fn format_subpath(asset_id: &str, subtype: &str) -> String {
+    let (ns, path) = asset_id.split_once(':').unwrap_or(("minecraft", asset_id));
+    format!("{ns}:{subtype}/{path}")
 }
 
 impl GeoModel for DefaultedGeoModel {

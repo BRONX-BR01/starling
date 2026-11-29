@@ -83,7 +83,11 @@ impl DataTickets {
     pub const PACKED_OVERLAY: DataTicket<u32> = DataTicket::new("packed_overlay");
     pub const HAS_GLINT: DataTicket<bool> = DataTicket::new("has_glint");
     pub const IS_MOVING: DataTicket<bool> = DataTicket::new("is_moving");
+    pub const IS_DEAD_OR_DYING: DataTicket<bool> = DataTicket::new("is_dead_or_dying");
+    pub const IS_BABY: DataTicket<bool> = DataTicket::new("is_baby");
+    pub const IS_IN_WATER: DataTicket<bool> = DataTicket::new("is_in_water");
     pub const ENTITY_YAW: DataTicket<f32> = DataTicket::new("entity_yaw");
+    pub const ENTITY_BODY_YAW: DataTicket<f32> = DataTicket::new("entity_body_yaw");
     pub const ENTITY_PITCH: DataTicket<f32> = DataTicket::new("entity_pitch");
     pub const POSITION: DataTicket<[f64; 3]> = DataTicket::new("position");
     pub const RENDER_COLOR: DataTicket<u32> = DataTicket::new("render_color");
@@ -135,9 +139,10 @@ impl GeoRenderState {
     }
 }
 
-/// Holds all [`AnimationController`]s and per-instance timing for one animated object instance.
+/// Holds all [`AnimationController`]s (in registration order) and per-instance timing for one
+/// animated object instance.
 pub struct AnimatableManager {
-    controllers: HashMap<String, AnimationController>,
+    controllers: Vec<AnimationController>,
     first_render_tick: Option<f64>,
     last_render_tick: f64,
 }
@@ -151,26 +156,33 @@ impl Default for AnimatableManager {
 impl AnimatableManager {
     pub fn new() -> Self {
         Self {
-            controllers: HashMap::new(),
+            controllers: Vec::new(),
             first_render_tick: None,
             last_render_tick: 0.0,
         }
     }
 
-    /// Register an [`AnimationController`] on this manager.
+    /// Register an [`AnimationController`] on this manager, preserving registration order.
     pub fn add_controller(&mut self, controller: AnimationController) {
-        self.controllers
-            .insert(controller.name().to_owned(), controller);
+        if let Some(existing) = self
+            .controllers
+            .iter_mut()
+            .find(|c| c.name() == controller.name())
+        {
+            *existing = controller;
+        } else {
+            self.controllers.push(controller);
+        }
     }
 
-    /// Access all registered controllers mutably.
+    /// Access all registered controllers mutably in registration order.
     pub fn controllers_mut(&mut self) -> impl Iterator<Item = &mut AnimationController> {
-        self.controllers.values_mut()
+        self.controllers.iter_mut()
     }
 
     /// Look up a controller by name.
     pub fn controller_mut(&mut self, name: &str) -> Option<&mut AnimationController> {
-        self.controllers.get_mut(name)
+        self.controllers.iter_mut().find(|c| c.name() == name)
     }
 
     /// Trigger a named triggerable animation on `controller_name` (or all controllers if `None`).
@@ -182,12 +194,11 @@ impl AnimatableManager {
     ) -> bool {
         match controller_name {
             Some(name) => self
-                .controllers
-                .get_mut(name)
+                .controller_mut(name)
                 .is_some_and(|c| c.trigger_animation(anim_name, current_tick)),
             None => {
                 let mut any = false;
-                for c in self.controllers.values_mut() {
+                for c in &mut self.controllers {
                     if c.trigger_animation(anim_name, current_tick) {
                         any = true;
                     }
@@ -201,12 +212,11 @@ impl AnimatableManager {
     pub fn stop_triggered_anim(&mut self, controller_name: Option<&str>) -> bool {
         match controller_name {
             Some(name) => self
-                .controllers
-                .get_mut(name)
+                .controller_mut(name)
                 .is_some_and(AnimationController::stop_triggered_animation),
             None => {
                 let mut any = false;
-                for c in self.controllers.values_mut() {
+                for c in &mut self.controllers {
                     if c.stop_triggered_animation() {
                         any = true;
                     }
