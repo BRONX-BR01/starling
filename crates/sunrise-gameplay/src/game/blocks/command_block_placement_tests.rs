@@ -124,8 +124,8 @@ fn a_placed_command_block_ticks_as_its_loaded_data_asks() {
         "game::server_side::block_items_server::command_block_placement_tests::a_placed_command_block_ticks_as_its_loaded_data_asks",
         || {
             let mut resources = None;
-            let mut game = server_game(&mut resources);
-            let game = &mut game;
+            let mut fixture = server_game(&mut resources);
+            let game = fixture.game_mut();
             game.build_registries();
             game.set_allow_commands(true);
             game.set_mode(GameMode::Creative);

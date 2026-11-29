@@ -14,8 +14,9 @@ const SADDLE_STONE: &str = "stone[minecraft:equippable={slot:\"saddle\"}]";
 
 fn game_with_player<'a>(
     resources: &'a mut Option<std::sync::Arc<sunrise_gameplay_common::game::Resources>>,
-) -> crate::game::ServerGame<'a> {
-    let mut game = crate::game::game_tests::tests::server_game(resources);
+) -> crate::game::game_tests::tests::TestServerGame<'a> {
+    let mut fixture = crate::game::game_tests::tests::server_game(resources);
+    let game = fixture.game_mut();
     game.player = Some(sunrise_sim::motion::PlayerMotion::new(
         game.motion,
         Vec3::new(4.5, 200.0, 4.5),
@@ -23,7 +24,7 @@ fn game_with_player<'a>(
     game.build_registries();
     game.set_allow_commands(true);
     assert!(game.run_command("forceload add 0 0"));
-    game
+    fixture
 }
 
 /// `canUseSlot` of a mob: `Pig` and `Strider` take a saddle only grown,
@@ -47,7 +48,8 @@ fn a_saddle_or_body_item_needs_a_mob_that_can_use_the_slot() {
         .1,
         || {
             let mut resources = None;
-            let mut game = game_with_player(&mut resources);
+            let mut fixture = game_with_player(&mut resources);
+            let game = fixture.game_mut();
             for (n, (mob, nbt, slot, item, takes)) in [
                 ("pig", "Age:-24000", "saddle", "saddle", false),
                 ("pig", "", "saddle", "saddle", true),
@@ -125,7 +127,8 @@ fn a_players_body_and_saddle_take_only_their_own_items() {
         .1,
         || {
             let mut resources = None;
-            let mut game = game_with_player(&mut resources);
+            let mut fixture = game_with_player(&mut resources);
+            let game = fixture.game_mut();
             let held = |game: &mut crate::game::ServerGame<'_>, slot| {
                 game.slot_get(&Slot::Equipment(slot)).map(|s| s.item)
             };
@@ -155,7 +158,7 @@ fn a_players_body_and_saddle_take_only_their_own_items() {
                 let ran = game.run_command(&format!("item replace entity @s {name} with {item}"));
                 let case = format!("{name} {item}");
                 assert_eq!(ran, takes, "{case}");
-                assert_eq!(held(&mut game, slot).as_deref(), after, "{case}");
+                assert_eq!(held(&mut *game, slot).as_deref(), after, "{case}");
             }
         },
     );

@@ -563,7 +563,7 @@ mod tests {
     #[ignore = "daily"]
     fn removal_dismounts_and_tells_mods_once_at_the_call() {
         use super::super::{boats_common::Boat, native_entity_refs::tests::with_resident_game};
-        use mod_api::{EntityLeaveLevelEvent, EntityRef, Hooks, ServerHost};
+        use mod_api::{EntityLeaveLevelEvent, EntityRef, Hooks};
         use std::sync::{Arc, Mutex};
         use sunrise_core::geometry::Vec3;
         use sunrise_sim::mobs::Mob;
@@ -999,7 +999,7 @@ mod tests {
 mod departure_order_tests {
     use super::*;
     use crate::game::native_entity_refs::tests::with_resident_game;
-    use mod_api::{EntityLeaveLevelEvent, Hooks, ServerHost};
+    use mod_api::{EntityLeaveLevelEvent, Hooks};
     use std::sync::{Arc, Mutex};
     use sunrise_gameplay_common::game::boats_common::Boat;
     use sunrise_sim::{

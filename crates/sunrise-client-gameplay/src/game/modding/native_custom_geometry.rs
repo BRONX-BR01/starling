@@ -2582,7 +2582,7 @@ mod tests {
 
     #[test]
     fn indexed_draws_need_every_vertex_buffer_to_hold_the_indexed_records() {
-        use mod_api::{IndexFormat, VertexStepMode};
+        use mod_api::IndexFormat;
         let indices: Vec<u8> = [0u16, 1, 2, 0]
             .iter()
             .flat_map(|i| i.to_le_bytes())
