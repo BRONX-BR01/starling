@@ -1029,7 +1029,26 @@ fn end_entities(game: &ServerGame<'_>, shared: &mut EntityGroups, items: &Items,
                 potion.guest,
             )
                 .hash(h);
-            (&potion.effects, &potion.hidden, &potion.ambient).hash(h);
+            let c = &potion.contents;
+            (
+                c.potion.map(|p| p.id),
+                c.custom_color,
+                c.custom_name.as_ref().map(|n| &n.0),
+                c.custom_effects.len(),
+            )
+                .hash(h);
+            for e in &c.custom_effects {
+                (
+                    e.id,
+                    e.duration,
+                    e.amplifier,
+                    e.ambient,
+                    e.visible,
+                    e.show_icon,
+                )
+                    .hash(h);
+                e.hidden.is_some().hash(h);
+            }
             hash_victims(h, &potion.victims);
             text(h, Some(&potion.source));
             potion.custom_particle.is_some().hash(h);
