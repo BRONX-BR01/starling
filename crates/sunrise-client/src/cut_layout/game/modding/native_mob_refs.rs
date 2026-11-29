@@ -968,7 +968,12 @@ pub(crate) mod tests {
         with_resident_game(|game| {
             let slime = add_mob(game, 12, "minecraft:slime");
             let zombie = add_mob(game, 13, "minecraft:zombie");
-            let i = game.entities.mobs.iter().position(|m| m.id == 12).unwrap();
+            let i = game
+                .entities
+                .mobs
+                .iter()
+                .position(|m| m.core.id == 12)
+                .unwrap();
             // A size as a spawned slime has (`Slime.finalizeSpawn`): an
             // unsized one has no health.
             mobs::cube::set_size(&mut game.entities.mobs[i], 2);

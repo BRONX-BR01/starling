@@ -786,7 +786,7 @@ impl crate::game::ServerGame<'_> {
             .entities
             .mobs
             .iter_mut()
-            .find(|m| m.id == id && !m.removed)
+            .find(|m| m.core.id == id && !m.removed)
             .is_some_and(|m| mobs::cube::steer(m, yaw, aggressive, speed))
     }
 
