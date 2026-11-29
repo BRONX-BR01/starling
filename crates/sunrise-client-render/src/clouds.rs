@@ -173,6 +173,13 @@ pub(crate) struct Uniform {
     colors: [[f32; 4]; 4],
 }
 
+impl Uniform {
+    #[inline]
+    pub(crate) fn offset(&self) -> [f32; 3] {
+        [self.offset[0], self.offset[1], self.offset[2]]
+    }
+}
+
 /// How far the clouds have drifted, in ticks: the game time within one trip across the cloud
 /// texture (`width` cells of 400 ticks), plus the partial tick (`CloudRenderer.prepare`).
 pub fn drift(time: i64, partial_tick: f64, width: u32) -> f64 {
@@ -240,6 +247,31 @@ impl Input<'_> {
     }
 }
 
+/// Edge length of a frustum-culling tile, in cloud cells (`16 * 12 = 192` blocks).
+const TILE_CELLS: i32 = 16;
+
+#[derive(Clone, Copy, Debug)]
+struct TileLayout {
+    min_x: f32,
+    max_x: f32,
+    min_z: f32,
+    max_z: f32,
+    start: usize,
+    end: usize,
+}
+
+/// One spatial tile of emitted cloud quads in [`Mesh::vertices`], in local
+/// snapped-origin coordinates before adding [`Uniform::offset`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CloudTile {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+    pub first_quad: u32,
+    pub quad_count: u32,
+}
+
 /// The cloud cells around a snapped origin, rebuilt when the key changes: once every
 /// [`SNAP_CELLS`] cells the camera crosses, and every cell while the camera is inside the
 /// layer, where the inward faces follow it. The renderer copies the vertices to the GPU on
@@ -248,7 +280,9 @@ impl Input<'_> {
 pub(crate) struct Mesh {
     key: Option<MeshKey>,
     cells: Vec<(i32, i32)>,
+    tile_layout: Vec<TileLayout>,
     cached_radius: Option<i32>,
+    pub tiles: Vec<CloudTile>,
     pub vertices: Vec<crate::mesher::Vertex>,
 }
 
@@ -371,10 +405,11 @@ impl Mesh {
             return (false, uniform);
         }
         if self.cached_radius != Some(key.radius) {
-            self.cells = self::cells(key.radius).collect();
+            self.rebuild_tile_layout(key.radius);
             self.cached_radius = Some(key.radius);
         }
         self.vertices.clear();
+        self.tiles.clear();
 
         let (w, h, tex_cells) = input.texture;
         let (cell_x, cell_z) = (key.cell_x, key.cell_z);
@@ -386,36 +421,122 @@ impl Mesh {
             tex_cells[(cz.rem_euclid(h_i64) * w_i64 + cx.rem_euclid(w_i64)) as usize]
         };
 
-        for &(dx, dz) in &self.cells {
-            let (dx_i64, dz_i64) = (i64::from(dx), i64::from(dz));
-            let (cx, cz) = (cell_x + dx_i64, cell_z + dz_i64);
-            if !filled(cx, cz) {
-                continue;
-            }
-            let x0 = dx as f32 * 12.0;
-            let z0 = dz as f32 * 12.0;
+        for layout in &self.tile_layout {
+            let first_quad = (self.vertices.len() / 4) as u32;
+            for &(dx, dz) in &self.cells[layout.start..layout.end] {
+                let (dx_i64, dz_i64) = (i64::from(dx), i64::from(dz));
+                let (cx, cz) = (cell_x + dx_i64, cell_z + dz_i64);
+                if !filled(cx, cz) {
+                    continue;
+                }
+                let x0 = dx as f32 * 12.0;
+                let z0 = dz as f32 * 12.0;
 
-            if input.fast {
-                emit_flat_cell(&mut self.vertices, x0, z0, uv);
-                continue;
-            }
+                if input.fast {
+                    emit_flat_cell(&mut self.vertices, x0, z0, uv);
+                    continue;
+                }
 
-            let mask = face_mask(
-                dx - key.sub_x,
-                dz - key.sub_z,
-                bottom,
-                [
-                    !filled(cx, cz - 1),
-                    !filled(cx, cz + 1),
-                    !filled(cx - 1, cz),
-                    !filled(cx + 1, cz),
-                ],
-            );
-            emit_faces(&mut self.vertices, mask, x0, z0, uv);
+                let mask = face_mask(
+                    dx - key.sub_x,
+                    dz - key.sub_z,
+                    bottom,
+                    [
+                        !filled(cx, cz - 1),
+                        !filled(cx, cz + 1),
+                        !filled(cx - 1, cz),
+                        !filled(cx + 1, cz),
+                    ],
+                );
+                emit_faces(&mut self.vertices, mask, x0, z0, uv);
+            }
+            let quad_count = (self.vertices.len() / 4) as u32 - first_quad;
+            if quad_count > 0 {
+                self.tiles.push(CloudTile {
+                    min_x: layout.min_x,
+                    max_x: layout.max_x,
+                    min_z: layout.min_z,
+                    max_z: layout.max_z,
+                    first_quad,
+                    quad_count,
+                });
+            }
         }
 
         self.key = Some(key);
         (true, uniform)
+    }
+
+    fn rebuild_tile_layout(&mut self, radius: i32) {
+        let mut buckets: std::collections::BTreeMap<(i32, i32, i32), Vec<(i32, i32)>> =
+            std::collections::BTreeMap::new();
+        for (dx, dz) in self::cells(radius) {
+            let tx = dx.div_euclid(TILE_CELLS);
+            let tz = dz.div_euclid(TILE_CELLS);
+            let ring = tx.abs() + tz.abs();
+            buckets.entry((ring, tx, tz)).or_default().push((dx, dz));
+        }
+        self.cells.clear();
+        self.tile_layout.clear();
+        for (_, group) in buckets {
+            let start = self.cells.len();
+            let (mut min_dx, mut max_dx) = (i32::MAX, i32::MIN);
+            let (mut min_dz, mut max_dz) = (i32::MAX, i32::MIN);
+            for &(dx, dz) in &group {
+                min_dx = min_dx.min(dx);
+                max_dx = max_dx.max(dx);
+                min_dz = min_dz.min(dz);
+                max_dz = max_dz.max(dz);
+            }
+            self.cells.extend_from_slice(&group);
+            let end = self.cells.len();
+            self.tile_layout.push(TileLayout {
+                min_x: min_dx as f32 * 12.0,
+                max_x: (max_dx + 1) as f32 * 12.0,
+                min_z: min_dz as f32 * 12.0,
+                max_z: (max_dz + 1) as f32 * 12.0,
+                start,
+                end,
+            });
+        }
+    }
+
+    /// Collect coalesced index ranges (`first_quad * 6..end_quad * 6`) for every
+    /// tile whose shifted AABB intersects `frustum`.
+    pub(crate) fn visible_ranges(
+        &self,
+        frustum: &sunrise_render_core::frustum::Frustum,
+        offset: [f32; 3],
+        out: &mut Vec<std::ops::Range<u32>>,
+    ) {
+        out.clear();
+        const PAD: f32 = 0.5;
+        let min_y = offset[1] - PAD;
+        let max_y = offset[1] + 4.0 + PAD;
+        for tile in &self.tiles {
+            let min = glam::Vec3::new(
+                tile.min_x + offset[0] - PAD,
+                min_y,
+                tile.min_z + offset[2] - PAD,
+            );
+            let max = glam::Vec3::new(
+                tile.max_x + offset[0] + PAD,
+                max_y,
+                tile.max_z + offset[2] + PAD,
+            );
+            if !frustum.intersects(min, max) {
+                continue;
+            }
+            let start = tile.first_quad * 6;
+            let end = (tile.first_quad + tile.quad_count) * 6;
+            if let Some(prev) = out.last_mut()
+                && prev.end == start
+            {
+                prev.end = end;
+            } else {
+                out.push(start..end);
+            }
+        }
     }
 }
 
@@ -875,5 +996,50 @@ mod tests {
     #[test]
     fn nearby_cells_keep_inward_faces_for_camera_inside_clouds() {
         assert_eq!(face_mask(0, 0, 0.0, [false; 4]), 3 | (63 << 6));
+    }
+
+    #[test]
+    fn cloud_tiles_cover_all_quads_and_frustum_cull_behind_camera() {
+        let texture = (32, 32, vec![true; 32 * 32]);
+        let input = Input {
+            texture: &texture,
+            uv: [0.5, 0.5],
+            camera: glam::DVec3::new(0.0, 120.0, 0.0),
+            time: 0,
+            partial_tick: 0.0,
+            range: 32,
+            fast: false,
+            color: [1.0, 1.0, 1.0, 0.8],
+            height: CLOUD_HEIGHT,
+        };
+        let mut mesh = Mesh::default();
+        let (rebuilt, uniform) = mesh.prepare(&input);
+        assert!(rebuilt);
+        let total_quads = (mesh.vertices.len() / 4) as u32;
+        assert!(total_quads > 0);
+        assert_eq!(
+            mesh.tiles.iter().map(|t| t.quad_count).sum::<u32>(),
+            total_quads
+        );
+        // Looking straight along +Z with a 70-degree vertical FOV: roughly half
+        // the sky (behind -Z) must be culled while forward tiles remain visible.
+        let view = crate::gfx::View::screen(0.0, 0.0, 70.0, 16.0 / 9.0, 4096.0);
+        let frustum = sunrise_render_core::frustum::Frustum::from_planes(
+            sunrise_render_core::frustum::frustum_planes_from_view_proj(
+                view.view_proj(glam::Mat4::IDENTITY),
+            ),
+        );
+        let mut ranges = Vec::new();
+        mesh.visible_ranges(&frustum, uniform.offset(), &mut ranges);
+        let visible_indices: u32 = ranges.iter().map(|r| r.end - r.start).sum();
+        let total_indices = total_quads * 6;
+        assert!(
+            visible_indices > 0,
+            "forward cloud tiles must remain visible"
+        );
+        assert!(
+            visible_indices < total_indices / 2,
+            "expected >50% of cloud indices culled, kept {visible_indices}/{total_indices}"
+        );
     }
 }

@@ -65,19 +65,28 @@ impl super::HudRenderer {
                     continue;
                 }
                 let (w, h) = (placement.w, placement.h);
-                let Ok(mut pixels) = animation.resized_pixels(blend.frame, w, h) else {
-                    continue;
-                };
-                if blend.millis != 0 {
-                    let Ok(next) = animation.resized_pixels(blend.next, w, h) else {
+                let native = animation.pixels(blend.frame);
+                let expected = (w as usize)
+                    .checked_mul(h as usize)
+                    .and_then(|px| px.checked_mul(4));
+                let pixels: Cow<'_, [u8]> = if blend.millis == 0 && expected == Some(native.len()) {
+                    Cow::Borrowed(native)
+                } else {
+                    let Ok(mut buf) = animation.resized_pixels(blend.frame, w, h) else {
                         continue;
                     };
-                    let millis = blend.millis;
-                    for (a, b) in pixels.iter_mut().zip(next) {
-                        *a = ((u32::from(*a) * (1000 - millis) + u32::from(b) * millis + 500)
-                            / 1000) as u8;
+                    if blend.millis != 0 {
+                        let Ok(next) = animation.resized_pixels(blend.next, w, h) else {
+                            continue;
+                        };
+                        let millis = blend.millis;
+                        for (a, b) in buf.iter_mut().zip(next) {
+                            *a = ((u32::from(*a) * (1000 - millis) + u32::from(b) * millis + 500)
+                                / 1000) as u8;
+                        }
                     }
-                }
+                    Cow::Owned(buf)
+                };
                 let (origin_x, origin_y, up_w, up_h, upload_bytes) =
                     animation_upload_region(*placement, &pixels);
                 uploads.texture(
