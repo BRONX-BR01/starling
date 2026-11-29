@@ -273,17 +273,32 @@ mod tests {
         ] {
             let (vanilla, render) = patches_for(preset).expect("non-custom preset");
             assert!(vanilla.render_distance.is_some());
-            assert!(render.gpu_culling.is_none(), "{preset:?} must not touch gpu_culling");
-            assert!(render.leaf_culling.is_none(), "{preset:?} must not touch leaf_culling");
+            assert!(
+                render.gpu_culling.is_none(),
+                "{preset:?} must not touch gpu_culling"
+            );
+            assert!(
+                render.leaf_culling.is_none(),
+                "{preset:?} must not touch leaf_culling"
+            );
             assert!(
                 render.translucent_batching.is_none(),
                 "{preset:?} must not touch translucent_batching"
             );
             assert!(render.hdr.is_none(), "{preset:?} must not touch hdr");
-            assert!(render.workers.is_none(), "{preset:?} must not touch workers");
-            assert!(render.present_mode.is_none(), "{preset:?} must not touch present_mode");
+            assert!(
+                render.workers.is_none(),
+                "{preset:?} must not touch workers"
+            );
+            assert!(
+                render.present_mode.is_none(),
+                "{preset:?} must not touch present_mode"
+            );
             assert!(render.pacing.is_none(), "{preset:?} must not touch pacing");
-            assert!(render.battery_mode.is_none(), "{preset:?} must not touch battery_mode");
+            assert!(
+                render.battery_mode.is_none(),
+                "{preset:?} must not touch battery_mode"
+            );
         }
         assert!(patches_for(Preset::Custom).is_none());
     }

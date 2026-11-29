@@ -139,7 +139,11 @@ impl ScreenWidget for OptionRowButton {
             "widget/button"
         };
         draw.gui_nine_slice(sprite, self.rect, 0xFFFF_FFFF);
-        let color = if self.active { 0xFFFF_FFFF } else { 0xFFA0_A0A0 };
+        let color = if self.active {
+            0xFFFF_FFFF
+        } else {
+            0xFFA0_A0A0
+        };
         let text_rect = [
             self.rect[0] + 4.0,
             self.rect[1],
@@ -232,15 +236,7 @@ fn rebuild_in_place(host: &mut dyn ClientHost, state: &Arc<Mutex<ScreenState>>) 
         widgets.remove(id);
     }
     mount_widgets(
-        widgets,
-        state,
-        tab,
-        size,
-        in_world,
-        render,
-        caps,
-        vanilla,
-        clouds,
+        widgets, state, tab, size, in_world, render, caps, vanilla, clouds,
     );
 }
 
@@ -307,13 +303,11 @@ fn mount_widgets(
     let list_top = 48.0;
     let list_h = (h - list_top - 36.0).max(60.0);
     let entries = build_tab_entries(tab, state, render, caps, vanilla, clouds);
-    let list = ContainerObjectSelectionList::new(
-        [0.0, list_top, w, list_h],
-        DEFAULT_OPTIONS_ROW_HEIGHT,
-    )
-    .row_width(ROW_W)
-    .menu_background(in_world, true)
-    .entries(entries);
+    let list =
+        ContainerObjectSelectionList::new([0.0, list_top, w, list_h], DEFAULT_OPTIONS_ROW_HEIGHT)
+            .row_width(ROW_W)
+            .menu_background(in_world, true)
+            .entries(entries);
     widgets.add_widget(Box::new(list));
 
     // Bottom Done button returning to originating Video Settings.
@@ -372,7 +366,10 @@ fn build_general(
     .label_format(|val| {
         option_label(
             "sunrise_video_plus.render_distance",
-            tr_arg("sunrise_video_plus.value.chunks", format!("{}", val.round() as i32)),
+            tr_arg(
+                "sunrise_video_plus.value.chunks",
+                format!("{}", val.round() as i32),
+            ),
         )
     })
     .on_change(|val, host| {
@@ -411,21 +408,39 @@ fn build_quality(
 ) -> Vec<ContainerListEntry> {
     let mut controls: Vec<Box<dyn ScreenWidget>> = Vec::new();
 
-    controls.push(toggle_btn(controls.len(), "sunrise_video_plus.sky", r.sky, state, |v| {
-        let mut c = RenderControlsChange::default();
-        c.sky = Some(v);
-        c
-    }));
-    controls.push(toggle_btn(controls.len(), "sunrise_video_plus.fog", r.fog, state, |v| {
-        let mut c = RenderControlsChange::default();
-        c.fog = Some(v);
-        c
-    }));
-    controls.push(toggle_btn(controls.len(), "sunrise_video_plus.weather", r.weather, state, |v| {
-        let mut c = RenderControlsChange::default();
-        c.weather = Some(v);
-        c
-    }));
+    controls.push(toggle_btn(
+        controls.len(),
+        "sunrise_video_plus.sky",
+        r.sky,
+        state,
+        |v| {
+            let mut c = RenderControlsChange::default();
+            c.sky = Some(v);
+            c
+        },
+    ));
+    controls.push(toggle_btn(
+        controls.len(),
+        "sunrise_video_plus.fog",
+        r.fog,
+        state,
+        |v| {
+            let mut c = RenderControlsChange::default();
+            c.fog = Some(v);
+            c
+        },
+    ));
+    controls.push(toggle_btn(
+        controls.len(),
+        "sunrise_video_plus.weather",
+        r.weather,
+        state,
+        |v| {
+            let mut c = RenderControlsChange::default();
+            c.weather = Some(v);
+            c
+        },
+    ));
     controls.push(toggle_btn(
         controls.len(),
         "sunrise_video_plus.animated_textures",
@@ -462,7 +477,10 @@ fn build_quality(
         .label_format(|val| {
             option_label(
                 "sunrise_video_plus.resolution_scale",
-                tr_arg("sunrise_video_plus.value.percent", format!("{}", val.round() as u16)),
+                tr_arg(
+                    "sunrise_video_plus.value.percent",
+                    format!("{}", val.round() as u16),
+                ),
             )
         })
         .on_change(|val, host| {
@@ -498,7 +516,10 @@ fn build_quality(
         .label_format(|val| {
             option_label(
                 "sunrise_video_plus.target_fps",
-                tr_arg("sunrise_video_plus.value.fps", format!("{}", val.round() as u16)),
+                tr_arg(
+                    "sunrise_video_plus.value.fps",
+                    format!("{}", val.round() as u16),
+                ),
             )
         })
         .on_change(|val, host| {
@@ -576,7 +597,10 @@ fn build_quality(
         .label_format(|val| {
             option_label(
                 "sunrise_video_plus.upscaling_sharpness",
-                tr_arg("sunrise_video_plus.value.percent", format!("{}", val.round() as u8)),
+                tr_arg(
+                    "sunrise_video_plus.value.percent",
+                    format!("{}", val.round() as u8),
+                ),
             )
         })
         .on_change(|val, host| {
@@ -849,11 +873,17 @@ fn build_performance(
         },
     )));
 
-    controls.push(toggle_btn(controls.len(), "sunrise_video_plus.opaque_ice", r.opaque_ice, state, |v| {
-        let mut c = RenderControlsChange::default();
-        c.opaque_ice = Some(v);
-        c
-    }));
+    controls.push(toggle_btn(
+        controls.len(),
+        "sunrise_video_plus.opaque_ice",
+        r.opaque_ice,
+        state,
+        |v| {
+            let mut c = RenderControlsChange::default();
+            c.opaque_ice = Some(v);
+            c
+        },
+    ));
     controls.push(toggle_btn(
         controls.len(),
         "sunrise_video_plus.cache_shulker_boxes",

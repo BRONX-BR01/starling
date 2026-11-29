@@ -5479,6 +5479,7 @@ dependencies = [
  "sunrise-perf-share",
  "sunrise-platform",
  "sunrise-reconnect",
+ "sunrise-video-plus",
  "winresource",
 ]
 
@@ -5865,6 +5866,13 @@ dependencies = [
  "object",
  "rustc-demangle",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sunrise-video-plus"
+version = "0.1.0"
+dependencies = [
+ "sunrise-mod-api",
 ]
 
 [[package]]

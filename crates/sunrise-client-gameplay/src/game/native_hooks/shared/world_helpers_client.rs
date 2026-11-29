@@ -51,8 +51,10 @@ impl crate::game::ClientGame<'_> {
                     ParentScreen::Mod(parent_id) => {
                         let decision = if self.screen_hooks_heard() {
                             let from = self.screen_change_view(Screen::Mod);
-                            let to =
-                                screen_view_for_mod(&self.screen_change_view(Screen::Mod), &parent_id);
+                            let to = screen_view_for_mod(
+                                &self.screen_change_view(Screen::Mod),
+                                &parent_id,
+                            );
                             self.decide_screen(&from, &to, true, false)
                         } else {
                             ScreenDecision::Open

@@ -41,9 +41,7 @@ impl Hooks for VideoPlusMod {
         _ctx: &RegistrationContext,
         event: &mut RegisterRenderControlsEvent<'_>,
     ) {
-        event
-            .providers
-            .push(RenderControlsProvider::SavedOverrides);
+        event.providers.push(RenderControlsProvider::SavedOverrides);
     }
 
     fn screen_init_post(&self, host: &dyn ClientHost, event: &mut ScreenInitPostEvent<'_>) {
@@ -64,7 +62,13 @@ impl Hooks for VideoPlusMod {
         }
         if event.screen.mod_screen == Some(MOD_ID) {
             let in_world = host.local_player().is_some();
-            screen::mount_from_init(host, event.widgets, &self.state, event.screen.rect, in_world);
+            screen::mount_from_init(
+                host,
+                event.widgets,
+                &self.state,
+                event.screen.rect,
+                in_world,
+            );
         }
     }
 

@@ -29,7 +29,10 @@ fn sunrise_settings_keeps_shaders_pack_options_gameplay_and_tools() {
         .iter()
         .map(|sheet| sheet.id)
         .collect();
-    assert_eq!(ids, [Tab::Shaders, Tab::PackOptions, Tab::Gameplay, Tab::Tools]);
+    assert_eq!(
+        ids,
+        [Tab::Shaders, Tab::PackOptions, Tab::Gameplay, Tab::Tools]
+    );
 }
 
 #[test]

@@ -2323,10 +2323,7 @@ impl OptionsUi {
         self.pending_mod_key = None;
     }
     fn push(&mut self, page: Page) {
-        if self.gated
-            && !self.stack.is_empty()
-            && self.page().screen_id() != page.screen_id()
-        {
+        if self.gated && !self.stack.is_empty() && self.page().screen_id() != page.screen_id() {
             self.pending_transition = Some(OptionsTransition::Push(page));
             return;
         }
@@ -5255,10 +5252,7 @@ mod tests {
             !ui.wheel_input(&mut settings, short, over_sidebar, [1280, 720], -1.0)
                 .0
         );
-        assert_eq!(
-            ui.sunrise.open_page(),
-            Some(Tab::Shaders)
-        );
+        assert_eq!(ui.sunrise.open_page(), Some(Tab::Shaders));
         ui.resource_error = None;
         assert!(
             ui.wheel_input(&mut settings, short, over_sidebar, [1280, 720], -1.0)

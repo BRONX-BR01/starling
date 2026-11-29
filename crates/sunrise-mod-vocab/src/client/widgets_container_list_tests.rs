@@ -103,9 +103,9 @@ fn container_list_clips_clicks_forwards_slider_drag_and_offsets_render() {
     list.render(&host, &mut rec, [31.0 + 20.0, 32.0], true, true, 0.0);
     assert_eq!(rec.scissors[0], [10.0, 20.0, 192.0, 100.0]);
     assert!(
-        rec.slices
-            .iter()
-            .any(|(s, r)| s == "widget/slider" && (r[0] - 31.0).abs() < 0.01 && (r[1] - 26.0).abs() < 0.01),
+        rec.slices.iter().any(|(s, r)| s == "widget/slider"
+            && (r[0] - 31.0).abs() < 0.01
+            && (r[1] - 26.0).abs() < 0.01),
         "expected row 1 slider translated to (31, 26), got {:?}",
         rec.slices
     );
@@ -140,7 +140,8 @@ fn container_list_tab_and_arrow_traversal_scrolls_and_exits_at_bounds() {
         .active(i != 1); // inactive child must be skipped
         entries.push(ContainerListEntry::pair(left, right));
     }
-    let mut list = ContainerObjectSelectionList::new([0.0, 0.0, 200.0, 60.0], 25.0).entries(entries);
+    let mut list =
+        ContainerObjectSelectionList::new([0.0, 0.0, 200.0, 60.0], 25.0).entries(entries);
 
     // Focus entering the list focuses (0, 0).
     list.set_focused(true);

@@ -399,10 +399,7 @@ impl ContainerObjectSelectionList {
                         continue;
                     }
                     let [cx, cy, cw, ch] = child.bounds();
-                    if local[0] >= cx
-                        && local[1] >= cy
-                        && local[0] < cx + cw
-                        && local[1] < cy + ch
+                    if local[0] >= cx && local[1] >= cy && local[0] < cx + cw && local[1] < cy + ch
                     {
                         return Some((r, c, local));
                     }
@@ -550,11 +547,7 @@ impl ScreenWidget for ContainerObjectSelectionList {
         let Some((r, c, local)) = self.hit_test_child(mouse) else {
             return false;
         };
-        let Some(child) = self
-            .entries
-            .get_mut(r)
-            .and_then(|e| e.children.get_mut(c))
-        else {
+        let Some(child) = self.entries.get_mut(r).and_then(|e| e.children.get_mut(c)) else {
             return false;
         };
         let handled = child.mouse_clicked(host, local, button, modifiers, double_click);
@@ -732,7 +725,12 @@ impl ScreenWidget for ContainerObjectSelectionList {
         };
         self.hovered_child
             .and_then(lookup)
-            .or_else(|| self.list_focused.then_some(self.focused_child).flatten().and_then(lookup))
+            .or_else(|| {
+                self.list_focused
+                    .then_some(self.focused_child)
+                    .flatten()
+                    .and_then(lookup)
+            })
             .or_else(|| self.tooltip.clone())
     }
 
@@ -940,8 +938,7 @@ impl DrawContext for OffsetDrawContext<'_> {
     }
 
     fn tiled_sprite(&mut self, sprite: &str, rect: [f32; 4], size: f32, argb: u32) -> bool {
-        self.inner
-            .tiled_sprite(sprite, self.rect(rect), size, argb)
+        self.inner.tiled_sprite(sprite, self.rect(rect), size, argb)
     }
 
     fn gui_draw_item_with(&mut self, stack: &ItemStack, at: [f32; 2], text: Option<&str>) {

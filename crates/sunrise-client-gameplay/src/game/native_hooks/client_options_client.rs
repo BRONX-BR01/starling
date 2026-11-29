@@ -306,7 +306,9 @@ impl crate::game::ClientGame<'_> {
     }
 
     /// Read-only snapshot of the active graphics device and display capabilities.
-    pub(in crate::game) fn render_control_capabilities(&self) -> mod_api::RenderControlCapabilities {
+    pub(in crate::game) fn render_control_capabilities(
+        &self,
+    ) -> mod_api::RenderControlCapabilities {
         use mod_api::{GpuCullingSupport, RenderControlCapabilities};
         use sunrise_client::graphics as g;
 
@@ -337,7 +339,10 @@ impl crate::game::ClientGame<'_> {
 
     /// Apply a sparse update to user-adjustable renderer controls, persisting to
     /// `sunrise-graphics.txt` and applying live effects without overwriting `None` fields.
-    pub(in crate::game) fn apply_render_controls(&mut self, change: &mod_api::RenderControlsChange) {
+    pub(in crate::game) fn apply_render_controls(
+        &mut self,
+        change: &mod_api::RenderControlsChange,
+    ) {
         use mod_api::{
             AntiAliasingMode, EntityCullingOption, FrameGenerationMode, FramePacingOption,
             GpuCullingOption, HdrOutputOption, LeafCullingOption, ParticleCullingOption,
@@ -535,7 +540,9 @@ impl crate::game::ClientGame<'_> {
             self.client.settings.sunrise_saved = self.client.settings.sunrise.clone();
         }
         if dither_changed {
-            sunrise_client::mipmap::set_dither_cutouts(self.client.settings.sunrise.dither_cutout_mips);
+            sunrise_client::mipmap::set_dither_cutouts(
+                self.client.settings.sunrise.dither_cutout_mips,
+            );
         }
         self.client
             .settings
