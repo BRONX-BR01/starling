@@ -123,7 +123,7 @@ pub fn run_fresh_cases_with_env(
         return false;
     }
     let name = child_test_name(name);
-    let resources = crate::prepared_test_root::prepared_root(&[])
+    crate::prepared_test_root::prepared_root(&[])
         .canonicalize()
         .expect("prepared test resources are available");
     let scratch_owner = tempfile::tempdir().unwrap();
@@ -136,7 +136,6 @@ pub fn run_fresh_cases_with_env(
         command
             .current_dir(&scratch)
             .envs(env.iter().copied())
-            .env("SUNRISE_TEST_RESOURCES", &resources)
             .env("SUNRISE_NO_AUDIO", "1")
             .env("SUNRISE_LAUNCHER_NO_SELF_UPDATE", "1");
         for key in [
