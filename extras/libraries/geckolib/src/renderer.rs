@@ -1010,6 +1010,10 @@ pub struct GeoArmorLayer {
 }
 
 impl GeoArmorLayer {
+    /// The layer's item default `minecraft:equippable` is read when item defaults are bound
+    /// (`default_components_bound`), so build the layer in a setup hook such as
+    /// `register_entity_layers`; one built after the last bind draws the stock armour until the
+    /// next bind (a resource reload).
     pub fn new(
         slot: ArmorLayerSlot,
         item: mod_api::ItemKey,
