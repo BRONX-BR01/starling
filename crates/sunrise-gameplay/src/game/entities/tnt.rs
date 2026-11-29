@@ -104,6 +104,12 @@ impl ServerGame<'_> {
             used_portal: false,
             block_state: None,
         });
+        // `PrimedTnt` defaults `DATA_FUSE_ID` to 80; non-default fuses (e.g.
+        // `TntBlock.wasExploded` calling `setFuse` before `addFreshEntity`) stay
+        // dirty across pairing until the first `sendChanges`.
+        if fuse != 80 {
+            self.common.persist.force_meta(self.server.next_entity, 8);
+        }
     }
     /// The end of a piston's `Entity.move(MoverType.PISTON, …)` for primed TNT
     /// `i`, after restitution, for a step of `moved` from `from` (which it

@@ -380,6 +380,15 @@ impl crate::game::ServerGame<'_> {
             // getShortOr uses NumericTag.shortValue: floor floating values
             // to int before short narrowing; integer tags narrow directly.
             let fuse = tnt_fuse(&tag);
+            let default_tnt = self
+                .common
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:tnt");
+            let block_state = tag
+                .get("block_state")
+                .and_then(|v| entity_nbt::state_from_nbt(self.common.pack.assets.registry, v));
             self.common
                 .entities
                 .tnts
@@ -408,10 +417,16 @@ impl crate::game::ServerGame<'_> {
                     // PrimedTnt.readAdditionalSaveData: 4 by default,
                     // kept to 0..128.
                     power: entity_nbt::tnt_power(&tag),
-                    block_state: tag.get("block_state").and_then(|v| {
-                        entity_nbt::state_from_nbt(self.common.pack.assets.registry, v)
-                    }),
+                    block_state,
                 });
+            // `PrimedTnt.readAdditionalSaveData` calls `setFuse` and `setBlockState`,
+            // marking non-default values dirty across pairing until the first `sendChanges`.
+            if fuse != 80 {
+                self.common.persist.force_meta(id, 8);
+            }
+            if block_state.is_some_and(|state| Some(state) != default_tnt) {
+                self.common.persist.force_meta(id, 9);
+            }
             // `Entity.load`: the `PortalCooldown` of one that just came through.
             if let Some(state) = transferred {
                 self.adopt_transferred_entity_state(id, state);

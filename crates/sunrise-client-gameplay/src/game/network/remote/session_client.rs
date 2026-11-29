@@ -766,6 +766,8 @@ impl crate::game::ClientGame<'_> {
         if announce && !is_local {
             self.connection_starts(address, name, lan);
         }
+        let inventory = sunrise_client_lib::net::LocalInventory::installed()
+            .with_block_state_count(self.common.pack.assets.registry.len());
         let session = match (local, cookies) {
             (Some(pipe), _) => Session::connect_local(
                 pipe,
@@ -775,7 +777,7 @@ impl crate::game::ClientGame<'_> {
                 lang.clone(),
                 item_data,
                 Arc::clone(&self.client.client_reports.0),
-                sunrise_client_lib::net::LocalInventory::installed(),
+                inventory,
             ),
             (None, Some(cookies)) => Session::connect_transferred(
                 address,
@@ -786,7 +788,7 @@ impl crate::game::ClientGame<'_> {
                 cookies,
                 item_data,
                 Arc::clone(&self.client.client_reports.0),
-                sunrise_client_lib::net::LocalInventory::installed(),
+                inventory,
             ),
             (None, None) => {
                 let connect = if lan {
@@ -802,7 +804,7 @@ impl crate::game::ClientGame<'_> {
                     lang.clone(),
                     item_data,
                     Arc::clone(&self.client.client_reports.0),
-                    sunrise_client_lib::net::LocalInventory::installed(),
+                    inventory,
                 )
             }
         };
