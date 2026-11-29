@@ -3021,8 +3021,10 @@ impl OptionsUi {
         }
         // Vanilla `AbstractWidget.isValidClickButton`: a non-primary press declined by a slider
         // leaves focus and dragging intact so the later primary release still runs through
-        // `release_resolved`'s liveness check.
-        if !right {
+        // `release_resolved`'s liveness check. Programmatic `ScreenWidgets::press(id)` likewise
+        // never clears or replaces an active physical drag owner.
+        let capture_drag = !right && !crate::widgets::is_programmatic_widget_press();
+        if capture_drag {
             self.active_pointer = None;
         }
         let (events, handled) = if crate::widgets::has_input_overrides() {
@@ -3039,7 +3041,7 @@ impl OptionsUi {
                         crate::widgets::with_selected_engine_widget(&target.key, || {
                             self.click_unrevised(s, atlas, mx, my, size, framebuffer, right)
                         });
-                    if !right && handled && self.sub_page_key() == target.page_key {
+                    if capture_drag && handled && self.sub_page_key() == target.page_key {
                         self.active_pointer = Some(target);
                     }
                     (events, handled)
@@ -3335,7 +3337,9 @@ impl OptionsUi {
         if ui::scrollbar_thumb(top, bottom, content, self.scroll).is_some()
             && ui::hovered((x, y), self.scrollbar_x(size.0), top, 6.0, bottom - top)
         {
-            self.scrollbar_drag_y = Some(y);
+            if !crate::widgets::is_programmatic_widget_press() {
+                self.scrollbar_drag_y = Some(y);
+            }
             return (events, true);
         }
         let mut counts: std::collections::HashMap<(String, crate::widgets::WidgetBucket), u32> =
@@ -3493,7 +3497,9 @@ impl OptionsUi {
                 }
                 WKind::Slider { opt, .. } => {
                     self.can_change_value = true;
-                    self.dragging = Some(*opt);
+                    if !crate::widgets::is_programmatic_widget_press() {
+                        self.dragging = Some(*opt);
+                    }
                     let v = ui::slider_value(wd.x, wd.w, x);
                     self.slider_value = Some((*opt, v as f32, Instant::now()));
                     drag_slider(*opt, s, v, &mut events);
