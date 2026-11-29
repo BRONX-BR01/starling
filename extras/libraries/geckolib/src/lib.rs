@@ -65,13 +65,17 @@ pub const MOD_ID: &str = "geckolib";
 pub struct GeckoLibRuntime {
     cache: GeckoLibCache,
     triggers: network::TriggerQueue,
+    instance_caches: std::sync::Mutex<Vec<std::sync::Weak<AnimatableInstanceCache>>>,
+    armor_defaults: std::sync::Mutex<HashMap<mod_api::ItemKey, Option<renderer::EquippableData>>>,
 }
 
 impl GeckoLibRuntime {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             cache: GeckoLibCache::new(),
             triggers: network::TriggerQueue::new(),
+            instance_caches: std::sync::Mutex::new(Vec::new()),
+            armor_defaults: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -83,6 +87,99 @@ impl GeckoLibRuntime {
     /// Queue of synced animation trigger/stop commands received from server payloads.
     pub fn triggers(&self) -> &network::TriggerQueue {
         &self.triggers
+    }
+
+    /// Track an entity or armour layer's [`AnimatableInstanceCache`] so `client_level_unload`
+    /// clears it when the client drops the level (dimension change, disconnect, quit).
+    pub fn register_instance_cache(&self, cache: &Arc<AnimatableInstanceCache>) {
+        let mut caches = self
+            .instance_caches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        caches.retain(|weak| weak.strong_count() > 0);
+        caches.push(Arc::downgrade(cache));
+    }
+
+    /// Clear every tracked [`AnimatableInstanceCache`] (called on `client_level_unload`).
+    pub fn clear_instance_caches(&self) {
+        let mut caches = self
+            .instance_caches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        caches.retain(|weak| {
+            if let Some(cache) = weak.upgrade() {
+                cache.clear();
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    /// Record an armour item key so [`Self::refresh_armor_defaults`] caches its default
+    /// `minecraft:equippable` component whenever item defaults are bound.
+    pub(crate) fn register_armor_item(&self, item: mod_api::ItemKey) {
+        self.armor_defaults
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(item)
+            .or_insert(None);
+    }
+
+    /// Refresh cached default `minecraft:equippable` components for every registered armour item
+    /// through `ReloadContext::item_default_component` (called on `default_components_bound`).
+    pub fn refresh_armor_defaults(&self, ctx: &dyn mod_api::ReloadContext) {
+        use mod_api::Component;
+        self.refresh_armor_defaults_with(|item| {
+            ctx.item_default_component(item, renderer::EquippableComponent.id())
+        });
+    }
+
+    pub(crate) fn refresh_armor_defaults_with(
+        &self,
+        mut lookup: impl FnMut(mod_api::ItemKey) -> Option<mod_api::Tag>,
+    ) {
+        use mod_api::Component;
+        let keys: Vec<mod_api::ItemKey> = self
+            .armor_defaults
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keys()
+            .copied()
+            .collect();
+        let resolved: Vec<(mod_api::ItemKey, Option<renderer::EquippableData>)> = keys
+            .into_iter()
+            .map(|item| {
+                let decoded =
+                    lookup(item).and_then(|tag| renderer::EquippableComponent.decode(&tag));
+                (item, decoded)
+            })
+            .collect();
+        let mut map = self
+            .armor_defaults
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (item, value) in resolved {
+            map.insert(item, value);
+        }
+    }
+
+    /// Look up the cached default `minecraft:equippable` component for `item`.
+    pub(crate) fn default_equippable(
+        &self,
+        item: mod_api::ItemKey,
+    ) -> Option<renderer::EquippableData> {
+        self.armor_defaults
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&item)
+            .and_then(Clone::clone)
+    }
+}
+
+impl Default for GeckoLibRuntime {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -138,7 +235,10 @@ pub(crate) fn prepare_animations<'a>(
     loaded
 }
 
-struct ModelsReloadListener;
+#[derive(Default)]
+struct ModelsReloadListener {
+    target: Option<Arc<GeckoLibRuntime>>,
+}
 
 impl mod_api::ClientReloadListener for ModelsReloadListener {
     fn prepare(
@@ -150,14 +250,22 @@ impl mod_api::ClientReloadListener for ModelsReloadListener {
                 .list()
                 .filter_map(|id| context.read(id).map(|bytes| (id.as_str(), bytes))),
         );
+        let target = self.target.clone();
         Ok(Box::new(move || {
-            runtime().cache().replace_models(loaded);
-            runtime().triggers().clear();
+            let rt: &GeckoLibRuntime = match &target {
+                Some(t) => t,
+                None => runtime(),
+            };
+            rt.cache().replace_models(loaded);
+            rt.triggers().clear();
         }))
     }
 }
 
-struct AnimationsReloadListener;
+#[derive(Default)]
+struct AnimationsReloadListener {
+    target: Option<Arc<GeckoLibRuntime>>,
+}
 
 impl mod_api::ClientReloadListener for AnimationsReloadListener {
     fn prepare(
@@ -169,8 +277,13 @@ impl mod_api::ClientReloadListener for AnimationsReloadListener {
                 .list()
                 .filter_map(|id| context.read(id).map(|bytes| (id.as_str(), bytes))),
         );
+        let target = self.target.clone();
         Ok(Box::new(move || {
-            runtime().cache().replace_animations(loaded);
+            let rt: &GeckoLibRuntime = match &target {
+                Some(t) => t,
+                None => runtime(),
+            };
+            rt.cache().replace_animations(loaded);
         }))
     }
 }
@@ -211,7 +324,7 @@ impl mod_api::Hooks for GeckoLibMod {
             models_id,
             mod_api::FileToIdConverter::new("geckolib/models", ".geo.json")
                 .expect("valid models converter"),
-            Arc::new(ModelsReloadListener),
+            Arc::new(ModelsReloadListener::default()),
         ) {
             log::warn!("geckolib: failed to register models reload listener: {err}");
         }
@@ -221,10 +334,27 @@ impl mod_api::Hooks for GeckoLibMod {
             anims_id,
             mod_api::FileToIdConverter::new("geckolib/animations", ".animation.json")
                 .expect("valid animations converter"),
-            Arc::new(AnimationsReloadListener),
+            Arc::new(AnimationsReloadListener::default()),
         ) {
             log::warn!("geckolib: failed to register animations reload listener: {err}");
         }
+    }
+
+    fn default_components_bound(
+        &self,
+        ctx: &dyn mod_api::ReloadContext,
+        _event: &mut mod_api::DefaultComponentsBoundEvent,
+    ) {
+        runtime().refresh_armor_defaults(ctx);
+    }
+
+    fn client_level_unload(
+        &self,
+        _host: &mut dyn mod_api::ClientHost,
+        _event: &mut mod_api::ClientLevelUnloadEvent<'_>,
+    ) {
+        runtime().clear_instance_caches();
+        runtime().triggers().clear();
     }
 }
 
@@ -277,23 +407,31 @@ mod tests {
             ("mymod:entity/broken", b"{not valid json"),
         ]);
 
-        // Exercise the real `ClientReloadListener::prepare` -> apply path.
-        let apply_models = ModelsReloadListener.prepare(&model_ctx).unwrap();
-        let apply_anims = AnimationsReloadListener.prepare(&anim_ctx).unwrap();
+        // Exercise the real `ClientReloadListener::prepare` -> apply path on a scoped runtime
+        // so parallel unit tests are never affected by reload clears.
+        let rt = Arc::new(GeckoLibRuntime::new());
+        let models_listener = ModelsReloadListener {
+            target: Some(Arc::clone(&rt)),
+        };
+        let anims_listener = AnimationsReloadListener {
+            target: Some(Arc::clone(&rt)),
+        };
+        let apply_models = models_listener.prepare(&model_ctx).unwrap();
+        let apply_anims = anims_listener.prepare(&anim_ctx).unwrap();
         apply_models();
         apply_anims();
 
         let model_id = DefaultedGeoModel::entity("mymod:drake").model_resource();
         let anim_id = DefaultedGeoModel::entity("mymod:drake").animation_resource();
-        assert!(runtime().cache().get_model(&model_id).is_some());
-        assert!(runtime().cache().get_animation(&anim_id, "idle").is_some());
-        assert!(runtime().cache().get_model("mymod:entity/broken").is_none());
+        assert!(rt.cache().get_model(&model_id).is_some());
+        assert!(rt.cache().get_animation(&anim_id, "idle").is_some());
+        assert!(rt.cache().get_model("mymod:entity/broken").is_none());
 
         // Subsequent reload with an empty pack clears prior entries.
         let empty = reload_context(&[]);
-        ModelsReloadListener.prepare(&empty).unwrap()();
-        AnimationsReloadListener.prepare(&empty).unwrap()();
-        assert!(runtime().cache().get_model(&model_id).is_none());
-        assert!(runtime().cache().get_animation(&anim_id, "idle").is_none());
+        models_listener.prepare(&empty).unwrap()();
+        anims_listener.prepare(&empty).unwrap()();
+        assert!(rt.cache().get_model(&model_id).is_none());
+        assert!(rt.cache().get_animation(&anim_id, "idle").is_none());
     }
 }

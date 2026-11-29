@@ -177,6 +177,7 @@ impl ClientGame<'_> {
                             has_map: map.is_some(),
                         }),
                         attachments: None,
+                        equipment: None,
                     }
                     .into();
                 self.apply_render_state_modifiers(

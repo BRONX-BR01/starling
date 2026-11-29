@@ -204,6 +204,11 @@ impl AnimatableManager {
         self.controllers.iter_mut().find(|c| c.name() == name)
     }
 
+    /// Whether this manager owns a controller with the given name.
+    pub fn has_controller(&self, name: &str) -> bool {
+        self.controllers.iter().any(|c| c.name() == name)
+    }
+
     /// Trigger a named triggerable animation on `controller_name` (or all controllers if `None`).
     pub fn trigger_anim(
         &mut self,
@@ -264,7 +269,10 @@ pub trait GeoAnimatable: Send + Sync + 'static {
 
 /// Thread-safe per-instance cache of [`AnimatableManager`]s, keyed by instance ID (`i64`).
 ///
-/// Mirrors GeckoLib's `SingletonAnimatableInstanceCache` / `InstancedAnimatableInstanceCache`.
+/// Mirrors GeckoLib 26.3's `SingletonAnimatableInstanceCache` / `InstancedAnimatableInstanceCache`
+/// (unbounded by key, cleared on client level unload and per-instance via [`Self::remove`]).
+/// Runs caller-provided init closures outside the cache lock so a panicking controller factory
+/// never poisons the cache.
 pub struct AnimatableInstanceCache {
     managers: Mutex<HashMap<i64, Arc<Mutex<AnimatableManager>>>>,
 }
@@ -283,30 +291,59 @@ impl AnimatableInstanceCache {
     }
 
     /// Look up or initialize the [`AnimatableManager`] for `instance_id`.
+    ///
+    /// Runs `init` outside the cache mutex so a panic in a mod's controller factory does not
+    /// poison the cache for subsequent frames or entities.
     pub fn manager_for<F>(&self, instance_id: i64, init: F) -> Arc<Mutex<AnimatableManager>>
     where
         F: FnOnce(&mut AnimatableManager),
     {
-        let mut guard = self.managers.lock().unwrap();
-        Arc::clone(guard.entry(instance_id).or_insert_with(|| {
-            let mut mgr = AnimatableManager::new();
-            init(&mut mgr);
-            Arc::new(Mutex::new(mgr))
-        }))
+        {
+            let guard = self
+                .managers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(existing) = guard.get(&instance_id) {
+                return Arc::clone(existing);
+            }
+        }
+        let mut mgr = AnimatableManager::new();
+        init(&mut mgr);
+        let candidate = Arc::new(Mutex::new(mgr));
+        let mut guard = self
+            .managers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(guard.entry(instance_id).or_insert(candidate))
+    }
+
+    /// Number of currently cached instances.
+    pub fn len(&self) -> usize {
+        self.managers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    /// Whether the cache holds no instances.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Remove a cached instance (e.g. when an entity/block entity unloads).
     pub fn remove(&self, instance_id: i64) {
-        if let Ok(mut guard) = self.managers.lock() {
-            guard.remove(&instance_id);
-        }
+        self.managers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&instance_id);
     }
 
     /// Clear all cached instances.
     pub fn clear(&self) {
-        if let Ok(mut guard) = self.managers.lock() {
-            guard.clear();
-        }
+        self.managers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 }
 

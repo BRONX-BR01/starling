@@ -78,11 +78,17 @@ pub enum PendingAnimCommand {
     },
 }
 
+struct QueuedEntityCommand {
+    cmd: PendingAnimCommand,
+    first_tick: Option<f64>,
+    seen_by: Vec<usize>,
+}
+
 /// Thread-safe queue of synced animation trigger/stop commands received from server payloads,
 /// drained by renderers when driving each [`AnimatableManager`].
 #[derive(Default)]
 pub struct TriggerQueue {
-    entities: Mutex<HashMap<u32, Vec<PendingAnimCommand>>>,
+    entities: Mutex<HashMap<u32, Vec<QueuedEntityCommand>>>,
     block_entities: Mutex<HashMap<[i32; 3], Vec<PendingAnimCommand>>>,
     singletons: Mutex<HashMap<(String, i64), Vec<PendingAnimCommand>>>,
 }
@@ -95,35 +101,43 @@ impl TriggerQueue {
 
     /// Enqueue a trigger or stop command for an entity.
     pub fn push_entity(&self, entity_id: u32, cmd: PendingAnimCommand) {
-        if let Ok(mut map) = self.entities.lock() {
-            map.entry(entity_id).or_default().push(cmd);
-        }
+        self.entities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(entity_id)
+            .or_default()
+            .push(QueuedEntityCommand {
+                cmd,
+                first_tick: None,
+                seen_by: Vec::new(),
+            });
     }
 
     /// Enqueue a trigger or stop command for a block entity.
     pub fn push_block_entity(&self, pos: [i32; 3], cmd: PendingAnimCommand) {
-        if let Ok(mut map) = self.block_entities.lock() {
-            map.entry(pos).or_default().push(cmd);
-        }
+        self.block_entities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(pos)
+            .or_default()
+            .push(cmd);
     }
 
     /// Enqueue a trigger or stop command for a singleton animatable (e.g. a `GeoItem` stack).
     pub fn push_singleton(&self, syncable_id: String, instance_id: i64, cmd: PendingAnimCommand) {
-        if let Ok(mut map) = self.singletons.lock() {
-            map.entry((syncable_id, instance_id)).or_default().push(cmd);
-        }
+        self.singletons
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry((syncable_id, instance_id))
+            .or_default()
+            .push(cmd);
     }
 
-    /// Drain and apply any queued commands for `entity_id` onto `manager`.
+    /// Drain and apply any queued commands for `entity_id` onto `manager` (delegating to
+    /// [`Self::drain_entity_matching`] so entity renderers and armour layers share the queue
+    /// without starving each other).
     pub fn drain_entity(&self, entity_id: u32, manager: &mut AnimatableManager, current_tick: f64) {
-        let cmds = self
-            .entities
-            .lock()
-            .ok()
-            .and_then(|mut map| map.remove(&entity_id));
-        if let Some(cmds) = cmds {
-            apply_commands(manager, cmds, current_tick);
-        }
+        self.drain_entity_matching(entity_id, manager, current_tick);
     }
 
     /// Drain and apply any queued commands for `pos` onto `manager`.
@@ -136,11 +150,84 @@ impl TriggerQueue {
         let cmds = self
             .block_entities
             .lock()
-            .ok()
-            .and_then(|mut map| map.remove(&pos));
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&pos);
         if let Some(cmds) = cmds {
             apply_commands(manager, cmds, current_tick);
         }
+    }
+
+    /// Drain and apply any queued commands for `entity_id` matching `manager`:
+    /// - A named command (`controller_name: Some(name)`) is claimed and removed by the layer or
+    ///   renderer that owns `name`. If no layer on the entity claims it before the next render
+    ///   tick (`current_tick > first_tick`), it is dropped rather than queued forever.
+    /// - An unnamed broadcast (`controller_name: None`) is delivered once to every layer/renderer
+    ///   on the entity on the current tick and dropped once the next tick begins.
+    pub fn drain_entity_matching(
+        &self,
+        entity_id: u32,
+        manager: &mut AnimatableManager,
+        current_tick: f64,
+    ) {
+        let manager_id = std::ptr::from_ref(manager) as usize;
+        let matched = {
+            let mut map = self
+                .entities
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(queue) = map.get_mut(&entity_id) else {
+                return;
+            };
+            let mut take = Vec::new();
+            let mut keep = Vec::new();
+            for mut entry in queue.drain(..) {
+                let first = *entry.first_tick.get_or_insert(current_tick);
+                let expired = current_tick > first;
+                let target_name = match &entry.cmd {
+                    PendingAnimCommand::Trigger {
+                        controller_name, ..
+                    }
+                    | PendingAnimCommand::Stop { controller_name } => controller_name.as_deref(),
+                };
+                match target_name {
+                    Some(name) if manager.has_controller(name) => {
+                        take.push(entry.cmd);
+                    }
+                    Some(_) => {
+                        if !expired {
+                            keep.push(entry);
+                        }
+                    }
+                    None => {
+                        if !expired {
+                            if !entry.seen_by.contains(&manager_id) {
+                                entry.seen_by.push(manager_id);
+                                take.push(entry.cmd.clone());
+                            }
+                            keep.push(entry);
+                        }
+                    }
+                }
+            }
+            if keep.is_empty() {
+                map.remove(&entity_id);
+            } else {
+                *queue = keep;
+            }
+            take
+        };
+        if !matched.is_empty() {
+            apply_commands(manager, matched, current_tick);
+        }
+    }
+
+    /// Number of queued entity trigger entries for `entity_id` (for diagnostics/tests).
+    pub fn pending_entity_count(&self, entity_id: u32) -> usize {
+        self.entities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&entity_id)
+            .map_or(0, Vec::len)
     }
 
     /// Drain and apply any queued commands for `(syncable_id, instance_id)` onto `manager`.
