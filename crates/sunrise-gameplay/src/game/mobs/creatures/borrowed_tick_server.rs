@@ -114,6 +114,24 @@ fn refreshes_selection(pause: Option<&Pause>) -> bool {
     )
 }
 
+fn guest_slot_index<T>(guests: &[(u32, T)]) -> sunrise_level::fast_hash::FxHashMap<u32, usize> {
+    guests
+        .iter()
+        .enumerate()
+        .map(|(slot, (conn, _))| (*conn, slot))
+        .collect()
+}
+
+fn refresh_guest_slot_index<T>(
+    slots: &mut sunrise_level::fast_hash::FxHashMap<u32, usize>,
+    previous: &[(u32, T)],
+    current: &[(u32, T)],
+) {
+    if !previous.iter().map(|g| g.0).eq(current.iter().map(|g| g.0)) {
+        *slots = guest_slot_index(current);
+    }
+}
+
 /// The live view of `player`, a saved selection's entry, by identity after a callback: the one
 /// lent to the resumed tick for the guest it sees (`seen`), another guest's, or the host's
 /// (`host`). A guest the callback killed or took out of play has none, and the selection drops it.
@@ -349,15 +367,7 @@ impl crate::game::ServerGame<'_> {
         let mut died = std::mem::take(state.died);
         let mut ticked = std::mem::take(state.ticked);
         let mut guests = std::mem::take(state.guests);
-        let guest_indices = |guests: &GuestViews| {
-            guests
-                .iter()
-                .enumerate()
-                .map(|(slot, (conn, _))| (*conn, slot))
-                .collect()
-        };
-        let mut guest_slots: sunrise_level::fast_hash::FxHashMap<u32, usize> =
-            guest_indices(&guests);
+        let mut guest_slots = guest_slot_index(&guests);
         let mut spare = state.spare.take();
         let mut bindings = std::mem::take(state.bindings);
         let mut guest_ids = std::mem::take(state.guest_ids);
@@ -1767,20 +1777,13 @@ impl crate::game::ServerGame<'_> {
                 dispatch_panic = callback_panic;
                 break;
             }
-            guests = self.lan_guest_views();
-            guest_slots = guest_indices(&guests);
-            guest_ids = self
-                .server
-                .lan
-                .as_ref()
-                .map(|host| {
-                    host.hub
-                        .guests
-                        .iter()
-                        .map(|g| (g.conn, g.entity_id as u32))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let refreshed_guests = self.resume_guest_views();
+            refresh_guest_slot_index(&mut guest_slots, &guests, &refreshed_guests);
+            guests = refreshed_guests;
+            guest_ids.clear();
+            if let Some(host) = self.server.lan.as_ref() {
+                guest_ids.extend(host.hub.guests.iter().map(|g| (g.conn, g.entity_id as u32)));
+            }
             spare = guests.first().map(|g| g.1.clone());
             if !legacy_unchanged || applied_pushes {
                 let items = projection_items(self);
@@ -2376,6 +2379,31 @@ fn count_mob_refresh(refresh: MobRefresh) {
         current[slot] += 1;
         counts.set(current);
     });
+}
+
+#[cfg(test)]
+mod guest_slot_tests {
+    use super::{guest_slot_index, refresh_guest_slot_index};
+
+    #[test]
+    #[inline(always)]
+    fn guest_slot_index_matches_rebuild_after_view_list_changes() {
+        let initial = [(11, 1), (12, 2), (13, 3)];
+        let mut previous = initial.as_slice();
+        let mut slots = guest_slot_index(previous);
+        for current in [
+            &[(11, 4), (12, 5), (13, 6)][..],
+            &[(13, 6), (11, 4), (12, 5)],
+            &[(13, 6), (11, 4)],
+            &[(13, 6), (11, 4), (14, 7)],
+            &[(13, 6), (11, 4), (11, 5)],
+            &[],
+        ] {
+            refresh_guest_slot_index(&mut slots, previous, current);
+            assert_eq!(slots, guest_slot_index(current));
+            previous = current;
+        }
+    }
 }
 
 #[cfg(test)]

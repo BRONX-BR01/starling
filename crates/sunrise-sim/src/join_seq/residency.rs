@@ -11,6 +11,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use sunrise_core::fast_hash::FxHashMap;
 
 #[path = "residency/member.rs"]
 pub mod member;
@@ -174,9 +175,65 @@ pub(super) struct SavedUuidUpdate {
     pub uuid: Option<[i32; 4]>,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum PlayerEvents {
+    Extracted(Owner, Identity),
+    Paired(Owner, Identity),
+    Other,
+}
+
+#[derive(Debug, Default)]
+struct PendingPlayers {
+    by_id: FxHashMap<NonZeroU32, PlayerEvents>,
+    owner_event: bool,
+}
+
+impl PendingPlayers {
+    fn push(&mut self, Event { owner, change }: Event) {
+        use PlayerEvents::{Extracted, Other, Paired};
+
+        let (identity, next) = match change {
+            Change::Extract(identity) => (identity, Extracted(owner, identity)),
+            Change::PutBack(identity) => (identity, Paired(owner, identity)),
+            Change::Install(identity) | Change::Spawned(identity) | Change::Remove(identity) => {
+                (identity, Other)
+            }
+            Change::Lifted | Change::Restored => {
+                self.owner_event = true;
+                return;
+            }
+        };
+        let entry = self.by_id.entry(identity.id);
+        match entry {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(if matches!(next, Extracted(..)) {
+                    next
+                } else {
+                    Other
+                });
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                let paired = match (*slot.get(), next) {
+                    (Extracted(a, i), Paired(b, j)) | (Paired(a, i), Extracted(b, j)) => {
+                        a == b && i == j
+                    }
+                    _ => false,
+                };
+                slot.insert(if paired { next } else { Other });
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.by_id.clear();
+        self.owner_event = false;
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Batches {
     structural: Vec<Event>,
+    players: PendingPlayers,
     structural_ordinals: Vec<u64>,
     membership: Vec<(u64, MembershipChange)>,
     pub(super) saved_uuids: Vec<SavedUuidUpdate>,
@@ -215,6 +272,7 @@ impl Batches {
     }
 
     pub(super) fn clear_structural(&mut self) {
+        self.players.clear();
         self.structural.clear();
         self.structural_ordinals.clear();
         self.membership.clear();
@@ -248,8 +306,7 @@ struct Pending {
     observer: OnceLock<Journal>,
 }
 
-/// Shared only by the owners of one game instance and its parked dimensions.
-/// Cloning shares the sink, never an entity or a reference back to the game.
+/// One game’s shared residency sink; membership-disabled parked reads publish no transition.
 #[derive(Clone, Debug)]
 pub struct Journal(Arc<Pending>);
 
@@ -299,12 +356,26 @@ impl Journal {
             let ordinal = events.next_ordinal();
             events.structural_ordinals.push(ordinal);
         }
+        if event.owner.kind == Kind::Player {
+            events.players.push(event);
+        }
         events.structural.push(event);
         #[cfg(any(test, feature = "test-residency-observer"))]
         if let Some(observer) = self.0.observer.get() {
             observer.push(event);
         }
         self.0.ready.store(true, Ordering::Release);
+    }
+
+    // Only complete matching swaps are inert when the applied row is already settled.
+    fn player_events_are_neutral(&self, owner: Owner, identity: Identity) -> bool {
+        let events = self.0.events.lock().unwrap();
+        !events.players.owner_event
+            && match events.players.by_id.get(&identity.id) {
+                None => true,
+                Some(PlayerEvents::Paired(bound, member)) => *bound == owner && *member == identity,
+                _ => false,
+            }
     }
 
     /// Record a membership-only operation without forwarding it to structural observers.
@@ -363,6 +434,7 @@ impl Journal {
         }
         let mut events = self.0.events.lock().unwrap();
         std::mem::swap(&mut events.structural, scratch);
+        events.players.clear();
         events.structural_ordinals.clear();
         self.0.ready.store(!events.is_empty(), Ordering::Release);
     }
@@ -374,6 +446,7 @@ impl Journal {
         }
         let mut events = self.0.events.lock().unwrap();
         std::mem::swap(&mut events.structural, &mut scratch.structural);
+        events.players.clear();
         std::mem::swap(
             &mut events.structural_ordinals,
             &mut scratch.structural_ordinals,

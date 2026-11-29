@@ -106,6 +106,11 @@ impl Member {
         self.join
     }
 
+    pub(super) fn assigned_binding(&self) -> Option<(&Journal, Owner, Identity)> {
+        let (journal, owner, member) = self.binding.as_ref()?;
+        Some((journal, *owner, member.assigned(self.join)?))
+    }
+
     pub fn identity(&self) -> Option<Identity> {
         self.binding.as_ref()?.2.assigned(self.join)
     }
