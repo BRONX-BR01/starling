@@ -46,6 +46,20 @@ pub use scroll_panel::ScrollPanel;
 mod slider;
 pub use slider::Slider;
 
+#[path = "widgets_vanilla.rs"]
+mod vanilla;
+pub use vanilla::{
+    Checkbox, CycleButton, ImageWidget, ResizableImageWidget, SolidColorWidget, SpriteIconButton,
+};
+
+#[path = "widgets_list.rs"]
+mod list;
+pub use list::{DEFAULT_ROW_HEIGHT, SelectionList};
+
+#[path = "widgets_label.rs"]
+mod label;
+pub use label::{LINE_HEIGHT, MultiLineTextWidget, StringWidget};
+
 /// Custom GUI art for a [`Button`], using the sprite ids accepted by [`DrawContext::sprite`].
 #[derive(Clone, Debug, PartialEq, sunrise_mod_api_macros::Wire)]
 #[non_exhaustive]
@@ -1019,3 +1033,7 @@ mod tests;
 #[cfg(test)]
 #[path = "widgets_extra_tests.rs"]
 mod extra_tests;
+
+#[cfg(test)]
+#[path = "widgets_vanilla_tests.rs"]
+mod vanilla_tests;
