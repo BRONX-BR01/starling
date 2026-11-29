@@ -13,7 +13,7 @@ use mod_api::{
     ScreenView, ScreenWidget, ScreenWidgetId, ScreenWidgets, Text as ApiText,
     client::widgets::{
         Button, ButtonPress, ButtonSprites, ButtonState, ScreenChild, TextEdit, TextField,
-        TextFieldCallback, WidgetTooltip, is_allowed_chat_character,
+        TextFieldCallback, WidgetNarration, WidgetTooltip, is_allowed_chat_character,
     },
 };
 use std::cell::{Cell, RefCell};
@@ -403,6 +403,54 @@ fn button_to_kind(button: Button) -> MountedWidgetKind {
         on_press,
         narration,
     }
+}
+
+/// A mounted custom widget's narration entry, mapped from the widget's own description
+/// (`AbstractWidget.defaultButtonNarrationText` and friends).
+fn custom_narratable(
+    narration: WidgetNarration,
+    rect: [f32; 4],
+    hovered: bool,
+    focused: bool,
+) -> Narratable {
+    let plain = |text: &ApiText| -> String {
+        text.try_into_engine(&())
+            .map(|text: Text| text.plain())
+            .unwrap_or_default()
+    };
+    let entry = match narration {
+        WidgetNarration::Button { message, active } => {
+            Narratable::button(plain(&message), rect, active)
+        }
+        WidgetNarration::Cycle {
+            message,
+            next,
+            active,
+        } => Narratable::cycle(plain(&message), plain(&next), rect, active),
+        WidgetNarration::Checkbox {
+            message,
+            selected,
+            active,
+        } => Narratable::checkbox(plain(&message), selected, rect, active),
+        WidgetNarration::List {
+            total,
+            hovered,
+            selected,
+        } => {
+            let row = |(index, text): (usize, ApiText)| widgets::Row::new(index, plain(&text));
+            Narratable::list(
+                widgets::ListKind::Object,
+                total,
+                hovered.map(row),
+                selected.map(row),
+                rect,
+            )
+        }
+        WidgetNarration::Text { message } => Narratable::text(plain(&message), rect),
+        // A narration kind this client does not know yet.
+        _ => Narratable::text(String::new(), rect),
+    };
+    entry.hovered(hovered || focused)
 }
 
 fn text_field_to_kind(field: TextField) -> MountedWidgetKind {
@@ -2608,6 +2656,8 @@ impl crate::game::ClientGame<'_> {
                     MountedWidgetKind::Custom(widget) => {
                         let paint = batch.paint_checkpoint();
                         let mut custom_tip = None;
+                        let mut custom_narration = None;
+                        let bounds = widget.bounds();
                         let outcome = call_owner(
                             &entry.owner,
                             &mut entry.disabled,
@@ -2646,22 +2696,31 @@ impl crate::game::ClientGame<'_> {
                                     focused,
                                     partial_tick,
                                 );
+                                custom_narration = widget.narration(mouse);
                             },
                         );
                         if outcome.is_none() {
                             paint.discard(batch);
-                        } else if let Some((tip, rect, positioner)) = custom_tip
-                            && (focused || scheduled_tooltip.as_ref().is_none_or(|t| !t.1))
-                            && let Some(Some(converted)) = convert_widget_tooltip(Some(tip))
-                        {
-                            scheduled_tooltip = Some((
-                                widgets::PendingWidgetTooltip {
-                                    tooltip: converted,
-                                    rect,
-                                    positioner,
-                                },
-                                focused,
-                            ));
+                        } else {
+                            if let Some(narration) = custom_narration {
+                                let hovered = point_in_rect(mouse, bounds);
+                                widgets::narratable(|| {
+                                    custom_narratable(narration, bounds, hovered, focused)
+                                });
+                            }
+                            if let Some((tip, rect, positioner)) = custom_tip
+                                && (focused || scheduled_tooltip.as_ref().is_none_or(|t| !t.1))
+                                && let Some(Some(converted)) = convert_widget_tooltip(Some(tip))
+                            {
+                                scheduled_tooltip = Some((
+                                    widgets::PendingWidgetTooltip {
+                                        tooltip: converted,
+                                        rect,
+                                        positioner,
+                                    },
+                                    focused,
+                                ));
+                            }
                         }
                     }
                 }
@@ -2963,6 +3022,9 @@ impl crate::game::ClientGame<'_> {
                             self.client.screen_state.0.widgets.index_of(eid) == Some(idx)
                         })
                     {
+                        if button == 0 {
+                            self.play_audio_button_click();
+                        }
                         if take_focus {
                             self.set_mounted_widget_focus(Some(idx));
                         }

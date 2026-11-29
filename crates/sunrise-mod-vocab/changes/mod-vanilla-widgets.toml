@@ -1,6 +1,11 @@
 ids = [
   "method:DrawContext::wrap_text",
+  "method:DrawContext::text_width_styled",
   "method:DrawContext::sprite_whole",
+  "method:DrawContext::sprite_region",
+  "method:ScreenWidget::narration",
+  "type:client::widgets::WidgetNarration",
+  "type:client::widgets::IconLayout",
   "type:client::widgets::Checkbox",
   "type:client::widgets::CycleButton",
   "type:client::widgets::SelectionList",
@@ -11,5 +16,5 @@ ids = [
   "type:client::widgets::MultiLineTextWidget",
   "type:client::widgets::SolidColorWidget",
 ]
-why = "#5437: the rest of the vanilla and NeoForge screen controls a mod screen lacked. `Checkbox` toggles on click or Space/Enter; `CycleButton` steps through its values with a change callback; `SelectionList` is `ObjectSelectionList` with a selected row, clipped drawing and hit-testing, and wheel, scrollbar-drag and keyboard navigation; `ImageWidget` fits a sprite at its aspect ratio while `ResizableImageWidget` stretches a whole sprite with a tint; `SpriteIconButton` draws nine-sliced button art with an icon and label; `StringWidget` and `MultiLineTextWidget` draw single and wrapped styled labels; `SolidColorWidget` fills an ARGB rectangle. `DrawContext` gains `wrap_text` (`textWithWordWrap`'s layout) and `sprite_whole` (`blitSprite` stretched). All are mounted `ScreenWidget`s, so the engine keeps focus, Tab traversal and input dispatch, and colours cross the drawing boundary as ARGB. New surface only: no existing call or widget changes."
-migrate = "Nothing to change for existing mods. Rebuild native mods against the updated SDK to mount the new widgets with ScreenWidgets::add_widget, or to call DrawContext::wrap_text and DrawContext::sprite_whole; `wrap_text` returns `TextFormError`."
+why = "#5437: the rest of the vanilla and NeoForge screen controls a mod screen lacked. `Checkbox` toggles on click or Space/Enter with vanilla's focus art and a two-line label; `CycleButton` steps through its values (Shift reverses, the wheel steps) with a change callback; `SelectionList` is `ObjectSelectionList` sharing the scroll core of `ScrollPanel`, with the constructor's row height, half-a-row wheel steps, relative scrollbar drag, padded row hit-testing, vanilla two-rectangle selection art, first-row focus entry and arrows that leave at either end; `ImageWidget` draws a metadata-aware sprite or a raw texture region, while `ResizableImageWidget` stretches a whole sprite or a region with a tint; `SpriteIconButton` draws nine-sliced button art with a centred or right-hand icon and label; `StringWidget` and `MultiLineTextWidget` lay out left-aligned styled lines with a styled ellipsis and a per-key layout cache; `SolidColorWidget` fills an ARGB rectangle. Interactive controls narrate themselves through `ScreenWidget::narration`. `DrawContext` gains `wrap_text` (`textWithWordWrap`'s floored layout), `text_width_styled`, the metadata-aware `sprite_whole` and the raw `sprite_region`. All are mounted `ScreenWidget`s, so the engine keeps focus, Tab traversal and input dispatch, and colours cross the drawing boundary as ARGB. New surface only: no existing call or widget changes."
+migrate = "Nothing to change for existing mods. Rebuild native mods against the updated SDK to mount the new widgets with ScreenWidgets::add_widget, pass SelectionList::new's row height, or to call the new DrawContext methods; `wrap_text` returns `TextFormError`."

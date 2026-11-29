@@ -239,8 +239,8 @@ fn a_short_scroll_panel_thumb_still_travels() {
     let mut panel = ScrollPanel::new([0.0, 0.0, 100.0, 30.0], 500.0);
     let thumb = panel.thumb().unwrap();
     assert_eq!(
-        thumb[3], 18.0,
-        "a short thumb leaves eight pixels of travel"
+        thumb[3], 22.0,
+        "a short thumb stretches to the track less its eight-pixel travel"
     );
     assert!(panel.mouse_clicked(&mut host, [thumb[0] + 1.0, thumb[1] + 1.0], 0, 0, false));
     assert!(panel.mouse_dragged(&mut host, [thumb[0] + 1.0, 500.0], 0, [0.0, 500.0], 0));
@@ -255,7 +255,7 @@ fn a_scroll_panel_clips_and_offsets_its_content() {
         .content(|draw, viewport| draw.fill(viewport, 0xFFFF_FFFF));
     panel.set_scroll(30.0);
     panel.render(&host, &mut record, [0.0, 0.0], false, false, 0.0);
-    assert_eq!(record.scissors, [[10.0, 20.0, 92.0, 100.0]]);
-    assert_eq!(record.fills[1], ([10.0, -10.0, 92.0, 500.0], 0xFFFF_FFFF));
+    assert_eq!(record.scissors, [[10.0, 20.0, 94.0, 100.0]]);
+    assert_eq!(record.fills[1], ([10.0, -10.0, 94.0, 500.0], 0xFFFF_FFFF));
     assert_eq!(record.fills[0], ([10.0, 20.0, 100.0, 100.0], 0x8000_0000));
 }

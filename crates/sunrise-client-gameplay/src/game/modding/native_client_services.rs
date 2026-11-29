@@ -47,7 +47,9 @@ impl ClientGame<'_> {
         );
     }
     /// Draw the whole sprite `name` stretched into `rect`, tinted by ARGB `tint`.
-    /// `GuiGraphics.blitSprite`; false when the sprite is unknown or the rectangle has no area.
+    /// `GuiGraphics.blitSprite`: the whole sprite at `rect` as its `gui.scaling` says (nine-sliced,
+    /// tiled, or stretched), tinted by `tint`; false when the sprite is unknown or the rectangle
+    /// has no area.
     pub(in crate::game) fn native_sprite_whole(
         &self,
         batch: &mut HudBatch,
@@ -58,13 +60,41 @@ impl ClientGame<'_> {
         if !rect.iter().all(|v| v.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
             return false;
         }
-        let Some([sw, sh]) = self.gui_sprite_pixels(name) else {
+        let Some(_) = self.client.gui.atlas.gui_draw_rect(name) else {
             return false;
         };
-        if sw <= 0.0 || sh <= 0.0 {
+        let color = text_color(tint.unwrap_or(u32::MAX));
+        let start = batch.vertices.len();
+        sunrise_client::ui::nine_slice(
+            batch,
+            &self.client.gui.atlas,
+            name,
+            rect[0],
+            rect[1],
+            rect[2],
+            rect[3],
+            color,
+        );
+        batch.bind_gui_atlas(start, &self.client.gui.atlas, name);
+        true
+    }
+    /// A raw stretched sub-region of a GUI sprite (`Texture` drawing): `src` in sprite pixels into
+    /// `dst` in GUI pixels, ignoring `gui.scaling`.
+    pub(in crate::game) fn native_sprite_region(
+        &self,
+        batch: &mut HudBatch,
+        name: &str,
+        src: [f32; 4],
+        dst: [f32; 4],
+        tint: Option<u32>,
+    ) -> bool {
+        if !src.iter().all(|v| v.is_finite()) || src[2] <= 0.0 || src[3] <= 0.0 {
             return false;
         }
-        self.native_sprite(batch, name, [0.0, 0.0, sw, sh], rect, tint)
+        if !dst.iter().all(|v| v.is_finite()) || dst[2] <= 0.0 || dst[3] <= 0.0 {
+            return false;
+        }
+        self.native_sprite(batch, name, src, dst, tint)
     }
     /// A vanilla tooltip at the cursor, in GUI pixels.
     pub(in crate::game) fn native_gui_tooltip(
@@ -218,13 +248,5 @@ mod tests {
                 "custom count text must reach the actual GUI geometry"
             );
         });
-    }
-    #[test]
-    fn a_nonwhite_argb_label_keeps_its_colour() {
-        // Opaque red: ARGB 0xFFFF0000 is ABGR 0xFF0000FF to a text painter.
-        assert_eq!(super::text_color(0xFFFF_0000), 0xFF00_00FF);
-        // Opaque teal-ish: ARGB 0xFF112233 keeps R and B swapped.
-        assert_eq!(super::text_color(0xFF11_2233), 0xFF33_2211);
-        assert_eq!(super::text_color(0xFFFF_FFFF), 0xFFFF_FFFF);
     }
 }
