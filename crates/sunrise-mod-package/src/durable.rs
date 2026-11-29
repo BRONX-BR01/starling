@@ -200,6 +200,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "daily"]
     fn reclaims_only_temporaries_of_gone_writers() {
         let dir = std::env::temp_dir().join(format!(
             "sunrise-private-durable-reclaim-{}",
