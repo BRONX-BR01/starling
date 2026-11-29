@@ -154,20 +154,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preset_patches_touch_only_tier_controls_and_custom_does_not_cycle() {
-        for preset in [
-            Preset::FullPerformance,
-            Preset::Performance,
-            Preset::Balanced,
-            Preset::Quality,
-            Preset::Ultra,
-        ] {
+    fn preset_patches_match_independent_tier_table_and_custom_does_not_cycle() {
+        let expected = [
+            (
+                Preset::FullPerformance,
+                6_u8,
+                true,
+                75_u16,
+                AntiAliasingMode::Off,
+                false,
+            ),
+            (
+                Preset::Performance,
+                8,
+                false,
+                100,
+                AntiAliasingMode::Off,
+                false,
+            ),
+            (
+                Preset::Balanced,
+                12,
+                false,
+                100,
+                AntiAliasingMode::Off,
+                false,
+            ),
+            (
+                Preset::Quality,
+                16,
+                false,
+                100,
+                AntiAliasingMode::Fxaa,
+                false,
+            ),
+            (Preset::Ultra, 24, false, 100, AntiAliasingMode::Fxaa, true),
+        ];
+
+        for (preset, rd, opaque_ice, res_scale, aa, dither) in expected {
             let (vanilla, render) = patches_for(preset).expect("non-custom preset");
-            assert!(vanilla.render_distance.is_some());
-            assert!(render.opaque_ice.is_some());
-            assert!(render.resolution_scale.is_some());
-            assert!(render.antialiasing.is_some());
-            assert!(render.dither_cutout_mips.is_some());
+            assert_eq!(vanilla.render_distance, Some(rd));
+            assert_eq!(render.opaque_ice, Some(opaque_ice));
+            assert_eq!(render.resolution_scale, Some(res_scale));
+            assert_eq!(render.antialiasing, Some(aa));
+            assert_eq!(render.dither_cutout_mips, Some(dither));
             // Unrelated controls stay None.
             assert!(render.cave_culling.is_none());
             assert!(render.entity_culling.is_none());
@@ -187,15 +217,19 @@ mod tests {
             assert!(render.dynamic_lights.is_none());
             assert!(render.hide_block_particles.is_none());
 
-            // detect_preset matches every preset faithfully.
+            // Independent state construction matches detect_preset.
             let mut state = RenderControlsState::default();
-            state.opaque_ice = render.opaque_ice.unwrap();
-            state.resolution_scale = render.resolution_scale.unwrap();
-            state.antialiasing = render.antialiasing.unwrap();
-            state.dither_cutout_mips = render.dither_cutout_mips.unwrap();
-            let rd = i32::from(vanilla.render_distance.unwrap());
-            assert_eq!(detect_preset(&state, rd), preset);
+            state.opaque_ice = opaque_ice;
+            state.resolution_scale = res_scale;
+            state.antialiasing = aa;
+            state.dither_cutout_mips = dither;
+            assert_eq!(detect_preset(&state, i32::from(rd)), preset);
         }
+
+        // Custom state does not match any tier and does not cycle.
+        let mut custom = RenderControlsState::default();
+        custom.resolution_scale = 85;
+        assert_eq!(detect_preset(&custom, 12), Preset::Custom);
         assert!(patches_for(Preset::Custom).is_none());
         assert_eq!(Preset::Custom.next(), None);
     }

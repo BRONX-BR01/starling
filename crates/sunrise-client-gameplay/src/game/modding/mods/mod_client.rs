@@ -220,9 +220,7 @@ pub fn register_render_controls(role: ExecutionRole) -> bool {
         &RegistrationContext::new(),
         &mut providers,
     );
-    providers
-        .iter()
-        .any(|entry| entry.answer == mod_api::RenderControlsProvider::SavedOverrides)
+    !providers.is_empty()
 }
 
 /// Install the native mods' HUD draw callbacks among the vanilla anchors once at client startup.

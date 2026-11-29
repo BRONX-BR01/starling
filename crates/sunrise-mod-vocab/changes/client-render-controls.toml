@@ -14,7 +14,6 @@ ids = [
   "type:PresentModeOption",
   "type:FramePacingOption",
   "type:HdrOutputOption",
-  "type:RenderControlsProvider",
   "type:RenderControlCapabilities",
   "type:RenderControlsState",
   "type:RenderControlsChange",
@@ -24,5 +23,5 @@ ids = [
   "method:prelude::ClientOptionsClientHost::apply_render_controls",
   "method:prelude::ClientOptionsClientHost::apply_vanilla_video_options",
 ]
-why = "Exposes one typed read/change path on `ClientOptionsClientHost` for actual user-adjustable renderer controls (`sunrise-graphics.txt`) and writable vanilla video options (`options.txt`), plus read-only device capability queries and a registration-phase `register_render_controls` hook so enabled graphics mods activate saved overrides at startup before worker pool and renderer creation."
-migrate = "Nothing to change for existing mods. Rebuild native mods against the updated SDK to read/update renderer controls or register as a saved-overrides provider."
+why = "Exposes one typed read/change path on `ClientOptionsClientHost` for actual user-adjustable renderer controls (`sunrise-graphics.txt`) and writable vanilla video options (`options.txt`), plus read-only device capability queries and a unit-answer registration-phase `register_render_controls` collect hook: answering the hook claims saved non-vanilla render overrides before worker pool and renderer creation, otherwise engine defaults apply."
+migrate = "Nothing to change for existing mods. Rebuild native mods against the updated SDK to read/update renderer controls or answer `register_render_controls`."

@@ -4,7 +4,7 @@ use super::*;
 /// startup, before worker pool and renderer creation.
 pub fn native_register_render_controls(
     context: &mod_api::RegistrationContext,
-    providers: &mut Vec<Answered<RenderControlsProvider>>,
+    providers: &mut Vec<Answered<()>>,
 ) {
     crate::game::native_hooks::fire::fire_register_render_controls(context, providers);
 }

@@ -49,7 +49,7 @@ pub use mod_api::{
 };
 pub use mod_api::{
     BlockKey, DebugEntry, DebugRenderer, EffectKey, FrameModel, FrameModelEdit, MapDecorationType,
-    NameTagLine, RenderControlsProvider, SkullModel, TextureAtlasRegistration,
+    NameTagLine, SkullModel, TextureAtlasRegistration,
 };
 #[allow(unused_imports)]
 pub use mod_api::{

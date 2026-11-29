@@ -750,8 +750,27 @@ fn child_screen_lifecycle_parent_stack_veto_hdr_chain_and_first_click() {
     crate::game::server_side::native_entity_refs::tests::with_client_game(|game| {
         let (event_loop, win_id) = attach_offscreen_window(game);
 
-        // 1) Video Settings with Video+ off: vanilla rows intact, no mod widgets mounted.
+        // 1) Video Settings with Video+ off: startup gate + vanilla Graphics API row intact, no Video+ button.
         with_mods(Arc::from([]), || {
+            // Startup-gate ordering: with no provider mod, saved overrides stay gated to vanilla defaults
+            // before worker_threads() / translucent_batching / hdr_smooth_gradients / render_distance are read.
+            let mut gated = sunrise_client::settings::Settings::default();
+            gated.set_render_distance(64);
+            gated.sunrise.workers = 6;
+            gated.sunrise.translucent_batching = false;
+            gated.sunrise.hdr_smooth_gradients = false;
+            gated.sunrise_saved = gated.sunrise.clone();
+            gated.gate_render_overrides(false);
+            assert_eq!(gated.render_distance, 32);
+            assert_eq!(gated.sunrise.workers, 0);
+            assert!(gated.sunrise.translucent_batching);
+            assert!(gated.sunrise.hdr_smooth_gradients);
+            gated.gate_render_overrides(true);
+            assert_eq!(gated.render_distance, 64);
+            assert_eq!(gated.sunrise.workers, 6);
+            assert!(!gated.sunrise.translucent_batching);
+            assert!(!gated.sunrise.hdr_smooth_gradients);
+
             game.open_options_at(false, Page::Video);
             assert_eq!(game.client.screen, Screen::Options);
             assert_eq!(game.client.chat_ui.options.page(), Page::Video);
@@ -759,13 +778,30 @@ fn child_screen_lifecycle_parent_stack_veto_hdr_chain_and_first_click() {
                 game.client.chat_ui.options.page().screen_id(),
                 "video_settings"
             );
+            let widgets = game.screen_widgets().expect("options widgets");
             assert!(
-                game.screen_widgets()
-                    .is_none_or(|w| !w.children().iter().any(|c| c
-                        .message
-                        .as_ref()
-                        .is_some_and(|m| format!("{m:?}").contains("Video+")))),
+                !widgets.children().iter().any(|c| c
+                    .message
+                    .as_ref()
+                    .is_some_and(|m| format!("{m:?}").contains("Video+"))),
                 "no Video+ button should mount when Video+ is off"
+            );
+            assert!(
+                widgets
+                    .children()
+                    .iter()
+                    .any(|c| c.message.as_ref().is_some_and(|m| {
+                        let s = format!("{m:?}");
+                        s.contains("Graphics API")
+                            || s.contains("options.graphicsApi")
+                            || s.contains("preferredGraphicsBackend")
+                    })),
+                "vanilla Graphics API row must stay on Video Settings when Video+ is off; widgets={:?}",
+                widgets
+                    .children()
+                    .iter()
+                    .filter_map(|c| c.message.as_ref().map(|m| format!("{m:?}")))
+                    .collect::<Vec<_>>()
             );
         });
 
@@ -884,6 +920,31 @@ fn child_screen_lifecycle_parent_stack_veto_hdr_chain_and_first_click() {
             assert_eq!(game.client.screen, Screen::Options);
             assert_eq!(game.client.chat_ui.options.page(), Page::Video);
             assert_eq!(game.test_parent_stack_len(), 0);
+
+            // Keyboard activation of the mounted Video+... button (focus + Enter opens video_plus).
+            let vp_id = game
+                .screen_widgets()
+                .expect("video_settings widgets")
+                .children()
+                .iter()
+                .find(|c| {
+                    c.message
+                        .as_ref()
+                        .is_some_and(|m| format!("{m:?}").contains("Video+"))
+                })
+                .expect("Video+ button mounted")
+                .id;
+            assert!(game.screen_widgets().unwrap().set_initial_focus(vp_id));
+            crate::game::native_hooks::base::screen_widgets_tests::send_key_control(
+                game,
+                "key enter tap",
+            );
+            assert_eq!(game.client.screen, Screen::Mod);
+            assert_eq!(game.mod_screen(), Some("video_plus"));
+            assert_eq!(game.test_parent_stack_len(), 1);
+            game.close_mod_screen();
+            assert_eq!(game.client.screen, Screen::Options);
+            assert_eq!(game.client.chat_ui.options.page(), Page::Video);
 
             // Replacement open (`mod_screen_open`) clears parent stack (base behaviour preserved).
             assert!(game.mod_screen_open_child("video_plus"));

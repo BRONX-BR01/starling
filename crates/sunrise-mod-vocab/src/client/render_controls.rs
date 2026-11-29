@@ -7,9 +7,8 @@
 //! unrelated settings.
 
 /// Anti-aliasing mode for the world pass.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
 // exhaustive: fixed set of anti-aliasing modes implemented by the renderer.
-// no wire: local client renderer control value.
 pub enum AntiAliasingMode {
     /// No post-process anti-aliasing.
     #[default]
@@ -21,9 +20,8 @@ pub enum AntiAliasingMode {
 }
 
 /// Temporal upscaling quality tier (requires TAA).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
 // exhaustive: fixed set of upscaling tiers implemented by the renderer.
-// no wire: local client renderer control value.
 pub enum UpscalingMode {
     /// Native resolution (100%).
     #[default]
@@ -39,9 +37,8 @@ pub enum UpscalingMode {
 }
 
 /// Frame interpolation mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
 // exhaustive: fixed set of frame generation modes implemented by the renderer.
-// no wire: local client renderer control value.
 pub enum FrameGenerationMode {
     /// No frame interpolation.
     #[default]
@@ -51,9 +48,8 @@ pub enum FrameGenerationMode {
 }
 
 /// GPU terrain culling mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
 // exhaustive: fixed set of GPU culling modes implemented by the renderer.
-// no wire: local client renderer control value.
 pub enum GpuCullingOption {
     /// GPU culling disabled.
     #[default]
@@ -65,9 +61,8 @@ pub enum GpuCullingOption {
 }
 
 /// Reason GPU terrain culling is offered or unavailable on the active graphics device.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
 // exhaustive: fixed set of device capability states reported by the renderer.
-// no wire: local client renderer capability value.
 pub enum GpuCullingSupport {
     /// Graphics device lacks required indirect-count/compute support.
     #[default]
@@ -85,9 +80,8 @@ pub enum GpuCullingSupport {
 }
 
 /// Entity occlusion culling mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
 // exhaustive: fixed set of entity culling modes implemented by the renderer.
-// no wire: local client renderer control value.
 pub enum EntityCullingOption {
     /// No occlusion culling on entities.
     #[default]
@@ -99,9 +93,8 @@ pub enum EntityCullingOption {
 }
 
 /// Particle occlusion culling mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
 // exhaustive: fixed set of particle culling modes implemented by the renderer.
-// no wire: local client renderer control value.
 pub enum ParticleCullingOption {
     /// No occlusion culling on particles.
     #[default]
@@ -113,9 +106,8 @@ pub enum ParticleCullingOption {
 }
 
 /// Leaf face culling mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
 // exhaustive: fixed set of leaf culling modes implemented by the renderer.
-// no wire: local client renderer control value.
 pub enum LeafCullingOption {
     /// Draw every leaf face as in vanilla fancy leaves.
     #[default]
@@ -131,9 +123,8 @@ pub enum LeafCullingOption {
 }
 
 /// Swapchain present mode when VSync is off.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
 // exhaustive: fixed set of swapchain present modes implemented by the renderer.
-// no wire: local client renderer control value.
 pub enum PresentModeOption {
     /// Vanilla default selection (Fifo with VSync, else Immediate/Mailbox/Fifo).
     #[default]
@@ -147,9 +138,8 @@ pub enum PresentModeOption {
 }
 
 /// Frame pacing strategy.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
 // exhaustive: fixed set of frame pacing modes implemented by the renderer.
-// no wire: local client renderer control value.
 pub enum FramePacingOption {
     /// Sleep-based pacing without spin-waiting.
     #[default]
@@ -159,9 +149,8 @@ pub enum FramePacingOption {
 }
 
 /// HDR output selection mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
 // exhaustive: fixed set of HDR output modes implemented by the renderer.
-// no wire: local client renderer control value.
 pub enum HdrOutputOption {
     /// SDR output only.
     #[default]
@@ -170,18 +159,6 @@ pub enum HdrOutputOption {
     On,
     /// Follow the display's OS HDR state.
     Auto,
-}
-
-/// Startup registration capability declared by a client mod in `Hooks::register_render_controls`
-/// when it provides UI for saved extended renderer controls (`sunrise-graphics.txt` and extended
-/// render distance).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-// no wire: local client startup registration marker.
-pub enum RenderControlsProvider {
-    /// Activate saved extended renderer overrides (`sunrise-graphics.txt` and saved render
-    /// distance above 32) at startup before worker pool and renderer creation.
-    SavedOverrides,
 }
 
 /// Read-only snapshot of the renderer's current hardware/display capabilities.

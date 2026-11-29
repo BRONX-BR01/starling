@@ -13,8 +13,8 @@ pub mod screen;
 
 use mod_api::client::widgets::Button;
 use mod_api::{
-    ClientHost, Hooks, RegisterRenderControlsEvent, RegistrationContext, RenderControlsProvider,
-    ScreenInitPostEvent, ScreenRenderPostEvent, Text,
+    ClientHost, Hooks, RegisterRenderControlsEvent, RegistrationContext, ScreenInitPostEvent,
+    ScreenRenderPostEvent, Text,
 };
 use screen::ScreenState;
 use std::sync::{Arc, Mutex};
@@ -60,7 +60,7 @@ impl Hooks for VideoPlusMod {
         _ctx: &RegistrationContext,
         event: &mut RegisterRenderControlsEvent<'_>,
     ) {
-        event.providers.push(RenderControlsProvider::SavedOverrides);
+        event.providers.push(());
     }
 
     fn screen_init_post(&self, host: &dyn ClientHost, event: &mut ScreenInitPostEvent<'_>) {
