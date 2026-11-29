@@ -985,7 +985,10 @@ fn clean_mob_cuts_match_legacy_refreshes() {
                     .assert_same(&legacy.0)
             });
         });
-        mod_platform::testing::with_mods(Arc::from([]), || with_level(check_parked_guest_view));
+        mod_platform::testing::with_mods(Arc::from([]), || {
+            with_level(check_parked_guest_view);
+            with_level(check_parked_guest_read_order);
+        });
     });
 }
 
@@ -1208,6 +1211,40 @@ fn check_parked_guest_view(game: &mut ServerGame<'_>) {
     let repaired = guest_table_state(game);
     assert_eq!((repaired.0, repaired.1), (before.0, before.1));
     assert!(repaired.2 > before.2, "put-back re-admits a missing row");
+}
+
+#[inline(always)]
+fn check_parked_guest_read_order(game: &mut ServerGame<'_>) {
+    use crate::game::server_side::lan_mobs::GUEST_VIEW_LOANS;
+    use sunrise_core::position::BlockPos;
+    use sunrise_world::level::LandingWrite;
+
+    prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 4));
+    let _receivers = install_bench_guests(game, 2);
+    let legacy = game.lan_guest_views();
+    game.common.resident_entities.table.borrow_mut().drain();
+    let at = BlockPos::new(2, 99, 70);
+    let old = game.common.world.block(at.x, at.y, at.z);
+    sunrise_sim::block_contact::landed(old, at, vec![LandingWrite::DestroyBlock { drop: false }]);
+    let n = GUEST_VIEW_LOANS.get();
+    let actual = game.resume_guest_views();
+    assert_eq!(
+        GUEST_VIEW_LOANS.get(),
+        n + 1,
+        "only first guest drains the contact"
+    );
+    assert!(!sunrise_sim::block_contact::has_pending());
+    assert_ne!(game.common.world.block(at.x, at.y, at.z), old);
+    assert_eq!(format!("{actual:?}"), format!("{legacy:?}"));
+
+    let n = GUEST_VIEW_LOANS.get();
+    let nested = game.as_guest(1, |game| game.resume_guest_views()).unwrap();
+    assert_eq!(nested.iter().map(|g| g.0).collect::<Vec<_>>(), [2]);
+    assert_eq!(
+        GUEST_VIEW_LOANS.get(),
+        n + 2,
+        "nested collection uses the real lookup"
+    );
 }
 
 #[inline(always)]
