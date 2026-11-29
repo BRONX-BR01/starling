@@ -2594,8 +2594,10 @@ impl OverworldGenerator {
         if stem["generator"]["type"].as_str() != Some("minecraft:noise") {
             return Err(resource(format!("{dimension} is not a noise generator")));
         }
-        Ok(Self::from_stem(data, seed, &stem, with_structures, regions, None)?
-            .with_level_key(dimension))
+        Ok(
+            Self::from_stem(data, seed, &stem, with_structures, regions, None)?
+                .with_level_key(dimension),
+        )
     }
     /// The pipeline of level `stem` over its noise settings, with a mod's `terrain` in place of
     /// the noise when it has one.
