@@ -904,9 +904,9 @@ fn a_mod_screen_over_a_menu_keeps_it_and_escape_returns_to_its_screen() {
             rect: [10.0, 10.0, 18.0, 18.0],
             kind: sunrise_client::widgets::Kind::Button,
         };
-        game.client.pad.0.menu.focus = Some(focus);
+        game.client.menu_focus.focus = Some(focus);
         assert!(game.open_mod_screen_over_menu("mod_a"));
-        assert!(game.client.pad.0.menu.focus.is_none());
+        assert!(game.client.menu_focus.focus.is_none());
         assert_eq!(game.client.screen, Screen::Mod);
         assert_eq!(game.mod_screen(), Some("mod_a"));
         assert_eq!(game.mod_screen_menu(), Some(kept));
@@ -938,9 +938,9 @@ fn a_mod_screen_over_a_menu_keeps_it_and_escape_returns_to_its_screen() {
 
         // Escape goes back to the chest's screen, the menu as it was, and what the sub-screen had
         // focused does not carry over.
-        game.client.pad.0.menu.focus = Some(focus);
+        game.client.menu_focus.focus = Some(focus);
         assert!(game.close_screen());
-        assert!(game.client.pad.0.menu.focus.is_none());
+        assert!(game.client.menu_focus.focus.is_none());
         assert_eq!(game.client.screen, Screen::Inventory);
         assert_eq!(game.mod_screen(), None);
         assert_eq!(game.mod_screen_menu(), None);

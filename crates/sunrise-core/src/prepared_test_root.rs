@@ -11,6 +11,9 @@ use std::{
 #[cfg(any(test, feature = "test-support"))]
 use sunrise_core::prepared_test_support::{require_current_stamp, require_inputs};
 
+// Read by `sunrise-gameplay-common`'s test resource cache; every other target that includes this
+// file with `#[path]` leaves it unused.
+#[allow(dead_code)]
 pub(crate) mod configured {
     use std::path::PathBuf;
 
