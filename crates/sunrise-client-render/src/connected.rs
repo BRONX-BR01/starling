@@ -1,7 +1,7 @@
 //! Connected textures at mesh time: OptiFine's (`optifine/ctm`) and mods'. The active rules are read
 //! once at load, their tiles become sprite layers, and each block state and sprite layer gets
 //! the short list of rules that can touch it; meshing a face then walks only those lists
-//! ([`ConnectedTextures::pick`]). Without CTM files there are no rules and nothing changes.
+//! ([`ConnectedTextures::pick_with`]). Without CTM files there are no rules and nothing changes.
 //!
 //! The rules and the tile geometry are `sunrise_connected`'s.
 
@@ -749,25 +749,6 @@ impl ConnectedTextures {
         &self.lists[start as usize..(start + len) as usize]
     }
 
-    /// [`Self::pick_with`] over the masks the rules loaded with (no tag sync yet).
-    pub fn pick<'b>(
-        &self,
-        state: u32,
-        layer: u16,
-        face: Face,
-        pos: [i32; 3],
-        neighbours: FaceNeighbours<
-            impl Fn([i32; 3]) -> u32,
-            impl Fn([i32; 3]) -> Option<u64>,
-            impl Fn(u32) -> u8,
-            impl Fn() -> Option<&'b str>,
-            impl Fn() -> Option<Axes>,
-        >,
-        overlay: impl FnMut(Overlay),
-    ) -> Pick {
-        self.pick_with(&self.masks, state, layer, face, pos, neighbours, overlay)
-    }
-
     /// What the `face` of the block `state` at `pos` draws, for a quad with sprite `layer`, the
     /// `Connect::Entries` rules joining by `masks`.
     pub fn pick_with<'b>(
@@ -1198,7 +1179,8 @@ mod tests {
         let at = |o: [i32; 3]| blocks.iter().find(|(p, _)| *p == o).map_or(0, |b| b.1);
         // Glass is a full cube; stone, here, is not.
         let full = |s: u32| if s == 1 { 0x3f } else { 0 };
-        ctm.pick(
+        ctm.pick_with(
+            &ctm.masks(),
             state,
             layer,
             face,
@@ -1654,7 +1636,8 @@ mod tests {
         )]);
         let mut tiles = std::collections::HashSet::new();
         for x in 0..20 {
-            let lower = ctm.pick(
+            let lower = ctm.pick_with(
+                &ctm.masks(),
                 5,
                 3,
                 Face::North,
@@ -1668,7 +1651,8 @@ mod tests {
                 },
                 |_| {},
             );
-            let upper = ctm.pick(
+            let upper = ctm.pick_with(
+                &ctm.masks(),
                 6,
                 3,
                 Face::North,
@@ -1695,7 +1679,8 @@ mod tests {
             "matchBlocks=glass\nmethod=fixed\ntiles=0\nheights=0-63\nbiomes=desert",
         )]);
         let at = |y, biome: &'static str| {
-            ctm.pick(
+            ctm.pick_with(
+                &ctm.masks(),
                 1,
                 3,
                 Face::Up,
@@ -1744,7 +1729,8 @@ mod tests {
             "matchBlocks=glass\nmethod=repeat\nwidth=2\nheight=2\ntiles=0-3",
         )]);
         let at = |pos| {
-            ctm.pick(
+            ctm.pick_with(
+                &ctm.masks(),
                 1,
                 3,
                 Face::North,
@@ -1832,7 +1818,8 @@ mod tests {
     ) -> (Vec<u16>, Pick) {
         let at = |o: [i32; 3]| blocks.iter().find(|(p, _)| *p == o).map_or(0, |b| b.1);
         let mut out = Vec::new();
-        let pick = ctm.pick(
+        let pick = ctm.pick_with(
+            &ctm.masks(),
             state,
             3,
             face,
@@ -1874,7 +1861,8 @@ mod tests {
             [0u16; 0]
         );
         let mut tint = None;
-        ctm.pick(
+        ctm.pick_with(
+            &ctm.masks(),
             2,
             3,
             Face::Up,
@@ -1916,7 +1904,8 @@ mod tests {
         ctm.face_layers = faces;
         let mut got = Vec::new();
         let door_north = |o: [i32; 3]| if o == [0, 0, -1] { 5 } else { 0 };
-        ctm.pick(
+        ctm.pick_with(
+            &ctm.masks(),
             2,
             7,
             Face::Up,
@@ -2044,7 +2033,8 @@ mod tests {
         };
         let east = |o: [i32; 3]| if o == [1, 0, 0] { 1 } else { 0 };
         let at = |ctm: &ConnectedTextures| {
-            ctm.pick(
+            ctm.pick_with(
+                &ctm.masks(),
                 1,
                 3,
                 Face::North,
@@ -2077,7 +2067,8 @@ mod tests {
         };
         let north = |o: [i32; 3]| if o == [0, 0, -1] { 1 } else { 0 };
         let mut got = Vec::new();
-        overlay.pick(
+        overlay.pick_with(
+            &overlay.masks(),
             2,
             7,
             Face::Up,
@@ -2309,7 +2300,8 @@ mod tests {
             |_, _| None,
             |_| false,
         );
-        let Pick::Tile(TileLayer::Layer { layer, .. }) = ctm.pick(
+        let Pick::Tile(TileLayer::Layer { layer, .. }) = ctm.pick_with(
+            &ctm.masks(),
             0,
             u16::try_from(face.layer).unwrap(),
             Face::North,
@@ -2452,7 +2444,8 @@ mod tests {
         assert!(!plain_ctm.has_group_rules());
         // A rule without `connect_group` must join normally and never invoke the group callback.
         assert_eq!(
-            plain_ctm.pick(
+            plain_ctm.pick_with(
+                &plain_ctm.masks(),
                 1,
                 0,
                 Face::Up,
@@ -2477,7 +2470,8 @@ mod tests {
         let full_down = 1u8 << (Face::Down as u8);
         let pick_with =
             |neighbours: &[([i32; 3], u32)], groups: &[([i32; 3], u64)], cover_full: bool| {
-                ctm.pick(
+                ctm.pick_with(
+                    &ctm.masks(),
                     1,
                     0,
                     Face::Up,
@@ -2794,7 +2788,8 @@ mod tests {
         // and presents the tank's state (1) toward `faces`. On the up face, left is bit 0 of the
         // table, right bit 1: tile 100 + 1 when only the left joins.
         let pick_with = |appearance: Option<(u32, u8)>| {
-            ctm.pick(
+            ctm.pick_with(
+                &ctm.masks(),
                 1,
                 0,
                 Face::Up,
