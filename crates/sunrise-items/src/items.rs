@@ -2517,6 +2517,38 @@ impl Items {
         };
         ctx.roll_root(Some(id), table, random)
     }
+    #[allow(clippy::too_many_arguments)]
+    fn entity_interact_roll<R: RandomSource>(
+        &self,
+        id: &str,
+        table: &Value,
+        target: EntityTarget<'_>,
+        interacting: Option<EntityTarget<'_>>,
+        held: Option<&ItemStack>,
+        random: &mut R,
+    ) -> Vec<ItemStack> {
+        let empty = sunrise_world::chunk::BlockProperties::new();
+        let ctx = LootContext {
+            query: sunrise_world::loot::query::current_query(),
+            place: sunrise_world::loot::current_native_loot_place(),
+            items: self,
+            local_bindings: None,
+            block: "",
+            properties: &empty,
+            held,
+            killed_by_player: false,
+            explosion_radius: None,
+            this_entity: false,
+            entity_levels: None,
+            block_levels: None,
+            target: None,
+            target_entity: Some(target),
+            interacting_entity: interacting,
+            location: None,
+            keep_empty: false,
+        };
+        ctx.roll_root(Some(id), table, random)
+    }
     /// `loot_table` drawing from any random (a random sequence).
     pub fn loot_table_from(
         &self,
