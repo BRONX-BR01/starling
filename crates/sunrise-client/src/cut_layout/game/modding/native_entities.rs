@@ -428,7 +428,7 @@ pub(crate) mod tests {
             }
             fn entity_leave_level(
                 &self,
-                _: &mut dyn ServerHost,
+                _: mod_api::HostSide<'_>,
                 event: &mut EntityLeaveLevelEvent<'_>,
             ) {
                 self.leaves.lock().unwrap().push(event.entity);
@@ -506,7 +506,7 @@ pub(crate) mod tests {
                         id: base + 6,
                         pos: [0; 3],
                         facing: 0,
-                        variant: "minecraft:kebab".into(),
+                        variant: Some("minecraft:kebab".into()),
                         asset: None,
                         width: 1,
                         height: 1,

@@ -792,7 +792,7 @@ mod tests {
             id: 201,
             pos: [10, 65, -3],
             facing: 2,
-            variant: Arc::from("minecraft:kebab"),
+            variant: Some(Arc::from("minecraft:kebab")),
             asset: None,
             width: 2,
             height: 1,

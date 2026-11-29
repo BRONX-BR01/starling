@@ -12,6 +12,7 @@ use sunrise_core::nbt::Compound;
 #[cfg(test)]
 use sunrise_core::nbt::Tag;
 use sunrise_gameplay_common::game::commands_common::target_id;
+use sunrise_gameplay_common::game::native_hooks::entity_leave_level::GameHooks as _;
 
 /// The id of a summoned stack's root: its command target's, else `first`,
 /// the first id handed out, when an entity no command target stands for

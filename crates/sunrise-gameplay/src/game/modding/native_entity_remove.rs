@@ -568,7 +568,7 @@ mod tests {
     #[ignore = "daily"]
     fn removal_dismounts_and_tells_mods_once_at_the_call() {
         use super::super::{boats_common::Boat, native_entity_refs::tests::with_resident_game};
-        use mod_api::{EntityLeaveLevelEvent, EntityRef, Hooks, ServerHost};
+        use mod_api::{EntityLeaveLevelEvent, EntityRef, Hooks};
         use std::sync::{Arc, Mutex};
         use sunrise_core::geometry::Vec3;
         use sunrise_sim::mobs::Mob;
@@ -582,9 +582,12 @@ mod tests {
         impl Hooks for Observer {
             fn entity_leave_level(
                 &self,
-                host: &mut dyn ServerHost,
+                host: mod_api::HostSide<'_>,
                 event: &mut EntityLeaveLevelEvent<'_>,
             ) {
+                let mod_api::HostSide::Server(host) = host else {
+                    return;
+                };
                 let gone = host.entity(event.entity).is_none();
                 let dismounted = self
                     .rider
@@ -835,7 +838,7 @@ mod tests {
                 id: 14,
                 pos: [0, 64, 0],
                 facing: 2,
-                variant: "minecraft:kebab".into(),
+                variant: Some("minecraft:kebab".into()),
                 asset: None,
                 width: 1,
                 height: 1,
@@ -1001,7 +1004,7 @@ mod tests {
 mod departure_order_tests {
     use super::*;
     use crate::game::native_entity_refs::tests::with_resident_game;
-    use mod_api::{EntityLeaveLevelEvent, Hooks, ServerHost};
+    use mod_api::{EntityLeaveLevelEvent, Hooks};
     use std::sync::{Arc, Mutex};
     use sunrise_gameplay_common::game::boats_common::Boat;
     use sunrise_sim::{
@@ -1021,9 +1024,12 @@ mod departure_order_tests {
     impl Hooks for Observer {
         fn entity_leave_level(
             &self,
-            host: &mut dyn ServerHost,
+            host: mod_api::HostSide<'_>,
             event: &mut EntityLeaveLevelEvent<'_>,
         ) {
+            let mod_api::HostSide::Server(host) = host else {
+                return;
+            };
             let mut observations = self.0.lock().unwrap();
             let Some((first, second, journal)) = &observations.setup else {
                 return;
