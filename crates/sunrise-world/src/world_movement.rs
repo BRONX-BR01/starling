@@ -272,7 +272,8 @@ fn in_range_of_ground_among(bounds: Aabb, colliders: &[VoxelShape]) -> bool {
 }
 
 #[cfg(test)]
-mod ground_range_tests {
+mod movement_scratch_tests {
+    use super::ground_range_tests::{block, body};
     use super::*;
 
     #[test]
@@ -284,7 +285,10 @@ mod ground_range_tests {
         #[derive(Default)]
         struct Floor {
             shapes: usize,
+            obstacle_after: Option<usize>,
         }
+
+        const OBSTACLE: BlockPos = BlockPos::new(80, 1, 80);
 
         impl BlockCollisionWorld for Floor {
             type Error = Infallible;
@@ -303,7 +307,7 @@ mod ground_range_tests {
                     state: BlockStateId(0),
                     large_collision_shape: false,
                     moving_piston: false,
-                    empty_shape: pos.y != 0,
+                    empty_shape: pos.y != 0 && pos != OBSTACLE,
                 })
             }
 
@@ -319,9 +323,12 @@ mod ground_range_tests {
             fn context_shape(
                 &mut self,
                 _: CollisionBlock,
-                _: BlockPos,
+                pos: BlockPos,
                 _: &CollisionContext<'_>,
             ) -> Result<VoxelShape, Infallible> {
+                if pos == OBSTACLE {
+                    self.obstacle_after = Some(self.shapes);
+                }
                 self.shapes += 1;
                 Ok(block(0.0, 0.0, 0.0))
             }
@@ -363,25 +370,36 @@ mod ground_range_tests {
             )
             .unwrap()
         };
-        assert_eq!(resolve(&mut floor, 80.0), Vec3::new(80.0, 0.0, 80.0));
         let retained = || {
             SHAPES.with(|scratch| scratch.borrow().capacity() * std::mem::size_of::<VoxelShape>())
         };
-        assert!(floor.shapes * std::mem::size_of::<VoxelShape>() > MAX_RETAINED_SHAPE_BYTES);
+        assert_eq!(resolve(&mut floor, 0.25), Vec3::new(0.25, 0.0, 0.25));
+        assert!((1..=MAX_RETAINED_SHAPE_BYTES).contains(&retained()));
+        floor.shapes = 0;
+        assert_eq!(resolve(&mut floor, 80.0), Vec3::new(80.0, 0.0, 79.4));
+        assert!(
+            floor.obstacle_after.unwrap() * std::mem::size_of::<VoxelShape>()
+                > MAX_RETAINED_SHAPE_BYTES
+        );
         assert!(retained() <= MAX_RETAINED_SHAPE_BYTES);
         assert_eq!(resolve(&mut floor, 0.25), Vec3::new(0.25, 0.0, 0.25));
         assert!((1..=MAX_RETAINED_SHAPE_BYTES).contains(&retained()));
     }
+}
+
+#[cfg(test)]
+mod ground_range_tests {
+    use super::*;
 
     /// A full block's collision shape, in world coordinates.
-    fn block(x: f64, y: f64, z: f64) -> VoxelShape {
+    pub(super) fn block(x: f64, y: f64, z: f64) -> VoxelShape {
         let corner = |dx, dy, dz| Vec3::new(x + dx, y + dy, z + dz);
         VoxelShape::from_box(Aabb::new(corner(0.0, 0.0, 0.0), corner(1.0, 1.0, 1.0)))
             .expect("a unit cube")
     }
 
     /// A player's box, feet at `y`.
-    fn body(y: f64) -> Aabb {
+    pub(super) fn body(y: f64) -> Aabb {
         Aabb::new(Vec3::new(0.0, y, 0.0), Vec3::new(0.6, y + 1.8, 0.6))
     }
 
