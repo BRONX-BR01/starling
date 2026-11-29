@@ -1,5 +1,7 @@
 //! The `.hzperf` capture contract (docs/perf-platform.md §3): the generated types, the gzip writer, the health recorder and the counter registry.
 
+//! A true `cpu_unmeasured` or `cpu_total_unmeasured` flag, or an index in `SpanBlock.cpu_unmeasured_rows`, makes the paired zero CPU slot unavailable. Missing flags preserve legacy numeric reads.
+
 /// Types generated from `proto/sunrise/perf/v1/capture.proto`.
 #[allow(clippy::all)]
 pub mod v1 {
