@@ -388,21 +388,15 @@ impl ScreenWidget for Slider {
             return false;
         }
         let before = self.value;
+        // Vanilla `AbstractSliderButton.keyPressed`: Left and Right step the value; Up/Down,
+        // Home, and End are not captured so enclosing lists can traverse rows.
         let handled = match key {
-            "key.keyboard.left" | "key.keyboard.down" => {
+            "key.keyboard.left" => {
                 self.step_by(-1.0);
                 true
             }
-            "key.keyboard.right" | "key.keyboard.up" => {
+            "key.keyboard.right" => {
                 self.step_by(1.0);
-                true
-            }
-            "key.keyboard.home" => {
-                self.value = self.min;
-                true
-            }
-            "key.keyboard.end" => {
-                self.value = self.max;
                 true
             }
             _ => return false,

@@ -1,4 +1,4 @@
-entries = [
+ids = [
   "hook:register_render_controls",
   "type:client::render_controls::AntiAliasingMode",
   "type:client::render_controls::UpscalingMode",

@@ -42,10 +42,15 @@ impl crate::game::ClientGame<'_> {
             if let Some(parent) = self.client.screen_parent_stack.pop() {
                 match parent {
                     ParentScreen::Options => {
+                        let remaining = std::mem::take(&mut self.client.screen_parent_stack);
                         self.set_screen(Screen::Options);
                         if self.client.screen == Screen::Mod {
+                            self.client.screen_parent_stack = remaining;
                             self.client.screen_parent_stack.push(ParentScreen::Options);
                             return;
+                        }
+                        if self.client.screen == Screen::Options {
+                            self.client.screen_parent_stack = remaining;
                         }
                     }
                     ParentScreen::Mod(parent_id) => {
@@ -75,7 +80,7 @@ impl crate::game::ClientGame<'_> {
                                 return;
                             }
                             ScreenDecision::Open => {
-                                self.apply_screen(Screen::Mod, Some(&parent_id));
+                                self.apply_screen_keeping_parents(Screen::Mod, Some(&parent_id));
                                 return;
                             }
                         }

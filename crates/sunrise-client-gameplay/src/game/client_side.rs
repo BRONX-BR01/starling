@@ -1175,6 +1175,7 @@ pub(in crate::game) enum ParentScreen {
     Mod(String),
 }
 
+#[cfg(feature = "client")]
 pub struct ClientState {
     /// Single player's server while it loads its world (`Minecraft.doWorldLoad`).
     pub integrated_starting: Option<integrated_client::Starting>,

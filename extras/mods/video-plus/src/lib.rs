@@ -5,7 +5,8 @@
 //! `ContainerObjectSelectionList` and `Slider`. Keeps vanilla `preferredGraphicsBackend` on
 //! vanilla Video Settings, keeps `sunrise-graphics.txt` as the single authoritative store,
 //! activates saved overrides once at startup via `register_render_controls`, and adds zero
-//! per-frame hooks or polling.
+//! per-frame gameplay or tick hooks (`screen_render_post` early-returns unless Video+ is the
+//! active screen).
 
 pub mod presets;
 pub mod screen;

@@ -386,6 +386,10 @@ pub fn clip(m: &Measure, t: &Text, width: i32) -> Text {
 /// `IFontExtension.ellipsize`: `t` when it fits `width`, else its longest start with `"..."`.
 /// When even the ellipsis does not fit, the text is trimmed without one, so the result fits the
 /// width wherever a character does.
+///
+/// Separate from [`clip`] (`ComponentRenderUtils.clipText`, which never appends `"..."`) and
+/// `hud_kit::fit::ellipsize` (plain `&str` helper that returns `"..."` even when narrower than
+/// `width`).
 pub fn ellipsize(m: &Measure, t: &Text, width: i32) -> Text {
     if m.width(t) <= width {
         return t.clone();

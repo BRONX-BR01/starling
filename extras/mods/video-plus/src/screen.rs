@@ -8,7 +8,7 @@ use crate::MOD_ID;
 use crate::presets;
 use mod_api::client::widgets::{
     Button, ContainerListEntry, ContainerObjectSelectionList, DEFAULT_OPTIONS_ROW_HEIGHT,
-    ScreenWidget, ScreenWidgets, Slider, WidgetTooltip,
+    ScreenWidget, ScreenWidgets, Slider,
 };
 use mod_api::{
     AntiAliasingMode, ClientHost, DrawContext, EntityCullingOption, FrameGenerationMode,
@@ -82,7 +82,6 @@ struct OptionRowButton {
     rect: [f32; 4],
     label: Text,
     active: bool,
-    tooltip: Option<WidgetTooltip>,
     on_press: Box<dyn FnMut(&mut dyn ClientHost) + Send + 'static>,
 }
 
@@ -96,7 +95,6 @@ impl OptionRowButton {
             rect,
             label,
             active: true,
-            tooltip: None,
             on_press: Box::new(on_press),
         }
     }
@@ -191,10 +189,6 @@ impl ScreenWidget for OptionRowButton {
         }
         false
     }
-
-    fn tooltip(&self) -> Option<WidgetTooltip> {
-        self.tooltip.clone()
-    }
 }
 
 fn pair_entries(controls: Vec<Box<dyn ScreenWidget>>) -> Vec<ContainerListEntry> {
@@ -226,7 +220,6 @@ fn rebuild_in_place(host: &mut dyn ClientHost, state: &Arc<Mutex<ScreenState>>) 
     let render = host.render_controls();
     let caps = host.render_control_capabilities();
     let vanilla = host.graphics_options();
-    let clouds = host.cloud_status();
 
     let Some(widgets) = host.screen_widgets() else {
         return;
@@ -235,9 +228,7 @@ fn rebuild_in_place(host: &mut dyn ClientHost, state: &Arc<Mutex<ScreenState>>) 
     for id in existing {
         widgets.remove(id);
     }
-    mount_widgets(
-        widgets, state, tab, size, in_world, render, caps, vanilla, clouds,
-    );
+    mount_widgets(widgets, state, tab, size, in_world, render, caps, vanilla);
 }
 
 /// Mount all widgets for the Video+ screen (called from `screen_init_post` and on in-place tab
@@ -259,10 +250,7 @@ pub fn mount_from_init(
     let render = host.render_controls();
     let caps = host.render_control_capabilities();
     let vanilla = host.graphics_options();
-    let clouds = host.cloud_status();
-    mount_widgets(
-        widgets, state, tab, size, in_world, render, caps, vanilla, clouds,
-    );
+    mount_widgets(widgets, state, tab, size, in_world, render, caps, vanilla);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -275,7 +263,6 @@ fn mount_widgets(
     render: mod_api::RenderControlsState,
     caps: mod_api::RenderControlCapabilities,
     vanilla: mod_api::ClientGraphicsOptions,
-    clouds: mod_api::CloudStatus,
 ) {
     let [w, h] = size;
     let cx = (w * 0.5).floor();
@@ -302,7 +289,7 @@ fn mount_widgets(
     // Scrolled list of interactive controls built on ContainerObjectSelectionList + Slider.
     let list_top = 48.0;
     let list_h = (h - list_top - 36.0).max(60.0);
-    let entries = build_tab_entries(tab, state, render, caps, vanilla, clouds);
+    let entries = build_tab_entries(tab, state, render, caps, vanilla);
     let list =
         ContainerObjectSelectionList::new([0.0, list_top, w, list_h], DEFAULT_OPTIONS_ROW_HEIGHT)
             .row_width(ROW_W)
@@ -326,10 +313,9 @@ fn build_tab_entries(
     r: mod_api::RenderControlsState,
     caps: mod_api::RenderControlCapabilities,
     v: mod_api::ClientGraphicsOptions,
-    clouds: mod_api::CloudStatus,
 ) -> Vec<ContainerListEntry> {
     match tab {
-        Tab::General => build_general(state, r, v, clouds),
+        Tab::General => build_general(state, r, v),
         Tab::Quality => build_quality(state, r),
         Tab::Performance => build_performance(state, r, caps),
         Tab::Advanced => build_advanced(state, r, caps),
@@ -341,19 +327,21 @@ fn build_general(
     state: &Arc<Mutex<ScreenState>>,
     r: mod_api::RenderControlsState,
     v: mod_api::ClientGraphicsOptions,
-    clouds: mod_api::CloudStatus,
 ) -> Vec<ContainerListEntry> {
-    let preset = presets::detect_preset(&r, &v, clouds);
+    let preset = presets::detect_preset(&r, v.render_distance);
+    let next_preset = preset.next();
     let st = Arc::clone(state);
     let preset_btn = OptionRowButton::new(
         [0.0, 2.0, ROW_W, CTRL_H],
         option_label("sunrise_video_plus.preset", tr(preset.lang_key())),
         move |host| {
-            let next = preset.next();
-            presets::apply_preset(next, host);
-            rebuild_in_place(host, &st);
+            if let Some(next) = next_preset {
+                presets::apply_preset(next, host);
+                rebuild_in_place(host, &st);
+            }
         },
-    );
+    )
+    .active(next_preset.is_some());
 
     let rd_slider = Slider::new(
         [0.0, 2.0, ROW_W, CTRL_H],
@@ -460,6 +448,28 @@ fn build_quality(
         |v| {
             let mut c = RenderControlsChange::default();
             c.dither_cutout_mips = Some(v);
+            c
+        },
+    ));
+    controls.push(toggle_btn(
+        controls.len(),
+        "sunrise_video_plus.dynamic_lights",
+        r.dynamic_lights,
+        state,
+        |v| {
+            let mut c = RenderControlsChange::default();
+            c.dynamic_lights = Some(v);
+            c
+        },
+    ));
+    controls.push(toggle_btn(
+        controls.len(),
+        "sunrise_video_plus.hide_block_particles",
+        r.hide_block_particles,
+        state,
+        |v| {
+            let mut c = RenderControlsChange::default();
+            c.hide_block_particles = Some(v);
             c
         },
     ));
@@ -759,32 +769,30 @@ fn build_performance(
         },
     ));
 
-    if !cfg!(target_os = "macos") {
-        let gpu_slot = controls.len();
-        let gpu_key = match r.gpu_culling {
-            GpuCullingOption::Off => "sunrise_video_plus.gpu_culling.off",
-            GpuCullingOption::On => "sunrise_video_plus.gpu_culling.on",
-            GpuCullingOption::Auto => "sunrise_video_plus.gpu_culling.auto",
-        };
-        let st = Arc::clone(state);
-        controls.push(Box::new(
-            OptionRowButton::new(
-                rect_for(gpu_slot),
-                option_label("sunrise_video_plus.gpu_culling", tr(gpu_key)),
-                move |host| {
-                    let mut c = RenderControlsChange::default();
-                    c.gpu_culling = Some(match r.gpu_culling {
-                        GpuCullingOption::Off => GpuCullingOption::On,
-                        GpuCullingOption::On => GpuCullingOption::Auto,
-                        GpuCullingOption::Auto => GpuCullingOption::Off,
-                    });
-                    host.apply_render_controls(&c);
-                    rebuild_in_place(host, &st);
-                },
-            )
-            .active(caps.gpu_culling == GpuCullingSupport::Offered),
-        ));
-    }
+    let gpu_slot = controls.len();
+    let gpu_key = match r.gpu_culling {
+        GpuCullingOption::Off => "sunrise_video_plus.gpu_culling.off",
+        GpuCullingOption::On => "sunrise_video_plus.gpu_culling.on",
+        GpuCullingOption::Auto => "sunrise_video_plus.gpu_culling.auto",
+    };
+    let st = Arc::clone(state);
+    controls.push(Box::new(
+        OptionRowButton::new(
+            rect_for(gpu_slot),
+            option_label("sunrise_video_plus.gpu_culling", tr(gpu_key)),
+            move |host| {
+                let mut c = RenderControlsChange::default();
+                c.gpu_culling = Some(match r.gpu_culling {
+                    GpuCullingOption::Off => GpuCullingOption::On,
+                    GpuCullingOption::On => GpuCullingOption::Auto,
+                    GpuCullingOption::Auto => GpuCullingOption::Off,
+                });
+                host.apply_render_controls(&c);
+                rebuild_in_place(host, &st);
+            },
+        )
+        .active(caps.gpu_culling == GpuCullingSupport::Offered),
+    ));
 
     let ec_slot = controls.len();
     let ec_key = match r.entity_culling {
@@ -827,9 +835,9 @@ fn build_performance(
 
     let pc_slot = controls.len();
     let pc_key = match r.particle_culling {
-        ParticleCullingOption::Off => "sunrise_video_plus.entity_culling.off",
-        ParticleCullingOption::Synchronous => "sunrise_video_plus.entity_culling.sync",
-        ParticleCullingOption::Asynchronous => "sunrise_video_plus.entity_culling.async",
+        ParticleCullingOption::Off => "sunrise_video_plus.particle_culling.off",
+        ParticleCullingOption::Synchronous => "sunrise_video_plus.particle_culling.sync",
+        ParticleCullingOption::Asynchronous => "sunrise_video_plus.particle_culling.async",
     };
     let st = Arc::clone(state);
     controls.push(Box::new(OptionRowButton::new(
@@ -1025,25 +1033,23 @@ fn build_advanced(
         },
     )));
 
-    if !cfg!(target_os = "macos") {
-        let st = Arc::clone(state);
-        controls.push(Box::new(
-            OptionRowButton::new(
-                rect_for(2),
-                option_label(
-                    "sunrise_video_plus.translucent_batching",
-                    on_off(r.translucent_batching && caps.translucent_batching_offered),
-                ),
-                move |host| {
-                    let mut c = RenderControlsChange::default();
-                    c.translucent_batching = Some(!r.translucent_batching);
-                    host.apply_render_controls(&c);
-                    rebuild_in_place(host, &st);
-                },
-            )
-            .active(caps.translucent_batching_offered),
-        ));
-    }
+    let st = Arc::clone(state);
+    controls.push(Box::new(
+        OptionRowButton::new(
+            rect_for(2),
+            option_label(
+                "sunrise_video_plus.translucent_batching",
+                on_off(r.translucent_batching && caps.translucent_batching_offered),
+            ),
+            move |host| {
+                let mut c = RenderControlsChange::default();
+                c.translucent_batching = Some(!r.translucent_batching);
+                host.apply_render_controls(&c);
+                rebuild_in_place(host, &st);
+            },
+        )
+        .active(caps.translucent_batching_offered),
+    ));
 
     pair_entries(controls)
 }
@@ -1229,7 +1235,10 @@ fn build_hdr(
                 if n == 0 {
                     tr("sunrise_video_plus.value.none")
                 } else {
-                    Text::literal(format!("{:.2} nits", n as f32 / 100.0))
+                    tr_arg(
+                        "sunrise_video_plus.value.nits",
+                        format!("{:.2}", n as f32 / 100.0),
+                    )
                 },
             )
         })

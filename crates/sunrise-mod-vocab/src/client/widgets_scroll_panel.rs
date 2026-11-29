@@ -4,29 +4,31 @@
 use super::{ScreenWidget, WidgetTooltip};
 use crate::{ClientHost, DrawContext};
 
-/// Vanilla's list scrollbar is six GUI pixels wide and inset two from the panel's edge.
+/// Vanilla's list scrollbar is six GUI pixels wide (`AbstractScrollArea.SCROLLBAR_WIDTH`).
 const SCROLLBAR_W: f32 = 6.0;
-const SCROLLBAR_INSET: f32 = 2.0;
-/// The shortest scrollbar thumb vanilla draws.
+/// The shortest scrollbar thumb vanilla draws (`AbstractScrollArea.MIN_SCROLLER_HEIGHT`).
 const MIN_THUMB_H: f32 = 32.0;
-/// How far one wheel notch scrolls.
+/// Default wheel step in GUI pixels for a standalone `ScrollPanel`.
 const WHEEL_STEP: f32 = 20.0;
 
 /// A viewport over content taller than its rectangle, with vanilla's scrollbar.
 ///
 /// Give it its content with [`content`](Self::content): the callback draws inside the panel's
 /// clip, at the scroll offset the panel owns. The panel handles the wheel and dragging its
-/// scrollbar, and arrow/Page keys while focused; the scroll always clamps to
-/// `0..=content_height - height`, and a content change re-clamps it.
+/// scrollbar; the scroll always clamps to `0..=content_height - height`, and a content change
+/// re-clamps it.
 // no wire: owns an in-process content callback.
 #[non_exhaustive]
 pub struct ScrollPanel {
     rect: [f32; 4],
     content_height: f32,
     scroll: f32,
+    wheel_step: f32,
+    scrollbar_x: Option<f32>,
     active: bool,
     visible: bool,
-    dragging: Option<f32>,
+    /// `(press_mouse_y, scroll_at_press)` while dragging the scrollbar (`AbstractScrollArea`).
+    dragging: Option<(f32, f32)>,
     content: Option<Box<dyn FnMut(&mut dyn DrawContext, [f32; 4]) + Send>>,
     tooltip: Option<WidgetTooltip>,
 }
@@ -35,16 +37,38 @@ impl ScrollPanel {
     /// An empty, active panel at `rect`, with `content_height` GUI pixels of content scrolled to
     /// the top.
     pub fn new(rect: [f32; 4], content_height: f32) -> Self {
+        let content_height = if content_height.is_finite() {
+            content_height.max(0.0)
+        } else {
+            0.0
+        };
         Self {
             rect,
-            content_height: content_height.max(0.0),
+            content_height,
             scroll: 0.0,
+            wheel_step: WHEEL_STEP,
+            scrollbar_x: None,
             active: true,
             visible: true,
             dragging: None,
             content: None,
             tooltip: None,
         }
+    }
+
+    /// Override the vertical wheel step in GUI pixels (used by `ContainerObjectSelectionList`
+    /// to match vanilla `AbstractSelectionList`'s `row_height / 2.0`).
+    pub(crate) fn with_wheel_step(mut self, step: f32) -> Self {
+        if step.is_finite() && step > 0.0 {
+            self.wheel_step = step;
+        }
+        self
+    }
+
+    /// Override the scrollbar's left x coordinate (used by `ContainerObjectSelectionList` to
+    /// match vanilla `AbstractSelectionList.scrollBarX = getRowRight() + 8`).
+    pub(crate) fn set_scrollbar_x(&mut self, x: Option<f32>) {
+        self.scrollbar_x = x.filter(|v| v.is_finite());
     }
 
     /// Set the callback that draws the content; `viewport` is the visible part of the panel
@@ -91,8 +115,15 @@ impl ScrollPanel {
     }
 
     fn clamp_scroll(&self, scroll: f32) -> f32 {
-        if !scroll.is_finite() {
+        if scroll.is_nan() {
             return 0.0;
+        }
+        if scroll.is_infinite() {
+            return if scroll.is_sign_positive() {
+                self.max_scroll()
+            } else {
+                0.0
+            };
         }
         scroll.clamp(0.0, self.max_scroll())
     }
@@ -115,10 +146,14 @@ impl ScrollPanel {
         self
     }
 
-    /// The visible part of the content, in GUI pixels: the panel less the scrollbar column.
+    /// The visible part of the content, in GUI pixels.
     pub(crate) fn viewport(&self) -> [f32; 4] {
         let [x, y, w, h] = self.rect;
-        [x, y, (w - SCROLLBAR_W - SCROLLBAR_INSET).max(0.0), h]
+        if self.scrollbar_x.is_some() {
+            [x, y, w.max(0.0), h]
+        } else {
+            [x, y, (w - SCROLLBAR_W).max(0.0), h]
+        }
     }
 
     /// Whether `mouse` lies inside the panel's outer rectangle.
@@ -127,10 +162,20 @@ impl ScrollPanel {
         mouse[0] >= x && mouse[1] >= y && mouse[0] < x + w && mouse[1] < y + h
     }
 
-    /// Whether `mouse` lies inside the clipped content viewport (excluding the scrollbar column).
+    /// Whether `mouse` lies inside the clipped content viewport (excluding the scrollbar track).
     pub(crate) fn in_viewport(&self, mouse: [f32; 2]) -> bool {
         let [x, y, w, h] = self.viewport();
-        mouse[0] >= x && mouse[1] >= y && mouse[0] < x + w && mouse[1] < y + h
+        let in_vp = mouse[0] >= x && mouse[1] >= y && mouse[0] < x + w && mouse[1] < y + h;
+        if !in_vp {
+            return false;
+        }
+        if self.thumb().is_some() {
+            let [tx, ty, tw, th] = self.track();
+            if mouse[0] >= tx && mouse[0] < tx + tw && mouse[1] >= ty && mouse[1] < ty + th {
+                return false;
+            }
+        }
+        true
     }
 
     /// Draw the scrollbar track and thumb when the content overflows the viewport.
@@ -141,37 +186,47 @@ impl ScrollPanel {
         }
     }
 
-    /// Handle a primary-button press on the scrollbar track or thumb.
+    /// Handle a primary-button press on the scrollbar track or thumb (vanilla
+    /// `AbstractScrollArea.updateScrolling`: starts dragging without jumping).
     pub(crate) fn handle_scrollbar_click(&mut self, mouse: [f32; 2], button: i32) -> bool {
         if button != 0 || !self.active || !self.visible || !self.in_rect(mouse) {
             return false;
         }
-        let Some(thumb) = self.thumb() else {
+        if self.thumb().is_none() {
             return false;
-        };
+        }
         let [tx, ty, tw, th] = self.track();
         let in_track = mouse[0] >= tx && mouse[0] < tx + tw && mouse[1] >= ty && mouse[1] < ty + th;
         if !in_track {
             return false;
         }
-        if mouse[1] >= thumb[1] && mouse[1] < thumb[1] + thumb[3] {
-            self.dragging = Some(mouse[1] - thumb[1]);
-        } else {
-            self.dragging = Some(thumb[3] / 2.0);
-            self.set_from_thumb(mouse[1] - thumb[3] / 2.0);
-        }
+        self.dragging = Some((mouse[1], self.scroll));
         true
     }
 
-    /// Continue an active scrollbar thumb drag.
+    /// Continue an active scrollbar thumb drag (vanilla relative `dy * max / (h - thumb_h)`).
     pub(crate) fn handle_scrollbar_drag(&mut self, mouse: [f32; 2], button: i32) -> bool {
-        let Some(offset) = self.dragging else {
+        let Some((start_y, start_scroll)) = self.dragging else {
             return false;
         };
         if button != 0 || !self.active {
             return false;
         }
-        self.set_from_thumb(mouse[1] - offset);
+        let [_, ty, _, th] = self.track();
+        let max = self.max_scroll();
+        if max <= 0.0 || !mouse[1].is_finite() {
+            return true;
+        }
+        if mouse[1] < ty {
+            self.set_scroll(0.0);
+        } else if mouse[1] > ty + th {
+            self.set_scroll(max);
+        } else {
+            let thumb_h = self.thumb().map_or(th, |thumb| thumb[3]);
+            let travel = (th - thumb_h).max(1.0);
+            let dy = mouse[1] - start_y;
+            self.set_scroll(start_scroll + dy * max / travel);
+        }
         true
     }
 
@@ -193,40 +248,19 @@ impl ScrollPanel {
         if !scroll[1].is_finite() || scroll[1] == 0.0 {
             return false;
         }
-        self.scroll_by(-scroll[1] as f32 * WHEEL_STEP);
+        self.scroll_by(-scroll[1] as f32 * self.wheel_step);
         true
     }
 
-    /// Handle arrow, Page, Home, and End scroll keys.
-    pub(crate) fn handle_scroll_key(&mut self, key: &str) -> bool {
-        if !self.active || !self.visible {
-            return false;
-        }
-        match key {
-            "key.keyboard.up" => self.scroll_by(-WHEEL_STEP),
-            "key.keyboard.down" => self.scroll_by(WHEEL_STEP),
-            "key.keyboard.page.up" => self.scroll_by(-self.rect[3]),
-            "key.keyboard.page.down" => self.scroll_by(self.rect[3]),
-            "key.keyboard.home" => self.set_scroll(0.0),
-            "key.keyboard.end" => self.set_scroll(self.max_scroll()),
-            _ => return false,
-        }
-        true
-    }
-
-    /// The scrollbar track.
-    pub(crate) fn track(&self) -> [f32; 4] {
+    /// The scrollbar track (vanilla `AbstractScrollArea`: full panel height from `y`).
+    fn track(&self) -> [f32; 4] {
         let [x, y, w, h] = self.rect;
-        [
-            x + w - SCROLLBAR_W - SCROLLBAR_INSET,
-            y + SCROLLBAR_INSET,
-            SCROLLBAR_W,
-            (h - 2.0 * SCROLLBAR_INSET).max(0.0),
-        ]
+        let tx = self.scrollbar_x.unwrap_or(x + w - SCROLLBAR_W);
+        [tx, y, SCROLLBAR_W, h.max(0.0)]
     }
 
-    /// The thumb: its height follows the visible fraction, and a panel shorter than the minimum
-    /// thumb leaves an eight-pixel travel instead of filling the track.
+    /// The thumb (`AbstractScrollArea.scrollerHeight`: `Mth.clamp((int)(h * h / content), 32, h - 8)`),
+    /// guarded for panels shorter than `40` px so it never panics.
     pub(crate) fn thumb(&self) -> Option<[f32; 4]> {
         let max = self.max_scroll();
         if max <= 0.0 {
@@ -239,19 +273,9 @@ impl ScrollPanel {
         let content = self.content_height.max(1.0);
         let tallest = (th - 8.0).max(1.0).min(th);
         let shortest = MIN_THUMB_H.min(tallest);
-        let height = (th * th / content).clamp(shortest, tallest);
+        let height = (th * th / content).floor().clamp(shortest, tallest);
         let y = ty + (th - height) * (self.scroll / max);
         Some([tx, y, tw, height])
-    }
-
-    fn set_from_thumb(&mut self, thumb_top: f32) {
-        let [_, ty, _, th] = self.track();
-        let thumb_h = self.thumb().map_or(th, |thumb| thumb[3]);
-        let travel = th - thumb_h;
-        if travel <= 0.0 || !thumb_top.is_finite() {
-            return;
-        }
-        self.set_scroll((thumb_top - ty) / travel * self.max_scroll());
     }
 }
 
@@ -354,16 +378,6 @@ impl ScreenWidget for ScrollPanel {
         _modifiers: u32,
     ) -> bool {
         self.handle_wheel(mouse, scroll)
-    }
-
-    fn key_pressed(
-        &mut self,
-        _host: &mut dyn ClientHost,
-        key: &str,
-        _repeat: bool,
-        _modifiers: u32,
-    ) -> bool {
-        self.handle_scroll_key(key)
     }
 
     fn tooltip(&self) -> Option<WidgetTooltip> {

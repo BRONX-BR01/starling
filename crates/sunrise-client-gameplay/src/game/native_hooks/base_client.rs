@@ -86,117 +86,92 @@ impl crate::game::ClientGame<'_> {
     /// guest-acting contexts). A gamepad can close it (B, Start) but not click on
     /// it: its clicks don't reach the mouse hooks.
     pub fn mod_screen_open(&mut self, mod_id: &str) -> bool {
-        let unavailable = self.client.renderer.0.is_none()
-            || (self.common.player.is_none() && self.client.title.0.is_none())
-            || self.remote_loading();
-        let owner = if self.screen_over_playing() {
-            None
-        } else {
-            self.mod_screen()
-        };
-        if let Some(open) = mod_screen_opens(self.client.screen, unavailable, owner, mod_id) {
-            return open;
-        }
-        if self.screen_hooks_heard() {
-            let decision = {
-                let current = if self.screen_over_playing() {
-                    self.observed_screen_view()
-                        .unwrap_or_else(|| self.screen_change_view(self.client.screen))
-                } else if self.client.screen == Screen::Playing
-                    && let Some(title) = self.client.title.0.as_ref()
-                {
-                    let none = self.screen_change_view(Screen::Playing);
-                    screen_view_with_id(&none, title.mode.id())
-                } else {
-                    self.screen_change_view(self.client.screen)
-                };
-                let new = screen_view_for_mod(&self.screen_change_view(Screen::Mod), mod_id);
-                self.decide_screen_for_mod_open(&current, &new, current.id != "playing")
-            };
-            match decision {
-                ScreenDecision::Keep => return false,
-                ScreenDecision::Vanilla(target) => {
-                    self.close_replaced_screen_for_mod();
-                    self.open_screen_target(target);
-                    return false;
-                }
-                ScreenDecision::ModScreen(other_mod) => {
-                    self.close_replaced_screen_for_mod();
-                    self.apply_screen(Screen::Mod, Some(other_mod));
-                    return self.mod_screen() == Some(mod_id);
-                }
-                ScreenDecision::Open => {}
-            }
-        }
-        self.close_replaced_screen_for_mod();
-        self.apply_screen(Screen::Mod, Some(mod_id));
-        self.mod_screen() == Some(mod_id)
+        self.open_mod_screen_inner(mod_id, false)
     }
-    /// Opens mod `mod_id`'s screen as a child of the currently open screen, preserving the actual
-    /// parent so Done/Escape returns to it. Refusal or cancellation leaves the caller intact.
-    pub fn mod_screen_open_child(&mut self, mod_id: &str) -> bool {
+    fn current_parent_screen(&self) -> Option<crate::game::client_side::ParentScreen> {
         use crate::game::client_side::ParentScreen;
-
-        let unavailable = self.client.renderer.0.is_none()
-            || (self.common.player.is_none() && self.client.title.0.is_none())
-            || self.remote_loading();
-        let owner = if self.screen_over_playing() {
-            None
-        } else {
-            self.mod_screen()
-        };
-        if let Some(open) = mod_screen_opens(self.client.screen, unavailable, owner, mod_id) {
-            return open;
-        }
-        let parent = match self.client.screen {
+        match self.client.screen {
             Screen::Options => Some(ParentScreen::Options),
             Screen::Mod => self.mod_screen().map(|id| ParentScreen::Mod(id.to_owned())),
             _ => None,
+        }
+    }
+    fn current_screen_view_for_mod_open(&self) -> mod_api::ScreenView<'_> {
+        if self.screen_over_playing() {
+            self.observed_screen_view()
+                .unwrap_or_else(|| self.screen_change_view(self.client.screen))
+        } else if self.client.screen == Screen::Playing
+            && let Some(title) = self.client.title.0.as_ref()
+        {
+            let none = self.screen_change_view(Screen::Playing);
+            screen_view_with_id(&none, title.mode.id())
+        } else {
+            self.screen_change_view(self.client.screen)
+        }
+    }
+    fn open_mod_screen_inner(&mut self, mod_id: &str, as_child: bool) -> bool {
+        let unavailable = self.client.renderer.0.is_none()
+            || (self.common.player.is_none() && self.client.title.0.is_none())
+            || self.remote_loading();
+        let owner = if self.screen_over_playing() {
+            None
+        } else {
+            self.mod_screen()
+        };
+        if let Some(open) = mod_screen_opens(self.client.screen, unavailable, owner, mod_id) {
+            return open;
+        }
+        let parent = if as_child {
+            self.current_parent_screen()
+        } else {
+            None
         };
         if self.screen_hooks_heard() {
             let decision = {
-                let current = if self.screen_over_playing() {
-                    self.observed_screen_view()
-                        .unwrap_or_else(|| self.screen_change_view(self.client.screen))
-                } else if self.client.screen == Screen::Playing
-                    && let Some(title) = self.client.title.0.as_ref()
-                {
-                    let none = self.screen_change_view(Screen::Playing);
-                    screen_view_with_id(&none, title.mode.id())
-                } else {
-                    self.screen_change_view(self.client.screen)
-                };
+                let current = self.current_screen_view_for_mod_open();
                 let new = screen_view_for_mod(&self.screen_change_view(Screen::Mod), mod_id);
                 self.decide_screen_for_mod_open(&current, &new, current.id != "playing")
             };
             match decision {
                 ScreenDecision::Keep => return false,
                 ScreenDecision::Vanilla(target) => {
+                    if parent.is_none() {
+                        self.close_replaced_screen_for_mod();
+                    }
                     self.open_screen_target(target);
                     return false;
                 }
                 ScreenDecision::ModScreen(other_mod) => {
                     if let Some(parent) = parent {
+                        self.apply_screen_keeping_parents(Screen::Mod, Some(other_mod));
                         self.client.screen_parent_stack.push(parent);
+                    } else {
+                        self.close_replaced_screen_for_mod();
+                        self.apply_screen(Screen::Mod, Some(other_mod));
                     }
-                    self.apply_screen(Screen::Mod, Some(other_mod));
                     return self.mod_screen() == Some(mod_id);
                 }
                 ScreenDecision::Open => {}
             }
         }
-        if parent.is_none() {
-            self.close_replaced_screen_for_mod();
-        }
         if let Some(parent) = parent {
+            self.apply_screen_keeping_parents(Screen::Mod, Some(mod_id));
             self.client.screen_parent_stack.push(parent);
+        } else {
+            self.close_replaced_screen_for_mod();
+            self.apply_screen(Screen::Mod, Some(mod_id));
         }
-        self.apply_screen(Screen::Mod, Some(mod_id));
         self.mod_screen() == Some(mod_id)
     }
-    /// Opens vanilla screen `target` as a child of the currently open screen. Refuses targets
-    /// that cannot open in the current context (such as `HdrCalibration` when HDR output is
-    /// inactive) and leaves the caller intact on refusal or `screen_opening` cancellation.
+    /// Opens mod `mod_id`'s screen as a child of the currently open screen, preserving the actual
+    /// parent so Done/Escape returns to it. Refusal or cancellation leaves the caller intact.
+    pub fn mod_screen_open_child(&mut self, mod_id: &str) -> bool {
+        self.open_mod_screen_inner(mod_id, true)
+    }
+    /// Opens vanilla screen `target` as a child of the currently open screen. Only targets with
+    /// child-screen return semantics (`VideoSettings`, `HdrCalibration`) are accepted; others
+    /// return `false` and leave the caller intact. Refusal or `screen_opening` cancellation
+    /// leaves the caller intact.
     pub fn open_vanilla_screen_child(&mut self, target: mod_api::ScreenTarget) -> bool {
         use crate::game::client_side::ParentScreen;
         use mod_api::ScreenTarget;
@@ -212,30 +187,12 @@ impl crate::game::ClientGame<'_> {
                 "hdr_calibration"
             }
             ScreenTarget::VideoSettings => "video_settings",
-            ScreenTarget::Options => "options",
-            ScreenTarget::Pause if self.common.player.is_some() => "paused",
-            ScreenTarget::Inventory if self.common.player.is_some() => "inventory",
-            ScreenTarget::Advancements if self.common.player.is_some() => "advancements",
-            ScreenTarget::Stats if self.common.player.is_some() => "stats",
-            ScreenTarget::Chat if self.common.player.is_some() => "chat",
-            other => {
-                let Some(id) = title_target_id(other) else {
-                    return false;
-                };
-                if self.client.title.0.is_none() {
-                    return false;
-                }
-                id
-            }
+            _ => return false,
         };
-        let parent = match self.client.screen {
-            Screen::Options => Some(ParentScreen::Options),
-            Screen::Mod => self.mod_screen().map(|id| ParentScreen::Mod(id.to_owned())),
-            _ => None,
-        };
+        let parent = self.current_parent_screen();
         if self.screen_hooks_heard() {
             let decision = {
-                let current = self.screen_change_view(self.client.screen);
+                let current = self.current_screen_view_for_mod_open();
                 let to = screen_view_with_id(&current, target_id);
                 self.decide_screen(&current, &to, current.id != "playing", false)
             };
@@ -243,14 +200,20 @@ impl crate::game::ClientGame<'_> {
                 ScreenDecision::Keep => return false,
                 ScreenDecision::ModScreen(mod_id) => {
                     if let Some(parent) = parent {
+                        self.apply_screen_keeping_parents(Screen::Mod, Some(mod_id));
                         self.client.screen_parent_stack.push(parent);
+                    } else {
+                        self.close_replaced_screen_for_mod();
+                        self.apply_screen(Screen::Mod, Some(mod_id));
                     }
-                    self.apply_screen(Screen::Mod, Some(mod_id));
                     return false;
                 }
                 ScreenDecision::Vanilla(replacement) => {
                     self.open_screen_target(replacement);
-                    return replacement == target;
+                    return replacement == target
+                        && (target != ScreenTarget::HdrCalibration
+                            || self.client.chat_ui.options.page()
+                                == sunrise_client::options_ui::Page::HdrCalibration);
                 }
                 ScreenDecision::Open => {}
             }
@@ -265,10 +228,15 @@ impl crate::game::ClientGame<'_> {
                 {
                     return false;
                 }
-                if let Some(parent) = parent {
-                    self.client.screen_parent_stack.push(parent);
+                if matches!(parent, Some(ParentScreen::Mod(_))) {
+                    self.client.chat_ui.options.gated = true;
                 }
-                self.apply_screen(Screen::Options, None);
+                if let Some(parent) = parent {
+                    self.apply_screen_keeping_parents(Screen::Options, None);
+                    self.client.screen_parent_stack.push(parent);
+                } else {
+                    self.apply_screen(Screen::Options, None);
+                }
                 true
             }
             ScreenTarget::VideoSettings => {
@@ -282,15 +250,14 @@ impl crate::game::ClientGame<'_> {
                     .options
                     .capture_video_atlas(&self.client.settings);
                 if let Some(parent) = parent {
+                    self.apply_screen_keeping_parents(Screen::Options, None);
                     self.client.screen_parent_stack.push(parent);
+                } else {
+                    self.apply_screen(Screen::Options, None);
                 }
-                self.apply_screen(Screen::Options, None);
                 true
             }
-            _ => {
-                self.open_screen_target(target);
-                true
-            }
+            _ => false,
         }
     }
     /// Change the colours of `biome` (`minecraft:plains`) on this client: the

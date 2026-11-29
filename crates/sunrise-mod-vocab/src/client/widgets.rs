@@ -48,10 +48,6 @@ pub use container_list::{
     ContainerListEntry, ContainerObjectSelectionList, DEFAULT_OPTIONS_ROW_HEIGHT,
 };
 
-#[cfg(test)]
-#[path = "widgets_container_list_tests.rs"]
-mod container_list_tests;
-
 #[path = "widgets_slider.rs"]
 mod slider;
 pub use slider::Slider;
@@ -1023,9 +1019,78 @@ pub trait ScreenWidgets {
 }
 
 #[cfg(test)]
+mod widget_test_support {
+    use crate::prelude::*;
+    use crate::{ClientHost, DrawContext, GuiClipRefusal, Host, Text};
+    use std::cell::Cell;
+
+    #[derive(Default)]
+    pub(super) struct FakeHost {
+        pub(super) now: Cell<u64>,
+    }
+    impl Host for FakeHost {}
+    crate::impl_host_areas!(FakeHost);
+    impl ClientHost for FakeHost {}
+    crate::impl_client_host_areas!(FakeHost, except(client_input, effects));
+    impl ClientInputClientHost for FakeHost {
+        fn millis(&self) -> u64 {
+            self.now.get()
+        }
+    }
+    impl EffectsClientHost for FakeHost {}
+
+    #[derive(Default)]
+    pub(super) struct Recorder {
+        pub(super) fills: Vec<([f32; 4], u32)>,
+        pub(super) sprites: Vec<(String, [f32; 4])>,
+        pub(super) labels: Vec<(Text, [f32; 4])>,
+        pub(super) slices: Vec<(String, [f32; 4])>,
+        pub(super) scissors: Vec<[f32; 4]>,
+    }
+
+    impl DrawContext for Recorder {
+        fn fill(&mut self, rect: [f32; 4], argb: u32) {
+            self.fills.push((rect, argb));
+        }
+        fn gui_nine_slice(&mut self, sprite: &str, rect: [f32; 4], _: u32) {
+            self.slices.push((sprite.to_owned(), rect));
+        }
+        fn sprite(&mut self, name: &str, _: [f32; 4], dst: [f32; 4], _: Option<u32>) -> bool {
+            self.sprites.push((name.to_owned(), dst));
+            true
+        }
+        fn scrolling_text(
+            &mut self,
+            text: &Text,
+            rect: [f32; 4],
+            _: u32,
+        ) -> Result<(), crate::TextFormError> {
+            self.labels.push((text.clone(), rect));
+            Ok(())
+        }
+        fn with_scissor(
+            &mut self,
+            rect: [f32; 4],
+            draw: &mut dyn FnMut(&mut dyn DrawContext),
+        ) -> Result<(), GuiClipRefusal> {
+            self.scissors.push(rect);
+            draw(self);
+            Ok(())
+        }
+        fn draw_menu_background(&mut self, rect: [f32; 4], _: bool) {
+            self.fills.push((rect, 0xFF11_1111));
+        }
+    }
+}
+
+#[cfg(test)]
 #[path = "widgets_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "widgets_extra_tests.rs"]
-mod extra_tests;
+#[path = "widgets_slider_scroll_tests.rs"]
+mod slider_scroll_tests;
+
+#[cfg(test)]
+#[path = "widgets_container_list_tests.rs"]
+mod container_list_tests;

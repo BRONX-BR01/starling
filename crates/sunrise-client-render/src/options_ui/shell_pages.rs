@@ -69,11 +69,6 @@ impl OptionsUi {
             shell.clear_opened_focus();
         }
     }
-    /// The window's size, for the graphics screen's rows that step an option (`Opt::cycle`, which
-    /// a fullscreen resolution needs): before each input that can press one.
-    pub(super) fn shell_framebuffers(&mut self) {
-        let _ = self.framebuffer;
-    }
     /// The binding the screen waits on: a page's key row, or a key's.
     pub(super) fn waiting(&self) -> Option<shell::Capture> {
         let page = self

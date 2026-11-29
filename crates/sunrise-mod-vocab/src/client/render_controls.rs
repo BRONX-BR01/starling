@@ -6,8 +6,6 @@
 //! applied so applying a preset or editing one control never writes back stale values for
 //! unrelated settings.
 
-use crate::CloudStatus;
-
 /// Anti-aliasing mode for the world pass.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 // exhaustive: fixed set of anti-aliasing modes implemented by the renderer.
@@ -199,22 +197,12 @@ pub struct RenderControlCapabilities {
     pub hdr_offered: bool,
     /// Whether HDR output is currently active on the swapchain.
     pub hdr_active: bool,
-    /// Whether the display's OS HDR toggle is reported as enabled (`None` if unknown).
-    pub system_hdr: Option<bool>,
     /// Whether the 16-bit wide frame format (HDR Smooth Gradients) is supported.
     pub wide_frame_supported: bool,
     /// Whether HDR output is held back by the current graphics driver.
     pub hdr_held: bool,
     /// Whether the active shader pack owns world lighting (so HDR Lighting has no effect).
     pub hdr_pack_lights: bool,
-    /// Display-reported peak luminance in nits, if known.
-    pub hdr_reported_peak_nits: Option<f32>,
-    /// Display-reported paper white luminance in nits, if known.
-    pub hdr_reported_paper_white_nits: Option<f32>,
-    /// Display-reported black level in nits, if known.
-    pub hdr_reported_black_nits: Option<f32>,
-    /// Whether saved extended renderer overrides are active in this session.
-    pub render_overrides_active: bool,
 }
 
 /// Read-only snapshot of the current effective renderer controls (`sunrise-graphics.txt`).
@@ -304,6 +292,10 @@ pub struct RenderControlsState {
     pub hdr_ui_nits: u32,
     /// Enable HDR world lighting lift when HDR output is active.
     pub hdr_lighting: bool,
+    /// Dynamic light sources around held/dropped items and entities.
+    pub dynamic_lights: bool,
+    /// Hide debris particles from breaking and mining blocks.
+    pub hide_block_particles: bool,
 }
 
 /// Sparse update for renderer controls passed to
@@ -397,35 +389,21 @@ pub struct RenderControlsChange {
     pub hdr_ui_nits: Option<u32>,
     /// Update HDR world lighting lift toggle.
     pub hdr_lighting: Option<bool>,
+    /// Update dynamic lights toggle.
+    pub dynamic_lights: Option<bool>,
+    /// Update hide block-break particles toggle.
+    pub hide_block_particles: Option<bool>,
 }
 
 /// Sparse update for persistent vanilla video options passed to
 /// [`ClientOptionsClientHost::apply_vanilla_video_options`](crate::ClientOptionsClientHost::apply_vanilla_video_options).
 ///
-/// Only `Some(...)` fields are modified, using vanilla validation, live effects (including texture
-/// atlas reload when mipmap levels change), and `options.txt` persistence.
+/// Only `Some(...)` fields are modified, using vanilla validation, live effects, and `options.txt`
+/// persistence.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 // no wire: local client vanilla video option patch.
 pub struct VanillaVideoOptionsChange {
     /// Render distance in chunks (`2..=128` when extended render overrides are active, else `2..=32`).
     pub render_distance: Option<u8>,
-    /// Simulation distance in chunks (`5..=32`).
-    pub simulation_distance: Option<u8>,
-    /// Cloud rendering mode.
-    pub clouds: Option<CloudStatus>,
-    /// Particle density: `0` all, `1` decreased, `2` minimal.
-    pub particles: Option<u8>,
-    /// Draw circular shadows beneath entities.
-    pub entity_shadows: Option<bool>,
-    /// Biome colour blend radius (`0..=7`).
-    pub biome_blend: Option<u8>,
-    /// Mipmap level count (`0..=4`).
-    pub mipmap_levels: Option<u8>,
-    /// Entity draw distance multiplier (`0.5..=5.0`).
-    pub entity_distance_scaling: Option<f32>,
-    /// Draw leaves with cutout transparency (`true`) or opaque (`false`).
-    pub cutout_leaves: Option<bool>,
-    /// Weather rendering radius in blocks (`3..=10`).
-    pub weather_radius: Option<u8>,
 }

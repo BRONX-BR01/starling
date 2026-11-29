@@ -516,8 +516,23 @@ menus and clearing any overlay), switches to `Screen::Mod` owned by `mod_id`, an
 `screen_init_post`. It returns `false` when cancelled or redirected by `screen_opening`, while a
 world or connection is loading, or without a client window.
 
-The Mods screen's **Config** button opens your screen the same way when you register a config screen factory
-([settings](../mod-settings.md#your-own-config-screen)); closing it then returns to the Mods screen.
+The Mods screen's **Config** button opens your screen as a child screen when you register a config
+screen factory ([settings](../mod-settings.md#your-own-config-screen)); closing it returns to its
+parent screen.
+
+### Vanilla Options subscreen IDs and child screens
+
+Vanilla Options subscreens announce distinct `ScreenView.id` values through `screen_opening`,
+`screen_closing`, `screen_init_pre`, and `screen_init_post`: `options`, `video_settings`,
+`sound_options`, `controls`, `key_binds`, `mouse_settings`, `chat_options`,
+`accessibility_options`, `language_select`, `font_options`, `resource_packs`,
+`skin_customization`, `online_options`, `credits_and_attribution`, and `hdr_calibration`.
+
+To open a screen as a child of the currently open screen so Done/Escape returns to the actual
+parent screen (rather than replacing it), use `ClientHost::mod_screen_open_child(mod_id)` or
+`ClientHost::open_vanilla_screen_child(target)` (supporting `ScreenTarget::VideoSettings` and
+`ScreenTarget::HdrCalibration`). Refusal or `screen_opening` cancellation leaves the calling
+screen intact. See the rustdoc on `ScreensClientHost` for the full contract.
 
 Widget callbacks (`Button` `on_press`, `TextField` `on_change` / `on_submit`, and `ScreenWidget`
 input handlers) receive `&mut dyn ClientHost` and execute screen transitions synchronously: calling

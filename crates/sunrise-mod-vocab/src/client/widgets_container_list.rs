@@ -15,8 +15,9 @@ use crate::{
 /// Vanilla `OptionsList` row height in GUI pixels (`25` px for a `20` px widget plus `5` px gap).
 pub const DEFAULT_OPTIONS_ROW_HEIGHT: f32 = 25.0;
 
-/// Vanilla `AbstractSelectionList` top/bottom content padding in GUI pixels.
-const DEFAULT_HEADER_PADDING: f32 = 4.0;
+/// Vanilla `AbstractSelectionList` top/bottom content padding in GUI pixels (`getY() + 2` for
+/// the first row and `+ 4` total content height).
+const DEFAULT_HEADER_PADDING: f32 = 2.0;
 
 /// One row of a [`ContainerObjectSelectionList`] (`ContainerObjectSelectionList.Entry`), owning
 /// interactive child [`ScreenWidget`]s positioned in row-local GUI coordinates (`[0, 0]` is the
@@ -85,10 +86,11 @@ pub struct ContainerObjectSelectionList {
     row_height: f32,
     row_width: Option<f32>,
     header_padding: f32,
+    rows_height: f32,
     entries: Vec<ContainerListEntry>,
     focused_child: Option<(usize, usize)>,
     hovered_child: Option<(usize, usize)>,
-    active_drag_child: Option<(usize, usize)>,
+    active_drag_child: Option<(usize, usize, i32)>,
     list_focused: bool,
     menu_background: Option<(bool, bool)>,
     tooltip: Option<WidgetTooltip>,
@@ -104,10 +106,11 @@ impl ContainerObjectSelectionList {
             DEFAULT_OPTIONS_ROW_HEIGHT
         };
         Self {
-            scroll: ScrollPanel::new(rect, 0.0),
+            scroll: ScrollPanel::new(rect, 0.0).with_wheel_step(row_height * 0.5),
             row_height,
             row_width: None,
             header_padding: DEFAULT_HEADER_PADDING,
+            rows_height: 0.0,
             entries: Vec::new(),
             focused_child: None,
             hovered_child: None,
@@ -118,20 +121,37 @@ impl ContainerObjectSelectionList {
         }
     }
 
-    /// Center each row's content column to `width` GUI pixels inside the viewport (matching
-    /// vanilla `AbstractSelectionList.getRowWidth`, e.g. `310.0` for `OptionsList`).
+    /// Center each row's content column to `width` GUI pixels inside the list width (matching
+    /// vanilla `AbstractSelectionList.getRowWidth`, e.g. `310.0` for `OptionsList`) and place the
+    /// scrollbar at `getRowRight() + 8` when it fits inside the list's bounds.
     pub fn row_width(mut self, width: f32) -> Self {
         if width.is_finite() && width > 0.0 {
             self.row_width = Some(width);
+            self.update_scrollbar_position();
         }
         self
     }
 
-    /// Top and bottom content padding in GUI pixels (defaults to `4.0`).
+    fn update_scrollbar_position(&mut self) {
+        let [x, _, w, _] = ScreenWidget::bounds(&self.scroll);
+        let sb_x = self.row_width.and_then(|rw| {
+            let row_left = if rw < w {
+                x + ((w - rw) * 0.5).floor()
+            } else {
+                x
+            };
+            // Vanilla `AbstractSelectionList.scrollBarX`: `getRowRight() + 6 + 2`.
+            let candidate = row_left + rw + 8.0;
+            (candidate + 6.0 <= x + w).then_some(candidate)
+        });
+        self.scroll.set_scrollbar_x(sb_x);
+    }
+
+    /// Top and bottom content padding in GUI pixels (defaults to `2.0`).
     pub fn header_padding(mut self, padding: f32) -> Self {
         if padding.is_finite() && padding >= 0.0 {
             self.header_padding = padding;
-            self.recompute_content_height();
+            self.sync_content_height();
         }
         self
     }
@@ -152,17 +172,23 @@ impl ContainerObjectSelectionList {
 
     /// Append one row to the list.
     pub fn push_entry(&mut self, entry: ContainerListEntry) {
+        let h = entry.height.unwrap_or(self.row_height);
         self.entries.push(entry);
-        self.recompute_content_height();
+        let next = self.rows_height + h;
+        if next.is_finite() {
+            self.rows_height = next;
+        }
+        self.sync_content_height();
     }
 
     /// Remove all rows and reset scroll and child focus state.
     pub fn clear_entries(&mut self) {
         self.entries.clear();
+        self.rows_height = 0.0;
         self.focused_child = None;
         self.hovered_child = None;
         self.active_drag_child = None;
-        self.recompute_content_height();
+        self.sync_content_height();
     }
 
     /// Number of rows currently in the list.
@@ -216,6 +242,9 @@ impl ContainerObjectSelectionList {
     /// Set whether the list is drawn and interactive.
     pub fn visible(mut self, visible: bool) -> Self {
         self.scroll = self.scroll.visible(visible);
+        if !visible {
+            self.hovered_child = None;
+        }
         self
     }
 
@@ -252,10 +281,11 @@ impl ContainerObjectSelectionList {
     }
 
     fn row_origin_x(&self) -> f32 {
-        let [vx, _, vw, _] = self.scroll.viewport();
+        // Vanilla `AbstractSelectionList.getRowLeft`: `x + width / 2 - rowWidth / 2` in full list width.
+        let [x, _, w, _] = ScreenWidget::bounds(&self.scroll);
         match self.row_width {
-            Some(rw) if rw < vw => vx + ((vw - rw) * 0.5).floor(),
-            _ => vx,
+            Some(rw) if rw < w => x + ((w - rw) * 0.5).floor(),
+            _ => x,
         }
     }
 
@@ -265,14 +295,21 @@ impl ContainerObjectSelectionList {
         Some([self.row_origin_x(), vy + top - self.scroll.scroll()])
     }
 
-    fn recompute_content_height(&mut self) {
-        let rows_h: f32 = (0..self.entries.len()).map(|i| self.row_height_of(i)).sum();
+    fn sync_content_height(&mut self) {
         let total = if self.entries.is_empty() {
             0.0
         } else {
-            rows_h + 2.0 * self.header_padding
+            self.rows_height + 2.0 * self.header_padding
         };
-        self.scroll.set_content_height(total);
+        if total.is_finite() {
+            self.scroll.set_content_height(total);
+        }
+    }
+
+    fn recompute_content_height(&mut self) {
+        let sum: f32 = (0..self.entries.len()).map(|i| self.row_height_of(i)).sum();
+        self.rows_height = if sum.is_finite() { sum } else { 0.0 };
+        self.sync_content_height();
     }
 
     fn child_is_focusable(&self, row: usize, child: usize) -> bool {
@@ -510,9 +547,13 @@ impl ScreenWidget for ContainerObjectSelectionList {
 
     fn mouse_moved(&mut self, host: &mut dyn ClientHost, mouse: [f32; 2]) {
         if !self.is_visible() {
+            self.hovered_child = None;
             return;
         }
         self.hovered_child = self.hit_test_child(mouse).map(|(r, c, _)| (r, c));
+        if !self.scroll.in_viewport(mouse) {
+            return;
+        }
         let [_, vy, _, vh] = self.scroll.viewport();
         let row_x = self.row_origin_x();
         let mut y = vy + self.header_padding - self.scroll.scroll();
@@ -553,7 +594,7 @@ impl ScreenWidget for ContainerObjectSelectionList {
         let handled = child.mouse_clicked(host, local, button, modifiers, double_click);
         if handled {
             let wants_focus = child.should_take_focus_after_interaction();
-            self.active_drag_child = Some((r, c));
+            self.active_drag_child = Some((r, c, button));
             if wants_focus {
                 self.set_focused_child(Some((r, c)));
             }
@@ -575,9 +616,12 @@ impl ScreenWidget for ContainerObjectSelectionList {
         if self.scroll.handle_scrollbar_drag(mouse, button) {
             return true;
         }
-        let Some((r, c)) = self.active_drag_child else {
+        let Some((r, c, pressed_button)) = self.active_drag_child else {
             return false;
         };
+        if button != pressed_button {
+            return false;
+        }
         let Some(origin) = self.row_origin(r) else {
             return false;
         };
@@ -598,9 +642,13 @@ impl ScreenWidget for ContainerObjectSelectionList {
         if self.scroll.handle_scrollbar_release(button) {
             return true;
         }
-        let Some((r, c)) = self.active_drag_child.take() else {
+        let Some((r, c, pressed_button)) = self.active_drag_child else {
             return false;
         };
+        if button != pressed_button {
+            return false;
+        }
+        self.active_drag_child = None;
         let Some(origin) = self.row_origin(r) else {
             return false;
         };
@@ -658,24 +706,8 @@ impl ScreenWidget for ContainerObjectSelectionList {
                 let shift = (modifiers & 1) != 0;
                 self.step_tab_focus(!shift)
             }
-            "key.keyboard.up" => {
-                if self.step_row_focus(-1) {
-                    true
-                } else {
-                    self.scroll.handle_scroll_key(key)
-                }
-            }
-            "key.keyboard.down" => {
-                if self.step_row_focus(1) {
-                    true
-                } else {
-                    self.scroll.handle_scroll_key(key)
-                }
-            }
-            "key.keyboard.page.up"
-            | "key.keyboard.page.down"
-            | "key.keyboard.home"
-            | "key.keyboard.end" => self.scroll.handle_scroll_key(key),
+            "key.keyboard.up" => self.step_row_focus(-1),
+            "key.keyboard.down" => self.step_row_focus(1),
             _ => false,
         }
     }
@@ -840,9 +872,9 @@ impl DrawContext for OffsetDrawContext<'_> {
 
     fn draw_gui(
         &mut self,
-        draw: &mut dyn FnMut(&mut dyn GuiCanvas) -> Result<(), GuiDrawError>,
+        _draw: &mut dyn FnMut(&mut dyn GuiCanvas) -> Result<(), GuiDrawError>,
     ) -> Result<(), GuiDrawError> {
-        self.inner.draw_gui(draw)
+        Err(GuiDrawError::Unavailable)
     }
 
     fn gui_nine_slice(&mut self, sprite: &str, rect: [f32; 4], color: u32) {

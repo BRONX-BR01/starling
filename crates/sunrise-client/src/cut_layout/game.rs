@@ -573,7 +573,9 @@ pub(crate) fn run_with(
                 log::error!("Sunrise: {error}");
                 #[cfg(feature = "client")]
                 {
-                    let settings = Settings::load(&sunrise_gameplay_common::game::options_path());
+                    let mut settings =
+                        Settings::load(&sunrise_gameplay_common::game::options_path());
+                    settings.apply_render_override_gate(false);
                     return no_resources::show(&vanilla_root, &settings);
                 }
             }

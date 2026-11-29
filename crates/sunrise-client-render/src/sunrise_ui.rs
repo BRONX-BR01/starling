@@ -251,7 +251,6 @@ impl Screen for SunriseScreen {
             }
             SunriseRow::ShadowCache => {
                 s.sunrise.shadow_cache = !s.sunrise.shadow_cache;
-                s.sunrise_saved.shadow_cache = s.sunrise.shadow_cache;
                 vec![Output::Event(crate::options_ui::Event::Changed)]
             }
             SunriseRow::ShaderOptions | SunriseRow::NoPackOptions => Vec::new(),
@@ -279,7 +278,6 @@ impl Screen for SunriseScreen {
             SunriseRow::Pack(item) => self.shader.wheel_step(s, item, back),
             SunriseRow::ShadowCache => {
                 s.sunrise.shadow_cache = !s.sunrise.shadow_cache;
-                s.sunrise_saved.shadow_cache = s.sunrise.shadow_cache;
                 Some(vec![Output::Event(crate::options_ui::Event::Changed)])
             }
             SunriseRow::Extra(row) => self.extras.wheel_step(s, row, back),
@@ -293,7 +291,6 @@ impl Screen for SunriseScreen {
         let mut outputs = self.shader.undo_pick(s, before);
         if s.sunrise.shadow_cache != before.sunrise.shadow_cache {
             s.sunrise.shadow_cache = before.sunrise.shadow_cache;
-            s.sunrise_saved.shadow_cache = before.sunrise.shadow_cache;
             outputs.push(Output::Event(crate::options_ui::Event::Changed));
         }
         outputs
@@ -303,6 +300,13 @@ impl Screen for SunriseScreen {
             ShaderScreen::pick_differs(s, before)
                 || s.sunrise.shadow_cache != before.sunrise.shadow_cache,
         )
+    }
+    fn changes(&self, outputs: &[Output]) -> bool {
+        let bound = outputs.iter().any(|o| matches!(o, Output::Bind(_)));
+        !bound
+            && outputs
+                .iter()
+                .any(|o| matches!(o, Output::Event(crate::options_ui::Event::Changed)))
     }
 }
 

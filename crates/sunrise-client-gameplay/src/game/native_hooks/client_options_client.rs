@@ -302,6 +302,8 @@ impl crate::game::ClientGame<'_> {
         out.hdr_paper_white = s.hdr_paper_white;
         out.hdr_ui_nits = s.hdr_ui_nits;
         out.hdr_lighting = s.hdr_lighting;
+        out.dynamic_lights = self.client.settings.extras.dynamic_lights;
+        out.hide_block_particles = self.client.settings.extras.hide_block_particles;
         out
     }
 
@@ -313,7 +315,6 @@ impl crate::game::ClientGame<'_> {
         use sunrise_client::graphics as g;
 
         let output = self.client.chat_ui.options.effective_output();
-        let reported = output.reported_nits();
         let mut caps = RenderControlCapabilities::default();
         caps.gpu_culling = match g::gpu_culling_offer() {
             g::GpuCullingOffer::Unsupported => GpuCullingSupport::Unsupported,
@@ -326,14 +327,9 @@ impl crate::game::ClientGame<'_> {
         caps.translucent_batching_offered = g::translucent_batching_offered();
         caps.hdr_offered = output.hdr_offered();
         caps.hdr_active = output.hdr_on();
-        caps.system_hdr = output.system_hdr();
         caps.wide_frame_supported = output.wide_frame_supported();
         caps.hdr_held = output.hdr_held();
         caps.hdr_pack_lights = output.pack_lights();
-        caps.hdr_reported_peak_nits = reported.map(|r| r.0);
-        caps.hdr_reported_paper_white_nits = reported.map(|r| r.1);
-        caps.hdr_reported_black_nits = None;
-        caps.render_overrides_active = self.client.settings.render_overrides_active;
         caps
     }
 
@@ -535,6 +531,14 @@ impl crate::game::ClientGame<'_> {
         if let Some(v) = change.hdr_lighting {
             s.hdr_lighting = v;
         }
+        s.normalize();
+
+        if let Some(v) = change.dynamic_lights {
+            self.client.settings.extras.dynamic_lights = v;
+        }
+        if let Some(v) = change.hide_block_particles {
+            self.client.settings.extras.hide_block_particles = v;
+        }
 
         if self.client.settings.render_overrides_active {
             self.client.settings.sunrise_saved = self.client.settings.sunrise.clone();
@@ -559,56 +563,17 @@ impl crate::game::ClientGame<'_> {
         &mut self,
         change: &mod_api::VanillaVideoOptionsChange,
     ) {
-        let before_atlas = self.client.settings.texture_atlas_settings();
         let max_rd = if self.client.settings.render_overrides_active {
             128
         } else {
-            32
+            sunrise_client::options_ui::VANILLA_MAX_RENDER_DISTANCE
         };
         let s = &mut self.client.settings;
         if let Some(rd) = change.render_distance {
-            let clamped = i32::from(rd).clamp(2, max_rd);
-            s.render_distance = clamped;
-            s.render_distance_saved = clamped;
-        }
-        if let Some(sd) = change.simulation_distance {
-            s.simulation_distance = i32::from(sd).clamp(5, 32);
-        }
-        if let Some(clouds) = change.clouds {
-            s.clouds = match clouds {
-                mod_api::CloudStatus::Off => "false".into(),
-                mod_api::CloudStatus::Fast => "fast".into(),
-                mod_api::CloudStatus::Fancy => "true".into(),
-            };
-        }
-        if let Some(particles) = change.particles {
-            s.particles = particles.min(2);
-        }
-        if let Some(shadows) = change.entity_shadows {
-            s.entity_shadows = shadows;
-        }
-        if let Some(blend) = change.biome_blend {
-            s.biome_blend = i32::from(blend.min(7));
-        }
-        if let Some(mipmaps) = change.mipmap_levels {
-            s.mipmap_levels = i32::from(mipmaps.min(4));
-        }
-        if let Some(dist) = change.entity_distance_scaling
-            && dist.is_finite()
-        {
-            s.entity_distance = f64::from(dist.clamp(0.5, 5.0));
-        }
-        if let Some(cutout) = change.cutout_leaves {
-            s.cutout_leaves = cutout;
-        }
-        if let Some(wr) = change.weather_radius {
-            s.weather_radius = i32::from(wr.clamp(3, 10));
+            s.set_render_distance(i32::from(rd).clamp(2, max_rd));
         }
         s.save(&sunrise_gameplay_common::game::options_path());
         self.apply_settings();
-        if self.client.settings.texture_atlas_settings() != before_atlas {
-            self.reload_packs();
-        }
     }
 }
 

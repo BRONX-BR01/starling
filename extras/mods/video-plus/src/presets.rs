@@ -1,12 +1,11 @@
 //! Graphics presets owned by Video+ (moved out of engine `graphics_preset.rs`).
 //!
-//! Applying a preset emits sparse [`RenderControlsChange`] and [`VanillaVideoOptionsChange`]
-//! patches so unrelated settings (such as graphics backend, leaf culling, translucent batching,
-//! GPU culling, HDR, workers, present mode, pacing, and battery mode) are never overwritten.
+//! Presets write only Video+'s own tier controls (`render_distance`, `opaque_ice`,
+//! `resolution_scale`, `antialiasing`, `dither_cutout_mips`), leaving vanilla Video Settings
+//! options and all unrelated player tuning untouched.
 
 use mod_api::{
-    AntiAliasingMode, ClientGraphicsOptions, ClientHost, CloudStatus, EntityCullingOption,
-    ParticleCullingOption, RenderControlsChange, RenderControlsState, UpscalingMode,
+    AntiAliasingMode, ClientHost, RenderControlsChange, RenderControlsState,
     VanillaVideoOptionsChange,
 };
 
@@ -42,28 +41,22 @@ impl Preset {
         }
     }
 
-    pub fn next(self) -> Self {
+    /// Next preset in the tier cycle, or `None` for [`Preset::Custom`] so custom tuning is never
+    /// overwritten by a stray click.
+    pub fn next(self) -> Option<Self> {
         match self {
-            Self::FullPerformance => Self::Performance,
-            Self::Performance => Self::Balanced,
-            Self::Balanced => Self::Quality,
-            Self::Quality => Self::Ultra,
-            Self::Ultra | Self::Custom => Self::FullPerformance,
+            Self::FullPerformance => Some(Self::Performance),
+            Self::Performance => Some(Self::Balanced),
+            Self::Balanced => Some(Self::Quality),
+            Self::Quality => Some(Self::Ultra),
+            Self::Ultra => Some(Self::FullPerformance),
+            Self::Custom => None,
         }
     }
 }
 
 struct Table {
     render_distance: u8,
-    simulation_distance: u8,
-    clouds: CloudStatus,
-    particles: u8,
-    entity_shadows: bool,
-    biome_blend: u8,
-    mipmap_levels: u8,
-    entity_distance_scaling: f32,
-    cutout_leaves: bool,
-    weather_radius: u8,
     opaque_ice: bool,
     resolution_scale: u16,
     antialiasing: AntiAliasingMode,
@@ -74,15 +67,6 @@ fn table(preset: Preset) -> Option<Table> {
     Some(match preset {
         Preset::FullPerformance => Table {
             render_distance: 6,
-            simulation_distance: 5,
-            clouds: CloudStatus::Off,
-            particles: 2,
-            entity_shadows: false,
-            biome_blend: 0,
-            mipmap_levels: 0,
-            entity_distance_scaling: 0.5,
-            cutout_leaves: false,
-            weather_radius: 3,
             opaque_ice: true,
             resolution_scale: 75,
             antialiasing: AntiAliasingMode::Off,
@@ -90,15 +74,6 @@ fn table(preset: Preset) -> Option<Table> {
         },
         Preset::Performance => Table {
             render_distance: 8,
-            simulation_distance: 6,
-            clouds: CloudStatus::Off,
-            particles: 2,
-            entity_shadows: false,
-            biome_blend: 0,
-            mipmap_levels: 0,
-            entity_distance_scaling: 0.5,
-            cutout_leaves: false,
-            weather_radius: 3,
             opaque_ice: false,
             resolution_scale: 100,
             antialiasing: AntiAliasingMode::Off,
@@ -106,15 +81,6 @@ fn table(preset: Preset) -> Option<Table> {
         },
         Preset::Balanced => Table {
             render_distance: 12,
-            simulation_distance: 8,
-            clouds: CloudStatus::Fast,
-            particles: 1,
-            entity_shadows: true,
-            biome_blend: 1,
-            mipmap_levels: 2,
-            entity_distance_scaling: 0.75,
-            cutout_leaves: true,
-            weather_radius: 5,
             opaque_ice: false,
             resolution_scale: 100,
             antialiasing: AntiAliasingMode::Off,
@@ -122,15 +88,6 @@ fn table(preset: Preset) -> Option<Table> {
         },
         Preset::Quality => Table {
             render_distance: 16,
-            simulation_distance: 12,
-            clouds: CloudStatus::Fancy,
-            particles: 0,
-            entity_shadows: true,
-            biome_blend: 2,
-            mipmap_levels: 4,
-            entity_distance_scaling: 1.0,
-            cutout_leaves: true,
-            weather_radius: 10,
             opaque_ice: false,
             resolution_scale: 100,
             antialiasing: AntiAliasingMode::Fxaa,
@@ -138,15 +95,6 @@ fn table(preset: Preset) -> Option<Table> {
         },
         Preset::Ultra => Table {
             render_distance: 24,
-            simulation_distance: 12,
-            clouds: CloudStatus::Fancy,
-            particles: 0,
-            entity_shadows: true,
-            biome_blend: 3,
-            mipmap_levels: 4,
-            entity_distance_scaling: 1.5,
-            cutout_leaves: true,
-            weather_radius: 10,
             opaque_ice: false,
             resolution_scale: 100,
             antialiasing: AntiAliasingMode::Fxaa,
@@ -161,39 +109,12 @@ pub fn patches_for(preset: Preset) -> Option<(VanillaVideoOptionsChange, RenderC
     let t = table(preset)?;
     let mut vanilla = VanillaVideoOptionsChange::default();
     vanilla.render_distance = Some(t.render_distance);
-    vanilla.simulation_distance = Some(t.simulation_distance);
-    vanilla.clouds = Some(t.clouds);
-    vanilla.particles = Some(t.particles);
-    vanilla.entity_shadows = Some(t.entity_shadows);
-    vanilla.biome_blend = Some(t.biome_blend);
-    vanilla.mipmap_levels = Some(t.mipmap_levels);
-    vanilla.entity_distance_scaling = Some(t.entity_distance_scaling);
-    vanilla.cutout_leaves = Some(t.cutout_leaves);
-    vanilla.weather_radius = Some(t.weather_radius);
 
     let mut render = RenderControlsChange::default();
-    render.cave_culling = Some(true);
-    render.entity_culling = Some(EntityCullingOption::Asynchronous);
-    render.particle_culling = Some(ParticleCullingOption::Asynchronous);
     render.opaque_ice = Some(t.opaque_ice);
-    render.cache_shulker_boxes = Some(true);
-    render.cache_signs = Some(true);
-    render.cache_decorated_pots = Some(true);
-    render.cache_bells = Some(true);
-    render.cache_chests = Some(true);
-    render.cache_banners = Some(true);
-    render.cache_copper_golem_statues = Some(true);
-    render.chunk_updates = Some(0);
-    render.upload_budget_kib = Some(0);
-    render.sky = Some(true);
-    render.fog = Some(true);
-    render.weather = Some(true);
-    render.animated_textures = Some(true);
-    render.dither_cutout_mips = Some(t.dither_cutout_mips);
     render.resolution_scale = Some(t.resolution_scale);
-    render.dynamic_resolution = Some(false);
     render.antialiasing = Some(t.antialiasing);
-    render.upscaling = Some(UpscalingMode::Native);
+    render.dither_cutout_mips = Some(t.dither_cutout_mips);
 
     Some((vanilla, render))
 }
@@ -207,32 +128,7 @@ pub fn apply_preset(preset: Preset, host: &mut dyn ClientHost) {
 }
 
 /// Infer which preset matches the current state, or [`Preset::Custom`] if none matches.
-pub fn detect_preset(
-    render: &RenderControlsState,
-    vanilla: &ClientGraphicsOptions,
-    clouds: CloudStatus,
-) -> Preset {
-    let common_ok = render.cave_culling
-        && render.entity_culling == EntityCullingOption::Asynchronous
-        && render.particle_culling == ParticleCullingOption::Asynchronous
-        && render.cache_shulker_boxes
-        && render.cache_signs
-        && render.cache_decorated_pots
-        && render.cache_bells
-        && render.cache_chests
-        && render.cache_banners
-        && render.cache_copper_golem_statues
-        && render.chunk_updates == 0
-        && render.upload_budget_kib == 0
-        && render.sky
-        && render.fog
-        && render.weather
-        && render.animated_textures
-        && !render.dynamic_resolution
-        && render.upscaling == UpscalingMode::Native;
-    if !common_ok {
-        return Preset::Custom;
-    }
+pub fn detect_preset(render: &RenderControlsState, render_distance: i32) -> Preset {
     for preset in [
         Preset::FullPerformance,
         Preset::Performance,
@@ -241,12 +137,7 @@ pub fn detect_preset(
         Preset::Ultra,
     ] {
         if let Some(t) = table(preset)
-            && vanilla.render_distance == i32::from(t.render_distance)
-            && vanilla.simulation_distance == i32::from(t.simulation_distance)
-            && clouds == t.clouds
-            && vanilla.particles == t.particles
-            && vanilla.biome_blend == i32::from(t.biome_blend)
-            && (vanilla.entity_distance - t.entity_distance_scaling).abs() < 0.01
+            && render_distance == i32::from(t.render_distance)
             && render.opaque_ice == t.opaque_ice
             && render.resolution_scale == t.resolution_scale
             && render.antialiasing == t.antialiasing
@@ -263,7 +154,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preset_patches_leave_unrelated_settings_untouched() {
+    fn preset_patches_touch_only_tier_controls_and_custom_does_not_cycle() {
         for preset in [
             Preset::FullPerformance,
             Preset::Performance,
@@ -273,33 +164,39 @@ mod tests {
         ] {
             let (vanilla, render) = patches_for(preset).expect("non-custom preset");
             assert!(vanilla.render_distance.is_some());
-            assert!(
-                render.gpu_culling.is_none(),
-                "{preset:?} must not touch gpu_culling"
-            );
-            assert!(
-                render.leaf_culling.is_none(),
-                "{preset:?} must not touch leaf_culling"
-            );
-            assert!(
-                render.translucent_batching.is_none(),
-                "{preset:?} must not touch translucent_batching"
-            );
-            assert!(render.hdr.is_none(), "{preset:?} must not touch hdr");
-            assert!(
-                render.workers.is_none(),
-                "{preset:?} must not touch workers"
-            );
-            assert!(
-                render.present_mode.is_none(),
-                "{preset:?} must not touch present_mode"
-            );
-            assert!(render.pacing.is_none(), "{preset:?} must not touch pacing");
-            assert!(
-                render.battery_mode.is_none(),
-                "{preset:?} must not touch battery_mode"
-            );
+            assert!(render.opaque_ice.is_some());
+            assert!(render.resolution_scale.is_some());
+            assert!(render.antialiasing.is_some());
+            assert!(render.dither_cutout_mips.is_some());
+            // Unrelated controls stay None.
+            assert!(render.cave_culling.is_none());
+            assert!(render.entity_culling.is_none());
+            assert!(render.particle_culling.is_none());
+            assert!(render.gpu_culling.is_none());
+            assert!(render.leaf_culling.is_none());
+            assert!(render.translucent_batching.is_none());
+            assert!(render.hdr.is_none());
+            assert!(render.workers.is_none());
+            assert!(render.present_mode.is_none());
+            assert!(render.pacing.is_none());
+            assert!(render.battery_mode.is_none());
+            assert!(render.animated_textures.is_none());
+            assert!(render.sky.is_none());
+            assert!(render.fog.is_none());
+            assert!(render.weather.is_none());
+            assert!(render.dynamic_lights.is_none());
+            assert!(render.hide_block_particles.is_none());
+
+            // detect_preset matches every preset faithfully.
+            let mut state = RenderControlsState::default();
+            state.opaque_ice = render.opaque_ice.unwrap();
+            state.resolution_scale = render.resolution_scale.unwrap();
+            state.antialiasing = render.antialiasing.unwrap();
+            state.dither_cutout_mips = render.dither_cutout_mips.unwrap();
+            let rd = i32::from(vanilla.render_distance.unwrap());
+            assert_eq!(detect_preset(&state, rd), preset);
         }
         assert!(patches_for(Preset::Custom).is_none());
+        assert_eq!(Preset::Custom.next(), None);
     }
 }

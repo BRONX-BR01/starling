@@ -233,16 +233,13 @@ pub trait DrawContext {
         unimplemented!("DrawContext::draw_menu_background")
     }
     /// [`draw_menu_background`](Self::draw_menu_background), then - when `piping` - vanilla's list
-    /// header and footer separators, as `BackgroundWithPipingWidget` draws them: a two-pixel
-    /// header immediately above `rect` and a two-pixel footer immediately below it, both as wide
-    /// as `rect`, in the same in-world or menu style. `piping` false draws exactly what
-    /// `draw_menu_background` does. A negative or non-finite rectangle draws nothing when piping.
+    /// header and footer separators (`Screen.HEADER_SEPARATOR` / `Screen.FOOTER_SEPARATOR`), as
+    /// `BackgroundWithPipingWidget` draws them: a two-pixel header immediately above `rect` and a
+    /// two-pixel footer immediately below it, both as wide as `rect`, in the same in-world or menu
+    /// style. `piping` false draws exactly what `draw_menu_background` does. A negative or
+    /// non-finite rectangle draws nothing when piping.
     fn draw_menu_background_with_piping(&mut self, rect: [f32; 4], in_world: bool, piping: bool) {
-        self.draw_menu_background(rect, in_world);
-        if piping && rect.iter().all(|v| v.is_finite()) && rect[2] > 0.0 && rect[3] > 0.0 {
-            self.fill([rect[0], rect[1] - 2.0, rect[2], 2.0], 0xFF000000);
-            self.fill([rect[0], rect[1] + rect[3], rect[2], 2.0], 0xFF000000);
-        }
+        unimplemented!("DrawContext::draw_menu_background_with_piping")
     }
     /// `GuiGraphics.drawScrollingString`: `text` centred in `rect` (`[x, y, w, h]` in GUI
     /// pixels, as [`fill`](Self::fill) takes it) when it fits, in `argb`; when it is wider than

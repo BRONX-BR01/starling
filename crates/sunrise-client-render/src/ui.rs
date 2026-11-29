@@ -942,7 +942,7 @@ pub fn button_label_at(
         }
     };
     let clip = [left + layout.room, y, right, y + h];
-    if (layout.glyph_scale - 1.0).abs() <= f32::EPSILON {
+    if layout.glyph_scale == 1.0 {
         scrolling_text_with_offset(
             batch,
             atlas,

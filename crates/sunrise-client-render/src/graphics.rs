@@ -36,19 +36,6 @@ pub struct Reported {
     pub peak_guessed: bool,
 }
 
-/// Whether HDR is set up for the display, and whether the player kept the system's setup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HdrSetup {
-    /// The system says nothing: the player calibrates.
-    Unknown,
-    /// The system says, but not where its peak comes from: the page offers calibration.
-    Guessed,
-    /// Peak Brightness and Paper White follow the system.
-    Automatic,
-    /// The system said, and the player changed them anyway.
-    Changed,
-}
-
 /// The top of Peak Brightness's scale: `peak_nits_at(PEAK_STEPS)` is PQ's 10 000 nits.
 pub const PEAK_STEPS: u32 = 52;
 /// Peak Brightness's value at `step` of its scale, the slider's and calibration's: 200 to
@@ -928,19 +915,52 @@ fn bool_text(v: bool) -> &'static str {
     if v { "true" } else { "false" }
 }
 impl Graphics {
+    /// Copies the vanilla-visible and staying shader-pack fields from `other` into `self`:
+    /// `preferredGraphicsBackend` (`api`), `shader_pack`, `iris_compat`, `shadow_cache`, and
+    /// `unclaimed`. Used by both `vanilla_effective` and `Settings::save` so the field list
+    /// lives in one place.
+    pub fn copy_vanilla_fields_from(&mut self, other: &Self) {
+        self.api = other.api;
+        self.shader_pack = other.shader_pack.clone();
+        self.iris_compat = other.iris_compat.clone();
+        self.shadow_cache = other.shadow_cache;
+        self.unclaimed = other.unclaimed.clone();
+    }
     /// Effective graphics settings when no extended renderer-controls mod is active:
     /// vanilla-exact defaults for every non-vanilla option, while preserving vanilla's
     /// `preferredGraphicsBackend` (`api`), staying shader-pack settings (`shader_pack`,
     /// `iris_compat`, `shadow_cache`), and unclaimed third-party lines.
     pub fn vanilla_effective(saved: &Self) -> Self {
-        Self {
-            api: saved.api,
-            shader_pack: saved.shader_pack.clone(),
-            iris_compat: saved.iris_compat.clone(),
-            shadow_cache: saved.shadow_cache,
-            unclaimed: saved.unclaimed.clone(),
-            ..Self::default()
+        let mut g = Self::default();
+        g.copy_vanilla_fields_from(saved);
+        g
+    }
+    /// Clamp every bounded numeric field to the engine's own limits (shared between
+    /// `sunrise-graphics.txt` parsing and live mod-API writes).
+    pub fn normalize(&mut self) {
+        self.entity_culling_precheck = self.entity_culling_precheck.min(512);
+        self.chunk_updates = self.chunk_updates.min(512);
+        self.upload_budget_kib = self.upload_budget_kib.min(65536);
+        self.texture_budget_mib = self.texture_budget_mib.min(16384);
+        self.workers = self.workers.min(64);
+        self.resolution_scale = self.resolution_scale.clamp(50, 200);
+        self.target_fps = self.target_fps.clamp(30, 240);
+        self.upscaling_sharpness = self.upscaling_sharpness.min(100);
+        if !SCREENSHOT_QUALITIES.contains(&self.screenshot_quality) {
+            self.screenshot_quality = match self.screenshot_quality {
+                0..=1 => 1,
+                2..=3 => 2,
+                4..=7 => 4,
+                _ => 8,
+            };
         }
+        self.hdr_paper_white = nits_setting(self.hdr_paper_white);
+        self.hdr_ui_nits = nits_setting(self.hdr_ui_nits);
+        self.hdr_peak = match self.hdr_peak {
+            0 => 0,
+            n => n.clamp(200, 10_000),
+        };
+        self.hdr_black_level = self.hdr_black_level.min(100);
     }
     pub fn load(dir: &Path) -> Self {
         let text = fs::read_to_string(dir.join(FILE)).unwrap_or_default();
@@ -1242,16 +1262,6 @@ impl Graphics {
             n => n,
         }
     }
-    /// How HDR is set up for the display the system `reported`.
-    #[cfg(test)]
-    pub(crate) fn hdr_setup(&self, reported: Option<Reported>) -> HdrSetup {
-        match reported {
-            None => HdrSetup::Unknown,
-            Some(_) if self.hdr_peak != 0 || self.hdr_paper_white != 0 => HdrSetup::Changed,
-            Some(r) if r.peak_guessed => HdrSetup::Guessed,
-            Some(_) => HdrSetup::Automatic,
-        }
-    }
     /// The black level, in nits. Not the system's: files from before saved 0 for that
     /// (Auto), and a reported black would lift every display's shadows by default.
     pub(crate) fn black_level_nits(&self) -> f32 {
@@ -1287,8 +1297,6 @@ impl Graphics {
         }
     }
 }
-
-// Graphics presets moved to the built-in Video+ mod (`extras/mods/video-plus/`).
 
 #[cfg(test)]
 mod tests {
@@ -1342,33 +1350,6 @@ mod tests {
         assert_eq!(g.ui_nits(reported), 120);
         g.hdr_ui_nits = 400;
         assert_eq!((g.ui_nits(None), g.ui_nits(reported)), (400, 400));
-    }
-
-    #[test]
-    fn hdr_setup_offers_calibration_where_the_peaks_source_is_unknown() {
-        let wayland = Reported {
-            paper_white: 203,
-            peak: 1015,
-            peak_guessed: false,
-        };
-        let windows = Reported {
-            paper_white: 400,
-            peak: 1000,
-            peak_guessed: true,
-        };
-        let mut g = Graphics::default();
-        assert_eq!(g.hdr_setup(None), HdrSetup::Unknown);
-        assert_eq!(g.hdr_setup(Some(wayland)), HdrSetup::Automatic);
-        assert_eq!(g.hdr_setup(Some(windows)), HdrSetup::Guessed);
-        // Auto still takes the reported peak, over the 1000-nit default.
-        assert_eq!(g.peak_nits(Some(windows)), 1000);
-        assert_eq!(g.paper_white_nits(Some(windows)), 400);
-        for (peak, paper_white) in [(800, 0), (0, 240)] {
-            (g.hdr_peak, g.hdr_paper_white) = (peak, paper_white);
-            assert_eq!(g.hdr_setup(Some(windows)), HdrSetup::Changed);
-            assert_eq!(g.hdr_setup(Some(wayland)), HdrSetup::Changed);
-            assert_eq!(g.hdr_setup(None), HdrSetup::Unknown);
-        }
     }
 
     #[test]

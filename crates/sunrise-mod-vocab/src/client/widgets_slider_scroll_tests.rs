@@ -1,68 +1,9 @@
+use super::widget_test_support::{FakeHost, Recorder};
 use super::*;
-use crate::prelude::*;
-use crate::{DrawContext, GuiClipRefusal, Host};
-use std::cell::Cell;
-
-/// A client host with nothing but the clock the widgets may read.
-#[derive(Default)]
-struct Fake {
-    now: Cell<u64>,
-}
-impl Host for Fake {}
-crate::impl_host_areas!(Fake);
-impl ClientHost for Fake {}
-crate::impl_client_host_areas!(Fake, except(client_input, effects));
-impl ClientInputClientHost for Fake {
-    fn millis(&self) -> u64 {
-        self.now.get()
-    }
-}
-impl EffectsClientHost for Fake {}
-
-/// What the widgets drew and the clips they drew in.
-#[derive(Default)]
-struct Recorder {
-    fills: Vec<([f32; 4], u32)>,
-    sprites: Vec<(String, [f32; 4])>,
-    labels: Vec<(Text, [f32; 4])>,
-    slices: Vec<(String, [f32; 4])>,
-    scissors: Vec<[f32; 4]>,
-}
-
-impl DrawContext for Recorder {
-    fn fill(&mut self, rect: [f32; 4], argb: u32) {
-        self.fills.push((rect, argb));
-    }
-    fn gui_nine_slice(&mut self, sprite: &str, rect: [f32; 4], _: u32) {
-        self.slices.push((sprite.to_owned(), rect));
-    }
-    fn sprite(&mut self, name: &str, _: [f32; 4], dst: [f32; 4], _: Option<u32>) -> bool {
-        self.sprites.push((name.to_owned(), dst));
-        true
-    }
-    fn scrolling_text(
-        &mut self,
-        text: &Text,
-        rect: [f32; 4],
-        _: u32,
-    ) -> Result<(), crate::TextFormError> {
-        self.labels.push((text.clone(), rect));
-        Ok(())
-    }
-    fn with_scissor(
-        &mut self,
-        rect: [f32; 4],
-        draw: &mut dyn FnMut(&mut dyn DrawContext),
-    ) -> Result<(), GuiClipRefusal> {
-        self.scissors.push(rect);
-        draw(self);
-        Ok(())
-    }
-}
 
 #[test]
-fn a_slider_snaps_clicks_and_arrow_keys_to_its_step() {
-    let mut host = Fake::default();
+fn a_slider_snaps_clicks_and_left_right_keys_to_its_step() {
+    let mut host = FakeHost::default();
     let mut slider = Slider::new(
         [0.0, 0.0, 100.0, 20.0],
         0.0,
@@ -75,17 +16,22 @@ fn a_slider_snaps_clicks_and_arrow_keys_to_its_step() {
     assert_eq!(slider.value(), 5.0);
     assert!(slider.key_pressed(&mut host, "key.keyboard.right", false, 0));
     assert_eq!(slider.value(), 6.0);
-    assert!(slider.key_pressed(&mut host, "key.keyboard.end", false, 0));
-    assert_eq!(slider.value(), 10.0);
+    assert!(slider.key_pressed(&mut host, "key.keyboard.left", false, 0));
+    assert_eq!(slider.value(), 5.0);
+    // Vanilla AbstractSliderButton does not consume Up/Down/Home/End.
+    assert!(!slider.key_pressed(&mut host, "key.keyboard.up", false, 0));
+    assert!(!slider.key_pressed(&mut host, "key.keyboard.down", false, 0));
+    assert!(!slider.key_pressed(&mut host, "key.keyboard.home", false, 0));
+    assert!(!slider.key_pressed(&mut host, "key.keyboard.end", false, 0));
+    assert_eq!(slider.value(), 5.0);
+    slider.set_value(10.0);
     assert!(slider.key_pressed(&mut host, "key.keyboard.right", false, 0));
     assert_eq!(slider.value(), 10.0, "steps clamp at the maximum");
-    assert!(slider.key_pressed(&mut host, "key.keyboard.home", false, 0));
-    assert_eq!(slider.value(), 0.0);
 }
 
 #[test]
 fn a_slider_drag_clamps_and_reports_each_change() {
-    let mut host = Fake::default();
+    let mut host = FakeHost::default();
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = seen.clone();
     let mut slider = Slider::new(
@@ -107,7 +53,6 @@ fn a_slider_drag_clamps_and_reports_each_change() {
 
 #[test]
 fn a_slider_snaps_to_multiples_of_the_step_magnitude() {
-    // The nearest multiple of the step, not a grid anchored at the minimum.
     let mut offset = Slider::new(
         [0.0, 0.0, 100.0, 20.0],
         1.0,
@@ -121,7 +66,6 @@ fn a_slider_snaps_to_multiples_of_the_step_magnitude() {
     assert_eq!(offset.value(), 3.0);
     offset.set_value(6.0);
     assert_eq!(offset.value(), 6.0);
-    // A negative step snaps by its magnitude.
     let negative = Slider::new(
         [0.0, 0.0, 100.0, 20.0],
         0.0,
@@ -131,7 +75,6 @@ fn a_slider_snaps_to_multiples_of_the_step_magnitude() {
         Text::literal("N"),
     );
     assert_eq!(negative.value(), 4.0);
-    // Fractional steps snap the same way.
     let mut fractional = Slider::new(
         [0.0, 0.0, 100.0, 20.0],
         0.0,
@@ -147,7 +90,7 @@ fn a_slider_snaps_to_multiples_of_the_step_magnitude() {
 
 #[test]
 fn a_slider_edits_while_focused_and_keeps_a_cached_label() {
-    let mut host = Fake::default();
+    let mut host = FakeHost::default();
     let mut slider = Slider::new(
         [0.0, 0.0, 100.0, 20.0],
         0.0,
@@ -162,7 +105,6 @@ fn a_slider_edits_while_focused_and_keeps_a_cached_label() {
     assert!(slider.key_pressed(&mut host, "key.keyboard.right", false, 0));
     assert_eq!(slider.value(), 1.0);
     assert_eq!(slider.message(), &Text::literal("1 px"));
-    // Enter stops keyboard editing: the arrow key no longer changes the value.
     assert!(slider.key_pressed(&mut host, "key.keyboard.enter", false, 0));
     assert!(!slider.key_pressed(&mut host, "key.keyboard.right", false, 0));
     assert_eq!(slider.value(), 1.0);
@@ -170,7 +112,7 @@ fn a_slider_edits_while_focused_and_keeps_a_cached_label() {
 
 #[test]
 fn a_slider_draws_its_track_handle_and_label() {
-    let host = Fake::default();
+    let host = FakeHost::default();
     let mut record = Recorder::default();
     let mut slider = Slider::new(
         [10.0, 10.0, 100.0, 20.0],
@@ -204,8 +146,8 @@ fn a_slider_draws_its_track_handle_and_label() {
 }
 
 #[test]
-fn a_scroll_panel_clamps_the_wheel_and_keys_at_both_ends() {
-    let mut host = Fake::default();
+fn a_scroll_panel_clamps_wheel_and_non_finite_scroll_values() {
+    let mut host = FakeHost::default();
     let mut panel = ScrollPanel::new([0.0, 0.0, 100.0, 100.0], 500.0);
     assert_eq!(panel.max_scroll(), 400.0);
     assert!(panel.mouse_scrolled(&mut host, [50.0, 50.0], [0.0, -3.0], 0));
@@ -214,16 +156,23 @@ fn a_scroll_panel_clamps_the_wheel_and_keys_at_both_ends() {
     assert_eq!(panel.scroll(), 400.0);
     assert!(panel.mouse_scrolled(&mut host, [50.0, 50.0], [0.0, 100.0], 0));
     assert_eq!(panel.scroll(), 0.0);
-    assert!(panel.key_pressed(&mut host, "key.keyboard.end", false, 0));
+    // +inf clamps to max_scroll, -inf / NaN clamp to 0.
+    panel.set_scroll(f32::INFINITY);
     assert_eq!(panel.scroll(), 400.0);
+    panel.set_scroll(f32::NEG_INFINITY);
+    assert_eq!(panel.scroll(), 0.0);
+    panel.set_scroll(f32::NAN);
+    assert_eq!(panel.scroll(), 0.0);
+    // Infinite content height in constructor collapses to 0.
+    let bad = ScrollPanel::new([0.0, 0.0, 100.0, 100.0], f32::INFINITY);
+    assert_eq!(bad.content_height(), 0.0);
     assert!(!panel.mouse_scrolled(&mut host, [500.0, 50.0], [0.0, -1.0], 0));
-    // A horizontal-only notch is not a vertical scroll.
     assert!(!panel.mouse_scrolled(&mut host, [50.0, 50.0], [1.0, 0.0], 0));
 }
 
 #[test]
 fn a_scroll_panel_thumb_drags_within_its_track() {
-    let mut host = Fake::default();
+    let mut host = FakeHost::default();
     let mut panel = ScrollPanel::new([0.0, 0.0, 100.0, 100.0], 500.0);
     let thumb = panel.thumb().unwrap();
     assert!(panel.mouse_clicked(&mut host, [thumb[0] + 1.0, thumb[1] + 1.0], 0, 0, false));
@@ -235,11 +184,12 @@ fn a_scroll_panel_thumb_drags_within_its_track() {
 
 #[test]
 fn a_short_scroll_panel_thumb_still_travels() {
-    let mut host = Fake::default();
+    let mut host = FakeHost::default();
     let mut panel = ScrollPanel::new([0.0, 0.0, 100.0, 30.0], 500.0);
     let thumb = panel.thumb().unwrap();
+    // Full track height 30 -> tallest = 30 - 8 = 22.
     assert_eq!(
-        thumb[3], 18.0,
+        thumb[3], 22.0,
         "a short thumb leaves eight pixels of travel"
     );
     assert!(panel.mouse_clicked(&mut host, [thumb[0] + 1.0, thumb[1] + 1.0], 0, 0, false));
@@ -249,13 +199,14 @@ fn a_short_scroll_panel_thumb_still_travels() {
 
 #[test]
 fn a_scroll_panel_clips_and_offsets_its_content() {
-    let host = Fake::default();
+    let host = FakeHost::default();
     let mut record = Recorder::default();
     let mut panel = ScrollPanel::new([10.0, 20.0, 100.0, 100.0], 500.0)
         .content(|draw, viewport| draw.fill(viewport, 0xFFFF_FFFF));
     panel.set_scroll(30.0);
     panel.render(&host, &mut record, [0.0, 0.0], false, false, 0.0);
-    assert_eq!(record.scissors, [[10.0, 20.0, 92.0, 100.0]]);
-    assert_eq!(record.fills[1], ([10.0, -10.0, 92.0, 500.0], 0xFFFF_FFFF));
+    // Standalone ScrollPanel viewport excludes 6 px scrollbar -> width 94.
+    assert_eq!(record.scissors, [[10.0, 20.0, 94.0, 100.0]]);
+    assert_eq!(record.fills[1], ([10.0, -10.0, 94.0, 500.0], 0xFFFF_FFFF));
     assert_eq!(record.fills[0], ([10.0, 20.0, 100.0, 100.0], 0x8000_0000));
 }

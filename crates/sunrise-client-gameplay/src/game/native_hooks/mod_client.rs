@@ -334,7 +334,20 @@ impl crate::game::ClientGame<'_> {
     }
     /// What `set_screen` does once the hooks have answered: `screen` opens,
     /// and the mod `owner`'s own screen when one answered `ModScreen`.
+    /// Clears `screen_parent_stack` so replacement opens behave exactly as before.
     pub(in crate::game) fn apply_screen(&mut self, screen: Screen, owner: Option<&str>) {
+        self.apply_screen_inner(screen, owner, true);
+    }
+    /// Variant of `apply_screen` for child-screen opens and returns that preserve
+    /// `screen_parent_stack`.
+    pub(in crate::game) fn apply_screen_keeping_parents(
+        &mut self,
+        screen: Screen,
+        owner: Option<&str>,
+    ) {
+        self.apply_screen_inner(screen, owner, false);
+    }
+    fn apply_screen_inner(&mut self, screen: Screen, owner: Option<&str>, clear_parents: bool) {
         self.client.pointer_grab_request.set(None);
         if self.client.screen_grab {
             self.capture(false);
@@ -361,7 +374,7 @@ impl crate::game::ClientGame<'_> {
             self.remove_chat_screen(crate::game::client_side::chat::ChatExit::Interrupted);
         }
         self.client.screen = screen;
-        if !matches!(screen, Screen::Mod | Screen::Options) {
+        if clear_parents {
             self.client.screen_parent_stack.clear();
         }
         if let Some(owner) = owner {
@@ -1472,7 +1485,13 @@ impl crate::game::ClientGame<'_> {
                 let opens = match title_target_id(target) {
                     // An overlay over the title would stay in front of it unless cleared.
                     Some(_) => title_available && (clears_overlays || !self.screen_over_playing()),
-                    None => !title_available && !blocked,
+                    None => match target {
+                        ScreenTarget::VideoSettings => !blocked,
+                        ScreenTarget::HdrCalibration => {
+                            !blocked && self.client.chat_ui.options.hdr_output_active()
+                        }
+                        _ => !title_available && !blocked,
+                    },
                 };
                 if opens {
                     ScreenDecision::Vanilla(target)
@@ -1879,7 +1898,12 @@ impl crate::game::ClientGame<'_> {
         use sunrise_client::options_ui::{OptionsTransition, Page};
 
         let heard = self.screen_hooks_heard();
+        let mod_parent = matches!(
+            self.client.screen_parent_stack.last(),
+            Some(ParentScreen::Mod(_))
+        );
         let gated = heard
+            || mod_parent
             || (self.common.options.execution_role.is_client()
                 && !self.client.screen_state.0.replacing
                 && (mod_api::__private::listened(mod_api::HookId::ScreenInitPre)
@@ -1895,7 +1919,7 @@ impl crate::game::ClientGame<'_> {
         self.observe_change(now);
 
         // HDR calibration opened as a child of a mod screen returns directly to that mod screen.
-        if tr == OptionsTransition::Back
+        if matches!(tr, OptionsTransition::Back | OptionsTransition::HdrSave)
             && self.client.chat_ui.options.page() == Page::HdrCalibration
             && let Some(ParentScreen::Mod(parent_mod)) =
                 self.client.screen_parent_stack.last().cloned()
@@ -1937,7 +1961,7 @@ impl crate::game::ClientGame<'_> {
                         .apply_transition(tr, &mut self.client.settings);
                     let _ = self.handle_option_events(events);
                     self.client.screen_parent_stack.pop();
-                    self.apply_screen(Screen::Mod, Some(&parent_mod));
+                    self.apply_screen_keeping_parents(Screen::Mod, Some(&parent_mod));
                 }
             }
             return;
