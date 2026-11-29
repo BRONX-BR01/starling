@@ -675,6 +675,9 @@ impl crate::game::ClientGame<'_> {
         self.refresh_remote_language();
         self.client.chat_ui.chat.rescale(&self.client.gui.atlas);
         self.client.creative_screen.0.forget_items();
+        // Text meshes keep the old language's translations and direction: they go stale, as on
+        // the resource reload vanilla's language switch is.
+        self.client.text_meshes.get_mut().clear();
     }
     /// Window.updateFullscreenIfChanged: only a changed option asks the
     /// window to change, so applying settings never undoes a fullscreen

@@ -894,6 +894,20 @@ pub trait WorldDrawContext {
     fn text_width(&self, text: &Text) -> f32 {
         unimplemented!("WorldDrawContext::text_width")
     }
+    /// Draws a mesh laid out by
+    /// [`ClientTextClientHost::prepare_text`](crate::prelude::ClientTextClientHost::prepare_text)
+    /// under `pose` at `origin`, as [`Self::text`] draws its text with its options, each vertex's
+    /// colour multiplied by `0xAARRGGBB` `argb` (a fade): with `0xFFFFFFFF`, exactly the
+    /// vertices [`Self::text`] draws. Returns the width drawn, in font pixels. Refuses what
+    /// [`Self::text`] refuses ([`DrawError::NonFinite`]) and a stale mesh
+    /// ([`DrawError::StaleTextMesh`]); on `Err` nothing is drawn.
+    fn draw_text_mesh(
+        &mut self,
+        mesh: TextMeshRef,
+        origin: [f64; 3],
+        pose: [f32; 12],
+        argb: u32,
+    ) -> Result<f32, DrawError>;
     /// Draw every valid visible copy in `instances` of the resolved `model`.
     ///
     /// One batch per model. The engine uploads only the instance records on the opaque
