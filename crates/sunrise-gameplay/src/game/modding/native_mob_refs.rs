@@ -771,6 +771,7 @@ impl crate::game::ServerGame<'_> {
             return false;
         };
         self.common
+            .entities
             .mobs
             .iter_mut()
             .find(|m| m.id == id && !m.removed)

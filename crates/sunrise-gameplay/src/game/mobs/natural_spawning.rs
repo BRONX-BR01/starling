@@ -1352,7 +1352,12 @@ impl crate::game::ServerGame<'_> {
         };
         let (width, height) = match target {
             Target::Cloud(id) => {
-                let cloud = self.common.breath_clouds.iter().find(|c| c.id == id)?;
+                let cloud = self
+                    .common
+                    .entities
+                    .breath_clouds
+                    .iter()
+                    .find(|c| c.id == id)?;
                 (f64::from(cloud.radius) * 2.0, 0.5)
             }
             Target::Other(id) => {

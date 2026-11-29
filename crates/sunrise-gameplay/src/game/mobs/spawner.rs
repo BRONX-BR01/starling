@@ -215,7 +215,7 @@ impl crate::game::ServerGame<'_> {
             drop(lent);
             self.common.world.random = random;
             if let Some(tree) = accepted {
-                let from = self.common.mobs.len();
+                let from = self.common.entities.mobs.len();
                 let target =
                     self.spawn_staged_entity_from(tree, crate::game::persist::FreshTree::Spawner);
                 self.admit_new_mobs(from);

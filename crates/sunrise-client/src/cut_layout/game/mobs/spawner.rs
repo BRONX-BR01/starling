@@ -184,8 +184,8 @@ pub(crate) mod tests {
                 "{Delay:0,MinSpawnDelay:321,MaxSpawnDelay:321,SpawnCount:4,MaxNearbyEntities:2,\
                  SpawnData:{entity:{id:\"minecraft:armor_stand\"}}}",
             );
-            assert_eq!(game.armor_stands.len(), 2);
-            assert!(game.mobs.is_empty());
+            assert_eq!(game.entities.armor_stands.len(), 2);
+            assert!(game.entities.mobs.is_empty());
             assert_eq!(delay, DELAY);
         });
     }
@@ -201,14 +201,14 @@ pub(crate) mod tests {
                 game,
                 "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:oak_boat\"}}}",
             );
-            assert_eq!(game.boats.len(), 1);
+            assert_eq!(game.entities.boats.len(), 1);
             tick_spawner_from(
                 game,
                 "{Delay:0,SpawnCount:1,MaxNearbyEntities:1,\
                  SpawnData:{entity:{id:\"minecraft:birch_boat\"}}}",
             );
             assert_eq!(
-                game.boats.len(),
+                game.entities.boats.len(),
                 1,
                 "the oak boat counts for the birch boat spawner"
             );
@@ -218,7 +218,7 @@ pub(crate) mod tests {
                 "{Delay:0,SpawnCount:4,MaxNearbyEntities:1,\
                  SpawnData:{entity:{id:\"minecraft:minecart\"}}}",
             );
-            assert_eq!(game.carts.len(), 1);
+            assert_eq!(game.entities.carts.len(), 1);
         });
     }
 
@@ -232,8 +232,8 @@ pub(crate) mod tests {
                 "{Delay:0,MinSpawnDelay:321,MaxSpawnDelay:321,SpawnCount:1,\
                  SpawnData:{entity:{id:\"minecraft:tnt\",fuse:40s}}}",
             );
-            assert_eq!(game.tnts.len(), 1);
-            assert_eq!(game.tnts[0].fuse, 40);
+            assert_eq!(game.entities.tnts.len(), 1);
+            assert_eq!(game.entities.tnts[0].fuse, 40);
             assert_eq!(delay, DELAY);
         });
     }
@@ -254,13 +254,17 @@ pub(crate) mod tests {
                 "{Delay:0,SpawnCount:4,MaxNearbyEntities:1,\
                  SpawnData:{entity:{id:\"minecraft:item_frame\"}}}",
             );
-            assert_eq!(game.item_frames.len(), 1, "the frame beside it counts");
+            assert_eq!(
+                game.entities.item_frames.len(),
+                1,
+                "the frame beside it counts"
+            );
             tick_spawner_from(
                 game,
                 "{Delay:0,SpawnCount:4,MaxNearbyEntities:2,\
                  SpawnData:{entity:{id:\"minecraft:item_frame\"}}}",
             );
-            assert_eq!(game.item_frames.len(), 2);
+            assert_eq!(game.entities.item_frames.len(), 2);
         });
     }
 
@@ -279,8 +283,9 @@ pub(crate) mod tests {
                  SpawnData:{entity:{id:\"minecraft:armor_stand\",\
                  Passengers:[{id:\"minecraft:pig\",UUID:[I;1,2,3,4]}]}}}",
             );
-            assert_eq!(game.armor_stands.len(), 1);
+            assert_eq!(game.entities.armor_stands.len(), 1);
             let pigs = game
+                .entities
                 .mobs
                 .iter()
                 .filter(|m| m.kind.id == "minecraft:pig")
@@ -378,7 +383,7 @@ pub(crate) mod tests {
                 "{Delay:0,MinSpawnDelay:321,MaxSpawnDelay:321,SpawnCount:2,MaxNearbyEntities:1,\
                  SpawnData:{entity:{id:\"minecraft:armor_stand\"}}}",
             );
-            assert!(game.armor_stands.is_empty());
+            assert!(game.entities.armor_stands.is_empty());
             assert_eq!(
                 gate.joins.load(Ordering::SeqCst) - joins,
                 2,
@@ -403,7 +408,7 @@ pub(crate) mod tests {
                 "{Delay:0,SpawnCount:2,MaxNearbyEntities:6,\
                  SpawnData:{entity:{id:\"minecraft:armor_stand\"}}}",
             );
-            assert_eq!(game.armor_stands.len(), 2);
+            assert_eq!(game.entities.armor_stands.len(), 2);
             let order = gate.order.lock().unwrap().clone();
             let [
                 ("join", Some(a)),
@@ -434,13 +439,13 @@ pub(crate) mod tests {
                 game,
                 "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:armor_stand\"}}}",
             );
-            assert_eq!(game.armor_stands.len(), 1);
+            assert_eq!(game.entities.armor_stands.len(), 1);
             assert_eq!(gate.joins.load(Ordering::SeqCst) - joins, 1);
             tick_spawner_from(
                 game,
                 "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:lightning_bolt\"}}}",
             );
-            assert_eq!(game.bolts.len(), 1);
+            assert_eq!(game.entities.bolts.len(), 1);
             assert_eq!(gate.loads.load(Ordering::SeqCst), loads);
             assert!(
                 gate.strikes.lock().unwrap().is_empty(),
