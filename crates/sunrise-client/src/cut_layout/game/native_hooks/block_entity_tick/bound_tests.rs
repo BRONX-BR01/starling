@@ -30,6 +30,7 @@ struct Ticker {
     names: Arc<Mutex<Vec<&'static str>>>,
 }
 
+#[mod_api::sunrise_part]
 impl BlockPart for Ticker {}
 #[mod_api::sunrise_part]
 impl BlockEntityPart for Ticker {
