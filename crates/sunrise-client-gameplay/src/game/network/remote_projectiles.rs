@@ -1910,7 +1910,8 @@ mod tnt_block_state_sync_tests {
                     id: i32,
                 ) -> &'a sunrise_gameplay_common::game::tnt_common::PrimedTnt {
                     game.common
-                        .entities.tnts
+                        .entities
+                        .tnts
                         .iter()
                         .find(|t| t.id == id as u32)
                         .expect("client replica primed TNT")
