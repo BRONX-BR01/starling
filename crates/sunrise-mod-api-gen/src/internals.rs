@@ -3039,8 +3039,8 @@ macro_rules! untouched { () => { struct MacroItem; } }
 #[test] fn test_function() {}
 #[bench] fn bench_function() {}
 mod inline { struct Inner; }
-// cafÃ©: span columns after non-ASCII text are character-based.
-const LABEL: &str = "Ã©"; struct AfterUnicode;
+// café: span columns after non-ASCII text are character-based.
+const LABEL: &str = "é"; struct AfterUnicode;
 "#,
         );
         let result = widen_with(&fixture.0, &[]).unwrap();

@@ -1553,7 +1553,10 @@ mod tests {
     fn mod_pipeline_buffers_start_empty_until_a_mod_draws() {
         let draw = WorldGeometry::default();
         assert_eq!(
-            (draw.pipeline_quads.capacity(), draw.pipeline_runs.capacity()),
+            (
+                draw.pipeline_quads.capacity(),
+                draw.pipeline_runs.capacity()
+            ),
             (0, 0)
         );
     }

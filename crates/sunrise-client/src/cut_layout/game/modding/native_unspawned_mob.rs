@@ -127,7 +127,7 @@ pub(crate) mod tests {
             || {
                 with_game(|game| {
                     let spawned = spawn_pig(game).unwrap();
-                    let m = game.mobs.iter().find(|m| m.id == spawned).unwrap();
+                    let m = game.entities.mobs.iter().find(|m| m.id == spawned).unwrap();
                     assert!(m.no_ai, "NoAI");
                     assert!(m.silent, "Silent");
                     assert!(m.is_baby(), "a baby");
