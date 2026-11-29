@@ -347,8 +347,9 @@ impl crate::game::ClientGame<'_> {
     /// The frame rate this window is about to be held to: Max Framerate after the
     /// inactivity throttle and Battery Mode (260 is unlimited). `focused` is whether the
     /// window has focus, `minimized` whether it is minimised and `in_world` whether a world
-    /// is open. A mod may lower `limit`, as Dynamic FPS does for a window in the background:
-    /// Sunrise keeps the lower of its own limit and the mod's, and ignores values below 1.
+    /// is open. A mod's answer takes the game's place (`framerate_limit` version 2): it may
+    /// lower `limit` or raise it up to unlimited (260), `0` skips the frame's render, and
+    /// below 0 keeps the game's limit.
     pub(crate) fn native_framerate_limit(
         &self,
         focused: bool,
