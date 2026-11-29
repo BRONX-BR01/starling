@@ -324,7 +324,9 @@ impl Calibration {
                 0,
             )
         {
-            self.dragging = true;
+            if !crate::widgets::is_programmatic_widget_press() {
+                self.dragging = true;
+            }
             self.set(ui::slider_value(x, sw, cursor.0) as f32);
             return Outcome::Changed;
         }

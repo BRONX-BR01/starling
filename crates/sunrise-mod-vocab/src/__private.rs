@@ -36,7 +36,6 @@ pub mod native {
     }
 }
 
-/// Switch an installed mod's dispatches on or off, returning whether it was found.
 static REQUIRED_BUILTINS: std::sync::OnceLock<std::collections::BTreeSet<String>> =
     std::sync::OnceLock::new();
 
@@ -49,11 +48,10 @@ pub fn install_required_builtins(ids: std::collections::BTreeSet<String>) {
 
 /// Whether `id` is a built-in mod that startup auto-selected as required by an enabled mod.
 pub fn is_required_builtin(id: &str) -> bool {
-    REQUIRED_BUILTINS
-        .get()
-        .is_some_and(|ids| ids.contains(id))
+    REQUIRED_BUILTINS.get().is_some_and(|ids| ids.contains(id))
 }
 
+/// Switch an installed mod's dispatches on or off, returning whether it was found.
 pub fn set_mod_enabled(id: &str, on: bool) -> bool {
     crate::set_mod_enabled(id, on)
 }

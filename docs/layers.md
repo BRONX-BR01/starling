@@ -614,7 +614,7 @@ plain data (id, name, version, authors, licence and its link, homepage, issues, 
 Sunrise's extras are Sunrise-layer code. Each one is a candidate to become an optional native mod that players add
 themselves, or stays a module linked into the official build, as auto-reconnect is (crate `sunrise-reconnect`). The list is here so new work doesn't add to them. See [extras.md](extras.md) for each one:
 
-- zoom (OptiFine-style), own name tag;
+- own name tag;
 - Mouse Tweaks controls, sorting, scroll-wheel settings, smooth chat;
 - UI-sound channels, the music page;
 - the AI agent page;

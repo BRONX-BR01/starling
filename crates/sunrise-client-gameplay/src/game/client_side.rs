@@ -1,4 +1,7 @@
 //! Client-owned fields of [`super::Game`].
+
+#[cfg(feature = "parity-fixtures")]
+include!(concat!(env!("OUT_DIR"), "/parity_fixtures.rs"));
 use crate::game::{ConstructInit, client_side};
 use {crate::game::*, sunrise_gameplay_common::game::*};
 
@@ -1185,6 +1188,9 @@ pub struct ClientState {
     pub agent: agent::Agent,
     /// Connected to a server: the world comes from the network (game/network/remote/mod.rs).
     pub remote: Option<remote_client::Remote>,
+    /// The packet's entity type, available to the constructor's size callback.
+    pub(in crate::game) constructing_size_kind:
+        Option<(mod_api::EntityRef, Option<mod_api::EntityTypeKey>)>,
     /// The current connection came from Realms (retained for reconnect).
     pub(in crate::game::client_side) realm_session: bool,
     /// The current connection came from the LAN list (`ServerData.isLan`).
@@ -1837,6 +1843,10 @@ pub struct ClientState {
     pub client_item_use: ClientShared<Option<native_claimed_items::ActiveClientItemUse>>,
     /// The open mod screen came from the Mods screen's Config (`IConfigScreenFactory`'s `parent`): closing it returns to Options > Mods.
     pub(in crate::game) native_mod_screen_parent: bool,
+    /// The server menu (its window id and `ClientMenu` generation) the open mod screen was
+    /// opened over with `mod_screen_open_over_menu`: the menu stays open under it, and closing
+    /// it returns to that menu's container screen (`Minecraft.setScreen(parent)`).
+    pub(in crate::game) native_mod_screen_menu: Option<(i32, u64)>,
     /// Meshed sections waiting for an upload budget (Sunrise settings).
     pub(in crate::game::client_side) pending_uploads:
         ClientOnly<Vec<sunrise_client::streaming::MeshUpload>>,
@@ -1922,6 +1932,12 @@ impl ClientState {
         &self.debug_keys
     }
 
+    /// The server menu (window id, `ClientMenu` generation) the open mod screen was opened over.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_native_mod_screen_menu(&self) -> Option<(i32, u64)> {
+        self.native_mod_screen_menu
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_tick_debug_keys(
         &mut self,
@@ -1974,6 +1990,7 @@ impl ClientState {
             native_leave: None,
             agent: agent::Agent::default(),
             remote: None,
+            constructing_size_kind: None,
             realm_session: false,
             lan_session: false,
             integrated: None,
@@ -2312,6 +2329,7 @@ impl ClientState {
             occlusion: wc.occlusion,
             async_particle_culler: wc.async_particle_culler,
             native_mod_screen_parent: false,
+            native_mod_screen_menu: None,
             pending_uploads: wc.pending_uploads,
             pending_uploads_merge: wc.pending_uploads_merge,
             client_item_use: wc.client_item_use,

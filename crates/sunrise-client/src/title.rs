@@ -524,6 +524,7 @@ impl Button {
                 offset: None,
                 now_ms,
                 color,
+                glyph_scale: 1.0,
             },
         );
     }

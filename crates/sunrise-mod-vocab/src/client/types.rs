@@ -667,6 +667,17 @@ pub struct SoundPlay {
     /// with until it ends: nothing changes them after it starts. A value out of range refuses
     /// the play or the edit ([`SoundEffects::valid`]).
     pub effects: SoundEffects,
+    /// Optional seed for choosing the sound variant (`RandomSource.create(seed)`).
+    ///
+    /// `Some(seed)` seeds the sound instance's random with `seed` (`LegacyRandomSource(seed)`)
+    /// without drawing from the client level's random stream. `None` (the default of
+    /// [`SoundPlay::ui`] and [`SoundPlay::at`]) lets the engine supply the random: positioned
+    /// plays (`!relative`) draw `ClientLevel.random.nextLong()` at the `play_local_sound` call
+    /// while a client level is loaded (matching `ClientLevel.playLocalSound`), and relative
+    /// plays (`relative`, such as [`SoundPlay::ui`]) use an unseeded random (matching
+    /// `SimpleSoundInstance.forUI`) without advancing `ClientLevel.random`. With no client
+    /// level loaded, a positioned play is unseeded too and draws from no stream.
+    pub seed: Option<i64>,
 }
 
 /// How the mixer shapes one sound ([`SoundPlay::effects`]): a gain, a low-pass and a high-pass on
@@ -780,6 +791,7 @@ impl SoundPlay {
             attenuation: SoundAttenuation::None,
             relative: true,
             effects: SoundEffects::NONE,
+            seed: None,
         }
     }
     /// Sound event `identifier` at `position` on `source`, fading with distance, at volume
@@ -796,6 +808,7 @@ impl SoundPlay {
             attenuation: SoundAttenuation::Linear,
             relative: false,
             effects: SoundEffects::NONE,
+            seed: None,
         }
     }
     /// The same sound at `volume`.
@@ -809,6 +822,14 @@ impl SoundPlay {
     /// The same sound shaped by `effects`.
     pub fn with_effects(self, effects: SoundEffects) -> Self {
         Self { effects, ..self }
+    }
+    /// The same sound with an explicit variant-selection seed (`RandomSource.create(seed)`).
+    /// Playing a seeded `SoundPlay` draws nothing from `ClientLevel.random`.
+    pub fn with_seed(self, seed: i64) -> Self {
+        Self {
+            seed: Some(seed),
+            ..self
+        }
     }
     /// The same sound looping, with a pause of `delay` ticks between repeats if positive.
     pub fn looping(self, delay: i32) -> Self {
@@ -1111,6 +1132,17 @@ pub struct MenuScreenLayout {
     pub inventory_y: f32,
     /// The inventory's left column (vanilla's is 8).
     pub inventory_x: f32,
+    /// Top left of the armour column, head first with each slot 18 below the last, when the
+    /// menu type declares `player_equipment` (`InventoryMenu`'s is `[8, 8]`); unused otherwise.
+    /// An empty armour slot shows vanilla's empty-slot sprite for its piece.
+    pub armor_x: f32,
+    /// See [`Self::armor_x`].
+    pub armor_y: f32,
+    /// Top left of the off-hand slot when the menu type declares `player_equipment`
+    /// (`InventoryMenu`'s is `[77, 62]`); unused otherwise. Empty, it shows the shield sprite.
+    pub offhand_x: f32,
+    /// See [`Self::offhand_x`].
+    pub offhand_y: f32,
     /// Title label position in GUI pixels from the screen's top-left corner.
     /// `None` uses vanilla's `[8, 6]`. Ignored when `own_labels` is true.
     pub title_label: Option<[f32; 2]>,
@@ -1351,7 +1383,6 @@ impl InputType {
     }
 }
 
-/// Semantic kind of a focusable or clickable screen target
 /// The currently focused widget on the open screen
 /// (`ContainerEventHandler.getCurrentFocusPath()` + `AbstractSliderButton.canChangeValue`).
 #[derive(Clone, Copy, Debug, PartialEq)]
