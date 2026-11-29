@@ -142,12 +142,13 @@ impl Gpu {
             depth,
             frame,
             terrain,
-            Default::default(),
-            |_: &mut wgpu::CommandEncoder, _: WorldBoundary<'_>| false,
+            (
+                Default::default(),
+                |_: &mut wgpu::CommandEncoder, _: WorldBoundary<'_>| false,
+            ),
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_with_boundaries(
         &self,
         post: &mut PackPost,
@@ -155,8 +156,10 @@ impl Gpu {
         depth: &wgpu::TextureView,
         frame: &Frame<'_>,
         terrain: &mut TerrainDraw<'_>,
-        boundaries: WorldBoundaries,
-        boundary: impl FnMut(&mut wgpu::CommandEncoder, WorldBoundary<'_>) -> bool,
+        (boundaries, boundary): (
+            WorldBoundaries,
+            impl FnMut(&mut wgpu::CommandEncoder, WorldBoundary<'_>) -> bool,
+        ),
     ) -> Vec<[u8; 4]> {
         let screen = self.texture(T::Rgba8Unorm);
         let stride = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;

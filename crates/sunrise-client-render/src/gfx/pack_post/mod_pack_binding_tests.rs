@@ -187,8 +187,7 @@ fn run_frame_and_sample_at(
         depth,
         &frame,
         &mut |_, _, _, _| {},
-        boundaries,
-        boundary,
+        (boundaries, boundary),
     );
     points
         .iter()
@@ -816,6 +815,9 @@ fn mod_pack_aux_depth_is_lazy_when_pack_never_samples_it() {
     );
 }
 
+/// The mismatched uniform reads zero, which the sampled pixel shows. The unbound pipeline's
+/// draw lands on the same pixel either way, so for that half the test only shows that the frame
+/// renders without a panic.
 #[test]
 #[ignore = "daily"]
 fn mod_pack_type_mismatch_uniform_reads_zero_and_unbound_pipeline_draw_is_skipped() {
