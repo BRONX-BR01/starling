@@ -1318,4 +1318,77 @@ mod enchant_turn_tests {
             },
         );
     }
+
+    /// #6705: `Player.onEnchantmentPerformed` draws the next seed from the player's own random,
+    /// not the world's: after an enchant the guest's seed is its body stream's next draw, and
+    /// that stream has moved on by exactly the one draw.
+    #[test]
+    #[ignore = "daily"]
+    fn an_enchant_draws_the_next_seed_from_the_players_own_random() {
+        use sunrise_core::random::RandomSource as _;
+        sunrise_gameplay_common::game::in_own_process(
+            "game::server_side::lan_stations::enchant_turn_tests::an_enchant_draws_the_next_seed_from_the_players_own_random",
+            || {
+                with_guests(|game| {
+                    game.common.world.chunks.insert(
+                        (0, 0),
+                        std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+                    );
+                    let table = game
+                        .common
+                        .pack
+                        .assets
+                        .registry
+                        .default_state("minecraft:enchanting_table")
+                        .unwrap();
+                    game.common.world.set(1, 64, 1, table).unwrap();
+                    assert!(
+                        game.lan_open_station(
+                            12,
+                            &Station::new(StationKind::Enchanting, [1, 64, 1])
+                        )
+                    );
+                    let mut gs = game
+                        .server
+                        .lan
+                        .as_mut()
+                        .unwrap()
+                        .menus
+                        .get_mut(&12)
+                        .unwrap()
+                        .station
+                        .take()
+                        .unwrap();
+                    let sword = ItemStack::new("minecraft:diamond_sword", 1);
+                    gs.menu.load_slot(0, Some(sword.clone()));
+                    gs.menu
+                        .load_slot(1, Some(ItemStack::new("minecraft:lapis_lazuli", 3)));
+                    gs.menu.data[0] = 1;
+                    let gi = game.guest_index(12).unwrap();
+                    let guest = &game.server.lan.as_ref().unwrap().hub.guests[gi];
+                    let mut own = guest
+                        .motion
+                        .as_ref()
+                        .expect("the guest's body")
+                        .random
+                        .clone();
+                    let expected = own.next_int();
+
+                    game.lan_enchant(gi, &mut gs, 0);
+                    assert!(
+                        gs.menu.slot(0).is_some_and(|item| item != &sword),
+                        "enchanted"
+                    );
+                    let guest = &game.server.lan.as_ref().unwrap().hub.guests[gi];
+                    assert_eq!(guest.xp_seed, expected, "the player's own next draw");
+                    let mut after = guest.motion.as_ref().unwrap().random.clone();
+                    assert_eq!(
+                        after.next_int(),
+                        own.next_int(),
+                        "its stream moved on by one"
+                    );
+                });
+            },
+        );
+    }
 }

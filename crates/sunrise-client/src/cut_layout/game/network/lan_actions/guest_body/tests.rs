@@ -36,9 +36,10 @@ pub(crate) fn guest(entity_id: i32) -> Guest {
     )
 }
 
-/// #6705: `Player.readAdditionalSaveData` draws a missing or zero `XpSeed` from the player's own
-/// random as the saved data loads, keeps a saved non-zero one (so the table offers it as the
-/// save did), and a new player, whose data is never read, keeps 0.
+/// #6705: a guest whose saved `XpSeed` is 0 draws it as its saved data loads, before its first
+/// body exists; that body then continues the same stream instead of seeding a fresh one, so the
+/// draw is the player's own. A saved seed is kept and the body starts its stream fresh, and a new
+/// player (nothing loaded) keeps 0. Neither a later body nor its first one draws a seed.
 #[test]
 #[ignore = "daily"]
 fn the_enchanting_seed_is_drawn_at_load_from_the_players_own_random() {
@@ -47,30 +48,56 @@ fn the_enchanting_seed_is_drawn_at_load_from_the_players_own_random() {
     let root = crate::prepared_test_root::prepared_root(&[]);
     let assets = Assets::load(&root).unwrap();
     let resources = MotionResources::load(&root, &assets).unwrap();
+    let world = tempfile::tempdir().unwrap();
     let loaded = |entity_id: i32, saved: Tag| {
         let mut level = Level::default();
         level.read_player(&saved);
+        level.player_extra = Some(saved);
+        level.singleplayer_file = true;
         let mut g = guest(entity_id);
-        playerdata::apply(&mut g, &level);
-        // The data is read before any table could open: the seed waits for the body.
-        assert_eq!(g.xp_seed, level.xp_seed);
+        playerdata::load_owner(&mut g, world.path(), Some(&level));
+        let seed_at_load = g.xp_seed;
         initialize(&resources, &mut g);
+        assert_eq!(g.xp_seed, seed_at_load, "the first body draws no seed");
         g
     };
-    // The body's random is seeded from its identity and place, so its first draw is known.
-    let first_draw = |entity_id: i32| {
-        sunrise_sim::mobs::entity_random(entity_id as u32, Vec3::new(0.5, 64.0, 0.5)).next_int()
+    let stream = |entity_id: i32| {
+        sunrise_sim::mobs::entity_random(entity_id as u32, Vec3::new(0.5, 64.0, 0.5))
     };
-    // A saved 0 and a missing XpSeed are both drawn, from the player's own random.
-    let zero = loaded(2, Tag::compound([("XpSeed", Tag::Int(0))]));
-    assert_eq!(zero.xp_seed, first_draw(2));
-    assert_ne!(zero.xp_seed, 0);
-    let missing = loaded(3, Tag::compound([("XpLevel", Tag::Int(5))]));
-    assert_eq!(missing.xp_seed, first_draw(3));
-    // A saved seed stays as it was, so the table's offers are the save's.
-    let kept = loaded(4, Tag::compound([("XpSeed", Tag::Int(-123_456_789))]));
+    let at = || {
+        Tag::List(vec![
+            Tag::Double(0.5f64.to_bits()),
+            Tag::Double(64.0f64.to_bits()),
+            Tag::Double(0.5f64.to_bits()),
+        ])
+    };
+
+    let mut zero = loaded(2, Tag::compound([("Pos", at()), ("XpSeed", Tag::Int(0))]));
+    let mut own = stream(2);
+    assert_eq!(
+        zero.xp_seed,
+        own.next_int(),
+        "drawn from the player's own stream"
+    );
+    let body = &mut zero.motion.as_mut().unwrap().random;
+    assert_eq!(
+        body.next_int(),
+        own.next_int(),
+        "the body continues that stream"
+    );
+
+    let mut kept = loaded(
+        3,
+        Tag::compound([("Pos", at()), ("XpSeed", Tag::Int(-123_456_789))]),
+    );
     assert_eq!(kept.xp_seed, -123_456_789);
-    // A new player: nothing is read, nothing is drawn.
+    let body = &mut kept.motion.as_mut().unwrap().random;
+    assert_eq!(
+        body.next_int(),
+        stream(3).next_int(),
+        "nothing drew from it"
+    );
+
     let mut fresh = guest(5);
     initialize(&resources, &mut fresh);
     assert_eq!(fresh.xp_seed, 0);

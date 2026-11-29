@@ -850,6 +850,93 @@ mod tests {
         )
     }
 
+    /// The saved player record `tag`, read as a load from the player's file reads it.
+    fn loaded(tag: Tag) -> Guest {
+        let mut g = guest();
+        let mut level = Level::default();
+        level.read_player(&tag);
+        level.player_extra = Some(tag);
+        apply_loaded(&mut g, &level);
+        g
+    }
+
+    /// `EnchantmentHelper.getEnchantmentCost` for the three rows from `seed`, with no bookcases,
+    /// worked out from vanilla's formula, not through the station code: what the table offers.
+    fn vanilla_costs(seed: i32) -> [i32; 3] {
+        let mut random = sunrise_core::random::LegacyRandom::new(i64::from(seed));
+        std::array::from_fn(|slot| {
+            use sunrise_core::random::RandomSource as _;
+            let selected =
+                random.next_int_bound(8).unwrap() + 1 + random.next_int_bound(1).unwrap();
+            let cost = match slot {
+                0 => (selected / 3).max(1),
+                1 => selected * 2 / 3 + 1,
+                _ => selected,
+            };
+            if cost < slot as i32 + 1 { 0 } else { cost }
+        })
+    }
+
+    /// #6705: `Player.readAdditionalSaveData` draws a missing or zero `XpSeed` from the player's
+    /// own random as the data loads, before anything reads the loaded player, and keeps a saved
+    /// one; the table then offers what that seed gives. The first body continues the stream the
+    /// draw came from. An import is no load: it draws nothing.
+    #[test]
+    fn a_loaded_player_draws_a_missing_enchanting_seed_from_its_own_random() {
+        use sunrise_core::random::RandomSource as _;
+        let body_stream =
+            || crate::mobs::entity_random(2, sunrise_core::geometry::Vec3::new(0.5, 64.0, 0.5));
+        let pos = || {
+            Tag::List(vec![
+                Tag::Double(0.5f64.to_bits()),
+                Tag::Double(64.0f64.to_bits()),
+                Tag::Double(0.5f64.to_bits()),
+            ])
+        };
+        for saved in [
+            Tag::compound([("Pos", pos()), ("XpSeed", Tag::Int(0))]),
+            Tag::compound([("Pos", pos()), ("XpLevel", Tag::Int(3))]),
+        ] {
+            let mut g = loaded(saved);
+            let mut stream = body_stream();
+            assert_eq!(g.xp_seed, stream.next_int(), "drawn as the data loads");
+            let mut handed = g.loaded_random.take().expect("the first body's stream");
+            assert_eq!(
+                handed.next_int(),
+                stream.next_int(),
+                "the stream moved on by one"
+            );
+        }
+        let kept = loaded(Tag::compound([
+            ("Pos", pos()),
+            ("XpSeed", Tag::Int(-123_456_789)),
+        ]));
+        assert_eq!(kept.xp_seed, -123_456_789);
+        assert!(kept.loaded_random.is_none(), "a saved seed draws nothing");
+
+        // The table's three rows are vanilla's for the loaded seed.
+        let (e, items) = (
+            crate::enchant::tests::sample(),
+            crate::enchant::tests::sample_items(),
+        );
+        let sword = crate::items::ItemStack::new("minecraft:diamond_sword", 1);
+        let drawn = loaded(Tag::compound([("Pos", pos())])).xp_seed;
+        for seed in [kept.xp_seed, drawn] {
+            let offers = crate::stations::enchant_offers(&e, &items, seed, 0, Some(&sword));
+            assert_eq!(offers.costs, vanilla_costs(seed), "seed {seed}");
+        }
+
+        // An import (an inventory or experience restore) applies a record but loads nothing.
+        let mut imported = guest();
+        let mut level = Level::default();
+        level.read_player(&Tag::compound([("XpSeed", Tag::Int(0))]));
+        apply(&mut imported, &level);
+        assert_eq!(
+            (imported.xp_seed, imported.loaded_random.is_none()),
+            (0, true)
+        );
+    }
+
     /// #9965: the owner's warden warning level and cooldown reach the file on
     /// a save, instead of the ones the file was loaded with.
     #[test]
