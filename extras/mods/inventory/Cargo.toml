@@ -8,7 +8,6 @@ description = "Built-in typed-API inventory mod for Sunrise: Mouse Tweaks-style 
 
 [dependencies]
 mod-api = { package = "sunrise-mod-api", path = "../../../crates/sunrise-mod-api" }
-log = "0.4"
 
 [lints]
 workspace = true

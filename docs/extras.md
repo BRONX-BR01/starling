@@ -151,8 +151,10 @@ the `sunrise_inventory.key.sort` keybind):
   - Result slots are never destinations; wheel down over a result slot takes one
     craft or furnace output to the inventory when it fits.
 - **Sorting** (`sort` + `sunrise_inventory.key.sort`):
-  - Adds small sort buttons over storage slots and beside the "Inventory" label
-    on menu screens, using the typed `MenuRef` slot-kind API (`SlotKind`).
+  - Adds small sort buttons over storage slots and beside the "Inventory" label,
+    using the typed `MenuRef` slot-kind API (`SlotKind`), on the player inventory
+    and the `generic_9x*` and shulker box menus only; hoppers, dispensers, mount
+    chests and other mods' menus are not covered.
   - Merges partial stacks and orders by creative tab order then item name, full
     stacks before partials, empty slots last, using ordinary left clicks planned
     in `extras/mods/inventory/src/plan.rs` so vanilla servers accept every click.

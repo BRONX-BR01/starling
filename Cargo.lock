@@ -5167,7 +5167,6 @@ version = "0.1.0"
 name = "sunrise-inventory"
 version = "0.1.0"
 dependencies = [
- "log",
  "sunrise-mod-api",
 ]
 
