@@ -20,6 +20,9 @@ use std::{
 pub mod residency;
 #[path = "join_seq/visibility.rs"]
 pub mod visibility;
+#[path = "join_seq/write_observer.rs"]
+mod write_observer;
+pub use write_observer::WriteObserver;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 static NEXT_LIST: AtomicU64 = AtomicU64::new(1);
@@ -38,10 +41,33 @@ pub struct ListStamp {
 }
 
 impl ListStamp {
+    pub fn writes_since(self, earlier: Self) -> Option<u64> {
+        if self.list != earlier.list {
+            return None;
+        }
+        self.writes.checked_sub(earlier.writes)
+    }
+
     fn new() -> Self {
         Self {
             list: NEXT_LIST.fetch_add(1, Ordering::Relaxed),
             writes: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListWrite<'a> {
+    Indexed(&'a [usize]),
+    Unclassified,
+    AllKeptRetain,
+}
+
+impl ListWrite<'_> {
+    pub const fn count(self) -> u64 {
+        match self {
+            Self::AllKeptRetain => 2,
+            Self::Indexed(_) | Self::Unclassified => 1,
         }
     }
 }
@@ -571,8 +597,32 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
     pub fn stamp(&self) -> ListStamp {
         self.2
     }
+    #[inline(always)]
     fn written(&mut self) {
+        self.record_write(ListWrite::Unclassified);
+    }
+    #[inline(always)]
+    fn record_write(&mut self, write: ListWrite<'_>) {
         self.2.writes += 1;
+        if matches!(write, ListWrite::AllKeptRetain) {
+            self.2.writes += 1;
+        }
+        write_observer::record(self.2, write);
+    }
+    #[inline(always)]
+    fn written_at(&mut self, index: usize) {
+        self.2.writes += 1;
+        if write_observer::is_watched(self.2) {
+            let write = if index < self.0.len() {
+                ListWrite::Indexed(std::slice::from_ref(&index))
+            } else {
+                ListWrite::Unclassified
+            };
+            write_observer::record_slow(self.2, write);
+        }
+    }
+    pub fn retain_all(&mut self) {
+        self.record_write(ListWrite::AllKeptRetain);
     }
     /// Associate storage with its owning dimension; old membership leaves first.
     pub fn bind_residency(
@@ -838,7 +888,7 @@ impl<T> JoinList<T> {
         if index >= self.0.len() {
             return None;
         }
-        self.written();
+        self.record_write(ListWrite::Indexed(&[index]));
         let (before, at_and_after) = self.0.split_at_mut(index);
         let (at, after) = at_and_after.split_first_mut()?;
         Some(edit(at, before, after))
@@ -856,7 +906,7 @@ impl<T> JoinList<T> {
         if first == second || first >= self.0.len() || second >= self.0.len() {
             return None;
         }
-        self.written();
+        self.record_write(ListWrite::Indexed(&[first, second]));
         let (low, high) = (first.min(second), first.max(second));
         let (before, low_and_after) = self.0.split_at_mut(low);
         let (low_item, after_low) = low_and_after.split_first_mut()?;
@@ -890,7 +940,7 @@ impl<T> JoinList<T> {
     /// let escaped = list.update(0, |entity| entity);
     /// ```
     pub fn update<R>(&mut self, index: usize, edit: impl FnOnce(&mut T) -> R) -> R {
-        self.written();
+        self.written_at(index);
         edit(&mut self.0[index])
     }
     /// Edit each entity in list order without lending out mutable iteration.
@@ -903,11 +953,11 @@ impl<T> JoinList<T> {
         IterMut(self.0.iter_mut())
     }
     pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
-        self.written();
+        self.written_at(index);
         self.0.get_mut(index)
     }
     pub fn last_mut(&mut self) -> Option<&mut T> {
-        self.written();
+        self.written_at(self.0.len().wrapping_sub(1));
         self.0.last_mut()
     }
     /// Borrow distinct entities without lending out a mutable slice.
@@ -915,7 +965,18 @@ impl<T> JoinList<T> {
         &mut self,
         indices: [usize; N],
     ) -> Result<[&mut T; N], std::slice::GetDisjointMutError> {
-        self.written();
+        self.2.writes += 1;
+        if write_observer::is_watched(self.2) {
+            let write =
+                if indices.iter().enumerate().all(|(offset, index)| {
+                    *index < self.0.len() && !indices[..offset].contains(index)
+                }) {
+                    ListWrite::Indexed(&indices)
+                } else {
+                    ListWrite::Unclassified
+                };
+            write_observer::record_slow(self.2, write);
+        }
         self.0.get_disjoint_mut(indices)
     }
 }
@@ -1026,7 +1087,7 @@ impl<T, I: SliceIndex<[T]>, const DIRECT: bool> Index<I> for JoinList<T, DIRECT>
 }
 impl<T> IndexMut<usize> for JoinList<T> {
     fn index_mut(&mut self, index: usize) -> &mut T {
-        self.written();
+        self.written_at(index);
         &mut self.0[index]
     }
 }
@@ -1216,6 +1277,20 @@ mod tests {
         join: JoinSeq,
     }
     crate::impl_joined!(E);
+
+    #[test]
+    fn write_delta_requires_the_same_list_identity() {
+        let mut list = JoinList::<()>::default();
+        let before = list.stamp();
+        assert!(list.get_mut(0).is_none());
+        assert_eq!(list.stamp().writes_since(before), Some(1));
+        list.retain(|_| true);
+        assert_eq!(
+            list.stamp().writes_since(before),
+            Some(1 + super::ListWrite::AllKeptRetain.count())
+        );
+        assert_eq!(JoinList::<()>::default().stamp().writes_since(before), None);
+    }
 
     /// A numbered entity put back lands by its join number; a new one goes last.
     #[test]
