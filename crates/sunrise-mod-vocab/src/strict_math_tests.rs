@@ -89,17 +89,14 @@ fn java_math_matches_native_engine_paths() {
 }
 
 #[test]
-fn mth_matches_sunrise_core_trig() {
-    use crate::mth as api;
-    use sunrise_core::geometry::trig as engine;
-    assert_eq!(api::DEG_TO_RAD.to_bits(), engine::DEG_TO_RAD.to_bits());
-    assert_eq!(api::RAD_TO_DEG.to_bits(), engine::RAD_TO_DEG.to_bits());
-    for angle in [0.0, 0.5, -0.75, std::f64::consts::FRAC_PI_2, 100.0] {
-        assert_eq!(api::sin(angle).to_bits(), engine::sin(angle).to_bits());
-        assert_eq!(api::cos(angle).to_bits(), engine::cos(angle).to_bits());
-    }
-    assert_eq!(
-        api::atan2(0.5, -0.75).to_bits(),
-        engine::atan2(0.5, -0.75).to_bits()
-    );
+fn mth_trig_has_vanillas_table_values() {
+    use crate::mth;
+    // Mth.DEG_TO_RAD and RAD_TO_DEG are the float casts of PI / 180 and 180 / PI.
+    assert_eq!(mth::DEG_TO_RAD, (std::f64::consts::PI / 180.0) as f32);
+    assert_eq!(mth::RAD_TO_DEG, (180.0 / std::f64::consts::PI) as f32);
+    // Mth.sin(a) is SIN[(int) (a * 10430.378f) & 65535]: whole quarter turns land on exact entries.
+    assert_eq!(mth::sin(0.0), 0.0);
+    assert_eq!(mth::sin(std::f64::consts::FRAC_PI_2), 1.0);
+    assert_eq!(mth::cos(0.0), 1.0);
+    assert_eq!(mth::sin(-std::f64::consts::FRAC_PI_2), -1.0);
 }
