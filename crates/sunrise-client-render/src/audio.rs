@@ -490,7 +490,8 @@ pub struct Audio {
     pub listener: [f64; 3],
     listener_orientation: ListenerOrientation,
     pub master: f32,
-    /// Seeds of positional plays (the client level random's `nextLong`).
+    /// Client-side sound-seed generator (`Level.soundSeedGenerator`), separate from
+    /// `ClientLevel.random` (`ParticleEngine::level_random`).
     random: LegacyRandom,
     /// A `SoundSource` index the next sound plays on (`/playsound`).
     source_override: Option<usize>,
@@ -2424,9 +2425,14 @@ impl Audio {
         self.backend.decoder = None;
         self.backend.cache = Arc::new(Mutex::new(SoundCache::default()));
     }
-    /// Reserve the seed of a local level request before its cancellable hooks run.
+    /// Reserve the seed of a client `Level.playSound` request (`Level.soundSeedGenerator.nextLong`)
+    /// before its cancellable hooks run.
     pub fn next_sound_seed(&mut self) -> i64 {
         self.random.next_long()
+    }
+    /// The client's sound-seed stream (`Level.soundSeedGenerator`), separate from `ClientLevel.random`.
+    pub fn sound_seed_random(&mut self) -> &mut LegacyRandom {
+        &mut self.random
     }
     /// Play a sound event at a world position, as `ClientLevel.playLocalSound`
     /// (a `SimpleSoundInstance` seeded from the level random), or relative to
@@ -2483,15 +2489,23 @@ impl Audio {
         let source = self
             .source_override
             .unwrap_or_else(|| crate::settings::sound_source(&event));
-        let instance =
+        let mut instance =
             SoundInstance::at(&event, source, volume, pitch, LegacyRandom::new(seed), at);
+        instance.seed = Some(seed);
         let id = self.engine.add(instance, false);
         self.engine.play_delayed(id, i64::from(ticks));
     }
     /// A client mod's sound (`ClientHost::play_local_sound`), as its `SoundPlay` gives it,
     /// starting `after` sound-engine ticks from now (`SoundEngine.playDelayed`) or at once.
     pub fn play_mod_sound(&mut self, sound: &mod_api::SoundPlay, after: u32) -> InstanceId {
-        let seed = self.random.next_long();
+        let (seed, random) = match sound.seed {
+            Some(seed) => (Some(seed), LegacyRandom::new(seed)),
+            None if !sound.relative => {
+                let seed = self.random.next_long();
+                (Some(seed), LegacyRandom::new(seed))
+            }
+            None => (None, crate::random_source::create()),
+        };
         if let Some(capture) = self.capture.as_mut().filter(|_| !sound.relative) {
             capture.push(CapturedSound {
                 event: sound.identifier.clone(),
@@ -2501,12 +2515,13 @@ impl Audio {
                 source: sound.source.index(),
                 entity: None,
                 except_entity: None,
-                seed,
+                seed: seed.unwrap_or(0),
                 particles_before: crate::particles::requested_count(),
             });
         }
         *self.heard.entry(sound.identifier.clone()).or_default() += 1;
-        let mut instance = SoundInstance::from_play(sound, LegacyRandom::new(seed));
+        let mut instance = SoundInstance::from_play(sound, random);
+        instance.seed = seed;
         instance.identifier = crate::sound_events::normalize(&sound.identifier);
         // Tickable, so the engine applies a fade's volume each tick it plays; and it may start
         // silent (`canStartSilent`, as vanilla's tickable loops), so a play at volume 0 is
@@ -2596,7 +2611,7 @@ impl Audio {
     ) {
         *self.heard.entry(event.to_owned()).or_default() += 1;
         let event = crate::sound_events::normalize(event);
-        let instance = SoundInstance::entity_bound(
+        let mut instance = SoundInstance::entity_bound(
             &event,
             source,
             volume,
@@ -2604,6 +2619,7 @@ impl Audio {
             LegacyRandom::new(seed),
             entity,
         );
+        instance.seed = Some(seed);
         self.play_instance(instance, false);
     }
     /// A level's entity overload: preserve the emitter and excluded player for
@@ -2679,7 +2695,7 @@ impl Audio {
             .source_override
             .unwrap_or_else(|| crate::settings::sound_source(&event));
         let random = LegacyRandom::new(seed);
-        let instance = match at {
+        let mut instance = match at {
             Some(at) => SoundInstance::at(&event, source, volume, pitch, random, at),
             None => SoundInstance::new(
                 &event,
@@ -2694,6 +2710,7 @@ impl Audio {
                 true,
             ),
         };
+        instance.seed = Some(seed);
         self.play_instance(instance, false);
     }
     /// Play a sound on a given `SoundSource` index (`/playsound`).
@@ -3139,6 +3156,93 @@ mod tests {
         assert_eq!(queued.attenuation, Attenuation::Linear);
         assert!(queued.looping && !queued.relative);
         assert_eq!(audio.engine.census()["queued"], 1, "it waits its 40 ticks");
+        audio.stop_all();
+    }
+
+    /// An explicit `SoundPlay::seed` seeds the sound instance with vanilla's
+    /// `RandomSource.create(seed)` (`LegacyRandom::new(seed)`) without advancing `audio.random`,
+    /// picking the exact weighted variant vanilla chooses; an unseeded UI play leaves
+    /// `audio.random` untouched.
+    #[test]
+    fn seeded_mod_sound_picks_vanilla_variant_without_advancing_audio_random() {
+        use mod_api::{SoundPlay, SoundSource};
+        let mut audio = Audio::silent(&sunrise_assets::resource_source::ResourceSource::directory(
+            (Path::new("/nonexistent/sunrise-test-assets")).to_path_buf(),
+        ));
+        // Three variants with distinct weights (1 + 3 + 2 = 6), matching WeighedSoundEvents.getSound.
+        audio.engine.registry.add_file(
+            "minecraft",
+            br#"{"item.bundle.insert":{"sounds":[
+                {"name":"item/bundle/insert1","weight":1},
+                {"name":"item/bundle/insert2","weight":3},
+                {"name":"item/bundle/insert3","weight":2}
+            ]}}"#,
+            &|_, _| true,
+        );
+        audio.engine.loaded = true;
+        audio.backend.live = true;
+        audio.capture = Some(Vec::new());
+
+        let expected_variant = |seed: i64| -> &'static str {
+            let mut oracle = LegacyRandom::new(seed);
+            match oracle.next_int_bound(6).unwrap() {
+                0 => "minecraft:item/bundle/insert1",
+                1..=3 => "minecraft:item/bundle/insert2",
+                _ => "minecraft:item/bundle/insert3",
+            }
+        };
+
+        // Simulate a sequence of bundle inserts (nextFloat for pitch, then nextLong for seed).
+        let mut level_stream = LegacyRandom::new(0x5eed_1234);
+        let mut expected_audio_random = audio.random.clone();
+        let mut seen = std::collections::HashSet::new();
+        for i in 0..24 {
+            let pitch = 0.8 + level_stream.next_float() * 0.4;
+            let seed = if i == 0 {
+                0
+            } else if i == 1 {
+                -1
+            } else {
+                level_stream.next_long()
+            };
+            let play = SoundPlay::at(
+                "minecraft:item.bundle.insert",
+                SoundSource::Players,
+                [1.0, 64.0, 2.0],
+            )
+            .with_volume(0.8)
+            .with_pitch(pitch)
+            .with_seed(seed);
+            let id = audio.play_mod_sound(&play, 0);
+            let instance = audio.engine.instance(id).expect("sound instance created");
+            let chosen = instance
+                .sound
+                .as_ref()
+                .expect("resolved sound")
+                .location
+                .as_str();
+            let want = expected_variant(seed);
+            assert_eq!(chosen, want, "seed {seed} must pick vanilla's variant");
+            assert_eq!(instance.seed, Some(seed));
+            seen.insert(want);
+        }
+        assert_eq!(seen.len(), 3, "test seeds exercised every variant");
+        assert_eq!(
+            audio.random.next_long(),
+            expected_audio_random.next_long(),
+            "explicit seed must not advance audio.random"
+        );
+
+        // Unseeded UI play uses an unseeded random (SimpleSoundInstance.forUI) and leaves
+        // audio.random alone.
+        let mut expected_after_ui = audio.random.clone();
+        let ui_id = audio.play_mod_sound(&SoundPlay::ui("minecraft:item.bundle.insert"), 0);
+        assert_eq!(audio.engine.instance(ui_id).unwrap().seed, None);
+        assert_eq!(
+            audio.random.next_long(),
+            expected_after_ui.next_long(),
+            "unseeded UI play must not advance audio.random"
+        );
         audio.stop_all();
     }
 

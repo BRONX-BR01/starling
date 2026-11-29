@@ -34,7 +34,9 @@ impl crate::game::ClientGame<'_> {
         let (volume, pitch) = if sound == sunrise_items::bundle::INSERT_FAIL {
             (1.0, 1.0)
         } else {
-            (0.8, 0.8 + self.common.world.random.next_float() * 0.4)
+            let roll = self
+                .with_lent_level_random(|game| game.client.particles.0.level_random().next_float());
+            (0.8, 0.8 + roll * 0.4)
         };
         self.play_client_player_sound(sound, volume, pitch);
     }
