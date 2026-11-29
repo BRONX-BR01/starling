@@ -1258,7 +1258,16 @@ impl crate::game::ClientGame<'_> {
                     }
                 }
                 if let Some(rgb) = outline {
-                    self.mark_outline(&out[entity_start..], rgb);
+                    match state.outline_layers() {
+                        None => self.mark_outline(&out[entity_start..], rgb),
+                        Some(outlined) => {
+                            let mut silhouette = Vec::new();
+                            for &copy in &copies {
+                                self.submit_item_world(&outlined, copy, packed, &mut silhouette);
+                            }
+                            self.mark_outline(&silhouette, rgb);
+                        }
+                    }
                     if let Some(((first, _, _), _)) = skinned {
                         let color = sunrise_client::mobs::render::abgr(rgb);
                         self.client
