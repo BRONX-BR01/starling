@@ -1448,6 +1448,9 @@ pub struct GlobalPos {
 /// The living entity holding the item (`ItemOwner`).
 #[derive(Clone, Debug, Default)]
 pub struct OwnerState {
+    /// Network entity ID of the actual entity holding or displaying this item, if any.
+    /// `None` for ownerless previews (GUI slots, block entities, fake items).
+    pub entity_id: Option<u32>,
     pub position: [f64; 3],
     pub visual_rotation_y_degrees: f32,
     pub entity_type: String,

@@ -1294,7 +1294,8 @@ impl crate::game::ClientGame<'_> {
                 });
             }
             // `extractItemGroupRenderState`: GROUND, seeded by the entity id.
-            let owner = owner_at([q.x, q.y, q.z], 0.0, "minecraft:item");
+            let mut owner = owner_at([q.x, q.y, q.z], 0.0, "minecraft:item");
+            owner.entity_id = Some(item.id);
             let state = self.resolve_item(
                 &item.stack,
                 DisplayContext::Ground,
