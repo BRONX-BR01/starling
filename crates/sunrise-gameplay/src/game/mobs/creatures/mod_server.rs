@@ -5029,6 +5029,10 @@ impl crate::game::ServerGame<'_> {
         self.player_view_body()
     }
 
+    #[expect(
+        clippy::needless_arbitrary_self_type,
+        reason = "Exclude the helper from replacement without forcing inlining"
+    )]
     fn player_view_body(self: &Self) -> Option<PlayerView> {
         if self.server.lan_acting_fake {
             return None;
@@ -5103,6 +5107,10 @@ impl crate::game::ServerGame<'_> {
                 .and_then(|id| self.mob_player_vehicle(id)),
         })
     }
+    #[expect(
+        clippy::needless_arbitrary_self_type,
+        reason = "Exclude the helper from replacement without forcing inlining"
+    )]
     pub(in crate::game) fn mob_player_vehicle(
         self: &Self,
         id: u32,

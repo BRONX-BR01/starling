@@ -133,6 +133,10 @@ impl ServerGame<'_> {
         views
     }
 
+    #[expect(
+        clippy::needless_arbitrary_self_type,
+        reason = "Exclude the helper from replacement without forcing inlining"
+    )]
     fn parked_guest_view(
         self: &Self,
         conn: u32,
