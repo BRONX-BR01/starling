@@ -79,7 +79,7 @@ enum ClientTick {
     Vault,
     Mod,
     /// No client ticker of its own (an animated one ticks by its block state).
-    None,
+    NoTicker,
 }
 
 #[cfg(feature = "client")]
@@ -120,7 +120,7 @@ impl ClientTick {
             | BlockEntity::StructureBlock(_)
             | BlockEntity::JigsawBlock(_)
             | BlockEntity::TestBlock(_)
-            | BlockEntity::TestInstanceBlock(_) => Self::None,
+            | BlockEntity::TestInstanceBlock(_) => Self::NoTicker,
         }
     }
 }
@@ -189,7 +189,7 @@ impl crate::game::ClientGame<'_> {
                         self.client_tick_mod_block_entity(level, key);
                     }
                 }
-                ClientTick::None => {}
+                ClientTick::NoTicker => {}
             }
         }
         self.finish_block_entity_anims();

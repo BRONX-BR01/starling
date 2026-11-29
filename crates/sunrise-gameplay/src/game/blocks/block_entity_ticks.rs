@@ -402,13 +402,12 @@ impl ServerGame<'_> {
             // `before` had the game: the entity it was asked about may be gone, another kind or a
             // mod's of another type.
             if S::RECHECK
-                && (!this.world.block_entities.is_live(ticker)
-                    || this
-                        .world
-                        .block_entities
-                        .get(&pos)
-                        .and_then(TickedKind::with_type)
-                        != Some((kind, mod_type)))
+                && this
+                    .world
+                    .block_entities
+                    .live_entity(ticker)
+                    .and_then(TickedKind::with_type)
+                    != Some((kind, mod_type))
             {
                 continue;
             }
