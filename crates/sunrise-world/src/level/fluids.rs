@@ -58,19 +58,34 @@ fn flowing_of(kind: FluidKind) -> FluidKind {
 /// the origin: no hashing and no allocation on the hot path. A position
 /// outside them is read uncached.
 struct SpreadContext {
+    kind: FluidKind,
     origin: BlockPos,
     states: [Option<BlockStateId>; SPREAD_CELLS],
     holes: [Option<bool>; SPREAD_CELLS],
+    /// The shallowest slope-search depth each cell was entered at in the current direction's
+    /// search (`u8::MAX`: not yet), so a deeper or equal revisit is skipped. Only filled when
+    /// `memoize_depth`.
+    visited: [u8; SPREAD_CELLS],
+    /// Whether the slope search skips cells it already entered at a shallower or equal depth.
+    /// The skip is sound when what leaves a cell depends only on that cell, which the fixed
+    /// rules of water and lava guarantee. A mod fluid's rules (`mod_rules`) and `fluid_passage`
+    /// are answered by listeners and parts, which are not required to, so it keeps the search
+    /// that visits a cell once per path and takes only the `limit` cut-off, which needs no such
+    /// assumption (a path at or past the best distance found cannot improve it).
+    memoize_depth: bool,
 }
 const SPREAD_REACH: i32 = 5;
 const SPREAD_SIDE: i32 = 2 * SPREAD_REACH + 1;
 const SPREAD_CELLS: usize = (SPREAD_SIDE * SPREAD_SIDE) as usize;
 impl SpreadContext {
-    fn new(origin: BlockPos) -> Self {
+    fn new(kind: FluidKind, origin: BlockPos) -> Self {
         Self {
+            kind,
             origin,
             states: [None; SPREAD_CELLS],
             holes: [None; SPREAD_CELLS],
+            visited: [u8::MAX; SPREAD_CELLS],
+            memoize_depth: kind.mod_fluid().is_none(),
         }
     }
     fn index(&self, pos: BlockPos) -> Option<usize> {
@@ -680,19 +695,16 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         }
         hole
     }
-    #[allow(clippy::too_many_arguments)]
     fn slope_distance(
         &mut self,
-        kind: FluidKind,
         pos: BlockPos,
         pass: i32,
         from: Direction,
         state: BlockStateId,
         context: &mut SpreadContext,
         mut limit: i32,
-        visited: &mut [u8; SPREAD_CELLS],
-        memoize_depth: bool,
     ) -> i32 {
+        let kind = context.kind;
         if pass >= limit {
             return limit;
         }
@@ -709,22 +721,21 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 }
                 let next_pass = pass + 1;
                 if next_pass < limit && pass < self.slope_find_distance(kind, test_pos) {
-                    if memoize_depth && let Some(i) = context.index(test_pos) {
-                        if visited[i] <= next_pass as u8 {
+                    if context.memoize_depth
+                        && let Some(i) = context.index(test_pos)
+                    {
+                        if context.visited[i] <= next_pass as u8 {
                             continue;
                         }
-                        visited[i] = next_pass as u8;
+                        context.visited[i] = next_pass as u8;
                     }
                     let distance = self.slope_distance(
-                        kind,
                         test_pos,
                         next_pass,
                         direction.opposite(),
                         test_state,
                         context,
                         limit,
-                        visited,
-                        memoize_depth,
                     );
                     limit = limit.min(distance);
                 }
@@ -742,7 +753,6 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let mut lowest = 1000;
         let mut result = Vec::new();
         let mut context: Option<SpreadContext> = None;
-        let memoize_depth = kind.mod_fluid().is_none();
         for direction in HORIZONTAL {
             let test_pos = rel(pos, direction);
             let test_state = self.state(test_pos);
@@ -761,26 +771,25 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 }
                 _ => continue,
             };
-            let context = context.get_or_insert_with(|| SpreadContext::new(pos));
+            let context = context.get_or_insert_with(|| SpreadContext::new(kind, pos));
             let distance = if self.context_is_hole(kind, context, test_pos) {
                 0
             } else {
                 // Only distances <= lowest can win or tie; anything >= lowest + 1 is discarded.
                 let limit = (lowest + 1).min(1000);
-                let mut visited = [u8::MAX; SPREAD_CELLS];
-                if memoize_depth && let Some(i) = context.index(test_pos) {
-                    visited[i] = 1;
+                context.visited = [u8::MAX; SPREAD_CELLS];
+                if context.memoize_depth
+                    && let Some(i) = context.index(test_pos)
+                {
+                    context.visited[i] = 1;
                 }
                 self.slope_distance(
-                    kind,
                     test_pos,
                     1,
                     direction.opposite(),
                     test_state,
                     context,
                     limit,
-                    &mut visited,
-                    memoize_depth,
                 )
             };
             if distance < lowest {
