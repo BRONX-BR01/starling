@@ -1651,6 +1651,7 @@ mod tests {
             vec![None; 2],
             None,
             Some(kind),
+            None,
         )
         .unwrap();
         let world = crate::world::World::new(sunrise_world::registry::BlockStateId(0), 0);
