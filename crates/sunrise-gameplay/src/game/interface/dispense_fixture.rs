@@ -517,6 +517,9 @@ impl crate::game::ServerGame<'_> {
             ));
         }
         // The block ticks left pending, for the cases that ask (`VanillaBlockUpdateOracle.pending`).
+        // The oracle level has tick containers for chunks -3..=3 only
+        // (`VanillaBlockUpdateOracle.build`) and `fixture_reset` loads -2..=2, so this window
+        // lists every tick either side can hold.
         if case["pending"].as_bool().unwrap_or(false) {
             let time = self.common.world.game_time;
             let table = &self.common.res.behaviours().table;

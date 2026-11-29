@@ -3,8 +3,7 @@
 //! `CommandBlock.setPlacedBy`. The load ends in `setAutomatic`, which schedules the first tick of a
 //! block that turns automatic while unpowered, chains aside (`scheduleTick`, after
 //! `markConditionMet`). So an Always Active block from Ctrl + Pick Block or `/give` runs once it is
-//! placed. Sunrise loaded the data without that tick, and the block sat idle until a redstone
-//! signal or an edit woke it.
+//! placed.
 use crate::game::{
     ServerGame, game_tests::tests::server_game,
     native_entity_refs::tests::prepare_entity_ticking_neighborhood,
