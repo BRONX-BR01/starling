@@ -143,6 +143,10 @@ impl From<InvalidTransactionContext> for crate::StorageError {
 ///   An already-queued journal keeps its earliest original state and is not queued a second time;
 ///   once dequeued to run its callback, a subsequent root transaction may queue it again.
 ///
+/// Journals revert in the order they were enlisted in a frame, innermost frame first. A panic in
+/// `revert_to_snapshot` or `on_root_commit` does not stop the other journals; the first panic is
+/// re-raised afterwards.
+///
 /// Implementations must not hold a borrowed store lock across `update_snapshots`,
 /// `revert_to_snapshot`, or `on_root_commit`.
 pub trait SnapshotJournal: 'static {
