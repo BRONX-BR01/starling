@@ -97,6 +97,7 @@ CAPTURE_ATTEMPTS = 3
 # after that quit (the save included), after SIGTERM to every process of the launch, and after SIGKILL to those left
 # (the kernel ends a killed process without its help; this last wait only bounds one stuck in the kernel). It is
 # also how long a sunrise-ctl that outlived its reply's timeout gets to exit once killed.
+# These are tooling bounds chosen here, not vanilla or NeoForge values.
 QUIT_REPLY_WAIT, QUIT_WAIT, TERM_WAIT, KILL_WAIT = 120, 60, 30, 10
 
 
@@ -1147,7 +1148,15 @@ def stop_game(proc, status_path=None, quit_wait=None, term_wait=None, kill_wait=
     if status_path is None:
         if _wait(proc, quit_wait):
             return []
-        for stop, wait in ((proc.terminate, term_wait), (proc.kill, kill_wait)):
+        def kill_group():
+            # 🤖 Agent: the game was started in its own session, so its group id is its pid: a child it left behind dies too.
+            if hasattr(os, "killpg"):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+
+        for stop, wait in ((proc.terminate, term_wait), (kill_group, kill_wait)):
             stop()
             if _wait(proc, wait):
                 return []
