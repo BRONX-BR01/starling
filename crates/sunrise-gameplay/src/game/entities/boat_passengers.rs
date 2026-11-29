@@ -191,17 +191,15 @@ impl crate::game::ServerGame<'_> {
         near.iter()
             .any(|&k| reach.may_meet(m, self.common.entities.carts[k as usize].bounds()))
     }
-    /// The players in boat `id`: the window's player (or the server player
-    /// acting as it) and the server's other players.
+    /// The players in boat `id`, every one the seat lookup lists (the acting one, the server's
+    /// other players and this game's own, in place or held out by a guest's turn).
     pub(in crate::game) fn boat_players(&self, id: u32) -> usize {
-        let guests = self.server.lan.as_ref().map_or(0, |h| {
-            h.hub
-                .guests
-                .iter()
-                .filter(|g| Some(g.conn) != self.server.lan_acting && g.vehicle == Some(id))
-                .count()
+        let mut players = 0;
+        self.any_player_passenger_seat(id, |_, _| {
+            players += 1;
+            false
         });
-        usize::from(self.common.riding == Some(id)) + guests
+        players
     }
     /// The mobs in boat `id`, in their seat order after the players
     /// (`Entity.addPassenger` puts a player first).
@@ -216,16 +214,25 @@ impl crate::game::ServerGame<'_> {
         let b = &self.common.entities.boats[i];
         self.seated_passenger_count(b.id) < b.max_passengers() && !b.under_water()
     }
-    /// Where the player in boat `i` sits: in the middle alone, in front of a
-    /// mob, behind a player who got in first (`getPassengers().indexOf`).
+    /// Where the player in place sits in boat `i` (`AbstractBoat.positionRider`).
     pub(in crate::game) fn server_player_boat_seat(&self, i: usize) -> Vec3 {
+        let rider = self.riding_player().map_or(u32::MAX, |(id, _)| id);
+        self.server_boat_seat_of(i, rider)
+    }
+    /// Where player `rider` sits in boat `i`: `getPassengerAttachmentPoint` at its own index in
+    /// `getPassengers` (the first passenger in front, the second behind), so two players never
+    /// share a seat. A rider not listed yet is placed as `Entity.addPassenger` will put it: ahead
+    /// of a first passenger that isn't a player, else last.
+    pub(in crate::game) fn server_boat_seat_of(&self, i: usize, rider: u32) -> Vec3 {
         let b = &self.common.entities.boats[i];
-        let players = self.boat_players(b.id);
-        // The seated list, with the rider counted before its own link exists.
-        let order = self.passenger_order(b.id);
-        let count = order.len() + usize::from(players == 0);
-        let own = self.riding_player().map(|(id, _)| id);
-        let index = order.iter().position(|&id| Some(id) == own).unwrap_or(0);
+        let seated = self.seated_passengers(b.id);
+        let (index, count) = match seated.iter().position(|&(_, id, _)| id == rider) {
+            Some(index) => (index, seated.len()),
+            None => match seated.first() {
+                Some(&(_, _, true)) => (seated.len(), seated.len() + 1),
+                _ => (0, seated.len() + 1),
+            },
+        };
         b.seat(index, count, false, PLAYER_RIDING_OFFSET, false)
     }
     /// `AbstractBoat.positionRider` for the acting player in boat `i`, at the mount and every tick
