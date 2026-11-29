@@ -591,6 +591,11 @@ pub(crate) fn run_with(
     options
         .mods
         .select(&std::env::current_dir()?, &early_settings.mods.enabled);
+    // Reconcile again once selected content packages are known so content dependents also keep
+    // their required built-ins enabled during startup admission.
+    options
+        .mods
+        .capture_code_switches(&early_settings.mods.disabled);
     mods::validate_startup_packages(&options.mods)?;
     let jar_store = sunrise_level::logging::game_home().join("jars");
     let admission = options.mods.admit_startup_packages(&jar_store)?;

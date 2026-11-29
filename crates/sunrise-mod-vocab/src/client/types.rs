@@ -1351,7 +1351,6 @@ impl InputType {
     }
 }
 
-/// Semantic kind of a focusable or clickable screen target
 /// The currently focused widget on the open screen
 /// (`ContainerEventHandler.getCurrentFocusPath()` + `AbstractSliderButton.canChangeValue`).
 #[derive(Clone, Copy, Debug, PartialEq)]
