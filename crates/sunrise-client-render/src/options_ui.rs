@@ -6798,12 +6798,16 @@ mod tests {
                 );
                 let key = format!("options.inactivityFpsLimit.{mode}.tooltip");
                 assert!(lang::has(&key));
+                // A hovered widget's tooltip, as `WidgetTooltipHolder` places it: vanilla's
+                // `MenuTooltipPositioner`, beside the pointer and kept clear of the widget
+                // vertically, not the plain pointer tooltip (#7411).
                 let mut expected = HudBatch::scratch([480, 480]);
-                ui::tooltip(
+                ui::tooltip_menu(
                     &mut expected,
                     &atlas,
                     &atlas.font.split(&tr(&key), 170.0),
                     cursor,
+                    [option.x, option.y, option.w, option.h],
                 );
                 assert!(!expected.vertices.is_empty());
                 assert_eq!(
