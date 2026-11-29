@@ -104,7 +104,7 @@ impl ClientGame<'_> {
                     let (level, item) = brighter(
                         lum,
                         [Some(&*dropped.stack.item), None],
-                        dropped.fire_ticks > 0,
+                        self.dropped_item_is_on_fire(dropped),
                     );
                     if level == 0 {
                         return None;

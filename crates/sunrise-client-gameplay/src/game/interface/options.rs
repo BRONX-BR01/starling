@@ -174,6 +174,22 @@ impl crate::game::ClientGame<'_> {
             self.native_settings_refresh(index);
         }
     }
+    /// Per-tick options work (`PackSelectionScreen.tick` at `PackSelectionScreen.java:175-180`):
+    /// polls the resource-pack and data-pack folder watchers outside `draw_options`.
+    pub(in crate::game::client_side) fn tick_options(&mut self) {
+        if self.client.screen != Screen::Options {
+            self.client.pack_folder = None;
+            return;
+        }
+        self.watch_pack_folder();
+        if self.client.chat_ui.options.page() == Page::Packs {
+            let size = self.gui_size();
+            self.client
+                .chat_ui
+                .options
+                .watch_data_packs(&self.client.gui.atlas, size);
+        }
+    }
     /// While the resource pack screen is open, `resourcepacks/` is looked at once a second
     /// and the list found again when its packs changed (`PackSelectionScreen.tick`'s
     /// watcher).
@@ -227,11 +243,6 @@ impl crate::game::ClientGame<'_> {
             self.client.chat_ui.options.discard_draw();
             return;
         }
-        self.watch_pack_folder();
-        let context = self.controller_settings_context();
-        if self.client.chat_ui.options.controller_open() {
-            self.client.chat_ui.options.set_controller_context(context);
-        }
         let output = self
             .client
             .renderer
@@ -257,18 +268,6 @@ impl crate::game::ClientGame<'_> {
             &self.client.gui.atlas,
             self.client.cursor,
         );
-        self.show_calibration((batch.width, batch.height));
-    }
-    fn controller_settings_context(&self) -> sunrise_client::controller_ui::Context {
-        sunrise_client::controller_ui::Context {
-            player: self.common.options.player_name(),
-            device: self.client.pad.0.device_or_virtual(),
-            detected: detected_controller_style(
-                self.client.pad.0.device.as_ref(),
-                self.client.pad.0.style,
-            ),
-            glyphs: self.client.chat_ui.options.pad_glyphs,
-        }
     }
     /// HDR calibration's test picture to the renderer, full screen while it runs: the
     /// window goes fullscreen for it and back after, as it was (maximized, say).
@@ -328,7 +327,11 @@ impl crate::game::ClientGame<'_> {
             if right {
                 return Ok(false);
             }
-            let (events, handled) = self.client.chat_ui.options.release_with_outcome();
+            let size = self.gui_size();
+            let mut ui = std::mem::take(&mut self.client.chat_ui.options);
+            let (events, handled) =
+                ui.release_with_outcome(&self.client.settings, &self.client.gui.atlas, size);
+            self.client.chat_ui.options = ui;
             self.handle_option_events(events)?;
             return Ok(handled);
         }
@@ -375,6 +378,11 @@ impl crate::game::ClientGame<'_> {
         key: KeyCode,
         text: Option<&str>,
     ) -> Result<bool> {
+        let handled = self.with_screen_input_overrides(|game| game.options_key_inner(key, text))?;
+        self.refresh_screen_widgets();
+        Ok(handled)
+    }
+    fn options_key_inner(&mut self, key: KeyCode, text: Option<&str>) -> Result<bool> {
         let size = self.gui_size();
         let shift = self.has_shift_down();
         let framebuffer = self.client.renderer.0.as_ref().map_or([1280, 720], |r| {
@@ -393,7 +401,6 @@ impl crate::game::ClientGame<'_> {
         );
         self.client.chat_ui.options = ui;
         self.handle_option_events(events)?;
-        self.refresh_screen_widgets();
         Ok(handled)
     }
     pub(in crate::game::client_side) fn options_key_released(
@@ -422,16 +429,6 @@ impl crate::game::ClientGame<'_> {
         )
     }
     pub(in crate::game::client_side) fn options_scroll(&mut self, amount: f32) -> Result<bool> {
-        if self.pad_stick_scroll() {
-            let size = self.gui_size();
-            self.client.chat_ui.options.scroll_at(
-                &self.client.settings,
-                size,
-                self.client.cursor,
-                amount,
-            );
-            return Ok(true);
-        }
         let framebuffer = self.client.renderer.0.as_ref().map_or([1280, 720], |r| {
             [r.config.width as i32, r.config.height as i32]
         });
@@ -941,44 +938,5 @@ impl crate::game::ClientGame<'_> {
                 );
             }
         }
-    }
-}
-
-/// The named device can be a connected pad that has not driven the game yet.
-fn detected_controller_style(
-    device: Option<&sunrise_client::controller_ui::Device>,
-    fallback: sunrise_client::gamepad::GlyphStyle,
-) -> sunrise_client::gamepad::GlyphStyle {
-    device.map_or(fallback, |d| {
-        sunrise_client::gamepad::GlyphStyle::of_device(d.vendor, d.product)
-    })
-}
-
-#[cfg(feature = "client")]
-#[cfg(test)]
-mod controller_context_tests {
-    use super::detected_controller_style;
-    use sunrise_client::{controller_ui::Device, gamepad::GlyphStyle};
-
-    #[test]
-    fn detected_style_follows_the_named_device_even_before_it_is_used() {
-        let mut device = Device {
-            name: "pad".into(),
-            vendor: Some(0x054c),
-            product: None,
-        };
-        assert_eq!(
-            detected_controller_style(Some(&device), GlyphStyle::Xbox),
-            GlyphStyle::PlayStation
-        );
-        device.vendor = Some(0x057e);
-        assert_eq!(
-            detected_controller_style(Some(&device), GlyphStyle::PlayStation),
-            GlyphStyle::Nintendo
-        );
-        assert_eq!(
-            detected_controller_style(None, GlyphStyle::PlayStation),
-            GlyphStyle::PlayStation
-        );
     }
 }
