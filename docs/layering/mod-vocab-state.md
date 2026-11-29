@@ -35,6 +35,7 @@ OUT_DIR file checked by the generator before writing it.
 
 | File and item | Type | Ownership | Reason |
 | --- | --- | --- | --- |
+| `__private.rs::REQUIRED_BUILTINS` | `std::sync::OnceLock<std::collections::BTreeSet<String>>` | set-once socket | Process state, not world or mod state: the IDs of linked built-in mods that startup auto-selected because an enabled mod requires them, set once at startup from the linked built-ins and read by live switch reconciliation to keep them active. |
 | `__private/platform.rs::PLATFORM` | `OnceLock<Platform>` | set-once socket | The engine keeps one provider of platform callbacks for registration and profiling; the provider is installed before engine startup. |
 | `block/fluid_capability.rs::BUCKET_IDS` | `std::sync::LazyLock<[crate::Identifier;3]>` | immutable lookup cache | Three vanilla bucket identifiers resolved once; no live registration or world state. |
 | `block/item_place.rs::fresh::NEXT` | `AtomicU64` | monotonic counter | Names lent scratch slots without reusing an identity after a transaction or host drops; it stores no stacks or world state. |

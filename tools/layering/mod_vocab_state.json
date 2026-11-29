@@ -1,4 +1,9 @@
 {
+  "__private.rs::REQUIRED_BUILTINS": {
+    "type": "std::sync::OnceLock<std::collections::BTreeSet<String>>",
+    "category": "set-once socket",
+    "reason": "Process state, not world or mod state: the IDs of linked built-in mods that startup auto-selected because an enabled mod requires them, set once at startup from the linked built-ins and read by live switch reconciliation to keep them active."
+  },
   "__private/platform.rs::PLATFORM": {
     "type": "OnceLock<Platform>",
     "category": "set-once socket",
