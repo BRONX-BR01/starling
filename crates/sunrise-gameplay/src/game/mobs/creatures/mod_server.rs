@@ -9596,4 +9596,4 @@ thread_local! {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub use borrowed_tick::BORROWED_MOB_YIELDS;
+pub use borrowed_tick::{BORROWED_MOB_REFRESHES, BORROWED_MOB_YIELDS, FORCE_LEGACY_MOB_REFRESH};

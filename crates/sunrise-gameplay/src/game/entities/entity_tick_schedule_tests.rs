@@ -1,0 +1,1590 @@
+use super::{
+    ServerGame,
+    creatures_server::{BORROWED_MOB_REFRESHES, BORROWED_MOB_YIELDS, FORCE_LEGACY_MOB_REFRESH},
+    dispense_fixture,
+    native_entity_refs::tests::{
+        bind_local_player, prepare_entity_ticking_neighborhood, with_game,
+    },
+};
+use mod_api::{
+    EntitySpawn, EntityTickPostEvent, EntityTickPreEvent, Flow, Hooks, HostSide, SpawnBody,
+};
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+use sunrise_core::{
+    geometry::Vec3,
+    nbt::{Tag, parse_snbt},
+    position::ChunkPos,
+    random::{LegacyRandom, LevelRandom, RandomSource},
+};
+use sunrise_gameplay_common::game::{
+    Dim,
+    chat_common::ChatCommonGameExt1 as _,
+    commands_common::{Target, target_id},
+    creatures::borrowed_tick::MobRefresh,
+    native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _,
+    test_fixtures::run_with_game_stack,
+};
+use sunrise_items::items::ItemStack;
+use sunrise_level::spans;
+use sunrise_sim::{
+    entities::ArmorStand,
+    entity_nbt::mob_to_nbt,
+    mobs::{Mob, Seen},
+    motion::PlayerMotion,
+};
+
+const ROW: &str = "schedule_fixture:row";
+const FALLING: &str = r#"{BlockState:{Name:"minecraft:sand"},Time:1}"#;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Event {
+    Pre(u32),
+    Post(u32),
+    Spawned(bool),
+    Moved([Option<bool>; 4]),
+    Edited(bool),
+}
+
+struct Birth {
+    after: u32,
+    kind: &'static str,
+    x: f64,
+    z: f64,
+    nbt: &'static str,
+}
+
+enum MobEdit {
+    Velocity(u32),
+    Invisible(u32),
+    Discard(u32),
+    Baby(u32),
+    Move(u32),
+    Transfer(u32),
+}
+
+#[derive(Default)]
+struct Schedule {
+    events: Vec<Event>,
+    cancel: Option<u32>,
+    births: Vec<Birth>,
+    samples: Vec<(u32, [u32; 4])>,
+    cut_markers: Vec<(u32, &'static str)>,
+    mob_edits: Vec<(u32, MobEdit)>,
+    refresh_samples: Option<Vec<(u32, [usize; 4])>>,
+}
+
+type Witness = Arc<Mutex<Schedule>>;
+
+struct Listen(Witness);
+
+#[mod_api::__subscriptions]
+impl Hooks for Listen {
+    fn register(&self, registrar: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        registrar
+            .declare_general_entity(
+                "row",
+                mod_api::GeneralEntityCategory::Misc,
+                0.8,
+                1.0,
+                None,
+                mod_api::GeneralSavePolicy::Save,
+                true,
+                false,
+                false,
+                None,
+                8,
+                3,
+                1,
+                &[],
+            )
+            .unwrap();
+    }
+
+    fn entity_tick_pre(&self, side: HostSide<'_>, event: &mut EntityTickPreEvent<'_>) -> Flow {
+        let HostSide::Server(host) = side else {
+            return Flow::Continue;
+        };
+        let mut witness = self.0.lock().unwrap();
+        witness.events.push(Event::Pre(event.entity));
+        if let Some(samples) = &mut witness.refresh_samples {
+            samples.push((event.entity, BORROWED_MOB_REFRESHES.get()));
+        }
+        if let Some((_, name)) = witness
+            .cut_markers
+            .iter()
+            .find(|(id, _)| *id == event.entity)
+        {
+            let _marker = spans::guard(name);
+        }
+        if let Some((_, bodies)) = witness.samples.iter().find(|(at, _)| *at == event.entity) {
+            let moved = bodies.map(|id| {
+                host.entity(id)
+                    .and_then(|entity| entity.position(host))
+                    .map(|position| position[1] < 100.0)
+            });
+            witness.events.push(Event::Moved(moved));
+        }
+        if witness.cancel == Some(event.entity) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn entity_tick_post(&self, side: HostSide<'_>, event: &mut EntityTickPostEvent<'_>) {
+        let HostSide::Server(host) = side else {
+            return;
+        };
+        let (births, edits) = {
+            let mut witness = self.0.lock().unwrap();
+            witness.events.push(Event::Post(event.entity));
+            let births = witness
+                .births
+                .extract_if(.., |birth| birth.after == event.entity)
+                .collect::<Vec<_>>();
+            let edits = witness
+                .mob_edits
+                .extract_if(.., |(after, _)| *after == event.entity)
+                .collect::<Vec<_>>();
+            (births, edits)
+        };
+        for (_, edit) in edits {
+            let changed = match edit {
+                MobEdit::Velocity(id) => host.entity(id).is_some_and(|entity| {
+                    entity.set_delta_movement(host, [0.125, 0.0, 0.0]).is_ok()
+                }),
+                MobEdit::Invisible(id) => host
+                    .entity(id)
+                    .is_some_and(|entity| entity.set_invisible(host, true)),
+                MobEdit::Discard(id) => host.entity(id).is_some_and(|entity| entity.discard(host)),
+                MobEdit::Move(id) => host.entity(id).is_some_and(|entity| {
+                    entity
+                        .move_by(host, [8.0, 0.0, 0.0], mod_api::MoveCause::SelfMovement)
+                        .is_ok_and(|moved| moved == [8.0, 0.0, 0.0])
+                }),
+                MobEdit::Transfer(id) => host.entity(id).is_some_and(|entity| {
+                    entity.teleport_to_level(host, "minecraft:the_nether", [2.5, 100.0, 2.5], None)
+                }),
+                MobEdit::Baby(id) => host
+                    .entity(id)
+                    .and_then(|entity| host.mob(entity))
+                    .is_some_and(|mob| mob.set_baby(host, true)),
+            };
+            self.0.lock().unwrap().events.push(Event::Edited(changed));
+        }
+        for birth in births {
+            let (Tag::Compound(nbt), _) = parse_snbt(birth.nbt).unwrap() else {
+                panic!("spawn data for {}", birth.kind);
+            };
+            let level = host.level(event.dimension).expect("open level");
+            let at = [birth.x, 100.0, birth.z];
+            let spawned = if birth.kind == ROW {
+                level.spawn_entity(host, ROW, at, &EntitySpawn::new(SpawnBody::General))
+            } else {
+                level
+                    .summon(host, birth.kind, at, nbt)
+                    .expect("summon from the tick callback")
+            };
+            let spawned = spawned.is_some();
+            self.0.lock().unwrap().events.push(Event::Spawned(spawned));
+        }
+    }
+}
+
+fn with_schedule(test: impl FnOnce(&mut ServerGame<'_>, &Witness) + Send + 'static) {
+    run_with_game_stack(move || {
+        let witness = Witness::default();
+        mod_platform::__private::initialize().expect("mod API runtime");
+        let _registration = mod_platform::__private::RegistrationGuard::open();
+        let entry = mod_api::ModEntry::new("schedule_fixture", Box::new(Listen(witness.clone())));
+        mod_platform::testing::with_mods(Arc::from([entry]), || {
+            with_level(|game| test(game, &witness));
+        });
+    });
+}
+
+fn with_level(test: impl FnOnce(&mut ServerGame<'_>)) {
+    with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.native_level_opened(Dim::Overworld);
+        game.build_registries();
+        game.reset_entity_residency();
+        prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 0));
+        game.set_difficulty_forced(2);
+        for command in ["forceload add 0 0", "gamerule spawn_mobs false"] {
+            assert!(game.as_console(|g| g.run_command(command)), "{command}");
+        }
+        game.sync_tick_chunks();
+        assert!(game.entity_ticking_area()(4, 4));
+        game.server.next_entity = 100;
+        test(game);
+    });
+}
+
+fn cast_bobber(game: &mut ServerGame<'_>) {
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(2.5, 100.0, 5.5)));
+    bind_local_player(game, 99, 99);
+    let rod = ItemStack::new("minecraft:fishing_rod", 1);
+    game.offhand = Some(rod.clone());
+    assert!(game.use_fishing_rod(&rod));
+    assert_eq!(game.hook.as_ref().unwrap().tick_count, 0);
+}
+
+fn summon(game: &mut ServerGame<'_>, kind: &str, x: f64, z: f64, nbt: &str) -> Target {
+    game.summon_with_nbt(kind, [x, 100.0, z], nbt)
+        .unwrap()
+        .unwrap_or_else(|| panic!("summon {kind}"))
+}
+
+fn spawn_row(game: &mut ServerGame<'_>, x: f64, z: f64) -> Target {
+    let level = game.level(game.dim.id()).expect("open level");
+    let row = game
+        .level_spawn_entity(
+            level,
+            ROW,
+            [x, 100.0, z],
+            &EntitySpawn::new(SpawnBody::General),
+        )
+        .expect("spawn general row");
+    Target::General(row.id())
+}
+
+fn id(target: Target) -> u32 {
+    target_id(target).expect("numbered entity")
+}
+
+fn marker(game: &mut ServerGame<'_>) -> u32 {
+    id(summon(game, "minecraft:marker", 0.5, 0.5, "{}"))
+}
+
+fn events(witness: &Witness) -> Vec<Event> {
+    std::mem::take(&mut witness.lock().unwrap().events)
+}
+
+fn turns(ids: &[u32]) -> Vec<Event> {
+    ids.iter()
+        .flat_map(|&id| [Event::Pre(id), Event::Post(id)])
+        .collect()
+}
+
+fn level_phases(game: &mut ServerGame<'_>, running: bool) -> Vec<&'static str> {
+    let _frame = spans::record_frame();
+    spans::take_raw();
+    game.tick_world(running).unwrap();
+    spans::take_raw()
+        .into_iter()
+        .filter(|span| span.depth == 0 || span.name.starts_with("marker_"))
+        .map(|span| span.name)
+        .collect()
+}
+
+#[test]
+#[ignore = "daily"]
+fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
+    with_schedule(|game, witness| {
+        let frame = id(summon(
+            game,
+            "minecraft:item_frame",
+            10.0,
+            8.0,
+            "{Facing:3b}",
+        ));
+        let painting = id(summon(game, "minecraft:painting", 12.0, 8.0, "{facing:0b}"));
+        let before_stands = marker(game);
+        let early_stand = id(summon(game, "minecraft:armor_stand", 3.5, 3.5, "{}"));
+        let before_boats = marker(game);
+        let boat = id(summon(game, "minecraft:oak_boat", 3.5, 8.5, "{}"));
+        let before_carts = marker(game);
+        let cart = id(summon(game, "minecraft:minecart", 7.5, 8.5, "{}"));
+        let before_fishing = marker(game);
+        cast_bobber(game);
+        let before_tridents = marker(game);
+        let trident = id(summon(game, "minecraft:trident", 13.5, 13.5, "{}"));
+        let before_rockets = marker(game);
+        summon(
+            game,
+            "minecraft:firework_rocket",
+            2.5,
+            12.5,
+            "{LifeTime:100}",
+        );
+        let before_items = marker(game);
+        let item = id(summon(
+            game,
+            "minecraft:item",
+            6.5,
+            12.5,
+            r#"{Item:{id:"minecraft:stone",count:1},PickupDelay:100s}"#,
+        ));
+        let before_mobs = marker(game);
+        assert!(game.as_console(|g| g.run_command("setblock 9 99 2 minecraft:stone")));
+        let shulker = id(summon(game, "minecraft:shulker", 9.5, 2.5, "{NoAI:1b}"));
+        let interleaved_stand = id(summon(game, "minecraft:armor_stand", 4.5, 4.5, "{}"));
+        let cow = id(summon(game, "minecraft:cow", 12.5, 2.5, "{NoAI:1b}"));
+        let before_projectiles = marker(game);
+        let arrow = id(summon(game, "minecraft:arrow", 13.5, 5.5, "{}"));
+        let before_general = marker(game);
+        let general = id(spawn_row(game, 7.5, 4.5));
+        let remainder = marker(game);
+
+        witness.lock().unwrap().births.extend([
+            Birth {
+                after: shulker,
+                kind: "minecraft:cow",
+                x: 14.5,
+                z: 2.5,
+                nbt: "{NoAI:1b}",
+            },
+            Birth {
+                after: shulker,
+                kind: "minecraft:arrow",
+                x: 14.5,
+                z: 6.5,
+                nbt: "{}",
+            },
+        ]);
+        witness.lock().unwrap().cut_markers.extend([
+            (before_fishing, "marker_before_fishing"),
+            (before_tridents, "marker_before_tridents"),
+            (before_rockets, "marker_before_rockets"),
+            (before_items, "marker_before_items"),
+        ]);
+        let yields_before = BORROWED_MOB_YIELDS.get();
+        let phases = level_phases(game, true);
+        let expected = [
+            turns(&[
+                painting,
+                frame,
+                before_stands,
+                early_stand,
+                before_boats,
+                boat,
+                before_carts,
+                cart,
+                before_fishing,
+                before_tridents,
+                trident,
+                before_rockets,
+                before_items,
+                item,
+                before_mobs,
+                shulker,
+            ]),
+            vec![Event::Spawned(true), Event::Spawned(true)],
+            turns(&[
+                interleaved_stand,
+                cow,
+                before_projectiles,
+                arrow,
+                before_general,
+                general,
+                remainder,
+            ]),
+        ]
+        .concat();
+        assert_eq!(events(witness), expected);
+        assert_eq!(game.entities.armor_stands[0].tick_count, 1);
+        assert_eq!(game.entities.armor_stands[1].tick_count, 1);
+        assert_eq!(game.entities.rockets[0].life, 1);
+        assert_eq!(game.hook.as_ref().unwrap().tick_count, 1);
+        assert_eq!(game.entities.dropped[0].ticks, 1);
+        assert!(BORROWED_MOB_YIELDS.get() - yields_before >= 5);
+
+        let phase_order = [
+            "mods_joins_flush",
+            "share_spawn_conditions",
+            "tick_effects",
+            "tick_using",
+            "postprocess_chunks",
+            "tick_lan_packets",
+            "tick_blocks",
+            "mods_joins_flush",
+            "lan_mark_synced",
+            "ordered_ticks",
+            "tick_paintings",
+            "tick_item_frames",
+            "ordered_ticks",
+            "tick_armor_stands",
+            "tick_cushions",
+            "portal_arrivals",
+            "vehicle_portals",
+            "ordered_ticks",
+            "tick_boats",
+            "ordered_ticks",
+            "tick_carts",
+            "tick_thunder",
+            "tick_lecterns",
+            "tick_maps",
+            "tick_bolts",
+            "marker_before_fishing",
+            "ordered_ticks",
+            "tick_fishing",
+            "marker_before_tridents",
+            "ordered_ticks",
+            "tick_tridents",
+            "marker_before_rockets",
+            "ordered_ticks",
+            "tick_rockets",
+            "tick_ominous_item_spawners",
+            "entity_portals",
+            "marker_before_items",
+            "ordered_ticks",
+            "tick_items",
+            "hoppers_catch_items",
+            "mods_leaves_flush",
+            "mods_joins_flush",
+            "touch_arrows",
+            "spawn_loaded_entities",
+            "ordered_ticks",
+            "tick_mobs",
+            "mods_leaves_flush",
+            "recheck_golem_openers",
+            "mod_viewers",
+            "ordered_ticks",
+            "tick_general",
+            "ordered_ticks",
+            "tick_experience",
+            "mods_leaves_flush",
+            "entity_portals",
+            "mods_joins_flush",
+            "mods_leaves_flush",
+            "tick_lan",
+            "tick_sleep",
+            "sleep_status",
+            "sleep_status",
+            "tick_end",
+            "end_gateways",
+            "end_gateways",
+            "ordered_ticks",
+            "late_wind_pushes",
+            "tick_moving_pistons",
+            "tick_block_entities",
+            "tick_sculk_entities",
+            "tick_sculk_blocks",
+            "tick_block_entity_servers",
+            "settle_hurt_teleports",
+            "tick_game_tests",
+            "publish_boss_bars",
+            "lan_note_joined",
+        ];
+        assert_eq!(phases, phase_order);
+
+        let joined_cow = game
+            .entities
+            .mobs
+            .iter()
+            .find(|m| m.id != shulker && m.id != cow)
+            .unwrap()
+            .id;
+        let joined_arrow = game
+            .entities
+            .projectiles
+            .iter()
+            .find(|p| p.id != arrow)
+            .unwrap()
+            .id;
+        game.tick_world(true).unwrap();
+        let resumed: Vec<_> = events(witness).into_iter().filter(|event| {
+            matches!(event, Event::Pre(id) | Event::Post(id) if [joined_cow, joined_arrow, before_projectiles, before_general].contains(id))
+        }).collect();
+        assert_eq!(
+            resumed,
+            turns(&[joined_cow, before_projectiles, joined_arrow, before_general])
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn general_roots_and_foreign_riders_keep_their_separate_walks_on_cancel() {
+    with_schedule(|game, witness| {
+        let boat = summon(game, "minecraft:oak_boat", 5.5, 10.5, "{}");
+        let foreign_second = spawn_row(game, 5.5, 10.5);
+        let foreign_first = spawn_row(game, 5.5, 10.5);
+        let sibling = spawn_row(game, 2.5, 2.5);
+        let child = spawn_row(game, 2.5, 2.5);
+        let grandchild = spawn_row(game, 2.5, 2.5);
+        let root = spawn_row(game, 2.5, 2.5);
+
+        for (rider, vehicle) in [
+            (foreign_first, boat),
+            (foreign_second, boat),
+            (child, root),
+            (grandchild, child),
+            (sibling, root),
+        ] {
+            assert!(
+                game.start_riding_target(rider, vehicle, true),
+                "{rider:?} -> {vehicle:?}"
+            );
+        }
+        witness.lock().unwrap().cancel = Some(id(root));
+        witness.lock().unwrap().births.push(Birth {
+            after: id(child),
+            kind: ROW,
+            x: 6.5,
+            z: 6.5,
+            nbt: "{}",
+        });
+
+        game.tick_world(true).unwrap();
+        assert_eq!(
+            events(witness),
+            [
+                turns(&[id(boat)]),
+                vec![Event::Pre(id(root))],
+                turns(&[id(child)]),
+                vec![Event::Spawned(true)],
+                turns(&[
+                    id(grandchild),
+                    id(sibling),
+                    id(foreign_first),
+                    id(foreign_second)
+                ]),
+            ]
+            .concat(),
+        );
+        let rows = &game.entities.general.rows;
+        assert_eq!(rows.len(), 7);
+        assert_eq!(
+            rows.iter().map(|r| r.tick_count).collect::<Vec<_>>(),
+            [1, 1, 1, 1, 1, 0, 0]
+        );
+        let joined = rows.last().unwrap().id;
+        witness.lock().unwrap().cancel = None;
+
+        game.tick_world(true).unwrap();
+        assert_eq!(
+            events(witness),
+            turns(&[
+                id(boat),
+                id(root),
+                id(child),
+                id(grandchild),
+                id(sibling),
+                joined,
+                id(foreign_first),
+                id(foreign_second)
+            ]),
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn boat_cursor_sees_its_append_and_painting_snapshot_defers_its_append() {
+    with_schedule(|game, witness| {
+        let first = id(summon(game, "minecraft:painting", 12.0, 8.0, "{facing:0b}"));
+        let second = id(summon(game, "minecraft:painting", 8.0, 8.0, "{facing:0b}"));
+        let boat = id(summon(game, "minecraft:oak_boat", 3.5, 8.5, "{}"));
+        witness.lock().unwrap().births.extend([
+            Birth {
+                after: first,
+                kind: "minecraft:painting",
+                x: 4.0,
+                z: 8.0,
+                nbt: "{facing:0b}",
+            },
+            Birth {
+                after: boat,
+                kind: "minecraft:oak_boat",
+                x: 8.5,
+                z: 12.5,
+                nbt: "{}",
+            },
+        ]);
+        game.tick_world(true).unwrap();
+        let painted = game.entities.paintings[2].id;
+        let afloat = game.entities.boats[1].id;
+        assert_eq!(
+            events(witness),
+            [
+                turns(&[first]),
+                vec![Event::Spawned(true)],
+                turns(&[second, boat]),
+                vec![Event::Spawned(true)],
+                turns(&[afloat]),
+            ]
+            .concat(),
+        );
+        assert_eq!(
+            game.entities
+                .paintings
+                .iter()
+                .map(|p| p.ticks)
+                .collect::<Vec<_>>(),
+            [1, 1, 0]
+        );
+
+        game.tick_world(true).unwrap();
+        assert_eq!(
+            events(witness),
+            turns(&[first, second, painted, boat, afloat])
+        );
+        assert_eq!(
+            game.entities
+                .paintings
+                .iter()
+                .map(|p| p.ticks)
+                .collect::<Vec<_>>(),
+            [2, 2, 1]
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn tnt_and_falling_blocks_wait_for_their_side_of_the_announcement_cut() {
+    with_schedule(|game, witness| {
+        game.server.ordered.announced = sunrise_sim::join_seq::JoinSeq::MAX;
+        let old_tnt = id(summon(game, "minecraft:tnt", 2.5, 2.5, "{fuse:80s}"));
+        let between_early = marker(game);
+        let old_fall = id(summon(game, "minecraft:falling_block", 5.5, 2.5, FALLING));
+        let frozen = level_phases(game, false);
+        assert!(frozen.contains(&"tick_lan"));
+        assert!(!frozen.contains(&"tick_end"));
+        assert_eq!(game.entities.tnts[0].fuse, 80);
+        assert_eq!(game.entities.falling[0].age, 1);
+        assert!(events(witness).is_empty());
+
+        let late_tnt = id(summon(game, "minecraft:tnt", 8.5, 2.5, "{fuse:80s}"));
+        let late_fall = id(summon(game, "minecraft:falling_block", 11.5, 2.5, FALLING));
+        let last_late_join = game.entities.falling[1].join;
+        let after_early = marker(game);
+        {
+            let mut witness = witness.lock().unwrap();
+            let bodies = [old_tnt, old_fall, late_tnt, late_fall];
+            witness
+                .samples
+                .extend([(between_early, bodies), (after_early, bodies)]);
+            witness.births.extend([
+                Birth {
+                    after: after_early,
+                    kind: "minecraft:tnt",
+                    x: 8.5,
+                    z: 8.5,
+                    nbt: "{fuse:80s}",
+                },
+                Birth {
+                    after: after_early,
+                    kind: "minecraft:falling_block",
+                    x: 11.5,
+                    z: 8.5,
+                    nbt: FALLING,
+                },
+            ]);
+        }
+
+        game.tick_world(true).unwrap();
+        assert_eq!(
+            events(witness),
+            [
+                Event::Pre(between_early),
+                Event::Moved([Some(true), Some(false), Some(false), Some(false)]),
+                Event::Post(between_early),
+                Event::Pre(after_early),
+                Event::Moved([Some(true), Some(true), Some(false), Some(false)]),
+                Event::Post(after_early),
+                Event::Spawned(true),
+                Event::Spawned(true),
+            ],
+        );
+        assert_eq!(
+            game.entities
+                .tnts
+                .iter()
+                .map(|t| t.fuse)
+                .collect::<Vec<_>>(),
+            [79, 79, 80]
+        );
+        assert_eq!(
+            game.entities
+                .falling
+                .iter()
+                .map(|f| f.age)
+                .collect::<Vec<_>>(),
+            [2, 2, 1]
+        );
+
+        // Airborne bodies do not interact here, so their clocks alone cannot reveal the final turn.
+        assert_eq!(game.server.ordered.done, Some(last_late_join));
+
+        witness.lock().unwrap().samples.clear();
+        game.tick_world(true).unwrap();
+        assert_eq!(events(witness), turns(&[between_early, after_early]));
+        assert_eq!(
+            game.entities
+                .tnts
+                .iter()
+                .map(|t| t.fuse)
+                .collect::<Vec<_>>(),
+            [78, 78, 79]
+        );
+        assert_eq!(
+            game.entities
+                .falling
+                .iter()
+                .map(|f| f.age)
+                .collect::<Vec<_>>(),
+            [3, 3, 2]
+        );
+        assert!(!mod_api::__private::mods().is_empty());
+        prepare_landings(game);
+        game.tick_world(true).unwrap();
+        assert_eq!(game.entities.falling.len(), 3);
+        assert_landings(game);
+    });
+}
+
+fn prepare_landings(game: &mut ServerGame<'_>) {
+    for x in [2, 5] {
+        let support = format!("setblock {x} 99 13 minecraft:stone");
+        assert!(game.as_console(|g| g.run_command(&support)));
+        summon(
+            game,
+            "minecraft:falling_block",
+            f64::from(x) + 0.5,
+            13.5,
+            FALLING,
+        );
+    }
+}
+
+fn assert_landings(game: &ServerGame<'_>) {
+    let sand = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:sand")
+        .unwrap();
+    assert_eq!(
+        [game.world.block(2, 100, 13), game.world.block(5, 100, 13)],
+        [sand, sand]
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn quiet_batches_tick_each_live_row_and_compact_landed_blocks() {
+    run_with_game_stack(|| {
+        mod_platform::testing::with_mods(Arc::from([]), || {
+            with_level(|game| {
+                assert!(mod_api::__private::mods().is_empty());
+                for x in [3.0, 7.0] {
+                    summon(game, "minecraft:painting", x, 6.0, "{facing:0b}");
+                    summon(game, "minecraft:item_frame", x, 9.0, "{Facing:3b}");
+                    summon(game, "minecraft:trident", x, 12.0, "{}");
+                }
+                assert!(game.as_console(|g| g.run_command("setblock 9 99 2 minecraft:stone")));
+                summon(game, "minecraft:shulker", 9.5, 2.5, "{NoAI:1b}");
+                summon(game, "minecraft:armor_stand", 4.5, 4.5, "{}");
+                summon(game, "minecraft:cow", 12.5, 2.5, "{NoAI:1b}");
+                prepare_landings(game);
+
+                let yields_before = BORROWED_MOB_YIELDS.get();
+                let phases = level_phases(game, true);
+                let batches = [
+                    "tick_paintings",
+                    "tick_item_frames",
+                    "tick_armor_stands",
+                    "tick_tridents",
+                    "tick_mobs",
+                    "tick_end",
+                ];
+                assert_eq!(
+                    phases
+                        .into_iter()
+                        .filter(|name| batches.contains(name))
+                        .collect::<Vec<_>>(),
+                    batches
+                );
+                assert_eq!(
+                    game.entities
+                        .paintings
+                        .iter()
+                        .map(|p| p.ticks)
+                        .collect::<Vec<_>>(),
+                    [1, 1]
+                );
+                assert_eq!(
+                    game.entities
+                        .item_frames
+                        .iter()
+                        .map(|f| f.ticks)
+                        .collect::<Vec<_>>(),
+                    [1, 1]
+                );
+                assert_eq!(
+                    game.entities
+                        .tridents
+                        .iter()
+                        .map(|t| t.age)
+                        .collect::<Vec<_>>(),
+                    [1, 1]
+                );
+                assert_eq!(game.entities.armor_stands[0].tick_count, 1);
+                assert_eq!(BORROWED_MOB_YIELDS.get() - yields_before, 1);
+                assert!(game.entities.falling.is_empty());
+                assert_landings(game);
+            });
+        })
+    });
+}
+
+const QUIET_MOB: &str = "{NoAI:1b,NoGravity:1b,PersistenceRequired:1b}";
+const QUIET_STAND: &str = "{NoGravity:1b}";
+
+fn projection_items(game: &mut ServerGame<'_>, field_backed: bool) {
+    assert!(game.server.world_tables.0.as_ref().is_none());
+    let items = game.common.res.shared_items();
+    game.common.server_items = field_backed.then(|| Arc::clone(&items));
+    assert!(std::ptr::eq(game.common.res.items(), items.as_ref()));
+    game.world.random = LevelRandom::for_level(LegacyRandom::new(173));
+    assert!(game.as_console(|g| g.run_command("gamerule random_tick_speed 0")));
+}
+
+fn reseed_entities(game: &mut ServerGame<'_>) {
+    for mob in &mut game.entities.mobs {
+        mob.random = LegacyRandom::new(i64::from(mob.id));
+    }
+    for stand in &mut game.entities.armor_stands {
+        stand.random = LegacyRandom::new(i64::from(stand.id));
+    }
+}
+
+struct ProjectionOutcome {
+    mobs: Vec<(u32, u32, Tag, Seen, [i64; 2])>,
+    level_random: [i64; 2],
+}
+
+impl ProjectionOutcome {
+    fn read(game: &ServerGame<'_>) -> Self {
+        let items = game.common.res.items();
+        Self {
+            mobs: game
+                .entities
+                .mobs
+                .iter()
+                .map(|mob| {
+                    let mut random = mob.random.clone();
+                    let mut seen = mob.seen(None, items);
+                    // Absolute section serials are allocated process-wide.
+                    seen.section.1 = 0;
+                    (
+                        mob.id,
+                        mob.age,
+                        mob_to_nbt(mob, [0, 0, 0, mob.id as i32], None, None, |_| None, items),
+                        seen,
+                        std::array::from_fn(|_| random.next_long()),
+                    )
+                })
+                .collect(),
+            level_random: {
+                let mut random = game.world.random.clone();
+                std::array::from_fn(|_| random.next_long())
+            },
+        }
+    }
+
+    fn assert_same(&self, legacy: &Self) {
+        assert_eq!(self.level_random, legacy.level_random);
+        assert_eq!(self.mobs.len(), legacy.mobs.len());
+        for ((id, age, saved, seen, rng), (old_id, old_age, old_saved, old_seen, old_rng)) in
+            self.mobs.iter().zip(&legacy.mobs)
+        {
+            assert_eq!((id, age, rng), (old_id, old_age, old_rng));
+            assert_eq!(saved, old_saved, "mob {id}");
+            assert_eq!(seen.kind.id, old_seen.kind.id);
+            let mut seen = seen.clone();
+            seen.kind = Arc::clone(&old_seen.kind);
+            seen.assert_same_projection(old_seen);
+        }
+    }
+}
+
+fn ordered_projection_outcome(
+    game: &mut ServerGame<'_>,
+    witness: &Witness,
+    field_backed: bool,
+    legacy: bool,
+) -> (ProjectionOutcome, u64) {
+    projection_items(game, field_backed);
+    assert!(game.as_console(|g| g.run_command("setblock 2 99 2 minecraft:stone")));
+    let shulker = id(summon(game, "minecraft:shulker", 2.5, 2.5, QUIET_MOB));
+    let mut expected = vec![shulker];
+    let mut mobs = vec![shulker];
+    for x in [5.5, 8.5, 11.5] {
+        expected.push(id(summon(
+            game,
+            "minecraft:armor_stand",
+            x,
+            5.5,
+            QUIET_STAND,
+        )));
+        let pig = id(summon(game, "minecraft:pig", x, 2.5, QUIET_MOB));
+        expected.push(pig);
+        mobs.push(pig);
+    }
+    reseed_entities(game);
+    let before = game.entities.mobs.stamp();
+    let counts = refresh_counts(legacy, || game.tick_world(true).unwrap());
+    let expected_counts = if field_backed && !legacy {
+        [1, 0, 2, 0]
+    } else {
+        [0, 3, 0, 0]
+    };
+    assert_eq!(counts, expected_counts, "clean-cut refresh classes");
+    let writes = game
+        .entities
+        .mobs
+        .stamp()
+        .writes_since(before)
+        .expect("same resident mob list");
+    assert_eq!(events(witness), turns(&expected));
+    assert_eq!(
+        game.entities
+            .mobs
+            .iter()
+            .map(|mob| mob.id)
+            .collect::<Vec<_>>(),
+        mobs
+    );
+    assert!(
+        game.entities
+            .armor_stands
+            .iter()
+            .all(|stand| stand.tick_count == 1)
+    );
+    (ProjectionOutcome::read(game), writes)
+}
+
+#[test]
+#[ignore = "daily"]
+fn clean_mob_cuts_match_legacy_refreshes() {
+    run_with_game_stack(|| {
+        let witness = Witness::default();
+        mod_platform::__private::initialize().expect("mod API runtime");
+        let _registration = mod_platform::__private::RegistrationGuard::open();
+        let entry = mod_api::ModEntry::new("schedule_fixture", Box::new(Listen(witness.clone())));
+        mod_platform::testing::with_mods(Arc::from([entry]), || {
+            let mut legacy = None;
+            with_level(|game| {
+                legacy = Some(ordered_projection_outcome(game, &witness, true, true))
+            });
+            let legacy = legacy.unwrap();
+            with_level(|game| {
+                let (active, writes) = ordered_projection_outcome(game, &witness, true, false);
+                active.assert_same(&legacy.0);
+                assert_eq!(writes, legacy.1, "mob list writes across clean stand cuts");
+            });
+            with_level(|game| {
+                ordered_projection_outcome(game, &witness, false, false)
+                    .0
+                    .assert_same(&legacy.0)
+            });
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn mob_cuts_keep_callback_edits_removals_and_births() {
+    with_schedule(|game, witness| {
+        projection_items(game, true);
+        assert!(game.as_console(|g| g.run_command("setblock 2 99 2 minecraft:stone")));
+        let shulker = id(summon(game, "minecraft:shulker", 2.5, 2.5, QUIET_MOB));
+        let pig = id(summon(game, "minecraft:pig", 4.5, 2.5, QUIET_MOB));
+        let horse = id(summon(game, "minecraft:horse", 7.5, 2.5, QUIET_MOB));
+        let removed = id(summon(game, "minecraft:cow", 13.5, 2.5, QUIET_MOB));
+        let mut expected = turns(&[shulker, pig, horse, removed]);
+        let mut cuts = Vec::new();
+        let mut tails = Vec::new();
+        for x in [1.5, 3.5, 5.5, 7.5, 9.5, 11.5, 13.5, 15.5] {
+            let stand = id(summon(game, "minecraft:armor_stand", x, 6.5, QUIET_STAND));
+            let tail = id(summon(game, "minecraft:pig", x, 10.5, QUIET_MOB));
+            expected.extend(turns(&[stand]));
+            match cuts.len() {
+                1..=4 | 6 => expected.push(Event::Edited(true)),
+                5 => expected.push(Event::Spawned(true)),
+                _ => {}
+            }
+            expected.extend(turns(&[tail]));
+            cuts.push(stand);
+            tails.push(tail);
+        }
+        let wide = game.entities.mobs[2]
+            .seen(None, game.common.res.items())
+            .bounds;
+        {
+            let mut record = witness.lock().unwrap();
+            record.refresh_samples = Some(Vec::new());
+            record.mob_edits.extend([
+                (cuts[1], MobEdit::Velocity(pig)),
+                (cuts[2], MobEdit::Invisible(pig)),
+                (cuts[3], MobEdit::Baby(horse)),
+                (cuts[4], MobEdit::Discard(removed)),
+                (cuts[6], MobEdit::Invisible(pig)),
+            ]);
+            record.births.push(Birth {
+                after: cuts[5],
+                kind: "minecraft:pig",
+                x: 4.5,
+                z: 14.5,
+                nbt: QUIET_MOB,
+            });
+        }
+        game.tick_world(true).unwrap();
+        assert_eq!(events(witness), expected);
+        let samples = witness.lock().unwrap().refresh_samples.take().unwrap();
+        let at = |id| samples.iter().find(|(target, _)| *target == id).unwrap().1;
+        let classes = [
+            Some(MobRefresh::Baseline),
+            Some(MobRefresh::Repaired),
+            Some(MobRefresh::Full),
+            Some(MobRefresh::Full),
+            None,
+            Some(MobRefresh::Full),
+            Some(MobRefresh::Full),
+            Some(MobRefresh::Reused),
+        ];
+        for ((stand, next), class) in cuts.into_iter().zip(tails).zip(classes) {
+            let before = at(stand);
+            let after = at(next);
+            let counts = std::array::from_fn(|i| after[i] - before[i]);
+            assert_eq!(counts.iter().sum::<usize>(), 1, "stand {stand}: {counts:?}");
+            if let Some(class) = class {
+                assert_eq!(refresh_count(counts, class), 1, "stand {stand}: {counts:?}");
+            } else {
+                assert_eq!(
+                    refresh_count(counts, MobRefresh::Reused),
+                    0,
+                    "discarded mob"
+                );
+            }
+        }
+        let pig = game.entities.mobs.iter().find(|mob| mob.id == pig).unwrap();
+        assert_eq!(pig.velocity.x.to_bits(), 0.125_f64.to_bits());
+        assert!(pig.seen(None, game.common.res.items()).invisible);
+        let horse = game
+            .entities
+            .mobs
+            .iter()
+            .find(|mob| mob.id == horse)
+            .unwrap();
+        let horse = horse.seen(None, game.common.res.items());
+        assert!(horse.baby);
+        let narrow = horse.bounds;
+        assert!(narrow.size().x < wide.size().x);
+        assert!(
+            game.entities
+                .mobs
+                .iter()
+                .all(|mob| mob.id != removed || mob.removed)
+        );
+        let child = game
+            .entities
+            .mobs
+            .iter()
+            .find(|mob| mob.position.z == 14.5)
+            .unwrap();
+        assert_eq!(child.age, 0);
+    });
+}
+
+fn refresh_counts(legacy: bool, run: impl FnOnce()) -> [usize; 4] {
+    struct RestoreLegacyMode(bool);
+    impl Drop for RestoreLegacyMode {
+        fn drop(&mut self) {
+            FORCE_LEGACY_MOB_REFRESH.set(self.0);
+        }
+    }
+
+    let before = BORROWED_MOB_REFRESHES.get();
+    let _restore = RestoreLegacyMode(FORCE_LEGACY_MOB_REFRESH.replace(legacy));
+    run();
+    let after = BORROWED_MOB_REFRESHES.get();
+    std::array::from_fn(|i| after[i] - before[i])
+}
+
+fn refresh_count(counts: [usize; 4], refresh: MobRefresh) -> usize {
+    counts[match refresh {
+        MobRefresh::Baseline => 0,
+        MobRefresh::Full => 1,
+        MobRefresh::Reused => 2,
+        MobRefresh::Repaired => 3,
+    }]
+}
+
+#[test]
+#[ignore = "daily"]
+fn built_in_stand_effects_between_mob_turns() {
+    const FROST_BOOTS: &str = r#"{equipment:{feet:{id:"minecraft:leather_boots",count:1,components:{"minecraft:enchantments":{"minecraft:frost_walker":2}}}}}"#;
+    run_with_game_stack(|| {
+        mod_platform::testing::with_mods(Arc::from([]), || {
+            with_level(|game| {
+                projection_items(game, true);
+                for command in [
+                    "setblock 2 99 2 minecraft:stone",
+                    "setblock 5 99 5 minecraft:stone",
+                    "fill 8 98 8 12 98 12 minecraft:stone",
+                    "fill 8 99 8 12 99 12 minecraft:water",
+                    "setblock 10 99 10 minecraft:stone",
+                    "setblock 14 99 4 minecraft:stone",
+                    "setblock 14 100 4 minecraft:turtle_egg[eggs=4]",
+                ] {
+                    assert!(game.as_console(|g| g.run_command(command)), "{command}");
+                }
+                summon(game, "minecraft:shulker", 2.5, 2.5, QUIET_MOB);
+                summon(game, "minecraft:warden", 5.5, 8.5, QUIET_MOB);
+                summon(game, "minecraft:armor_stand", 3.5, 6.5, QUIET_STAND);
+                summon(game, "minecraft:pig", 2.5, 11.5, QUIET_MOB);
+                summon(game, "minecraft:armor_stand", 5.5, 5.5, "{}");
+                game.entities.armor_stands[1].velocity.y = -0.25;
+                game.entities.armor_stands[1].enchantment_fall_distance = 1.0;
+                summon(game, "minecraft:pig", 5.5, 11.5, QUIET_MOB);
+                summon(game, "minecraft:armor_stand", 10.5, 10.5, FROST_BOOTS);
+                game.entities.armor_stands[2].velocity.y = -0.25;
+                game.entities.armor_stands[2].enchantment_fall_distance = 1.0;
+                summon(game, "minecraft:pig", 9.5, 14.5, QUIET_MOB);
+                game.summon_with_nbt("minecraft:armor_stand", [14.5, 100.5, 4.5], "{}")
+                    .unwrap()
+                    .expect("stand above the eggs");
+                summon(game, "minecraft:pig", 13.5, 11.5, QUIET_MOB);
+
+                reseed_entities(game);
+                let eggs = game.world.block(14, 100, 4);
+                dispense_fixture::start_recording();
+                let counts = refresh_counts(false, || game.tick_world(true).unwrap());
+                let effects = dispense_fixture::stop_recording();
+                assert!(
+                    effects
+                        .iter()
+                        .any(|line| line == "G 5,100,5 minecraft:hit_ground"),
+                    "{effects:?}"
+                );
+                assert_eq!(refresh_count(counts, MobRefresh::Baseline), 1);
+                assert!(
+                    refresh_count(counts, MobRefresh::Repaired) >= 1,
+                    "{counts:?}"
+                );
+                assert!(game.entities.armor_stands[1].ground.on_ground);
+                assert_eq!(
+                    game.pack
+                        .assets
+                        .registry
+                        .state(game.world.block(11, 99, 10))
+                        .unwrap()
+                        .name,
+                    "minecraft:frosted_ice",
+                );
+                for _ in 0..500 {
+                    if game.world.block(14, 100, 4) != eggs {
+                        break;
+                    }
+                    game.tick_world(true).unwrap();
+                }
+                assert_ne!(game.world.block(14, 100, 4), eggs);
+            });
+        });
+    });
+}
+
+fn direct_bench_bodies(game: &mut ServerGame<'_>, mobs: usize, stands: usize, cuts: usize) {
+    let shulker = game
+        .common
+        .res
+        .mob_types()
+        .get("minecraft:shulker")
+        .unwrap()
+        .clone();
+    let pig = game
+        .common
+        .res
+        .mob_types()
+        .get("minecraft:pig")
+        .unwrap()
+        .clone();
+    let position = |i: usize| {
+        Vec3::new(
+            0.5 + 2.0 * (i % 32) as f64,
+            100.0 + 4.0 * (i / 1024) as f64,
+            0.5 + 2.0 * (i / 32 % 32) as f64,
+        )
+    };
+    let insert_stand = |game: &mut ServerGame<'_>, stand_index| {
+        game.server.next_entity += 1;
+        let id = game.server.next_entity;
+        let mut stand = ArmorStand::new(id, position(stand_index + 2048), 0.0);
+        stand.no_gravity = true;
+        stand.random = LegacyRandom::new(i64::from(id));
+        game.entities.armor_stands.push(stand);
+    };
+    let mut stand_index = 0;
+    for i in 0..mobs {
+        if i > 0 && i <= cuts {
+            let end = stands * i / cuts;
+            while stand_index < end {
+                insert_stand(game, stand_index);
+                stand_index += 1;
+            }
+        }
+        game.server.next_entity += 1;
+        let id = game.server.next_entity;
+        let kind = if i == 0 {
+            Arc::clone(&shulker)
+        } else {
+            Arc::clone(&pig)
+        };
+        let mut mob =
+            Mob::with_random(id, kind, position(i), 0.0, LegacyRandom::new(i64::from(id)));
+        mob.no_ai = true;
+        mob.persistent = true;
+        mob.no_gravity = true;
+        game.entities.mobs.push(mob);
+    }
+    for i in stand_index..stands {
+        insert_stand(game, i);
+    }
+}
+
+fn measure_mob_cuts(
+    mobs: usize,
+    stands: usize,
+    cuts: usize,
+    legacy: bool,
+) -> (f64, ProjectionOutcome) {
+    const WARMUP: usize = 200;
+    const TICKS: usize = 200;
+    let mut result = None;
+    with_level(|game| {
+        projection_items(game, true);
+        assert!(game.player.is_none());
+        for z in [0, 3] {
+            for x in [0, 3] {
+                prepare_entity_ticking_neighborhood(game, ChunkPos::new(x, z));
+            }
+        }
+        for command in [
+            "forceload add -16 -16 79 79",
+            "setblock 0 99 0 minecraft:stone",
+        ] {
+            assert!(game.as_console(|g| g.run_command(command)), "{command}");
+        }
+        game.sync_tick_chunks();
+        assert!(game.entity_ticking_area()(62, 62));
+        direct_bench_bodies(game, mobs, stands, cuts);
+        refresh_counts(legacy, || {
+            for _ in 0..WARMUP {
+                game.tick_world(true).unwrap();
+            }
+        });
+
+        let before = BORROWED_MOB_YIELDS.get();
+        let mut elapsed = 0.0;
+        let counts = refresh_counts(legacy, || {
+            let start = Instant::now();
+            for _ in 0..TICKS {
+                game.tick_world(true).unwrap();
+            }
+            elapsed = start.elapsed().as_secs_f64();
+        });
+        assert_eq!(game.entities.mobs.len(), mobs);
+        assert_eq!(game.entities.armor_stands.len(), stands);
+        assert!(
+            game.entities
+                .armor_stands
+                .iter()
+                .all(|stand| stand.tick_count == (WARMUP + TICKS) as i32)
+        );
+        assert_eq!(BORROWED_MOB_YIELDS.get() - before, cuts * TICKS);
+        let expected = match (legacy, cuts) {
+            (_, 0) => [0, 0, 0, 0],
+            (true, _) => [0, cuts * TICKS, 0, 0],
+            (false, _) => [TICKS, 0, (cuts - 1) * TICKS, 0],
+        };
+        assert_eq!(counts, expected);
+        let per_tick_us = elapsed * 1_000_000.0 / TICKS as f64;
+        println!(
+            "M={mobs} S={stands} K={cuts} legacy={legacy} us/tick={per_tick_us:.2} refreshes={counts:?}"
+        );
+        result = Some((per_tick_us, ProjectionOutcome::read(game)));
+    });
+    result.unwrap()
+}
+
+#[inline(always)]
+fn measure_mob_no_cut_controls() {
+    for mobs in [250, 1000, 2000] {
+        for stands in [0, 1000] {
+            let mut samples = [0.0; 5];
+            for sample in &mut samples {
+                *sample = measure_mob_cuts(mobs, stands, 0, false).0;
+            }
+            samples.sort_by(f64::total_cmp);
+            println!(
+                "no cuts M={mobs} S={stands} median us/tick={:.2} samples={samples:.2?}",
+                samples[2]
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+#[inline(always)]
+fn measure_mob_projection_cuts() {
+    if std::env::var_os("SUNRISE_MEASURE_MOB_CUTS").is_none() {
+        return;
+    }
+    run_with_game_stack(|| {
+        mod_platform::testing::with_mods(Arc::from([]), || {
+            measure_mob_no_cut_controls();
+            for (mobs, cuts) in [
+                (250, &[100][..]),
+                (1000, &[100, 500]),
+                (2000, &[100, 500, 1000]),
+            ] {
+                let stands = 1000;
+                let mut unmixed = (0.0, 0.0);
+                let mut first = (0.0, 0.0);
+                for k in [0, 1].into_iter().chain(cuts.iter().copied()) {
+                    let (active_us, active) = measure_mob_cuts(mobs, stands, k, false);
+                    let (legacy_us, legacy) = measure_mob_cuts(mobs, stands, k, true);
+                    active.assert_same(&legacy);
+                    match k {
+                        0 => unmixed = (active_us, legacy_us),
+                        1 => {
+                            first = (active_us, legacy_us);
+                            println!(
+                                "M={mobs} K1−K0 us/tick active={:.2} legacy={:.2}",
+                                active_us - unmixed.0,
+                                legacy_us - unmixed.1,
+                            );
+                        }
+                        _ => println!(
+                            "M={mobs} K={k} (K−1) slope us/cut active={:.2} legacy={:.2}",
+                            (active_us - first.0) / (k - 1) as f64,
+                            (legacy_us - first.1) / (k - 1) as f64,
+                        ),
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn seed_shulker_cut(game: &mut ServerGame<'_>) {
+    projection_items(game, true);
+    assert!(game.as_console(|g| g.run_command("setblock 2 99 2 minecraft:stone")));
+    summon(game, "minecraft:shulker", 2.5, 2.5, QUIET_MOB);
+    summon(game, "minecraft:armor_stand", 2.5, 7.5, QUIET_STAND);
+}
+
+#[test]
+#[ignore = "daily"]
+fn mob_projection_repairs_a_move_across_grid_columns() {
+    with_schedule(|game, witness| {
+        seed_shulker_cut(game);
+        let moved = id(summon(game, "minecraft:pig", 3.5, 11.5, QUIET_MOB));
+        game.entities.mobs[1].no_physics = true;
+        let cut = id(summon(game, "minecraft:armor_stand", 7.5, 7.5, QUIET_STAND));
+        summon(game, "minecraft:pig", 14.5, 2.5, QUIET_MOB);
+        witness
+            .lock()
+            .unwrap()
+            .mob_edits
+            .push((cut, MobEdit::Move(moved)));
+        let counts = refresh_counts(false, || game.tick_world(true).unwrap());
+        assert!(
+            events(witness).contains(&Event::Edited(true)),
+            "cross-column move"
+        );
+        let mob = game
+            .entities
+            .mobs
+            .iter()
+            .find(|mob| mob.id == moved)
+            .unwrap();
+        assert_eq!(mob.position.x, 11.5, "cross-column destination");
+        assert_eq!(counts, [1, 0, 0, 1], "cross-column repair");
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn mob_projection_reuse_shrinks_grid_reach_after_a_mob_turn() {
+    with_schedule(|game, _| {
+        seed_shulker_cut(game);
+        let fish = id(summon(game, "minecraft:pufferfish", 7.5, 11.5, QUIET_MOB));
+        summon(game, "minecraft:armor_stand", 7.5, 7.5, QUIET_STAND);
+        summon(game, "minecraft:pig", 14.5, 2.5, QUIET_MOB);
+        for mob in &mut game.entities.mobs {
+            if mob.id == fish {
+                Arc::make_mut(&mut mob.kind).width = 2.0;
+                mob.extra.size = 2;
+                mob.extra.counter2 = 61;
+            }
+        }
+        let before = game
+            .entities
+            .mobs
+            .iter()
+            .find(|mob| mob.id == fish)
+            .unwrap()
+            .bounds()
+            .size()
+            .x;
+        let counts = refresh_counts(false, || game.tick_world(true).unwrap());
+        let fish = game
+            .entities
+            .mobs
+            .iter()
+            .find(|mob| mob.id == fish)
+            .unwrap();
+        assert_eq!(fish.extra.size, 1, "pufferfish deflated");
+        assert!(fish.bounds().size().x < before, "the widest mob shrank");
+        assert_eq!(counts, [1, 0, 1, 0], "shrink before reuse");
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn mob_projection_keeps_the_riders_grant_to_the_next_owner() {
+    run_with_game_stack(|| {
+        mod_platform::testing::with_mods(Arc::from([]), || {
+            with_level(|game| {
+                seed_shulker_cut(game);
+                let rider = id(summon(
+                    game,
+                    "minecraft:zombie",
+                    6.5,
+                    11.5,
+                    "{NoGravity:1b,PersistenceRequired:1b,IsBaby:1b}",
+                ));
+                summon(game, "minecraft:armor_stand", 7.5, 7.5, QUIET_STAND);
+                let owner = id(summon(
+                    game,
+                    "minecraft:chicken",
+                    7.5,
+                    11.5,
+                    "{NoGravity:1b,PersistenceRequired:1b,IsChickenJockey:1b}",
+                ));
+                assert!(game.try_mount_mob(rider, owner));
+                let counts = refresh_counts(false, || game.tick_world(true).unwrap());
+                assert_eq!(
+                    counts,
+                    [1, 0, 0, 1],
+                    "repair the earlier rider grant to the next owner"
+                );
+            });
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn mob_projection_rebuilds_after_visiting_a_departed_row() {
+    with_schedule(|game, witness| {
+        seed_shulker_cut(game);
+        summon(game, "minecraft:pig", 5.5, 2.5, QUIET_MOB);
+        let transfer = id(summon(game, "minecraft:armor_stand", 5.5, 7.5, QUIET_STAND));
+        let departing = id(summon(game, "minecraft:cow", 8.5, 11.5, QUIET_MOB));
+        summon(game, "minecraft:armor_stand", 8.5, 7.5, QUIET_STAND);
+        summon(game, "minecraft:pig", 14.5, 2.5, QUIET_MOB);
+        witness
+            .lock()
+            .unwrap()
+            .mob_edits
+            .push((transfer, MobEdit::Transfer(departing)));
+
+        let counts = refresh_counts(false, || game.tick_world(true).unwrap());
+        let tape = events(witness);
+        assert!(tape.contains(&Event::Edited(true)), "cross-level departure");
+        assert!(
+            !tape.contains(&Event::Pre(departing)),
+            "unvisited departing row"
+        );
+        assert!(
+            game.entities.mobs.iter().all(|mob| mob.id != departing),
+            "departed from the source list"
+        );
+        assert_eq!(
+            counts,
+            [1, 2, 0, 0],
+            "visited tombstone must inhibit reuse on the next cut"
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn mob_projection_keeps_a_split_parent_until_owning_removal() {
+    #[derive(Clone, Default)]
+    struct ObserveSplit(Arc<Mutex<Vec<u32>>>);
+
+    #[mod_api::__subscriptions]
+    impl Hooks for ObserveSplit {
+        fn mob_split(
+            &self,
+            host: &mut dyn mod_api::ServerHost,
+            event: &mut mod_api::MobSplitEvent<'_>,
+        ) -> Flow {
+            let position = host
+                .entity(event.parent)
+                .and_then(|entity| entity.position(host));
+            assert_eq!(
+                position,
+                Some([5.5, 100.0, 11.5]),
+                "split parent stays resident through the retain"
+            );
+            self.0.lock().unwrap().push(event.parent);
+            Flow::Cancel
+        }
+    }
+
+    run_with_game_stack(|| {
+        let witness = ObserveSplit::default();
+        let entry = mod_api::ModEntry::new("schedule_split", Box::new(witness.clone()));
+        mod_platform::testing::with_mods(Arc::from([entry]), || {
+            with_level(|game| {
+                seed_shulker_cut(game);
+                let parent = id(summon(
+                    game,
+                    "minecraft:slime",
+                    5.5,
+                    11.5,
+                    "{Size:2,NoAI:1b,NoGravity:1b,PersistenceRequired:1b}",
+                ));
+                game.entities.mobs[1].health = 0.0;
+                game.entities.mobs[1].death_time = 19;
+                game.server.died.insert(parent);
+                summon(game, "minecraft:armor_stand", 7.5, 7.5, QUIET_STAND);
+                let tail = id(summon(game, "minecraft:pig", 14.5, 2.5, QUIET_MOB));
+
+                game.tick_world(true).unwrap();
+                assert_eq!(
+                    *witness.0.lock().unwrap(),
+                    [parent],
+                    "split dispatches once before the final removal"
+                );
+                assert_eq!(
+                    game.entities.mobs.len(),
+                    2,
+                    "the parent leaves and no children join"
+                );
+                assert_eq!(game.entities.mobs[1].id, tail);
+                assert_eq!(
+                    game.entities.mobs[1].age, 1,
+                    "the mob pass resumes after special removal"
+                );
+                assert_eq!(
+                    game.entities.armor_stands[1].tick_count, 1,
+                    "the later stand still runs"
+                );
+            });
+        });
+    });
+}
