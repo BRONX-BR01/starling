@@ -38,6 +38,19 @@ impl Game<'_> {
         #[cfg(not(target_os = "android"))]
         false
     }
+    /// The modifiers the held sneak and sprint keys are checked against each frame
+    /// (`heal_hold_latches`). On Android, the held keys' own: winit reports no modifiers there, and
+    /// `platform_held_modifiers` reads the keys before a key event's key is held, so a held Shift (a
+    /// keyboard's, or a GoyControl button's, which is no window event at all) was let go the next
+    /// frame and the player stopped sneaking (#973, #1031). Elsewhere, the window's.
+    pub(super) fn platform_modifiers(&self) -> winit::keyboard::ModifiersState {
+        #[cfg(target_os = "android")]
+        {
+            sunrise_client::input_mode::held_modifiers(&self.physical_keys)
+        }
+        #[cfg(not(target_os = "android"))]
+        self.modifiers
+    }
     pub(super) fn platform_control_down(&self) -> bool {
         #[cfg(target_os = "android")]
         {
