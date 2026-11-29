@@ -1315,7 +1315,7 @@ pub fn library_name_length() -> usize {
 
 def install_package(folder: Path, mod: str, source: str, dependencies: str) -> None:
     """Mod MOD's package as the launcher leaves it beside the executable, which reads it back at start
-    (sunrise-mod-package `runtime::Runtime::load`): the starter manifest with its DEPENDENCIES table and its
+    (sunrise-mod-package `runtime::Runtime::load_with_builtins`): the starter manifest with its DEPENDENCIES table and its
     [native] pins, and its source."""
     manifest = (ROOT / "crates/cargo-sunrise-mod/template/native/sunrise-mod.toml").read_text()
     manifest = manifest.replace("{id}", mod).replace("{name}", json.dumps(mod)) + dependencies
