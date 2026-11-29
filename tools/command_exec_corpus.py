@@ -6551,11 +6551,12 @@ def item_equipment_slot_access():
     """LivingEntity.createEquipmentSlotAccess: /item refuses a stack in a chest,
     legs, feet, body or saddle slot unless getEquipmentSlotForItem names that
     slot, and that is the item's equippable slot only where canUseSlot allows
-    it. Pigs and striders take a saddle grown, AbstractHorse grown and tamed
-    (Horse and Llama allow every slot, a camel is always tamed), a nautilus
-    grown and tamed, happy ghasts and sulfur cubes a body item grown; a sulfur
-    cube puts a swallowable item in its body whatever its age. A player
-    (getSlot 105 and 106) allows every slot (#349)."""
+    it; the item's allowed_entities are not asked. Pigs and striders take a
+    saddle grown, AbstractHorse grown and tamed (Horse, SkeletonHorse,
+    ZombieHorse and Llama allow every slot, a camel is always tamed), a
+    nautilus grown and tamed, happy ghasts and sulfur cubes a body item grown;
+    a sulfur cube puts a swallowable item in its body whatever its age. A
+    player (getSlot 105 and 106) allows every slot (#349)."""
     owner = 'Owner:[I;1,2,3,4]'
     cases = [
         ('pig', 'Age:-24000', 'saddle', 'saddle'),
@@ -6570,6 +6571,12 @@ def item_equipment_slot_access():
         ('camel', 'Age:-24000', 'saddle', 'saddle'),
         ('horse', '', 'saddle', 'saddle'),
         ('horse', 'Age:-24000', 'saddle', 'saddle'),
+        # getEquipmentSlotForItem asks canUseSlot only, not the saddle's allowed_entities
+        # (#can_equip_saddle, which isEquippableInSlot asks for a click or a dispenser).
+        ('skeleton_horse', 'Age:-24000', 'saddle', 'saddle'),
+        ('zombie_horse', '', 'saddle', 'saddle'),
+        ('llama', '', 'saddle', 'saddle'),
+        ('trader_llama', 'Age:-24000', 'saddle', 'saddle'),
         ('llama', 'Age:-24000', 'armor.body', 'white_carpet'),
         ('nautilus', '', 'saddle', 'saddle'),
         ('nautilus', owner, 'saddle', 'saddle'),
@@ -6589,7 +6596,8 @@ def item_equipment_slot_access():
     for n, (kind, nbt, slot, item) in enumerate(cases):
         tag = f'slot_access_{n}'
         extra = f',{nbt}' if nbt else ''
-        ops += setup(f'/summon minecraft:{kind} {4.5 + 3 * n} 210 40.5 '
+        # Ten to a row, all within the chunks both servers load.
+        ops += setup(f'/summon minecraft:{kind} {4.5 + 3 * (n % 10)} 210 {40.5 + 3 * (n // 10)} '
                      f'{{NoAI:1b,NoGravity:1b,Silent:1b,Tags:["{tag}"]{extra}}}')
         ops += [
             cmd(f'/item replace entity @e[tag={tag},limit=1] {slot} with minecraft:{item}'),

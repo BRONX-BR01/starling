@@ -24,10 +24,13 @@ fn game_with_player<'a>(
 }
 
 /// `canUseSlot` of a mob: `Pig` and `Strider` take a saddle only grown,
-/// `AbstractHorse` only grown and tamed (`Horse` overrides it to allow every
-/// slot), `HappyGhast` and `SulfurCube` a body item only grown; a sulfur
-/// cube's saddle takes a saddle. Its `getEquipmentSlotForItem` puts a
-/// swallowable item in the body whatever its age, and never in the saddle.
+/// `AbstractHorse` only grown and tamed (`Horse`, `ZombieHorse` and `Llama`
+/// override it to allow every slot), `HappyGhast` and `SulfurCube` a body
+/// item only grown; a sulfur cube's saddle takes a saddle. The item's
+/// `allowed_entities` are not asked (that is `isEquippableInSlot`, for a click
+/// or a dispenser), so a llama takes a saddle too. A sulfur cube's
+/// `getEquipmentSlotForItem` puts a swallowable item in the body whatever its
+/// age, and never in the saddle.
 #[test]
 #[ignore = "daily"]
 fn a_saddle_or_body_item_needs_a_mob_that_can_use_the_slot() {
@@ -51,6 +54,9 @@ fn a_saddle_or_body_item_needs_a_mob_that_can_use_the_slot() {
                 ("donkey", "Tame:1b,Age:-24000", "saddle", "saddle", false),
                 ("donkey", "Tame:1b", "saddle", "saddle", true),
                 ("horse", "", "saddle", "saddle", true),
+                ("zombie_horse", "Age:-24000", "saddle", "saddle", true),
+                // Not in #can_equip_saddle, which the command does not ask.
+                ("llama", "", "saddle", "saddle", true),
                 ("happy_ghast", "Age:-24000", "body", "white_harness", false),
                 ("happy_ghast", "", "body", "white_harness", true),
                 ("sulfur_cube", "Age:-24000", "body", "wolf_armor", false),
