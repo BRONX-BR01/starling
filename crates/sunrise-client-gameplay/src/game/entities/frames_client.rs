@@ -174,6 +174,7 @@ impl ClientGame<'_> {
                             has_map: map.is_some(),
                         }),
                         attachments: None,
+                        equipment: None,
                     }
                     .into();
                 let light = self.common.world.light(f.pos[0], f.pos[1], f.pos[2]);

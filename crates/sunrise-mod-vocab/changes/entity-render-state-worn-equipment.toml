@@ -1,0 +1,9 @@
+ids = [
+    "method:EntityRenderState::head_equipment",
+    "method:EntityRenderState::chest_equipment",
+    "method:EntityRenderState::legs_equipment",
+    "method:EntityRenderState::feet_equipment",
+    "method:EntityRenderState::worn_equipment",
+]
+why = "Exposes worn humanoid equipment stacks (head, chest, legs, feet) read-only on EntityRenderState as typed mod_api::ItemStack values, anchored on vanilla 26.3's HumanoidRenderState equipment fields filled by HumanoidMobRenderer.extractHumanoidRenderState, so item-driven entity render layers (such as GeckoLib's GeoArmorLayer) can inspect what an entity is wearing."
+migrate = "Additive methods on EntityRenderState; no migration required. Call entity.worn_equipment(slot) or entity.{head,chest,legs,feet}_equipment() inside an EntityRenderer, EntityRenderLayer, or EntityRenderStateModifier."

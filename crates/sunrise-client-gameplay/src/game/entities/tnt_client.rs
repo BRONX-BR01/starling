@@ -74,6 +74,7 @@ impl ClientGame<'_> {
                         painting: None,
                         item_frame: None,
                         attachments: None,
+                        equipment: None,
                     }
                     .into();
                 let light = self.common.world.light(

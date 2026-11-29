@@ -90,8 +90,25 @@ pub(in crate::game) fn mob_render<'a>(m: &'a Mob, id: u32, partial: f32) -> MobR
     }
 }
 
+/// Project the four humanoid armour equipment slots (`[head, chest, legs, feet]`) into typed
+/// `mod_api::ItemStack`s for [`EntityRenderState`], allocating nothing when all slots are empty.
+pub(in crate::game) fn extract_worn_equipment(
+    slots: [Option<&sunrise_items::items::ItemStack>; 4],
+) -> Option<Box<[Option<mod_api::ItemStack>; 4]>> {
+    use sunrise_gameplay_common::game::api_values::TryIntoApi;
+    if slots.iter().all(Option::is_none) {
+        return None;
+    }
+    let projected = slots.map(|slot| slot.and_then(|stack| stack.try_into_api().ok()));
+    projected
+        .iter()
+        .any(Option::is_some)
+        .then(|| Box::new(projected))
+}
+
 /// The frame of `m` at `partial` an entity renderer or layer reads, told as entity `id`:
-/// `LivingEntityRenderer.extractRenderState`'s `LivingEntityRenderState`.
+/// `LivingEntityRenderer.extractRenderState`'s `LivingEntityRenderState` and
+/// `HumanoidMobRenderer.extractHumanoidRenderState`'s worn equipment stacks.
 pub fn entity_render_state(m: &Mob, id: u32, partial: f32, camera: DVec3) -> EntityRenderState {
     let body_rot = anim::body_rot(m, partial);
     let pose = anim::state(m, partial);
@@ -125,6 +142,12 @@ pub fn entity_render_state(m: &Mob, id: u32, partial: f32, camera: DVec3) -> Ent
             .then(|| villager::bed_orientation(m))
             .flatten(),
     };
+    let equipment = extract_worn_equipment([
+        m.extra.slot_stack(sunrise_items::equipment::HEAD),
+        m.extra.slot_stack(sunrise_items::equipment::CHEST),
+        m.extra.slot_stack(sunrise_items::equipment::LEGS),
+        m.extra.slot_stack(sunrise_items::equipment::FEET),
+    ]);
     mod_api::__private::built::EntityRenderState {
         id,
         partial,
@@ -141,6 +164,7 @@ pub fn entity_render_state(m: &Mob, id: u32, partial: f32, camera: DVec3) -> Ent
         painting: None,
         item_frame: None,
         attachments: None,
+        equipment,
     }
     .into()
 }
@@ -541,6 +565,53 @@ mod tests {
     #[test]
     fn a_missing_own_id_leaves_the_models_id() {
         assert_eq!(render_id(7, true, -1), 7);
+    }
+
+    #[test]
+    fn entity_render_state_extracts_worn_equipment_and_omits_when_unequipped() {
+        let mut mob = Mob::spawn(
+            sunrise_sim::mobs::Species::Zombie,
+            glam::DVec3::ZERO,
+            0.0,
+            11,
+        );
+        let bare = entity_render_state(&mob, 11, 0.0, DVec3::ZERO);
+        assert!(bare.head_equipment().is_none());
+        assert!(bare.chest_equipment().is_none());
+        assert!(bare.legs_equipment().is_none());
+        assert!(bare.feet_equipment().is_none());
+
+        mob.extra.set_slot_stack(
+            sunrise_items::equipment::HEAD,
+            Some(sunrise_items::items::ItemStack::new(
+                "minecraft:diamond_helmet",
+                1,
+            )),
+        );
+        mob.extra.set_slot_stack(
+            sunrise_items::equipment::FEET,
+            Some(sunrise_items::items::ItemStack::new(
+                "minecraft:iron_boots",
+                1,
+            )),
+        );
+        let equipped = entity_render_state(&mob, 11, 0.0, DVec3::ZERO);
+        assert_eq!(
+            equipped.head_equipment().map(|s| s.item().id()),
+            Some("minecraft:diamond_helmet")
+        );
+        assert_eq!(
+            equipped
+                .worn_equipment(mod_api::ArmorLayerSlot::Head)
+                .map(|s| s.item().id()),
+            Some("minecraft:diamond_helmet")
+        );
+        assert!(equipped.chest_equipment().is_none());
+        assert!(equipped.legs_equipment().is_none());
+        assert_eq!(
+            equipped.feet_equipment().map(|s| s.item().id()),
+            Some("minecraft:iron_boots")
+        );
     }
 
     #[test]

@@ -46,6 +46,7 @@ impl ClientGame<'_> {
                 painting: None,
                 item_frame: None,
                 attachments: None,
+                equipment: None,
             }
             .into();
             let block = at.map(|x| x.floor() as i32);

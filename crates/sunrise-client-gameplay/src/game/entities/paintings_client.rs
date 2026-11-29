@@ -71,6 +71,7 @@ impl crate::game::ClientGame<'_> {
                         }),
                         item_frame: None,
                         attachments: None,
+                        equipment: None,
                     }
                     .into();
                 let light = self.common.world.light(p.pos[0], p.pos[1], p.pos[2]);

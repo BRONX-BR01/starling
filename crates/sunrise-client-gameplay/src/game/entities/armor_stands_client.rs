@@ -1341,6 +1341,12 @@ fn armor_stand_render_state(
         painting: None,
         item_frame: None,
         attachments: None,
+        equipment: super::native_mob_draw::extract_worn_equipment([
+            a.equipment[5].as_ref(),
+            a.equipment[4].as_ref(),
+            a.equipment[3].as_ref(),
+            a.equipment[2].as_ref(),
+        ]),
     }
     .into()
 }
@@ -1439,6 +1445,18 @@ pub(in crate::game) mod setup_anim_tests {
                     model.and_then(|m| m.part("body")).is_some(),
                     "armor stand layer must receive the posed body FrameModel"
                 );
+                assert_eq!(
+                    entity.head_equipment().map(|s| s.item().id()),
+                    Some("minecraft:iron_helmet")
+                );
+                assert_eq!(
+                    entity
+                        .worn_equipment(ArmorLayerSlot::Chest)
+                        .map(|s| s.item().id()),
+                    Some("minecraft:iron_chestplate")
+                );
+                assert!(entity.legs_equipment().is_none());
+                assert!(entity.feet_equipment().is_none());
                 assert_eq!(
                     draw.view().camera.position,
                     self.expected_camera,

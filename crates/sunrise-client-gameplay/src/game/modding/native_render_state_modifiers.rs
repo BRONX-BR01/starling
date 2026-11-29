@@ -383,6 +383,7 @@ mod tests {
             painting: None,
             item_frame: None,
             attachments: None,
+            equipment: None,
         }
         .into()
     }
