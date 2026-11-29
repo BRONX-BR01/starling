@@ -5144,18 +5144,26 @@ in VertexData {{ {member} }} vIn;
                     "#version 120\nvoid main() {{\n    float x = 0.001;\n    float y = x{};\n    gl_FragColor = vec4(y);\n}}\n",
                     " + x".repeat(limit),
                 );
-                // 3. Nested `do` statements at the parser statement boundary.
+                // 3. Nested `do` statements at the parser statement boundary: the innermost
+                // `gl_FragColor = vec4(1.0);` takes 3 levels (`parse_statement`,
+                // `parse_assignment` for `=`, and `parse_function_call_args` for `vec4(1.0)`).
                 let nested_do = format!(
                     "#version 120\nvoid main() {{\n    {}gl_FragColor = vec4(1.0);{}\n}}\n",
-                    "do ".repeat(limit - 2),
-                    " while (false);".repeat(limit - 2),
+                    "do ".repeat(limit - 3),
+                    " while (false);".repeat(limit - 3),
                 );
-                for fragment in [&parens, &chain, &nested_do] {
+                for (case, fragment) in [
+                    ("parens", &parens),
+                    ("chain", &chain),
+                    ("nested_do", &nested_do),
+                ] {
                     let built = program(
                         &[("composite.vsh", VSH_120), ("composite.fsh", fragment)],
                         Target::Window,
                     )
-                    .expect("boundary shader must translate");
+                    .unwrap_or_else(|errors| {
+                        panic!("boundary shader `{case}` must translate: {errors:?}")
+                    });
                     check_shipped_writers(&built.fragment);
                 }
             })
