@@ -301,9 +301,9 @@ not a `Mob`, so neither `mob_spawn_position_check` nor `finalize_spawn` fires fo
 `Mob`'s. Each attempt's entity joins before the next attempt counts the entities near: `entity_join_level` fires
 for it then, and a join you cancel still counts as a spawn for the spawner's effects and delay, but leaves nothing
 near for the next attempt. A spawner's entity is a fresh spawn: no `entities_load` fires for it, and a lightning
-bolt it makes fires no `lightning_strike`. Spawners do not yet make the ender dragon (#TBD-dragon), and
+bolt it makes fires no `lightning_strike`. Spawners do not yet make the ender dragon (#7306), and
 an entity riding a spawned entity is kept only when it is a mob, a general type or a lightning bolt
-(#TBD-passengers).
+(#7307).
 Trial spawners still spawn only types in the mob table.
 
 To keep a monster spawner running with no player near, or idle with one beside it, answer [`spawner_active`](https://github.com/sunrise-org/sunrise/blob/main/crates/sunrise-mod-vocab/src/hooks/spawner_active.rs).

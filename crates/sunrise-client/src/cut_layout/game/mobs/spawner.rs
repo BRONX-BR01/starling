@@ -268,7 +268,7 @@ pub(crate) mod tests {
     /// (#6599): an armor stand carrying a pig whose data fixes its UUID adds both, and the second
     /// attempt's `tryAddFreshEntityWithPassengers` finds that pig's UUID loaded and delays. (A
     /// stand cannot carry a stand here: the shared loader keeps a passenger only when it is a mob,
-    /// a general type or a lightning bolt, as `/summon` does: #TBD-passengers.)
+    /// a general type or a lightning bolt, as `/summon` does: #7307.)
     #[test]
     #[ignore = "daily"]
     fn a_spawner_sees_the_passengers_it_added() {
