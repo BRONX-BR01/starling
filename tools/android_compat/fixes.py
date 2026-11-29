@@ -239,8 +239,9 @@ def fixes(diagnostics: list[dict], folder: Path, root: Path) -> list[tuple[Path,
         if not path:
             continue
         start, end = span["byte_start"], span["byte_end"]
-        if any(p == path and start <= at < end or (code == "E0061" and p == path and at == start)
-               for p, at in shaped):
+        if any(p == path for p, _ in shaped):
+            # A call of this file took its old shape this round: what else the compiler said here (the old
+            # return type met, `?` on it) is asked again on the next build, against the old shape.
             continue
         source = text_of(path)
         expr = source[start:end].decode("utf-8", "replace")
