@@ -681,6 +681,30 @@ public final class VanillaBlockUpdateOracle {
                 w.fluidTicks.addContainer(new net.minecraft.world.level.ChunkPos(x, z), new net.minecraft.world.ticks.LevelChunkTicks<>());
             }
         }
+        // Block entities whose state changes a block's support shape (both blocks have dynamic shapes):
+        // a shulker box's lid, and a moving piston's block entity. Any other entity block gets a fresh one.
+        if (f.has("entities")) {
+            for (var entry : f.getAsJsonArray("entities")) {
+                var e = entry.getAsJsonObject();
+                BlockPos p = readPos(e.getAsJsonArray("pos"));
+                if (e.has("shulker")) {
+                    var shulker = (net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity) w.getBlockEntity(p);
+                    boolean open = e.get("shulker").getAsString().equals("opened");
+                    set(net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity.class, shulker, "animationStatus",
+                        open ? net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity.AnimationStatus.OPENED
+                             : net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity.AnimationStatus.CLOSED);
+                    set(net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity.class, shulker, "progress", open ? 1.0F : 0.0F);
+                } else {
+                    var piston = e.getAsJsonObject("piston");
+                    var moving = new net.minecraft.world.level.block.piston.PistonMovingBlockEntity(p, w.getBlockState(p),
+                        Block.stateById(piston.get("state").getAsInt()), Direction.from3DDataValue(piston.get("dir").getAsInt()),
+                        piston.get("extending").getAsBoolean(), piston.get("source").getAsBoolean());
+                    set(net.minecraft.world.level.block.piston.PistonMovingBlockEntity.class, moving, "progress",
+                        piston.get("progress").getAsFloat());
+                    w.setBlockEntity(moving);
+                }
+            }
+        }
         return w;
     }
 
