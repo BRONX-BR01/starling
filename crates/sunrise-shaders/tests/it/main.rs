@@ -15,6 +15,7 @@ mod local_constant_sizes;
 mod local_constants;
 mod naga_glsl_atomics;
 mod naga_glsl_overloads;
+mod naga_glsl_short_circuit;
 mod naga_hlsl_offsets;
 mod naga_hlsl_zero_lod;
 mod pack_compat;
