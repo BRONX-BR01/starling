@@ -88,6 +88,7 @@ fn a_saddle_or_body_item_needs_a_mob_that_can_use_the_slot() {
                     .iter()
                     .find(|m| game.persist.uuid_of(m.core.id) == Some([349, 0, 0, n]))
                     .unwrap()
+                    .core
                     .id;
                 let name = if slot == "body" {
                     "armor.body"

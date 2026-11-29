@@ -1263,7 +1263,7 @@ mod tests {
 
         let mut other = Mob::new(2, kind(), Vec3::ZERO, 0.0);
         super::super::living::teleports::snap_to(&mut other, at);
-        assert_eq!(other.position, at);
+        assert_eq!(other.core.position, at);
     }
 
     #[test]

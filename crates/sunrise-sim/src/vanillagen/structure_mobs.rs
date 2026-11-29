@@ -672,7 +672,7 @@ mod tests {
             #[cfg(not(feature = "rng-trace"))]
             let draws = Vec::<String>::new();
             assert!(created.is_empty());
-            passenger.extra.mount = Some(villager.id);
+            passenger.extra.mount = Some(villager.core.id);
 
             let tag = Tag::Compound(tree(
                 &[(villager, None), (passenger, None)],

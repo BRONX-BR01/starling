@@ -35,7 +35,7 @@ impl RenderEntity for Mob {
 
     #[cfg(feature = "client")]
     fn render_glowing(&self, game: &crate::game::ClientGame<'_>) -> bool {
-        game.remote_glowing(self.id)
+        game.remote_glowing(self.core.id)
             .unwrap_or_else(|| self.is_currently_glowing())
     }
 }
