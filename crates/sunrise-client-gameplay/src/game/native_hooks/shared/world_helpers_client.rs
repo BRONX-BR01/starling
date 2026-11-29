@@ -33,12 +33,52 @@ impl crate::game::ClientGame<'_> {
     pub fn client_particle_count(&self) -> usize {
         self.client.particles.0.group_count() + self.client.pickups.0.live.len()
     }
-    /// A mod's own screen closes (Escape, or `mod_screen_close`): to the Mods screen when
-    /// its Config opened it (the parent screen NeoForge's `IConfigScreenFactory` returns to).
+    /// A mod's own screen closes (Escape, or `mod_screen_close`): to its actual parent screen
+    /// when opened as a child (`ConfigScreenFactory`, `mod_screen_open_child`), else title/game.
     pub fn close_mod_screen(&mut self) {
+        use crate::game::client_side::ParentScreen;
+
         if self.client.screen == Screen::Mod {
-            if self.client.native_mod_screen_parent {
-                self.set_screen(Screen::Options);
+            if let Some(parent) = self.client.screen_parent_stack.pop() {
+                match parent {
+                    ParentScreen::Options => {
+                        self.set_screen(Screen::Options);
+                        if self.client.screen == Screen::Mod {
+                            self.client.screen_parent_stack.push(ParentScreen::Options);
+                            return;
+                        }
+                    }
+                    ParentScreen::Mod(parent_id) => {
+                        let decision = if self.screen_hooks_heard() {
+                            let from = self.screen_change_view(Screen::Mod);
+                            let to =
+                                screen_view_for_mod(&self.screen_change_view(Screen::Mod), &parent_id);
+                            self.decide_screen(&from, &to, true, false)
+                        } else {
+                            ScreenDecision::Open
+                        };
+                        match decision {
+                            ScreenDecision::Keep => {
+                                self.client
+                                    .screen_parent_stack
+                                    .push(ParentScreen::Mod(parent_id));
+                                return;
+                            }
+                            ScreenDecision::ModScreen(other) => {
+                                self.apply_screen(Screen::Mod, Some(other));
+                                return;
+                            }
+                            ScreenDecision::Vanilla(target) => {
+                                self.open_screen_target(target);
+                                return;
+                            }
+                            ScreenDecision::Open => {
+                                self.apply_screen(Screen::Mod, Some(&parent_id));
+                                return;
+                            }
+                        }
+                    }
+                }
             } else if self.client.title.0.is_some() {
                 self.close_mod_screen_to_title();
             } else {

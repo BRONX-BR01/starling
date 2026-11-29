@@ -1165,6 +1165,16 @@ pub(in crate::game) mod world_entry_client;
 pub(in crate::game) mod world_ops_client;
 
 #[cfg(feature = "client")]
+/// Actual parent screen pushed by child-screen navigation (`mod_screen_open_child`,
+/// `open_vanilla_screen_child`, `IConfigScreenFactory`), popped on Done/Escape.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::game) enum ParentScreen {
+    /// Return to `Screen::Options`, preserving `OptionsUi`'s live page stack.
+    Options,
+    /// Return to a mod's own screen (`Screen::Mod`).
+    Mod(String),
+}
+
 pub struct ClientState {
     /// Single player's server while it loads its world (`Minecraft.doWorldLoad`).
     pub integrated_starting: Option<integrated_client::Starting>,
@@ -1833,8 +1843,9 @@ pub struct ClientState {
         ClientOnly<Option<(Instant, std::sync::mpsc::Sender<String>, bool)>>,
     /// Main-hand input captured by a client mod, independent of living-item use.
     pub client_item_use: ClientShared<Option<native_claimed_items::ActiveClientItemUse>>,
-    /// The open mod screen came from the Mods screen's Config (`IConfigScreenFactory`'s `parent`): closing it returns to Options > Mods.
-    pub(in crate::game) native_mod_screen_parent: bool,
+    /// Stack of actual parent screens for ordinary child-screen navigation (`OptionsSubScreen` /
+    /// `IConfigScreenFactory` / `mod_screen_open_child` / `open_vanilla_screen_child`).
+    pub(in crate::game) screen_parent_stack: Vec<ParentScreen>,
     /// Meshed sections waiting for an upload budget (Sunrise settings).
     pub(in crate::game::client_side) pending_uploads:
         ClientOnly<Vec<sunrise_client::streaming::MeshUpload>>,
@@ -2309,7 +2320,7 @@ impl ClientState {
             repro: wc.repro,
             occlusion: wc.occlusion,
             async_particle_culler: wc.async_particle_culler,
-            native_mod_screen_parent: false,
+            screen_parent_stack: Vec::new(),
             pending_uploads: wc.pending_uploads,
             pending_uploads_merge: wc.pending_uploads_merge,
             client_item_use: wc.client_item_use,

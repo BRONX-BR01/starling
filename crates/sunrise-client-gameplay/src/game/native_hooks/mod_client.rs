@@ -361,7 +361,9 @@ impl crate::game::ClientGame<'_> {
             self.remove_chat_screen(crate::game::client_side::chat::ChatExit::Interrupted);
         }
         self.client.screen = screen;
-        self.client.native_mod_screen_parent = false;
+        if !matches!(screen, Screen::Mod | Screen::Options) {
+            self.client.screen_parent_stack.clear();
+        }
         if let Some(owner) = owner {
             self.client.native_mod_screen = Some(owner.to_owned());
         } else if screen != Screen::Mod {
@@ -960,6 +962,20 @@ impl crate::game::ClientGame<'_> {
             // KeyBindsScreen.java:53, LanguageSelectScreen.java:84, PackSelectionScreen.java:163,
             // CreditsAndAttributionScreen.java:39, TelemetryInfoScreen.java:82
             "options"
+            | "video_settings"
+            | "sound_options"
+            | "controls"
+            | "key_binds"
+            | "mouse_settings"
+            | "chat_options"
+            | "accessibility_options"
+            | "language_select"
+            | "font_options"
+            | "resource_packs"
+            | "skin_customization"
+            | "online_options"
+            | "credits_and_attribution"
+            | "hdr_calibration"
             // WorldOptionsScreen.java:454, PopupScreen.java:92, RestrictionsScreen.java:105,
             // AbstractGameRulesScreen.java:86
             | "world_options"
@@ -1029,6 +1045,7 @@ impl crate::game::ClientGame<'_> {
     }
     pub fn observe_screen(&mut self) {
         self.settle_title_mode();
+        self.settle_options_page();
         self.refresh_screen_widgets();
     }
     pub(in crate::game) fn observe_view(&self, view: ScreenView<'_>) -> ObservedScreen {
@@ -1066,7 +1083,21 @@ impl crate::game::ClientGame<'_> {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         match id {
-            "options" => self.client.chat_ui.options.sub_page_key().hash(&mut hasher),
+            "options"
+            | "video_settings"
+            | "sound_options"
+            | "controls"
+            | "key_binds"
+            | "mouse_settings"
+            | "chat_options"
+            | "accessibility_options"
+            | "language_select"
+            | "font_options"
+            | "resource_packs"
+            | "skin_customization"
+            | "online_options"
+            | "credits_and_attribution"
+            | "hdr_calibration" => self.client.chat_ui.options.sub_page_key().hash(&mut hasher),
             "world_options" => self
                 .client
                 .world_options
@@ -1192,6 +1223,28 @@ impl crate::game::ClientGame<'_> {
                 self.set_screen(Screen::Paused);
             }
             ScreenTarget::Options => self.open_options(false),
+            ScreenTarget::VideoSettings => {
+                let in_world = self.common.player.is_some();
+                self.client
+                    .chat_ui
+                    .options
+                    .open_at(in_world, sunrise_client::options_ui::Page::Video);
+                self.client
+                    .chat_ui
+                    .options
+                    .capture_video_atlas(&self.client.settings);
+                self.set_screen(Screen::Options);
+            }
+            ScreenTarget::HdrCalibration => {
+                if self
+                    .client
+                    .chat_ui
+                    .options
+                    .open_hdr_calibration(&self.client.settings)
+                {
+                    self.set_screen(Screen::Options);
+                }
+            }
             ScreenTarget::Inventory => {
                 // A menu the server opened for the screen asked for (a crafting
                 // table) closes: the inventory shows the player's own. With
@@ -1819,6 +1872,110 @@ impl crate::game::ClientGame<'_> {
             }
         }
     }
+    /// Settle a deferred `OptionsUi` subscreen transition through `screen_opening` /
+    /// `screen_closing` / `screen_init_post`, mirroring `settle_title_mode`.
+    pub fn settle_options_page(&mut self) {
+        use crate::game::client_side::ParentScreen;
+        use sunrise_client::options_ui::{OptionsTransition, Page};
+
+        let heard = self.screen_hooks_heard();
+        let gated = heard
+            || (self.common.options.execution_role.is_client()
+                && !self.client.screen_state.0.replacing
+                && (mod_api::__private::listened(mod_api::HookId::ScreenInitPre)
+                    || mod_api::__private::listened(mod_api::HookId::ScreenInitPost)));
+        self.client.chat_ui.options.gated = gated;
+        if self.client.screen != Screen::Options {
+            return;
+        }
+        let Some(tr) = self.client.chat_ui.options.take_pending_transition() else {
+            return;
+        };
+        let now = self.observed_now();
+        self.observe_change(now);
+
+        // HDR calibration opened as a child of a mod screen returns directly to that mod screen.
+        if tr == OptionsTransition::Back
+            && self.client.chat_ui.options.page() == Page::HdrCalibration
+            && let Some(ParentScreen::Mod(parent_mod)) =
+                self.client.screen_parent_stack.last().cloned()
+        {
+            let decision = if heard {
+                let from = self.screen_change_view(Screen::Options);
+                let to = screen_view_for_mod(&self.screen_change_view(Screen::Mod), &parent_mod);
+                self.decide_screen(&from, &to, true, false)
+            } else {
+                ScreenDecision::Open
+            };
+            match decision {
+                ScreenDecision::Keep => (),
+                ScreenDecision::ModScreen(mod_id) => {
+                    let events = self
+                        .client
+                        .chat_ui
+                        .options
+                        .apply_transition(tr, &mut self.client.settings);
+                    let _ = self.handle_option_events(events);
+                    self.client.screen_parent_stack.pop();
+                    self.apply_screen(Screen::Mod, Some(mod_id));
+                }
+                ScreenDecision::Vanilla(target) => {
+                    let events = self
+                        .client
+                        .chat_ui
+                        .options
+                        .apply_transition(tr, &mut self.client.settings);
+                    let _ = self.handle_option_events(events);
+                    self.client.screen_parent_stack.pop();
+                    self.open_screen_target(target);
+                }
+                ScreenDecision::Open => {
+                    let events = self
+                        .client
+                        .chat_ui
+                        .options
+                        .apply_transition(tr, &mut self.client.settings);
+                    let _ = self.handle_option_events(events);
+                    self.client.screen_parent_stack.pop();
+                    self.apply_screen(Screen::Mod, Some(&parent_mod));
+                }
+            }
+            return;
+        }
+
+        let Some(target_page) = self.client.chat_ui.options.transition_target_page(tr) else {
+            let events = self
+                .client
+                .chat_ui
+                .options
+                .apply_transition(tr, &mut self.client.settings);
+            let _ = self.handle_option_events(events);
+            return;
+        };
+        let decision = if heard {
+            let base = self.screen_change_view(Screen::Options);
+            let to = screen_view_with_id(&base, target_page.screen_id());
+            self.decide_screen(&base, &to, true, false)
+        } else {
+            ScreenDecision::Open
+        };
+        match decision {
+            ScreenDecision::Keep => (),
+            ScreenDecision::ModScreen(mod_id) => self.apply_screen(Screen::Mod, Some(mod_id)),
+            ScreenDecision::Vanilla(target) => self.open_screen_target(target),
+            ScreenDecision::Open => {
+                let events = self
+                    .client
+                    .chat_ui
+                    .options
+                    .apply_transition(tr, &mut self.client.settings);
+                let _ = self.handle_option_events(events);
+                self.release_mappings_on_screen_open();
+                self.client.screen_state.0.build.reopened();
+                self.commit_screen_transition();
+            }
+        }
+    }
     pub(crate) fn settle_title_toasts(&mut self) {
         use super::toast_manager::SystemToastId;
         let pending = self
@@ -2088,8 +2245,13 @@ impl crate::game::ClientGame<'_> {
         // Only the inventory screen shows a server's menu.
         let menu_shown = screen == Screen::Inventory;
         let shown_native = menu_shown.then(|| self.shown_native_screen()).flatten();
+        let id = if screen == Screen::Options {
+            self.client.chat_ui.options.page().screen_id()
+        } else {
+            screen.id()
+        };
         ScreenView::from(mod_api::__private::built::ScreenView {
-            id: screen.id(),
+            id,
             mod_screen: (screen == Screen::Mod).then(|| self.mod_screen()).flatten(),
             menu: self
                 .remote_menu_type()

@@ -1401,6 +1401,53 @@ pub enum Page {
     /// (vanilla's `minecraft:audio/background_music` pools).
     Music,
 }
+
+impl Page {
+    /// Vanilla screen identity reported on `ScreenView.id` for this Options page.
+    ///
+    /// Actual vanilla Options subscreens have distinct identities so `screen_opening`,
+    /// `screen_closing`, `screen_init_pre`, and `screen_init_post` can distinguish them
+    /// (matching vanilla `Gui.setScreen`). Sunrise-internal tabs share `"options"`.
+    pub const fn screen_id(self) -> &'static str {
+        match self {
+            Self::Main => "options",
+            Self::Video => "video_settings",
+            Self::Sound => "sound_options",
+            Self::Controls => "controls",
+            Self::KeyBinds => "key_binds",
+            Self::Mouse => "mouse_settings",
+            Self::Chat => "chat_options",
+            Self::Accessibility => "accessibility_options",
+            Self::Language => "language_select",
+            Self::Font => "font_options",
+            Self::Packs => "resource_packs",
+            Self::Skin => "skin_customization",
+            Self::Online => "online_options",
+            Self::Credits => "credits_and_attribution",
+            Self::HdrCalibration => "hdr_calibration",
+            Self::Mods
+            | Self::NativeMod(_)
+            | Self::Added(_)
+            | Self::ShaderPacks
+            | Self::ShaderOptions
+            | Self::PackOptions
+            | Self::Graphics
+            | Self::GraphicsAdvanced
+            | Self::GraphicsHdr
+            | Self::Extras
+            | Self::Sunrise
+            | Self::Agent
+            | Self::Music => "options",
+        }
+    }
+}
+
+/// A deferred sub-page transition waiting for the game's `screen_opening` decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OptionsTransition {
+    Push(Page),
+    Back,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Act {
     None,
@@ -1708,6 +1755,12 @@ pub struct OptionsUi {
     /// The page's layout at `layout_key`: shared by the drawing, the hit
     /// tests and the scroll, so all three read the same rectangles.
     layout_cache: Option<((f32, f32, u64, u32), std::sync::Arc<OptionsLayout>)>,
+    /// When `true`, transitions between pages with distinct `Page::screen_id()` values are
+    /// staged in `pending_transition` for the game to run `screen_opening` / `screen_closing`
+    /// before mutating `self.stack`.
+    pub gated: bool,
+    /// Pending sub-page transition waiting for `ClientGame::settle_options_page`.
+    pending_transition: Option<OptionsTransition>,
     /// How many layouts were made (the caching test).
     #[cfg(test)]
     layouts_built: u32,
@@ -1772,6 +1825,8 @@ impl Default for OptionsUi {
             row_bands: Vec::new(),
             rev: 0,
             layout_cache: None,
+            gated: false,
+            pending_transition: None,
             #[cfg(test)]
             layouts_built: 0,
         }
@@ -2225,21 +2280,75 @@ impl OptionsUi {
         }
         events
     }
+    /// Take any deferred sub-page transition waiting for the game's `screen_opening` decision.
+    pub fn take_pending_transition(&mut self) -> Option<OptionsTransition> {
+        self.pending_transition.take()
+    }
+    /// The page `transition` would land on, if it stays inside `OptionsUi`.
+    pub fn transition_target_page(&self, transition: OptionsTransition) -> Option<Page> {
+        match transition {
+            OptionsTransition::Push(page) => Some(page),
+            OptionsTransition::Back => self
+                .stack
+                .len()
+                .checked_sub(2)
+                .and_then(|i| self.stack.get(i).copied()),
+        }
+    }
+    /// Apply a previously staged transition after `screen_opening` allowed it.
+    pub fn apply_transition(
+        &mut self,
+        transition: OptionsTransition,
+        s: &mut Settings,
+    ) -> Vec<Event> {
+        match transition {
+            OptionsTransition::Push(page) => {
+                self.push_immediate(page);
+                Vec::new()
+            }
+            OptionsTransition::Back => self.back_immediate(s),
+        }
+    }
+    /// Whether the renderer currently has active HDR output (required for HDR calibration).
+    pub fn hdr_output_active(&self) -> bool {
+        self.output.encoding.is_some()
+    }
+    /// Start the fullscreen HDR calibration wizard on top of the current options stack.
+    /// Returns `false` and leaves the stack unchanged when HDR output is inactive.
+    pub fn open_hdr_calibration(&mut self, s: &Settings) -> bool {
+        if self.output.encoding.is_none() {
+            return false;
+        }
+        self.calibration = Some(crate::hdr_calibration::Calibration::new(s, &self.output));
+        self.push_immediate(Page::HdrCalibration);
+        true
+    }
     /// Open a page whose Done/Escape returns directly to the calling screen.
     pub fn open_at(&mut self, in_world: bool, page: Page) {
         self.discard_draw();
+        self.pending_transition = None;
         self.stack.clear();
         self.video_atlas_snapshot = None;
         self.data_pack_dir = None;
         self.focus = None;
         self.focus_from_keyboard = false;
         self.can_change_value = false;
-        self.push(page);
+        self.push_immediate(page);
         self.in_world = in_world;
         self.selected_key = None;
         self.pending_mod_key = None;
     }
     fn push(&mut self, page: Page) {
+        if self.gated
+            && !self.stack.is_empty()
+            && self.page().screen_id() != page.screen_id()
+        {
+            self.pending_transition = Some(OptionsTransition::Push(page));
+            return;
+        }
+        self.push_immediate(page);
+    }
+    fn push_immediate(&mut self, page: Page) {
         self.active_pointer = None;
         self.relayout();
         self.stack.push(page);
@@ -3652,7 +3761,7 @@ impl OptionsUi {
             Outcome::Nothing | Outcome::Changed => Vec::new(),
             Outcome::Click => vec![Event::ButtonClick],
             Outcome::Save | Outcome::Cancel => {
-                if let Some(c) = self.calibration.take()
+                if let Some(c) = &self.calibration
                     && outcome == Outcome::Save
                 {
                     c.save(s);
@@ -3671,17 +3780,29 @@ impl OptionsUi {
             .map(|c| c.picture(&atlas.font, size))
     }
     pub fn back(&mut self, s: &mut Settings) -> Vec<Event> {
-        self.active_pointer = None;
-        self.relayout();
-        let mut events = Vec::new();
-        // A pack's screen goes back to the one that opened it.
+        // A pack's screen goes back to the one that opened it (internal subfolder, same screen id).
         if self.page() == Page::ShaderOptions
             && let Some(options) = &mut s.shader_options
             && options.path.pop().is_some()
         {
+            self.active_pointer = None;
+            self.relayout();
             self.scroll = 0.0;
-            return events;
+            return Vec::new();
         }
+        if self.gated
+            && self.stack.len() > 1
+            && self.page().screen_id() != self.stack[self.stack.len() - 2].screen_id()
+        {
+            self.pending_transition = Some(OptionsTransition::Back);
+            return Vec::new();
+        }
+        self.back_immediate(s)
+    }
+    fn back_immediate(&mut self, s: &mut Settings) -> Vec<Event> {
+        self.active_pointer = None;
+        self.relayout();
+        let mut events = Vec::new();
         let page = self.stack.pop().unwrap_or(Page::Main);
         self.scroll = 0.0;
         self.scrollbar_drag_y = None;
@@ -3724,6 +3845,7 @@ impl OptionsUi {
                 }
             }
             Page::Mods => self.mods_screen = None,
+            Page::HdrCalibration => self.calibration = None,
             Page::Packs => {
                 // PackSelectionScreen.onClose: PackSelectionModel.commit.
                 let data = self.data_pack_dir.take();

@@ -609,7 +609,7 @@ impl crate::game::ClientGame<'_> {
                     };
                     match mod_api::__private::create_config_screen(self, &id) {
                         Some(Ok(true)) => {
-                            self.client.native_mod_screen_parent = self.mod_screen_open(&id);
+                            self.mod_screen_open_child(&id);
                         }
                         Some(Err(reason)) => log::error!("mod {id}: {reason}"),
                         Some(Ok(false)) | None => {}
@@ -624,6 +624,18 @@ impl crate::game::ClientGame<'_> {
                 }
                 Event::Narrator => self.narrator_status_changed(),
             }
+        }
+        // Settle any deferred Options subscreen transition immediately so input and drawing
+        // see the exact same identity, including the first click before the next draw.
+        self.settle_options_page();
+        // When HDR calibration closed without screen hooks gating it, return to its parent mod screen.
+        if self.client.screen == Screen::Options
+            && self.client.chat_ui.options.page() != Page::HdrCalibration
+            && let Some(crate::game::client_side::ParentScreen::Mod(parent_mod)) =
+                self.client.screen_parent_stack.last().cloned()
+        {
+            self.client.screen_parent_stack.pop();
+            self.apply_screen(Screen::Mod, Some(&parent_mod));
         }
         Ok(())
     }
