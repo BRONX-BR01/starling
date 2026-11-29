@@ -38,6 +38,7 @@ impl Seat {
 
     pub fn position_mob(&self, mob: &mut sunrise_sim::mobs::Mob) {
         let offset = sunrise_sim::mobs::riders::vehicle_attachment(mob, self.width);
+        mob.extra.passenger = true;
         Self::place_mob(mob, self.passenger_position(offset));
     }
 
@@ -46,7 +47,6 @@ impl Seat {
         mob.velocity = Vec3::ZERO;
         mob.fall_distance = 0.0;
         mob.ground.on_ground = false;
-        mob.extra.passenger = true;
         mob.ai.nav.stop();
     }
     /// `Entity.getDismountLocationForPassenger`: `(getX(), getBoundingBox().maxY, getZ())`.
