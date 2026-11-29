@@ -449,12 +449,11 @@ impl crate::game::ServerGame<'_> {
     /// living entity that are not the head or a hand: an empty stack, or
     /// one whose `getEquipmentSlotForItem` is this very slot. That is the
     /// item's `equippable` slot when the entity's `canUseSlot` allows it, else
-    /// MAINHAND; its `allowed_entities` are not asked. A stand refuses body, saddle and the slots its `DisabledSlots`
-    /// lock; a mob asks `mob_can_use_slot` (a saddle needs a grown pig or
-    /// strider, or a grown, tamed donkey, mule or camel); a player and the
-    /// dragon allow every slot. A sulfur cube puts every swallowable item in
-    /// its body, whatever the item's `equippable` says. Every other slot takes
-    /// anything.
+    /// MAINHAND; its `allowed_entities` are not asked. A stand refuses body,
+    /// saddle and the slots its `DisabledSlots` lock; a mob asks
+    /// `mob_can_use_slot`; a player and the dragon allow every slot. A sulfur
+    /// cube puts every swallowable item in its body, whatever the item's
+    /// `equippable` says. Every other slot takes anything.
     pub(in crate::game::server_side) fn equipment_slot_accepts(
         &self,
         slot: &Slot,

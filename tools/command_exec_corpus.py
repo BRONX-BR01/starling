@@ -6555,9 +6555,11 @@ def item_equipment_slot_access():
     saddle grown, AbstractHorse grown and tamed (Horse, SkeletonHorse,
     ZombieHorse and Llama allow every slot, a camel is always tamed), a
     nautilus grown and tamed, happy ghasts and sulfur cubes a body item grown;
-    a sulfur cube puts a swallowable item in its body whatever its age. A
-    player (getSlot 105 and 106) allows every slot (#349)."""
+    a sulfur cube puts a swallowable item in its body whatever its age and
+    its equippable. A player (getSlot 105 and 106) allows every slot (#349)."""
     owner = 'Owner:[I;1,2,3,4]'
+    # Swallowable stone whose equippable names the saddle.
+    saddle_stone = 'stone[minecraft:equippable={slot:"saddle"}]'
     cases = [
         ('pig', 'Age:-24000', 'saddle', 'saddle'),
         ('pig', '', 'saddle', 'saddle'),
@@ -6591,6 +6593,8 @@ def item_equipment_slot_access():
         ('zombie', '', 'armor.chest', 'stone'),
         ('zombie', '', 'armor.chest', 'iron_chestplate'),
         ('zombie', '', 'saddle', 'saddle'),
+        ('sulfur_cube', '', 'saddle', saddle_stone),
+        ('zombie', '', 'saddle', saddle_stone),
     ]
     ops = [*setup('/gamemode creative', '/clear @s')]
     for n, (kind, nbt, slot, item) in enumerate(cases):
@@ -6618,9 +6622,14 @@ def item_equipment_slot_access():
             cmd(f'/execute if items entity @s {slot} minecraft:{item}'),
         ]
     ops += [
+        # The refused stone left the wolf armour in place.
+        cmd('/execute if items entity @s armor.body minecraft:wolf_armor'),
         cmd('/item replace entity @s armor.body with minecraft:air'),
         cmd('/item replace entity @s saddle with minecraft:air'),
-        *setup('/clear @s', *[f'/kill @e[tag=slot_access_{n}]' for n in range(len(cases))]),
+        *setup('/clear @s',
+               *[SHRINK_SULFUR_CUBES.format(f'@e[tag=slot_access_{n},type=minecraft:sulfur_cube]')
+                 for n, case in enumerate(cases) if case[0] == 'sulfur_cube'],
+               *[f'/kill @e[tag=slot_access_{n}]' for n in range(len(cases))]),
     ]
     return ops
 

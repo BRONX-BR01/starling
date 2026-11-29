@@ -9,6 +9,9 @@ use sunrise_items::equipment::{BODY, SADDLE};
 
 use super::Slot;
 
+/// Stone (`#sulfur_cube_swallowable`) whose `equippable` names the saddle.
+const SADDLE_STONE: &str = "stone[minecraft:equippable={slot:\"saddle\"}]";
+
 fn game_with_player<'a>(
     resources: &'a mut Option<std::sync::Arc<sunrise_gameplay_common::game::Resources>>,
 ) -> crate::game::ServerGame<'a> {
@@ -24,13 +27,13 @@ fn game_with_player<'a>(
 }
 
 /// `canUseSlot` of a mob: `Pig` and `Strider` take a saddle only grown,
-/// `AbstractHorse` only grown and tamed (`Horse`, `ZombieHorse` and `Llama`
-/// override it to allow every slot), `HappyGhast` and `SulfurCube` a body
-/// item only grown; a sulfur cube's saddle takes a saddle. The item's
-/// `allowed_entities` are not asked (that is `isEquippableInSlot`, for a click
-/// or a dispenser), so a llama takes a saddle too. A sulfur cube's
+/// `AbstractHorse` only grown and tamed (`Horse`, `SkeletonHorse`,
+/// `ZombieHorse` and `Llama` override it to allow every slot), `HappyGhast` and
+/// `SulfurCube` a body item only grown; a sulfur cube's saddle takes a saddle.
+/// The item's `allowed_entities` are not asked (that is `isEquippableInSlot`,
+/// for a click or a dispenser), so a llama takes a saddle too. A sulfur cube's
 /// `getEquipmentSlotForItem` puts a swallowable item in the body whatever its
-/// age, and never in the saddle.
+/// age and whatever its `equippable` says, so it is never a saddle there.
 #[test]
 #[ignore = "daily"]
 fn a_saddle_or_body_item_needs_a_mob_that_can_use_the_slot() {
@@ -64,6 +67,9 @@ fn a_saddle_or_body_item_needs_a_mob_that_can_use_the_slot() {
                 ("sulfur_cube", "Age:-24000", "body", "stone", true),
                 ("sulfur_cube", "", "saddle", "stone", false),
                 ("sulfur_cube", "", "saddle", "saddle", true),
+                // Swallowable stone made a saddle: a body item on a cube only.
+                ("sulfur_cube", "", "saddle", SADDLE_STONE, false),
+                ("zombie", "", "saddle", SADDLE_STONE, true),
             ]
             .into_iter()
             .enumerate()
@@ -93,7 +99,9 @@ fn a_saddle_or_body_item_needs_a_mob_that_can_use_the_slot() {
                 assert_eq!(ran, takes, "{case}");
                 assert_eq!(
                     held.as_deref(),
-                    takes.then(|| format!("minecraft:{item}")).as_deref(),
+                    takes
+                        .then(|| format!("minecraft:{}", item.split('[').next().unwrap()))
+                        .as_deref(),
                     "{case}"
                 );
             }
