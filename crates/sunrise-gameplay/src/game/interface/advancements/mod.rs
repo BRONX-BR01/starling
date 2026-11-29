@@ -635,7 +635,7 @@ impl crate::game::ServerGame<'_> {
                         .entities
                         .boats
                         .iter()
-                        .find(|b| b.id == id)
+                        .find(|b| b.core.id == id)
                         .map(|b| Box::new(self.boat_entity(b)))
                 })
         });
@@ -704,16 +704,16 @@ impl crate::game::ServerGame<'_> {
     ) -> EntityView {
         EntityView {
             kind: b.entity_type(),
-            position: [b.position.x, b.position.y, b.position.z],
+            position: [b.core.position.x, b.core.position.y, b.core.position.z],
             on_ground: b.ground.on_ground,
             passengers: self
                 .common
                 .entities
                 .mobs
                 .iter()
-                .filter(|m| m.extra.mount == Some(b.id))
+                .filter(|m| m.extra.mount == Some(b.core.id))
                 .map(|m| self.mob_entity(m))
-                .chain(self.rider_entity(b.id))
+                .chain(self.rider_entity(b.core.id))
                 .collect(),
             ..Default::default()
         }
@@ -725,7 +725,7 @@ impl crate::game::ServerGame<'_> {
     ) -> EntityView {
         EntityView {
             kind: "minecraft:item".into(),
-            position: [e.position.x, e.position.y, e.position.z],
+            position: [e.core.position.x, e.core.position.y, e.core.position.z],
             on_ground: e.ground.on_ground,
             on_fire: e.fire_ticks > 0,
             ..Default::default()
@@ -1916,9 +1916,13 @@ impl crate::game::ServerGame<'_> {
             Target::Mob(id) => {
                 self.mob_entity(self.common.entities.mobs.iter().find(|m| m.id == id)?)
             }
-            Target::Boat(id) => {
-                self.boat_entity(self.common.entities.boats.iter().find(|b| b.id == id)?)
-            }
+            Target::Boat(id) => self.boat_entity(
+                self.common
+                    .entities
+                    .boats
+                    .iter()
+                    .find(|b| b.core.id == id)?,
+            ),
             other => self.entity_view_of(other),
         })
     }

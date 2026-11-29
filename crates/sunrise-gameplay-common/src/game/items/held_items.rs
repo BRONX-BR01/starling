@@ -1293,15 +1293,17 @@ pub trait HeldItemsGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                             self.entities
                                 .carts
                                 .iter()
-                                .find(|c| c.id == id)
-                                .map(|c| (c.position, super::minecarts::HEIGHT))
+                                .find(|c| c.core.id == id)
+                                .map(|c| (c.core.position, super::minecarts::HEIGHT))
                         })
                         .or_else(|| {
                             self.entities
                                 .dropped
                                 .iter()
-                                .find(|i| i.id == id)
-                                .map(|i| (i.position, sunrise_sim::entities::ItemEntity::WIDTH))
+                                .find(|i| i.core.id == id)
+                                .map(|i| {
+                                    (i.core.position, sunrise_sim::entities::ItemEntity::WIDTH)
+                                })
                         })
                 };
                 return match hooked {

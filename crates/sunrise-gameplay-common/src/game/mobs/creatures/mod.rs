@@ -288,7 +288,7 @@ pub fn pickable_projectile_hitboxes_into(
 pub fn bounced_place(projectiles: &[Projectile], followers: &[u32]) -> usize {
     followers
         .iter()
-        .find_map(|id| projectiles.iter().position(|q| q.id == *id))
+        .find_map(|id| projectiles.iter().position(|q| q.core.id == *id))
         .unwrap_or(projectiles.len())
 }
 
@@ -344,7 +344,7 @@ impl ProjectileHitter {
             guest: p.guest,
             arrow: p.arrow.is_some(),
             kind: p.entity_type(),
-            position: p.position,
+            position: p.core.position,
         }
     }
 }
@@ -575,11 +575,11 @@ impl crate::game::CommonGame<'_> {
             .creatures
             .bounced_followers
             .iter()
-            .position(|(id, _)| *id == projectile.id)
+            .position(|(id, _)| *id == projectile.core.id)
             .map(|k| self.creatures.bounced_followers.swap_remove(k).1)
             .unwrap_or_default();
         let projectiles = &mut self.entities.projectiles;
-        if let Some(existing) = projectiles.locate(projectile.join) {
+        if let Some(existing) = projectiles.locate(projectile.core.join) {
             projectiles.store_back(existing, projectile);
             return;
         }

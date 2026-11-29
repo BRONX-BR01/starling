@@ -34,15 +34,15 @@ macro_rules! restore_cases {
 
 restore_cases! {
     restores_mob_spawns: "minecraft:pig", "{}", entities.mobs;
-    restores_item_spawns: "minecraft:item", "{Item:{id:\"minecraft:stone\",count:1}}", entities.dropped;
-    restores_boat_spawns: "minecraft:oak_boat", "{}", entities.boats;
-    restores_cart_spawns: "minecraft:minecart", "{}", entities.carts;
-    restores_stand_spawns: "minecraft:armor_stand", "{}", entities.armor_stands;
-    restores_tnt_spawns: "minecraft:tnt", "{fuse:80s}", entities.tnts;
-    restores_falling_spawns: "minecraft:falling_block", "{BlockState:{Name:\"minecraft:sand\"},Time:1}", entities.falling;
-    restores_orb_spawns: "minecraft:experience_orb", "{Value:3s}", entities.orbs;
-    restores_projectile_spawns: "minecraft:arrow", "{}", entities.projectiles;
-    restores_rocket_spawns: "minecraft:firework_rocket", "{LifeTime:20}", entities.rockets;
+    restores_item_spawns: "minecraft:item", "{Item:{id:\"minecraft:stone\",count:1}}", entities.dropped, core;
+    restores_boat_spawns: "minecraft:oak_boat", "{}", entities.boats, core;
+    restores_cart_spawns: "minecraft:minecart", "{}", entities.carts, core;
+    restores_stand_spawns: "minecraft:armor_stand", "{}", entities.armor_stands, core;
+    restores_tnt_spawns: "minecraft:tnt", "{fuse:80s}", entities.tnts, core;
+    restores_falling_spawns: "minecraft:falling_block", "{BlockState:{Name:\"minecraft:sand\"},Time:1}", entities.falling, core;
+    restores_orb_spawns: "minecraft:experience_orb", "{Value:3s}", entities.orbs, core;
+    restores_projectile_spawns: "minecraft:arrow", "{}", entities.projectiles, core;
+    restores_rocket_spawns: "minecraft:firework_rocket", "{LifeTime:20}", entities.rockets, core;
     restores_trident_spawns: "minecraft:trident", "{}", entities.tridents, core;
 }
 
@@ -64,7 +64,7 @@ fn restoring_keeps_both_owners_bound_and_old_batches_immutable() {
         let mut values = Attachments::default();
         game.summon_with_nbt("minecraft:oak_boat", [0.5, 70.0, 0.5], "{}")
             .unwrap();
-        let original = game.entities.boats[0].id;
+        let original = game.entities.boats[0].core.id;
         let holder = game.entity(original).unwrap();
         VALUE
             .set(&mut values, Holder::Entity(original), 10)
@@ -78,7 +78,7 @@ fn restoring_keeps_both_owners_bound_and_old_batches_immutable() {
         assert_eq!(index.lock().unwrap().snapshot(&key).len(), 1);
         game.summon_with_nbt("minecraft:oak_boat", [4.5, 70.0, 0.5], "{}")
             .unwrap();
-        let spawned = game.entities.boats[0].id;
+        let spawned = game.entities.boats[0].core.id;
         let holder = game.entity(spawned).unwrap();
         let mut spawned_values = Attachments::default();
         VALUE
@@ -91,7 +91,11 @@ fn restoring_keeps_both_owners_bound_and_old_batches_immutable() {
         });
         game.restore_entities(taken);
         assert_eq!(
-            game.entities.boats.iter().map(|b| b.id).collect::<Vec<_>>(),
+            game.entities
+                .boats
+                .iter()
+                .map(|b| b.core.id)
+                .collect::<Vec<_>>(),
             [original, spawned]
         );
         assert_eq!(index.lock().unwrap().snapshot(&key).len(), 2);

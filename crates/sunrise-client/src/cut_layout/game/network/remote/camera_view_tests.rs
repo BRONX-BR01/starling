@@ -151,7 +151,7 @@ pub(crate) fn kept(
                 .entities
                 .armor_stands
                 .iter()
-                .find(|a| a.id == id)?
+                .find(|a| a.core.id == id)?
                 .client_effects
                 .list
         }
