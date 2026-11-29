@@ -15,6 +15,16 @@ impl AnimationProcessor {
         controller_state: &ControllerState,
         snapshots: &mut BoneSnapshots,
     ) {
+        Self::apply_controller_state_with_life_time(controller_state, snapshots, None);
+    }
+
+    /// Apply `controller_state` onto `snapshots` with an optional default `query.life_time`
+    /// (in seconds) so callers need not allocate a `query_values` map per entity per frame.
+    pub fn apply_controller_state_with_life_time(
+        controller_state: &ControllerState,
+        snapshots: &mut BoneSnapshots,
+        life_time_seconds: Option<f64>,
+    ) {
         let animation = &controller_state.animation_point;
         let prev_animation = controller_state.prev_animation_point.as_ref();
         let easing_override = controller_state.easing_override;
@@ -28,7 +38,11 @@ impl AnimationProcessor {
             None
         };
 
-        let mut ctx = MolangContext::with_queries(&controller_state.query_values);
+        let mut ctx = MolangContext::with_queries(&controller_state.query_values)
+            .with_time_defaults(
+                animation.anim_time,
+                life_time_seconds.unwrap_or(animation.anim_time),
+            );
 
         for (bone_idx, bone_anim) in animation.animation.bone_animations.iter().enumerate() {
             let Some(snapshot) = snapshots.get_mut(&bone_anim.bone_name) else {
@@ -39,12 +53,14 @@ impl AnimationProcessor {
             }
             apply_bone_transforms(
                 snapshot,
-                bone_idx,
-                controller_state,
+                BoneEvalCtx {
+                    bone_idx,
+                    state: controller_state,
+                    animation,
+                    prev_animation,
+                    easing_override,
+                },
                 additive,
-                animation,
-                prev_animation,
-                easing_override,
                 &mut ctx,
             );
         }
@@ -68,12 +84,14 @@ impl AnimationProcessor {
                 };
                 apply_bone_transforms(
                     snapshot,
-                    bone_idx,
-                    &reset_state,
+                    BoneEvalCtx {
+                        bone_idx,
+                        state: &reset_state,
+                        animation: prev,
+                        prev_animation: None,
+                        easing_override,
+                    },
                     additive,
-                    prev,
-                    None,
-                    easing_override,
                     &mut ctx,
                 );
             }
@@ -81,50 +99,24 @@ impl AnimationProcessor {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct BoneEvalCtx<'a> {
+    bone_idx: usize,
+    state: &'a ControllerState,
+    animation: &'a AnimationPoint,
+    prev_animation: Option<&'a AnimationPoint>,
+    easing_override: Option<EasingType>,
+}
+
 fn apply_bone_transforms(
     snapshot: &mut BoneSnapshot,
-    bone_idx: usize,
-    state: &ControllerState,
+    eval: BoneEvalCtx<'_>,
     additive: bool,
-    animation: &AnimationPoint,
-    prev_animation: Option<&AnimationPoint>,
-    easing_override: Option<EasingType>,
     ctx: &mut MolangContext<'_>,
 ) {
-    let sx = eval_axis(
-        &snapshot.bone_name,
-        state,
-        animation,
-        prev_animation,
-        bone_idx,
-        Transform::Scale,
-        Axis::X,
-        easing_override,
-        ctx,
-    );
-    let sy = eval_axis(
-        &snapshot.bone_name,
-        state,
-        animation,
-        prev_animation,
-        bone_idx,
-        Transform::Scale,
-        Axis::Y,
-        easing_override,
-        ctx,
-    );
-    let sz = eval_axis(
-        &snapshot.bone_name,
-        state,
-        animation,
-        prev_animation,
-        bone_idx,
-        Transform::Scale,
-        Axis::Z,
-        easing_override,
-        ctx,
-    );
+    let sx = eval_axis(&snapshot.bone_name, eval, Transform::Scale, Axis::X, ctx);
+    let sy = eval_axis(&snapshot.bone_name, eval, Transform::Scale, Axis::Y, ctx);
+    let sz = eval_axis(&snapshot.bone_name, eval, Transform::Scale, Axis::Z, ctx);
     if additive {
         snapshot.scale.x *= sx;
         snapshot.scale.y *= sy;
@@ -133,39 +125,9 @@ fn apply_bone_transforms(
         snapshot.scale = glam::Vec3::new(sx, sy, sz);
     }
 
-    let rx = eval_axis(
-        &snapshot.bone_name,
-        state,
-        animation,
-        prev_animation,
-        bone_idx,
-        Transform::Rotation,
-        Axis::X,
-        easing_override,
-        ctx,
-    );
-    let ry = eval_axis(
-        &snapshot.bone_name,
-        state,
-        animation,
-        prev_animation,
-        bone_idx,
-        Transform::Rotation,
-        Axis::Y,
-        easing_override,
-        ctx,
-    );
-    let rz = eval_axis(
-        &snapshot.bone_name,
-        state,
-        animation,
-        prev_animation,
-        bone_idx,
-        Transform::Rotation,
-        Axis::Z,
-        easing_override,
-        ctx,
-    );
+    let rx = eval_axis(&snapshot.bone_name, eval, Transform::Rotation, Axis::X, ctx);
+    let ry = eval_axis(&snapshot.bone_name, eval, Transform::Rotation, Axis::Y, ctx);
+    let rz = eval_axis(&snapshot.bone_name, eval, Transform::Rotation, Axis::Z, ctx);
     if additive {
         snapshot.rotation.x += rx;
         snapshot.rotation.y += ry;
@@ -176,35 +138,23 @@ fn apply_bone_transforms(
 
     let tx = eval_axis(
         &snapshot.bone_name,
-        state,
-        animation,
-        prev_animation,
-        bone_idx,
+        eval,
         Transform::Translation,
         Axis::X,
-        easing_override,
         ctx,
     );
     let ty = eval_axis(
         &snapshot.bone_name,
-        state,
-        animation,
-        prev_animation,
-        bone_idx,
+        eval,
         Transform::Translation,
         Axis::Y,
-        easing_override,
         ctx,
     );
     let tz = eval_axis(
         &snapshot.bone_name,
-        state,
-        animation,
-        prev_animation,
-        bone_idx,
+        eval,
         Transform::Translation,
         Axis::Z,
-        easing_override,
         ctx,
     );
     if additive {
@@ -216,45 +166,23 @@ fn apply_bone_transforms(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn eval_axis(
     bone_name: &str,
-    state: &ControllerState,
-    animation: &AnimationPoint,
-    prev_animation: Option<&AnimationPoint>,
-    bone_idx: usize,
+    eval: BoneEvalCtx<'_>,
     transform: Transform,
     axis: Axis,
-    easing_override: Option<EasingType>,
     ctx: &mut MolangContext<'_>,
 ) -> f32 {
-    if state.transition_time >= 0.0 {
-        return match prev_animation {
-            Some(prev) => eval_transition_value(
-                bone_name,
-                state,
-                animation,
-                prev,
-                bone_idx,
-                transform,
-                axis,
-                easing_override,
-                ctx,
-            ),
-            None => eval_reset_value(
-                bone_name,
-                state,
-                animation,
-                bone_idx,
-                transform,
-                axis,
-                easing_override,
-                ctx,
-            ),
+    if eval.state.transition_time >= 0.0 {
+        return match eval.prev_animation {
+            Some(prev) => eval_transition_value(bone_name, eval, prev, transform, axis, ctx),
+            None => eval_reset_value(bone_name, eval, transform, axis, ctx),
         };
     }
 
-    let Some((from_kf, to_kf)) = animation.current_and_next_keyframe(bone_idx, transform, axis)
+    let Some((from_kf, to_kf)) =
+        eval.animation
+            .current_and_next_keyframe(eval.bone_idx, transform, axis)
     else {
         return transform.default_value();
     };
@@ -268,25 +196,24 @@ fn eval_axis(
     let delta = if to_kf.length == 0.0 {
         0.0
     } else {
-        (animation.anim_time - from_kf.start_time) / to_kf.length
+        (eval.animation.anim_time - from_kf.start_time) / to_kf.length
     };
-    let easing = easing_override.unwrap_or(to_kf.easing_type);
+    let easing = eval.easing_override.unwrap_or(to_kf.easing_type);
     easing.apply(delta, from, to, &to_kf.easing_args, ctx) as f32
 }
 
-#[allow(clippy::too_many_arguments)]
 fn eval_transition_value(
     bone_name: &str,
-    state: &ControllerState,
-    animation: &AnimationPoint,
+    eval: BoneEvalCtx<'_>,
     prev_animation: &AnimationPoint,
-    bone_idx: usize,
     transform: Transform,
     axis: Axis,
-    easing_override: Option<EasingType>,
     ctx: &mut MolangContext<'_>,
 ) -> f32 {
-    let Some(to_kf) = animation.current_keyframe(bone_idx, transform, axis) else {
+    let Some(to_kf) = eval
+        .animation
+        .current_keyframe(eval.bone_idx, transform, axis)
+    else {
         return transform.default_value();
     };
 
@@ -297,20 +224,22 @@ fn eval_transition_value(
                 animation_point: prev_animation.clone(),
                 prev_animation_point: None,
                 transition_time: -1.0,
-                transition_ticks: state.transition_ticks,
-                additive: state.additive,
+                transition_ticks: eval.state.transition_ticks,
+                additive: eval.state.additive,
                 easing_override: prev_animation.easing_override,
-                query_values: state.query_values.clone(),
+                query_values: eval.state.query_values.clone(),
             };
             let raw = eval_axis(
                 bone_name,
-                &prev_state,
-                prev_animation,
-                None,
-                prev_idx,
+                BoneEvalCtx {
+                    bone_idx: prev_idx,
+                    state: &prev_state,
+                    animation: prev_animation,
+                    prev_animation: None,
+                    easing_override: prev_animation.easing_override,
+                },
                 transform,
                 axis,
-                prev_animation.easing_override,
                 ctx,
             );
             wrap_if_rotation(f64::from(raw), transform)
@@ -318,54 +247,52 @@ fn eval_transition_value(
     };
 
     let to = to_kf.start_value.eval(ctx);
-    let delta = if state.transition_ticks == 0 {
+    let delta = if eval.state.transition_ticks == 0 {
         1.0
     } else {
-        (state.transition_time / (f64::from(state.transition_ticks) / 20.0)).min(1.0)
+        (eval.state.transition_time / (f64::from(eval.state.transition_ticks) / 20.0)).min(1.0)
     };
-    let easing = easing_override.unwrap_or(to_kf.easing_type);
+    let easing = eval.easing_override.unwrap_or(to_kf.easing_type);
     easing.apply(delta, from, to, &to_kf.easing_args, ctx) as f32
 }
 
-#[allow(clippy::too_many_arguments)]
 fn eval_reset_value(
     bone_name: &str,
-    state: &ControllerState,
-    animation: &AnimationPoint,
-    bone_idx: usize,
+    eval: BoneEvalCtx<'_>,
     transform: Transform,
     axis: Axis,
-    easing_override: Option<EasingType>,
     ctx: &mut MolangContext<'_>,
 ) -> f32 {
     let prev_state = ControllerState {
-        animation_point: animation.clone(),
+        animation_point: eval.animation.clone(),
         prev_animation_point: None,
         transition_time: -1.0,
         transition_ticks: 0,
-        additive: state.additive,
-        easing_override: state.easing_override,
-        query_values: state.query_values.clone(),
+        additive: eval.state.additive,
+        easing_override: eval.state.easing_override,
+        query_values: eval.state.query_values.clone(),
     };
-    let delta = if state.transition_ticks == 0 {
+    let delta = if eval.state.transition_ticks == 0 {
         1.0
     } else {
-        (state.transition_time / (f64::from(state.transition_ticks) / 20.0)).min(1.0)
+        (eval.state.transition_time / (f64::from(eval.state.transition_ticks) / 20.0)).min(1.0)
     };
     let raw = eval_axis(
         bone_name,
-        &prev_state,
-        animation,
-        None,
-        bone_idx,
+        BoneEvalCtx {
+            bone_idx: eval.bone_idx,
+            state: &prev_state,
+            animation: eval.animation,
+            prev_animation: None,
+            easing_override: eval.easing_override,
+        },
         transform,
         axis,
-        easing_override,
         ctx,
     );
     let from = wrap_if_rotation(f64::from(raw), transform);
     let to = f64::from(transform.default_value());
-    let easing = easing_override.unwrap_or(EasingType::Linear);
+    let easing = eval.easing_override.unwrap_or(EasingType::Linear);
     easing.apply(delta, from, to, &[], ctx) as f32
 }
 
@@ -424,14 +351,22 @@ mod tests {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let heard_clone = Arc::clone(&heard);
         let mut controller = AnimationController::new("main", 0, |test| {
+            let dead = test
+                .get_data(crate::DataTickets::IS_DEAD_OR_DYING)
+                .copied()
+                .unwrap_or(false);
+            assert!(!dead);
             test.set_and_continue(RawAnimation::begin().then_loop("swing"))
         })
-        .with_sound_keyframe_handler(move |s| {
+        .with_sound_keyframe_handler(move |s, _rs| {
             heard_clone.lock().unwrap().push(s.sound.clone());
         });
 
+        let mut render_state = crate::GeoRenderState::new(0.0, 0.0, 0);
+        render_state.add_data(crate::DataTickets::IS_DEAD_OR_DYING, false);
+
         let state0 = controller
-            .extract_state(0.0, 0.0, 0.0, false, HashMap::new(), |n| {
+            .extract_state(0.0, 0.0, 0.0, false, &render_state, HashMap::new(), |n| {
                 anims.get(n).cloned()
             })
             .unwrap();
@@ -441,7 +376,7 @@ mod tests {
 
         // Advance 10 ticks = 0.5 seconds (halfway to 90 deg, crossing 0.5s sound marker).
         let state10 = controller
-            .extract_state(10.0, 0.0, 0.0, false, HashMap::new(), |n| {
+            .extract_state(10.0, 0.0, 0.0, false, &render_state, HashMap::new(), |n| {
                 anims.get(n).cloned()
             })
             .unwrap();
@@ -453,5 +388,106 @@ mod tests {
             snaps10.get("arm").unwrap().rotation.z.to_degrees()
         );
         assert_eq!(heard.lock().unwrap().as_slice(), &["example:whoosh"]);
+    }
+
+    #[test]
+    fn negative_animation_length_and_then_wait_never_panic() {
+        let anims = parse_animations_json(
+            r#"{
+              "format_version": "1.8.0",
+              "animations": {
+                "neg": {
+                  "animation_length": -5.0,
+                  "bones": {
+                    "arm": { "rotation": { "0.0": [0, 0, 0] } }
+                  }
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+        let mut controller = AnimationController::new("main", 0, |test| {
+            test.set_and_continue(RawAnimation::begin().then_wait(-10).then_play("neg"))
+        });
+        let rs = crate::GeoRenderState::new(0.0, 0.0, 0);
+        let _ = controller.extract_state(0.0, 0.0, 0.0, false, &rs, HashMap::new(), |n| {
+            anims.get(n).cloned()
+        });
+        let _ = controller.extract_state(5.0, 0.0, 0.0, false, &rs, HashMap::new(), |n| {
+            anims.get(n).cloned()
+        });
+    }
+
+    #[test]
+    fn loader_defaults_missing_parent_cycle_bad_animation_and_26_3_paths() {
+        // Default 16x16 and "geometry.unknown".
+        let minimal = parse_geometry_json(
+            r#"{ "format_version": "1.12.0", "minecraft:geometry": [{ "description": {}, "bones": [] }] }"#,
+        )
+        .unwrap();
+        assert_eq!(minimal.properties.identifier, "geometry.unknown");
+        assert_eq!(minimal.properties.texture_width, 16);
+        assert_eq!(minimal.properties.texture_height, 16);
+
+        // Missing parent rejected.
+        let missing = parse_geometry_json(
+            r#"{ "format_version": "1.12.0", "minecraft:geometry": [{ "bones": [{ "name": "child", "parent": "ghost" }] }] }"#,
+        );
+        assert!(missing.is_err());
+
+        // Cycle rejected.
+        let cycle = parse_geometry_json(
+            r#"{ "format_version": "1.12.0", "minecraft:geometry": [{ "bones": [
+                { "name": "a", "parent": "b" },
+                { "name": "b", "parent": "a" }
+            ] }] }"#,
+        );
+        assert!(cycle.is_err());
+
+        // One bad animation skipped; valid animation in the same file still loads.
+        let mixed = parse_animations_json(
+            r#"{
+              "format_version": "1.8.0",
+              "animations": {
+                "bad": "not_an_object",
+                "good": { "animation_length": 1.0, "bones": {} }
+              }
+            }"#,
+        )
+        .unwrap();
+        assert!(mixed.get("bad").is_none());
+        assert!(mixed.get("good").is_some());
+
+        // GeckoLib 26.3 DefaultedGeoModel paths including with_alt_*.
+        let m = crate::DefaultedGeoModel::entity("mymod:dragon")
+            .with_alt_model("mymod:alt_dragon")
+            .with_alt_animations("mymod:alt_anim")
+            .with_alt_texture("mymod:alt_tex");
+        assert_eq!(
+            crate::GeoModel::model_resource(&m),
+            "mymod:entity/alt_dragon"
+        );
+        assert_eq!(
+            crate::GeoModel::animation_resource(&m),
+            "mymod:entity/alt_anim"
+        );
+        assert_eq!(
+            crate::GeoModel::texture_resource(&m),
+            "mymod:entity/alt_tex"
+        );
+
+        // Controllers keep registration order.
+        let mut mgr = crate::AnimatableManager::new();
+        mgr.add_controller(AnimationController::new("first", 0, |_| {
+            crate::PlayState::Stop
+        }));
+        mgr.add_controller(AnimationController::new("second", 0, |_| {
+            crate::PlayState::Stop
+        }));
+        mgr.add_controller(AnimationController::new("third", 0, |_| {
+            crate::PlayState::Stop
+        }));
+        let names: Vec<&str> = mgr.controllers_mut().map(|c| c.name()).collect();
+        assert_eq!(names, vec!["first", "second", "third"]);
     }
 }

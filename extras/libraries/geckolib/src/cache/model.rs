@@ -126,9 +126,9 @@ pub struct ModelProperties {
 impl Default for ModelProperties {
     fn default() -> Self {
         Self {
-            identifier: String::new(),
-            texture_width: 64,
-            texture_height: 64,
+            identifier: "geometry.unknown".to_owned(),
+            texture_width: 16,
+            texture_height: 16,
             visible_bounds_width: 0.0,
             visible_bounds_height: 0.0,
             visible_bounds_offset: Vec3::ZERO,
@@ -145,32 +145,30 @@ pub struct BakedGeoModel {
 }
 
 impl BakedGeoModel {
-    /// Look up a bone by name anywhere in the hierarchy.
+    /// Look up a bone by name anywhere in the hierarchy (iterative, stack-safe on deep chains).
     pub fn get_bone(&self, name: &str) -> Option<&GeoBone> {
-        fn find<'a>(bones: &'a [GeoBone], name: &str) -> Option<&'a GeoBone> {
-            for bone in bones {
-                if bone.name == name {
-                    return Some(bone);
-                }
-                if let Some(found) = find(&bone.children, name) {
-                    return Some(found);
-                }
+        let mut stack: Vec<&GeoBone> = self.top_level_bones.iter().rev().collect();
+        while let Some(bone) = stack.pop() {
+            if bone.name == name {
+                return Some(bone);
             }
-            None
+            for child in bone.children.iter().rev() {
+                stack.push(child);
+            }
         }
-        find(&self.top_level_bones, name)
+        None
     }
 
-    /// Collect all bone names in depth-first order.
+    /// Collect all bones in depth-first order (iterative, stack-safe on deep chains).
     pub fn all_bones(&self) -> Vec<&GeoBone> {
-        fn visit<'a>(bones: &'a [GeoBone], out: &mut Vec<&'a GeoBone>) {
-            for bone in bones {
-                out.push(bone);
-                visit(&bone.children, out);
+        let mut out = Vec::new();
+        let mut stack: Vec<&GeoBone> = self.top_level_bones.iter().rev().collect();
+        while let Some(bone) = stack.pop() {
+            out.push(bone);
+            for child in bone.children.iter().rev() {
+                stack.push(child);
             }
         }
-        let mut out = Vec::new();
-        visit(&self.top_level_bones, &mut out);
         out
     }
 

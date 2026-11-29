@@ -48,8 +48,14 @@ pub fn parse_animations_json(json: &str) -> Result<BakedAnimations, AnimationLoa
     let mut animations = HashMap::with_capacity(anims_obj.len());
 
     for (name, anim_val) in anims_obj {
-        let baked = bake_animation(name, anim_val, &mut parser)?;
-        animations.insert(name.clone(), Arc::new(baked));
+        match bake_animation(name, anim_val, &mut parser) {
+            Ok(baked) => {
+                animations.insert(name.clone(), Arc::new(baked));
+            }
+            Err(err) => {
+                log::warn!("GeckoLib: skipping malformed animation '{name}': {err}");
+            }
+        }
     }
 
     Ok(BakedAnimations { animations })
@@ -207,11 +213,17 @@ fn bake_track(
     let mut triplets: Vec<Triplet> = Vec::new();
     let mut max_time = 0.0_f64;
 
+    let single_ctx = KeyframeBakeCtx {
+        kind,
+        force_linear: true,
+        easing_str: None,
+        easing_args: None,
+    };
     if val.is_number() || val.is_string() || val.is_array() {
-        bake_keyframe_node(val, 0.0, kind, true, None, None, &mut triplets, parser)?;
+        bake_keyframe_node(val, 0.0, single_ctx, &mut triplets, parser)?;
     } else if let Some(obj) = val.as_object() {
         if obj.contains_key("vector") || obj.contains_key("pre") || obj.contains_key("post") {
-            bake_keyframe_node(val, 0.0, kind, true, None, None, &mut triplets, parser)?;
+            bake_keyframe_node(val, 0.0, single_ctx, &mut triplets, parser)?;
         } else {
             let mut entries: Vec<(f64, &Value)> = Vec::with_capacity(obj.len());
             for (k, v) in obj {
@@ -223,17 +235,14 @@ fn bake_track(
             }
             entries.sort_by(|a, b| a.0.total_cmp(&b.0));
             let force_linear = entries.len() == 1;
+            let ctx = KeyframeBakeCtx {
+                kind,
+                force_linear,
+                easing_str: None,
+                easing_args: None,
+            };
             for (ts, kf_val) in entries {
-                bake_keyframe_node(
-                    kf_val,
-                    ts,
-                    kind,
-                    force_linear,
-                    None,
-                    None,
-                    &mut triplets,
-                    parser,
-                )?;
+                bake_keyframe_node(kf_val, ts, ctx, &mut triplets, parser)?;
             }
         }
     }
@@ -258,109 +267,78 @@ fn bake_track(
     Ok((KeyframeStack { x, y, z }, max_time))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct KeyframeBakeCtx<'a> {
+    kind: TrackKind,
+    force_linear: bool,
+    easing_str: Option<&'a str>,
+    easing_args: Option<&'a [Value]>,
+}
+
 fn bake_keyframe_node(
     val: &Value,
     timestamp: f64,
-    kind: TrackKind,
-    force_linear: bool,
-    inherited_easing: Option<&str>,
-    inherited_args: Option<&[Value]>,
+    ctx: KeyframeBakeCtx<'_>,
     out: &mut Vec<Triplet>,
     parser: &mut MathParser,
 ) -> Result<(), AnimationLoadError> {
     if let Some(obj) = val.as_object() {
-        let easing_str = obj
-            .get("lerp_mode")
-            .or_else(|| obj.get("easing"))
-            .and_then(Value::as_str)
-            .or(inherited_easing);
-        let easing_args = obj
-            .get("easingArgs")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .or(inherited_args);
+        let next_ctx = KeyframeBakeCtx {
+            kind: ctx.kind,
+            force_linear: ctx.force_linear,
+            easing_str: obj
+                .get("lerp_mode")
+                .or_else(|| obj.get("easing"))
+                .and_then(Value::as_str)
+                .or(ctx.easing_str),
+            easing_args: obj
+                .get("easingArgs")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .or(ctx.easing_args),
+        };
 
         if let Some(pre) = obj.get("pre") {
-            bake_keyframe_node(
-                pre,
-                timestamp - KEYFRAME_EPSILON,
-                kind,
-                force_linear,
-                easing_str,
-                easing_args,
-                out,
-                parser,
-            )?;
+            bake_keyframe_node(pre, timestamp - KEYFRAME_EPSILON, next_ctx, out, parser)?;
         }
         if let Some(vec_val) = obj.get("vector") {
-            let triplet = bake_triplet(
-                timestamp,
-                vec_val,
-                kind,
-                force_linear,
-                easing_str,
-                easing_args,
-                out.last(),
-                parser,
-            )?;
+            let triplet = bake_triplet(timestamp, vec_val, next_ctx, out.last(), parser)?;
             out.push(triplet);
         }
         if let Some(post) = obj.get("post") {
-            bake_keyframe_node(
-                post,
-                timestamp + KEYFRAME_EPSILON,
-                kind,
-                force_linear,
-                easing_str,
-                easing_args,
-                out,
-                parser,
-            )?;
+            bake_keyframe_node(post, timestamp + KEYFRAME_EPSILON, next_ctx, out, parser)?;
         }
         return Ok(());
     }
 
-    let triplet = bake_triplet(
-        timestamp,
-        val,
-        kind,
-        force_linear,
-        inherited_easing,
-        inherited_args,
-        out.last(),
-        parser,
-    )?;
+    let triplet = bake_triplet(timestamp, val, ctx, out.last(), parser)?;
     out.push(triplet);
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn bake_triplet(
     timestamp: f64,
     vec_val: &Value,
-    kind: TrackKind,
-    force_linear: bool,
-    easing_str: Option<&str>,
-    easing_args: Option<&[Value]>,
+    ctx: KeyframeBakeCtx<'_>,
     prev: Option<&Triplet>,
     parser: &mut MathParser,
 ) -> Result<Triplet, AnimationLoadError> {
     let (mut vx, mut vy, mut vz) = parse_vector_values(vec_val, parser)?;
-    if kind == TrackKind::Rotation {
+    if ctx.kind == TrackKind::Rotation {
         vx = vx.negated().to_radians();
         vy = vy.negated().to_radians();
         vz = vz.to_radians();
     }
 
-    let easing_type = if force_linear {
+    let easing_type = if ctx.force_linear {
         EasingType::Linear
     } else {
-        easing_str.map_or(EasingType::Linear, EasingType::from_name)
+        ctx.easing_str
+            .map_or(EasingType::Linear, EasingType::from_name)
     };
 
     let mut compiled_args = Vec::new();
-    if let Some(args) = easing_args {
+    if let Some(args) = ctx.easing_args {
         for arg in args {
             compiled_args.push(compile_double_or_string(arg, parser)?);
         }

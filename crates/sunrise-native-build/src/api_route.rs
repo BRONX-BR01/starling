@@ -54,40 +54,28 @@ pub(super) fn compile(
             prebuilt::library(&runtime_deps, &builtin.krate)?,
         );
     }
-    for &index in &resolution.order {
-        let project = &projects[index];
-        for (_, krate) in project.builtin_library_dependencies() {
-            if !libraries.contains_key(&krate) {
-                return Err(format!(
-                    "{}: built-in library `{krate}` is not exported by this SDK build",
-                    project.bundle.manifest.id
-                ));
-            }
-        }
-    }
     let mut rlibs: HashMap<&str, PathBuf> = HashMap::new();
     let mut identities = crate::library_record::Identities::default();
-    for builtin in &sdk.builtin_libraries {
-        let digest = crate::prebuilt::sha256_file(&libraries[&builtin.krate])?;
-        identities.seed(
-            &builtin.id,
-            format!("{}:{}:{}", sdk.commit(), builtin.version, digest),
-        );
-    }
+    prebuilt::validate_and_seed_builtins(
+        sdk,
+        projects,
+        &resolution.order,
+        &libraries,
+        &mut identities,
+    )?;
     for (n, &index) in resolution.order.iter().enumerate() {
         let project = &projects[index];
         let manifest = &project.bundle.manifest;
         (options.on_mod)(&manifest.id, n + 1, resolution.order.len());
         let source = crate::source_digest(project.bundle)
             .ok_or(crate::host::tr("Could not hash native mod inputs"))?;
+        let linked = prebuilt::linked_dependency_ids(&declared[index], project, sdk);
         let identity = identities.next(
             sdk.commit(),
             &manifest.id,
             &manifest.version.to_string(),
             &source,
-            declared[index]
-                .iter()
-                .map(|dependency| dependency.id.as_str()),
+            linked.iter().copied(),
         );
         let (rlib, _) = prebuilt::compile_mod(
             project,

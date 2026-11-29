@@ -1,11 +1,16 @@
 //! Molang mathematical expression parser and evaluator, ported from GeckoLib 26.3's `MathParser`
 //! (originally based on McLib, MIT License, overhauled by Tslat for GeckoLib).
+//!
+//! Expressions are compiled iteratively with an explicit operator stack into a flat postfix
+//! bytecode program (`Arc<[Op]>`), and evaluated iteratively with a value stack. Neither parsing,
+//! evaluation, cloning, nor dropping recurses on the call stack, so arbitrarily deep or long
+//! pack-supplied expressions cannot overflow the stack.
 
 pub mod functions;
 pub mod operator;
 pub mod queries;
 
-use functions::BuiltinFunction;
+use functions::{BuiltinFunction, DEG_TO_RAD_F32};
 use operator::Operator;
 use queries::MolangQueries;
 use std::collections::{BTreeSet, HashMap};
@@ -28,6 +33,8 @@ impl std::error::Error for MolangError {}
 #[derive(Default)]
 pub struct MolangContext<'a> {
     queries: Option<&'a HashMap<String, f64>>,
+    anim_time: Option<f64>,
+    life_time: Option<f64>,
     locals: HashMap<String, f64>,
 }
 
@@ -41,8 +48,17 @@ impl<'a> MolangContext<'a> {
     pub fn with_queries(queries: &'a HashMap<String, f64>) -> Self {
         Self {
             queries: Some(queries),
+            anim_time: None,
+            life_time: None,
             locals: HashMap::new(),
         }
+    }
+
+    /// Attach default `query.anim_time` and `query.life_time` values without allocating a map.
+    pub fn with_time_defaults(mut self, anim_time: f64, life_time: f64) -> Self {
+        self.anim_time = Some(anim_time);
+        self.life_time = Some(life_time);
+        self
     }
 
     /// Look up a normalized variable/query name.
@@ -54,6 +70,8 @@ impl<'a> MolangContext<'a> {
             return val;
         }
         match name {
+            "query.anim_time" => self.anim_time.unwrap_or(0.0),
+            "query.life_time" => self.life_time.unwrap_or(0.0),
             "pi" => PI,
             "e" => E,
             _ => 0.0,
@@ -66,42 +84,35 @@ impl<'a> MolangContext<'a> {
     }
 }
 
-/// A compiled Molang expression node.
+/// One instruction in a flat postfix Molang program.
+#[derive(Clone, Debug)]
+pub enum Op {
+    PushConst(f64),
+    PushVar(Arc<str>),
+    Neg,
+    Not,
+    Bin(Operator),
+    Call {
+        func: BuiltinFunction,
+        argc: u8,
+    },
+    /// Pops value, stores under `name`, pushes `0.0` (matching GeckoLib `VariableAssignment`).
+    Store(Arc<str>),
+    /// Discards the top of the value stack between statements in a compound expression.
+    Pop,
+    /// Pops condition; if `0.0`, sets `pc = target`.
+    JumpIfZero(usize),
+    /// Unconditionally sets `pc = target`.
+    Jump(usize),
+}
+
+/// A compiled Molang expression stored as either a folded constant or a flat postfix program.
 #[derive(Clone, Debug)]
 pub enum MathValue {
     /// Constant floating-point value.
     Constant(f64),
-    /// Named variable or query (normalized lowercase, e.g. `query.anim_time`).
-    Variable(Arc<str>),
-    /// Unary numeric negation (`-x`).
-    Negative(Box<MathValue>),
-    /// Logical negation (`!x`: `1.0` if `x == 0.0`, else `0.0`).
-    BooleanNegate(Box<MathValue>),
-    /// Binary calculation (`a op b`).
-    Calculation {
-        op: Operator,
-        lhs: Box<MathValue>,
-        rhs: Box<MathValue>,
-    },
-    /// Ternary conditional (`cond ? if_true : if_false`).
-    Ternary {
-        condition: Box<MathValue>,
-        if_true: Box<MathValue>,
-        if_false: Box<MathValue>,
-    },
-    /// Built-in `math.*` function call.
-    Function {
-        func: BuiltinFunction,
-        args: Vec<MathValue>,
-    },
-    /// Variable assignment (`v.foo = expr`), evaluates to `0.0` per GeckoLib `VariableAssignment`.
-    Assignment {
-        name: Arc<str>,
-        value: Box<MathValue>,
-    },
-    /// Semicolon-separated compound expression; evaluates each sub-expression in order and
-    /// returns the last one's value.
-    Compound(Vec<MathValue>),
+    /// Flat postfix instruction stream evaluated iteratively with a value stack.
+    Program(Arc<[Op]>),
 }
 
 impl MathValue {
@@ -114,92 +125,79 @@ impl MathValue {
     pub fn is_mutable(&self) -> bool {
         match self {
             Self::Constant(_) => false,
-            Self::Variable(_) | Self::Assignment { .. } => true,
-            Self::Negative(v) | Self::BooleanNegate(v) => v.is_mutable(),
-            Self::Calculation { lhs, rhs, .. } => lhs.is_mutable() || rhs.is_mutable(),
-            Self::Ternary {
-                condition,
-                if_true,
-                if_false,
-            } => condition.is_mutable() || if_true.is_mutable() || if_false.is_mutable(),
-            Self::Function { func, args } => {
-                func.is_non_deterministic() || args.iter().any(Self::is_mutable)
-            }
-            Self::Compound(stmts) => stmts.iter().any(Self::is_mutable),
+            Self::Program(ops) => ops.iter().any(|op| match op {
+                Op::PushVar(_) | Op::Store(_) => true,
+                Op::Call { func, argc } => func.is_non_deterministic(usize::from(*argc)),
+                _ => false,
+            }),
         }
     }
 
-    /// Evaluate this expression in the given `MolangContext`.
+    /// Evaluate this expression iteratively in the given `MolangContext`.
     pub fn eval(&self, ctx: &mut MolangContext<'_>) -> f64 {
-        match self {
-            Self::Constant(v) => *v,
-            Self::Variable(name) => ctx.get(name),
-            Self::Negative(v) => -v.eval(ctx),
-            Self::BooleanNegate(v) => {
-                if v.eval(ctx) == 0.0 {
-                    1.0
-                } else {
-                    0.0
+        let ops = match self {
+            Self::Constant(v) => return *v,
+            Self::Program(ops) => ops,
+        };
+        let mut stack: Vec<f64> = Vec::with_capacity(8);
+        let mut pc = 0usize;
+        while pc < ops.len() {
+            match &ops[pc] {
+                Op::PushConst(v) => stack.push(*v),
+                Op::PushVar(name) => stack.push(ctx.get(name)),
+                Op::Neg => {
+                    if let Some(top) = stack.last_mut() {
+                        *top = -*top;
+                    }
+                }
+                Op::Not => {
+                    if let Some(top) = stack.last_mut() {
+                        *top = if *top == 0.0 { 1.0 } else { 0.0 };
+                    }
+                }
+                Op::Bin(op) => {
+                    let b = stack.pop().unwrap_or(0.0);
+                    let a = stack.pop().unwrap_or(0.0);
+                    stack.push(op.compute(a, b));
+                }
+                Op::Call { func, argc } => {
+                    let n = usize::from(*argc);
+                    let start = stack.len().saturating_sub(n);
+                    let result = func.eval_values(&stack[start..]);
+                    stack.truncate(start);
+                    stack.push(result);
+                }
+                Op::Store(name) => {
+                    let v = stack.pop().unwrap_or(0.0);
+                    ctx.set(name, v);
+                    stack.push(0.0);
+                }
+                Op::Pop => {
+                    stack.pop();
+                }
+                Op::JumpIfZero(target) => {
+                    let cond = stack.pop().unwrap_or(0.0);
+                    if cond == 0.0 {
+                        pc = *target;
+                        continue;
+                    }
+                }
+                Op::Jump(target) => {
+                    pc = *target;
+                    continue;
                 }
             }
-            Self::Calculation { op, lhs, rhs } => op.compute(lhs.eval(ctx), rhs.eval(ctx)),
-            Self::Ternary {
-                condition,
-                if_true,
-                if_false,
-            } => {
-                if condition.eval(ctx) != 0.0 {
-                    if_true.eval(ctx)
-                } else {
-                    if_false.eval(ctx)
-                }
-            }
-            Self::Function { func, args } => func.eval(args, ctx),
-            Self::Assignment { name, value } => {
-                let v = value.eval(ctx);
-                ctx.set(name, v);
-                0.0
-            }
-            Self::Compound(stmts) => {
-                let mut last = 0.0;
-                for stmt in stmts {
-                    last = stmt.eval(ctx);
-                }
-                last
-            }
+            pc += 1;
         }
+        stack.pop().unwrap_or(0.0)
     }
 
     /// Collect all normalized variable/query names referenced by this expression.
     pub fn collect_variables(&self, out: &mut BTreeSet<String>) {
-        match self {
-            Self::Constant(_) => {}
-            Self::Variable(name) => {
-                out.insert(name.to_string());
-            }
-            Self::Negative(v) | Self::BooleanNegate(v) => v.collect_variables(out),
-            Self::Calculation { lhs, rhs, .. } => {
-                lhs.collect_variables(out);
-                rhs.collect_variables(out);
-            }
-            Self::Ternary {
-                condition,
-                if_true,
-                if_false,
-            } => {
-                condition.collect_variables(out);
-                if_true.collect_variables(out);
-                if_false.collect_variables(out);
-            }
-            Self::Function { args, .. } => {
-                for arg in args {
-                    arg.collect_variables(out);
-                }
-            }
-            Self::Assignment { value, .. } => value.collect_variables(out),
-            Self::Compound(stmts) => {
-                for stmt in stmts {
-                    stmt.collect_variables(out);
+        if let Self::Program(ops) = self {
+            for op in ops.iter() {
+                if let Op::PushVar(name) = op {
+                    out.insert(name.to_string());
                 }
             }
         }
@@ -209,18 +207,27 @@ impl MathValue {
     pub fn negated(self) -> Self {
         match self {
             Self::Constant(v) => Self::Constant(-v),
-            other => Self::Negative(Box::new(other)),
+            Self::Program(ops) => {
+                let mut v = Vec::with_capacity(ops.len() + 1);
+                v.extend_from_slice(&ops);
+                v.push(Op::Neg);
+                Self::Program(Arc::from(v))
+            }
         }
     }
 
-    /// Wrap this value in a degree-to-radian conversion (`math.to_rad`), constant-folding when immutable.
+    /// Wrap this value in a degree-to-radian conversion (`* Mth.DEG_TO_RAD`), constant-folding when
+    /// immutable.
     pub fn to_radians(self) -> Self {
         match self {
-            Self::Constant(v) => Self::Constant(v.to_radians()),
-            other => Self::Function {
-                func: BuiltinFunction::ToRad,
-                args: vec![other],
-            },
+            Self::Constant(v) => Self::Constant(v * f64::from(DEG_TO_RAD_F32)),
+            Self::Program(ops) => {
+                let mut v = Vec::with_capacity(ops.len() + 2);
+                v.extend_from_slice(&ops);
+                v.push(Op::PushConst(f64::from(DEG_TO_RAD_F32)));
+                v.push(Op::Bin(Operator::Mul));
+                Self::Program(Arc::from(v))
+            }
         }
     }
 
@@ -269,474 +276,500 @@ impl MathParser {
             return Ok(cached.clone());
         }
 
-        let parsed = self.compile_cleaned(&cleaned)?.fold();
+        let parsed = compile_cleaned(&cleaned)?.fold();
         self.cache.insert(cleaned, parsed.clone());
         Ok(parsed)
-    }
-
-    fn compile_cleaned(&self, cleaned: &str) -> Result<MathValue, MolangError> {
-        if let Some(rest) = cleaned.strip_prefix("return") {
-            let expr = rest.split(';').next().unwrap_or("");
-            return self.compile_single_expression(expr);
-        }
-
-        if cleaned.contains(';') {
-            let mut sub_values = Vec::new();
-            for raw in cleaned.split(';') {
-                if raw.is_empty() {
-                    continue;
-                }
-                let (is_return, stmt) = match raw.strip_prefix("return") {
-                    Some(rest) => (true, rest),
-                    None => (false, raw),
-                };
-                sub_values.push(self.compile_single_expression(stmt)?);
-                if is_return {
-                    break;
-                }
-            }
-            return Ok(match sub_values.len() {
-                0 => MathValue::Constant(0.0),
-                1 => sub_values.pop().unwrap(),
-                _ => MathValue::Compound(sub_values),
-            });
-        }
-
-        self.compile_single_expression(cleaned)
-    }
-
-    fn compile_single_expression(&self, expr: &str) -> Result<MathValue, MolangError> {
-        if expr.is_empty() {
-            return Ok(MathValue::Constant(0.0));
-        }
-        let chars: Vec<char> = expr.chars().collect();
-        check_balanced(&chars, expr)?;
-        let symbols = self.compile_symbols(&chars)?;
-        self.parse_symbols(&symbols)
-    }
-
-    fn compile_symbols(&self, chars: &[char]) -> Result<Vec<Symbol>, MolangError> {
-        let mut symbols: Vec<Symbol> = Vec::new();
-        let mut buffer = String::new();
-        let mut last_symbol_index: Option<usize> = None;
-        let mut i = 0;
-
-        while i < chars.len() {
-            let ch = chars[i];
-
-            if ch == '-'
-                && buffer.is_empty()
-                && (symbols.is_empty() || last_symbol_index == Some(symbols.len() - 1))
-            {
-                buffer.push(ch);
-                i += 1;
-                continue;
-            }
-
-            if let Some(op_str) = try_merge_operative(chars, i) {
-                if !buffer.is_empty() {
-                    symbols.push(Symbol::Atom(std::mem::take(&mut buffer)));
-                }
-                last_symbol_index = Some(symbols.len());
-                symbols.push(Symbol::Atom(op_str.clone()));
-                i += op_str.len();
-                continue;
-            }
-
-            if ch == '(' {
-                if !buffer.is_empty() {
-                    symbols.push(Symbol::Atom(std::mem::take(&mut buffer)));
-                }
-
-                let mut group_args = Vec::new();
-                let mut depth = 1usize;
-                let mut j = i + 1;
-
-                while j < chars.len() {
-                    let gc = chars[j];
-                    if gc == '(' {
-                        depth += 1;
-                    } else if gc == ')' {
-                        depth -= 1;
-                    } else if gc == ',' && depth == 1 {
-                        let sub_chars: Vec<char> = buffer.chars().collect();
-                        let sub_syms = self.compile_symbols(&sub_chars)?;
-                        group_args.push(self.parse_symbols(&sub_syms)?);
-                        buffer.clear();
-                        j += 1;
-                        continue;
-                    }
-
-                    if depth == 0 {
-                        if !buffer.is_empty() {
-                            let sub_chars: Vec<char> = buffer.chars().collect();
-                            let sub_syms = self.compile_symbols(&sub_chars)?;
-                            let mut val = self.parse_symbols(&sub_syms)?;
-
-                            let unary_minus = matches!(
-                                symbols.last(),
-                                Some(Symbol::Atom(s)) if s == "-"
-                            ) && (symbols.len() == 1
-                                || matches!(
-                                    symbols.get(symbols.len() - 2),
-                                    Some(Symbol::Atom(s)) if Operator::from_symbol(s).is_some()
-                                ));
-
-                            if unary_minus {
-                                symbols.pop();
-                                val = val.negated();
-                            }
-                            group_args.push(val);
-                        }
-                        symbols.push(Symbol::Group(group_args));
-                        buffer.clear();
-                        i = j + 1;
-                        break;
-                    } else {
-                        buffer.push(gc);
-                        j += 1;
-                    }
-                }
-                continue;
-            }
-
-            buffer.push(ch);
-            i += 1;
-        }
-
-        if !buffer.is_empty() {
-            symbols.push(Symbol::Atom(buffer));
-        }
-
-        Ok(symbols)
-    }
-
-    fn parse_symbols(&self, symbols: &[Symbol]) -> Result<MathValue, MolangError> {
-        if symbols.len() == 2
-            && let (Symbol::Atom(prefix), Symbol::Group(args)) = (&symbols[0], &symbols[1])
-            && (prefix.starts_with('-')
-                || prefix.starts_with('!')
-                || BuiltinFunction::from_name(prefix).is_some())
-        {
-            return self.compile_function(prefix, args);
-        }
-
-        if symbols.len() == 1 {
-            return self.compile_single(&symbols[0]);
-        }
-
-        if let Some(assign) = self.compile_assignment(symbols)? {
-            return Ok(assign);
-        }
-
-        if let Some(ternary) = self.compile_ternary(symbols)? {
-            return Ok(ternary);
-        }
-
-        self.compile_calculation(symbols)
-    }
-
-    fn compile_single(&self, symbol: &Symbol) -> Result<MathValue, MolangError> {
-        match symbol {
-            Symbol::Group(args) => {
-                if args.is_empty() {
-                    return Err(MolangError("Found empty expression group".into()));
-                }
-                if args.len() > 1 {
-                    return Err(MolangError(format!(
-                        "Found expression group with {} values",
-                        args.len()
-                    )));
-                }
-                Ok(args[0].clone())
-            }
-            Symbol::Atom(raw) => {
-                if let Some(rest) = raw.strip_prefix('!') {
-                    let inner = self.compile_single(&Symbol::Atom(rest.to_owned()))?;
-                    return Ok(MathValue::BooleanNegate(Box::new(inner)).fold());
-                }
-
-                if is_numeric(raw) {
-                    let v: f64 = raw
-                        .parse()
-                        .map_err(|e| MolangError(format!("Invalid number '{raw}': {e}")))?;
-                    return Ok(MathValue::Constant(v));
-                }
-
-                let (is_neg, name) = match raw.strip_prefix('-') {
-                    Some(rest) => (true, rest),
-                    None => (false, raw.as_str()),
-                };
-
-                if let Some(func) = BuiltinFunction::from_name(name) {
-                    if func.min_args() == 0 {
-                        let val = MathValue::Function {
-                            func,
-                            args: Vec::new(),
-                        }
-                        .fold();
-                        return Ok(if is_neg { val.negated() } else { val });
-                    }
-                    return Err(MolangError(format!(
-                        "Function '{name}' requires at least {} arguments",
-                        func.min_args()
-                    )));
-                }
-
-                if name == "pi" {
-                    return Ok(MathValue::Constant(if is_neg { -PI } else { PI }));
-                }
-                if name == "e" {
-                    return Ok(MathValue::Constant(if is_neg { -E } else { E }));
-                }
-
-                if is_likely_variable(name) {
-                    let normalized = MolangQueries::normalize_name(name);
-                    let var = MathValue::Variable(Arc::from(normalized));
-                    return Ok(if is_neg { var.negated() } else { var });
-                }
-
-                Err(MolangError(format!(
-                    "Unable to parse Molang symbol '{raw}'"
-                )))
-            }
-        }
-    }
-
-    fn compile_assignment(&self, symbols: &[Symbol]) -> Result<Option<MathValue>, MolangError> {
-        if symbols.len() < 3 {
-            return Ok(None);
-        }
-        let is_assign = matches!(&symbols[1], Symbol::Atom(s) if s == "=");
-        if !is_assign {
-            return Ok(None);
-        }
-
-        let target = self.parse_symbols(&symbols[..1])?;
-        let MathValue::Variable(name) = target else {
-            return Err(MolangError(
-                "Attempted to assign a value to a non-variable".into(),
-            ));
-        };
-        let rhs = self.parse_symbols(&symbols[2..])?;
-        Ok(Some(MathValue::Assignment {
-            name,
-            value: Box::new(rhs),
-        }))
-    }
-
-    fn compile_ternary(&self, symbols: &[Symbol]) -> Result<Option<MathValue>, MolangError> {
-        if symbols.len() < 3 {
-            return Ok(None);
-        }
-
-        let mut query_idx: Option<usize> = None;
-        let mut colon_idx: Option<usize> = None;
-        let mut depth = 0i32;
-
-        for (i, sym) in symbols.iter().enumerate() {
-            if let Symbol::Atom(s) = sym {
-                if s == "?" {
-                    if query_idx.is_none() {
-                        query_idx = Some(i);
-                    }
-                    depth += 1;
-                } else if s == ":" {
-                    if depth == 1 && colon_idx.is_none() && query_idx.is_some() {
-                        colon_idx = Some(i);
-                    }
-                    depth -= 1;
-                }
-            }
-        }
-
-        let Some(q) = query_idx else {
-            return Ok(None);
-        };
-
-        let condition = self.parse_symbols(&symbols[..q])?;
-        if let Some(c) = colon_idx
-            && c + 1 < symbols.len()
-        {
-            let if_true = self.parse_symbols(&symbols[q + 1..c])?;
-            let if_false = self.parse_symbols(&symbols[c + 1..])?;
-            return Ok(Some(
-                MathValue::Ternary {
-                    condition: Box::new(condition),
-                    if_true: Box::new(if_true),
-                    if_false: Box::new(if_false),
-                }
-                .fold(),
-            ));
-        }
-
-        if colon_idx.is_none() && q + 1 < symbols.len() {
-            let if_true = self.parse_symbols(&symbols[q + 1..])?;
-            return Ok(Some(
-                MathValue::Ternary {
-                    condition: Box::new(condition),
-                    if_true: Box::new(if_true),
-                    if_false: Box::new(MathValue::Constant(0.0)),
-                }
-                .fold(),
-            ));
-        }
-
-        Ok(None)
-    }
-
-    fn compile_calculation(&self, symbols: &[Symbol]) -> Result<MathValue, MolangError> {
-        if symbols.len() < 3 {
-            return Err(MolangError(format!(
-                "Unable to parse expression: {symbols:?}"
-            )));
-        }
-
-        let mut operators: Vec<Operator> = Vec::new();
-        let mut components: Vec<MathValue> = Vec::new();
-        let mut last_op: Option<usize> = None;
-
-        for (i, sym) in symbols.iter().enumerate() {
-            let Some(op) = (match sym {
-                Symbol::Atom(s) => Operator::from_symbol(s),
-                Symbol::Group(_) => None,
-            }) else {
-                continue;
-            };
-
-            if op == Operator::Assign {
-                return Err(MolangError(
-                    "Attempted to assign a value to a non-variable".into(),
-                ));
-            }
-
-            let start = last_op.map_or(0, |idx| idx + 1);
-            components.push(self.parse_symbols(&symbols[start..i])?);
-            operators.push(op);
-            last_op = Some(i);
-        }
-
-        if components.is_empty() {
-            return Err(MolangError(format!(
-                "Invalidly formatted expression: {symbols:?}"
-            )));
-        }
-
-        let tail_start = last_op.map_or(0, |idx| idx + 1);
-        components.push(self.parse_symbols(&symbols[tail_start..])?);
-
-        while !operators.is_empty() {
-            let mut best_idx = 0;
-            let mut best_prec = operators[0].precedence();
-            for (idx, op) in operators.iter().enumerate().skip(1) {
-                if op.precedence() > best_prec {
-                    best_prec = op.precedence();
-                    best_idx = idx;
-                }
-            }
-            let op = operators.remove(best_idx);
-            let rhs = components.remove(best_idx + 1);
-            let lhs = components.remove(best_idx);
-            let calc = MathValue::Calculation {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            }
-            .fold();
-            components.insert(best_idx, calc);
-        }
-
-        if components.len() != 1 {
-            return Err(MolangError(format!(
-                "Invalidly formatted expression: {symbols:?}"
-            )));
-        }
-
-        Ok(components.pop().unwrap())
-    }
-
-    fn compile_function(&self, name: &str, args: &[MathValue]) -> Result<MathValue, MolangError> {
-        if let Some(rest) = name.strip_prefix('!') {
-            if rest.is_empty() {
-                let first = args
-                    .first()
-                    .ok_or_else(|| MolangError("Found empty expression group '!()'".into()))?;
-                return Ok(MathValue::BooleanNegate(Box::new(first.clone())).fold());
-            }
-            let inner = self.compile_function(rest, args)?;
-            return Ok(MathValue::BooleanNegate(Box::new(inner)).fold());
-        }
-
-        if let Some(rest) = name.strip_prefix('-') {
-            if rest.is_empty() {
-                let first = args
-                    .first()
-                    .ok_or_else(|| MolangError("Found empty expression group '-()'".into()))?;
-                return Ok(first.clone().negated());
-            }
-            let inner = self.compile_function(rest, args)?;
-            return Ok(inner.negated());
-        }
-
-        let func = BuiltinFunction::from_name(name)
-            .ok_or_else(|| MolangError(format!("Unknown Molang function '{name}'")))?;
-
-        if args.len() < func.min_args() {
-            return Err(MolangError(format!(
-                "Function '{name}' requires at least {} arguments, got {}",
-                func.min_args(),
-                args.len()
-            )));
-        }
-
-        Ok(MathValue::Function {
-            func,
-            args: args.to_vec(),
-        }
-        .fold())
     }
 }
 
 #[derive(Debug)]
-enum Symbol {
-    Atom(String),
-    Group(Vec<MathValue>),
+enum Token {
+    Number(f64),
+    Ident(String),
+    LParen,
+    RParen,
+    Comma,
+    Question,
+    Colon,
+    Semicolon,
+    Bang,
+    Op(Operator),
+}
+
+fn lex(cleaned: &str) -> Result<Vec<Token>, MolangError> {
+    let bytes = cleaned.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'(' => {
+                tokens.push(Token::LParen);
+                i += 1;
+            }
+            b')' => {
+                tokens.push(Token::RParen);
+                i += 1;
+            }
+            b',' => {
+                tokens.push(Token::Comma);
+                i += 1;
+            }
+            b'?' => {
+                tokens.push(Token::Question);
+                i += 1;
+            }
+            b':' => {
+                tokens.push(Token::Colon);
+                i += 1;
+            }
+            b';' => {
+                tokens.push(Token::Semicolon);
+                i += 1;
+            }
+            b'{' | b'}' => {
+                // Curly braces are ignored in simple Molang expressions after balance check.
+                i += 1;
+            }
+            b'!' => {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'=' {
+                    tokens.push(Token::Op(Operator::NotEqual));
+                    i += 2;
+                } else {
+                    tokens.push(Token::Bang);
+                    i += 1;
+                }
+            }
+            b'=' | b'|' | b'&' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%' | b'^' => {
+                if i + 1 < bytes.len()
+                    && let Some(op) = Operator::from_symbol(&cleaned[i..i + 2])
+                {
+                    tokens.push(Token::Op(op));
+                    i += 2;
+                    continue;
+                }
+                if let Some(op) = Operator::from_symbol(&cleaned[i..i + 1]) {
+                    tokens.push(Token::Op(op));
+                    i += 1;
+                } else {
+                    return Err(MolangError(format!(
+                        "Unexpected operator character '{}' in '{cleaned}'",
+                        b as char
+                    )));
+                }
+            }
+            b'0'..=b'9' | b'.' => {
+                let start = i;
+                let mut seen_dot = b == b'.';
+                i += 1;
+                while i < bytes.len() {
+                    let c = bytes[i];
+                    if c.is_ascii_digit() {
+                        i += 1;
+                    } else if c == b'.' && !seen_dot {
+                        seen_dot = true;
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                // Support scientific notation (e.g. `1e18`, `1e-5`, `1.5e+3`).
+                if i < bytes.len() && bytes[i] == b'e' {
+                    let exp_start = i;
+                    i += 1;
+                    if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+                        i += 1;
+                    }
+                    let digits_start = i;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    if i == digits_start {
+                        // Not a valid exponent; rewind to before 'e'.
+                        i = exp_start;
+                    }
+                }
+                let slice = &cleaned[start..i];
+                let num: f64 = slice
+                    .parse()
+                    .map_err(|_| MolangError(format!("Invalid numeric literal '{slice}'")))?;
+                tokens.push(Token::Number(num));
+            }
+            b'a'..=b'z' | b'_' => {
+                let start = i;
+                i += 1;
+                while i < bytes.len() {
+                    let c = bytes[i];
+                    if c.is_ascii_alphanumeric() || c == b'_' || c == b'.' {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                tokens.push(Token::Ident(cleaned[start..i].to_owned()));
+            }
+            _ => {
+                return Err(MolangError(format!(
+                    "Unexpected character '{}' in '{cleaned}'",
+                    b as char
+                )));
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+#[derive(Debug)]
+enum ParseOp {
+    Binary(Operator),
+    UnaryNeg,
+    UnaryNot,
+    AssignVar(Arc<str>),
+    LParen,
+    FuncCall {
+        func: BuiltinFunction,
+        argc: u8,
+        saw_arg: bool,
+    },
+    TernaryCond {
+        jz_idx: usize,
+    },
+    TernaryElse {
+        jmp_idx: usize,
+    },
+}
+
+impl ParseOp {
+    fn precedence(&self) -> Option<u8> {
+        match self {
+            Self::Binary(op) => Some(op.precedence()),
+            Self::AssignVar(_) => Some(1),
+            Self::UnaryNeg | Self::UnaryNot => Some(9),
+            Self::LParen
+            | Self::FuncCall { .. }
+            | Self::TernaryCond { .. }
+            | Self::TernaryElse { .. } => None,
+        }
+    }
+
+    fn is_right_assoc(&self) -> bool {
+        matches!(self, Self::UnaryNeg | Self::UnaryNot | Self::AssignVar(_))
+    }
+}
+
+fn emit_parse_op(pop: ParseOp, ops: &mut Vec<Op>) -> Result<(), MolangError> {
+    match pop {
+        ParseOp::Binary(op) => ops.push(Op::Bin(op)),
+        ParseOp::UnaryNeg => ops.push(Op::Neg),
+        ParseOp::UnaryNot => ops.push(Op::Not),
+        ParseOp::AssignVar(name) => ops.push(Op::Store(name)),
+        ParseOp::TernaryElse { jmp_idx } => {
+            let target = ops.len();
+            ops[jmp_idx] = Op::Jump(target);
+        }
+        ParseOp::TernaryCond { .. } => {
+            return Err(MolangError(
+                "Incomplete ternary expression: missing ':'".into(),
+            ));
+        }
+        ParseOp::LParen | ParseOp::FuncCall { .. } => {
+            return Err(MolangError("Unclosed parenthesis in expression".into()));
+        }
+    }
+    Ok(())
+}
+
+fn compile_cleaned(cleaned: &str) -> Result<MathValue, MolangError> {
+    check_balanced(cleaned)?;
+    let mut ops: Vec<Op> = Vec::new();
+    let mut stmt_count = 0usize;
+
+    for raw in cleaned.split(';') {
+        if raw.is_empty() {
+            continue;
+        }
+        let (is_return, stmt) = match raw.strip_prefix("return") {
+            Some(rest) if !rest.is_empty() => (true, rest),
+            Some(_) => (true, "0"),
+            None => (false, raw),
+        };
+        if stmt_count > 0 {
+            ops.push(Op::Pop);
+        }
+        compile_statement(stmt, &mut ops)?;
+        stmt_count += 1;
+        if is_return {
+            break;
+        }
+    }
+
+    if stmt_count == 0 {
+        return Ok(MathValue::Constant(0.0));
+    }
+    Ok(MathValue::Program(Arc::from(ops)))
+}
+
+fn compile_statement(stmt: &str, ops: &mut Vec<Op>) -> Result<(), MolangError> {
+    let tokens = lex(stmt)?;
+    if tokens.is_empty() {
+        ops.push(Op::PushConst(0.0));
+        return Ok(());
+    }
+
+    let mut op_stack: Vec<ParseOp> = Vec::new();
+    let mut expect_value = true;
+    let mut i = 0usize;
+
+    while i < tokens.len() {
+        match &tokens[i] {
+            Token::Number(n) => {
+                if !expect_value {
+                    return Err(MolangError(format!("Unexpected number {n} in '{stmt}'")));
+                }
+                ops.push(Op::PushConst(*n));
+                expect_value = false;
+                i += 1;
+            }
+            Token::Ident(name) => {
+                if !expect_value {
+                    return Err(MolangError(format!(
+                        "Unexpected identifier '{name}' in '{stmt}'"
+                    )));
+                }
+                if matches!(tokens.get(i + 1), Some(Token::LParen)) {
+                    let func = BuiltinFunction::from_name(name)
+                        .ok_or_else(|| MolangError(format!("Unknown Molang function: '{name}'")))?;
+                    op_stack.push(ParseOp::FuncCall {
+                        func,
+                        argc: 0,
+                        saw_arg: false,
+                    });
+                    expect_value = true;
+                    i += 2; // consume ident + '('
+                } else {
+                    match name.as_str() {
+                        "true" => ops.push(Op::PushConst(1.0)),
+                        "false" => ops.push(Op::PushConst(0.0)),
+                        "pi" | "math.pi" => ops.push(Op::PushConst(PI)),
+                        "e" => ops.push(Op::PushConst(E)),
+                        _ => {
+                            let norm = MolangQueries::normalize_name(name);
+                            ops.push(Op::PushVar(Arc::from(norm)));
+                        }
+                    }
+                    expect_value = false;
+                    i += 1;
+                }
+            }
+            Token::LParen => {
+                if !expect_value {
+                    return Err(MolangError(format!("Unexpected '(' in '{stmt}'")));
+                }
+                op_stack.push(ParseOp::LParen);
+                i += 1;
+            }
+            Token::RParen => {
+                while let Some(top) = op_stack.last() {
+                    if matches!(top, ParseOp::LParen | ParseOp::FuncCall { .. }) {
+                        break;
+                    }
+                    let popped = op_stack.pop().unwrap();
+                    emit_parse_op(popped, ops)?;
+                }
+                match op_stack.pop() {
+                    Some(ParseOp::LParen) => {
+                        if expect_value {
+                            return Err(MolangError("Found empty expression group".into()));
+                        }
+                        expect_value = false;
+                    }
+                    Some(ParseOp::FuncCall {
+                        func,
+                        mut argc,
+                        saw_arg,
+                    }) => {
+                        if !expect_value {
+                            argc = argc
+                                .checked_add(1)
+                                .ok_or_else(|| MolangError("Too many function arguments".into()))?;
+                        } else if saw_arg {
+                            return Err(MolangError(format!(
+                                "Trailing comma in function call in '{stmt}'"
+                            )));
+                        }
+                        if usize::from(argc) < func.min_args() {
+                            return Err(MolangError(format!(
+                                "Function {func:?} requires at least {} arguments, got {argc}",
+                                func.min_args()
+                            )));
+                        }
+                        ops.push(Op::Call { func, argc });
+                        expect_value = false;
+                    }
+                    _ => return Err(MolangError(format!("Unmatched ')' in '{stmt}'"))),
+                }
+                i += 1;
+            }
+            Token::Comma => {
+                if expect_value {
+                    return Err(MolangError(format!("Unexpected ',' in '{stmt}'")));
+                }
+                while let Some(top) = op_stack.last() {
+                    if matches!(top, ParseOp::FuncCall { .. } | ParseOp::LParen) {
+                        break;
+                    }
+                    let popped = op_stack.pop().unwrap();
+                    emit_parse_op(popped, ops)?;
+                }
+                match op_stack.last_mut() {
+                    Some(ParseOp::FuncCall { argc, saw_arg, .. }) => {
+                        *argc = argc
+                            .checked_add(1)
+                            .ok_or_else(|| MolangError("Too many function arguments".into()))?;
+                        *saw_arg = true;
+                        expect_value = true;
+                    }
+                    _ => {
+                        return Err(MolangError(format!(
+                            "Comma outside function call in '{stmt}'"
+                        )));
+                    }
+                }
+                i += 1;
+            }
+            Token::Bang => {
+                if !expect_value {
+                    return Err(MolangError(format!("Unexpected '!' in '{stmt}'")));
+                }
+                op_stack.push(ParseOp::UnaryNot);
+                i += 1;
+            }
+            Token::Op(Operator::Sub) if expect_value => {
+                op_stack.push(ParseOp::UnaryNeg);
+                i += 1;
+            }
+            Token::Op(Operator::Add) if expect_value => {
+                // Unary plus is a no-op.
+                i += 1;
+            }
+            Token::Op(Operator::Assign) => {
+                if expect_value {
+                    return Err(MolangError(format!("Unexpected '=' in '{stmt}'")));
+                }
+                let Some(Op::PushVar(name)) = ops.pop() else {
+                    return Err(MolangError(format!(
+                        "Left-hand side of '=' must be a variable in '{stmt}'"
+                    )));
+                };
+                op_stack.push(ParseOp::AssignVar(name));
+                expect_value = true;
+                i += 1;
+            }
+            Token::Op(op) => {
+                if expect_value {
+                    return Err(MolangError(format!(
+                        "Unexpected binary operator '{}' in '{stmt}'",
+                        op.symbol()
+                    )));
+                }
+                let prec = op.precedence();
+                while let Some(top) = op_stack.last() {
+                    let Some(top_prec) = top.precedence() else {
+                        break;
+                    };
+                    if top_prec > prec || (top_prec == prec && !top.is_right_assoc()) {
+                        let popped = op_stack.pop().unwrap();
+                        emit_parse_op(popped, ops)?;
+                    } else {
+                        break;
+                    }
+                }
+                op_stack.push(ParseOp::Binary(*op));
+                expect_value = true;
+                i += 1;
+            }
+            Token::Question => {
+                if expect_value {
+                    return Err(MolangError(format!("Unexpected '?' in '{stmt}'")));
+                }
+                // Flush everything with precedence >= 2 (all arithmetic/comparison/logical ops).
+                while let Some(top) = op_stack.last() {
+                    let Some(top_prec) = top.precedence() else {
+                        break;
+                    };
+                    if top_prec >= 2 {
+                        let popped = op_stack.pop().unwrap();
+                        emit_parse_op(popped, ops)?;
+                    } else {
+                        break;
+                    }
+                }
+                let jz_idx = ops.len();
+                ops.push(Op::JumpIfZero(0));
+                op_stack.push(ParseOp::TernaryCond { jz_idx });
+                expect_value = true;
+                i += 1;
+            }
+            Token::Colon => {
+                if expect_value {
+                    return Err(MolangError(format!("Unexpected ':' in '{stmt}'")));
+                }
+                while let Some(top) = op_stack.last() {
+                    if matches!(top, ParseOp::TernaryCond { .. }) {
+                        break;
+                    }
+                    if matches!(top, ParseOp::LParen | ParseOp::FuncCall { .. }) {
+                        return Err(MolangError(format!(
+                            "Unexpected ':' without matching '?' in '{stmt}'"
+                        )));
+                    }
+                    let popped = op_stack.pop().unwrap();
+                    emit_parse_op(popped, ops)?;
+                }
+                let Some(ParseOp::TernaryCond { jz_idx }) = op_stack.pop() else {
+                    return Err(MolangError(format!(
+                        "Unexpected ':' without matching '?' in '{stmt}'"
+                    )));
+                };
+                let jmp_idx = ops.len();
+                ops.push(Op::Jump(0));
+                ops[jz_idx] = Op::JumpIfZero(ops.len());
+                op_stack.push(ParseOp::TernaryElse { jmp_idx });
+                expect_value = true;
+                i += 1;
+            }
+            Token::Semicolon => {
+                i += 1;
+            }
+        }
+    }
+
+    if expect_value {
+        return Err(MolangError(format!(
+            "Incomplete expression (expected value) in '{stmt}'"
+        )));
+    }
+
+    while let Some(popped) = op_stack.pop() {
+        emit_parse_op(popped, ops)?;
+    }
+
+    Ok(())
 }
 
 fn is_allowed_molang_char(c: char) -> bool {
     c.is_ascii_alphanumeric()
-        || c.is_whitespace()
-        || matches!(
-            c,
-            '_' | '+'
-                | '-'
-                | '/'
-                | '*'
-                | '%'
-                | '^'
-                | '&'
-                | '|'
-                | '<'
-                | '>'
-                | '='
-                | '!'
-                | '?'
-                | ':'
-                | ';'
-                | '.'
-                | ','
-                | '('
-                | ')'
-                | '{'
-                | '}'
-        )
+        || c.is_ascii_whitespace()
+        || matches!(c, '_' | '.' | ';' | '(' | ')' | '{' | '}' | '?' | ':' | ',')
+        || Operator::is_operative_char(c)
 }
 
-fn check_balanced(chars: &[char], expr: &str) -> Result<(), MolangError> {
+fn check_balanced(expr: &str) -> Result<(), MolangError> {
     let mut parens = 0i32;
     let mut braces = 0i32;
-    for &c in chars {
-        match c {
+    for ch in expr.chars() {
+        match ch {
             '(' => parens += 1,
             ')' => parens -= 1,
             '{' => braces += 1,
@@ -761,64 +794,6 @@ fn check_balanced(chars: &[char], expr: &str) -> Result<(), MolangError> {
         return Err(MolangError(format!("Uneven curly braces in '{expr}'")));
     }
     Ok(())
-}
-
-fn try_merge_operative(chars: &[char], index: usize) -> Option<String> {
-    let ch = chars[index];
-    if !Operator::is_operative_char(ch) {
-        return None;
-    }
-
-    let max_len = (chars.len() - index).min(Operator::MAX_LEN);
-    for len in (1..=max_len).rev() {
-        let candidate: String = chars[index..index + len].iter().collect();
-        if Operator::from_symbol(&candidate).is_some() {
-            return Some(candidate);
-        }
-    }
-
-    if matches!(ch, '?' | ':' | ',') {
-        return Some(ch.to_string());
-    }
-
-    None
-}
-
-fn is_numeric(s: &str) -> bool {
-    let s = s.strip_prefix('-').unwrap_or(s);
-    if s.is_empty() {
-        return false;
-    }
-    let mut seen_dot = false;
-    let mut seen_digit = false;
-    for c in s.chars() {
-        if c.is_ascii_digit() {
-            seen_digit = true;
-        } else if c == '.' && !seen_dot {
-            seen_dot = true;
-        } else {
-            return false;
-        }
-    }
-    seen_digit
-}
-
-fn is_likely_variable(s: &str) -> bool {
-    let mut parts = s.split('.');
-    let Some(first) = parts.next() else {
-        return false;
-    };
-    if first.is_empty() || !first.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
-        return false;
-    }
-    let mut has_second = false;
-    for part in parts {
-        has_second = true;
-        if part.is_empty() || !part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return false;
-        }
-    }
-    has_second && BuiltinFunction::from_name(s).is_none() && Operator::from_symbol(s).is_none()
 }
 
 #[cfg(test)]
@@ -847,16 +822,83 @@ mod tests {
     }
 
     #[test]
-    fn trig_uses_degrees_like_bedrock_molang() {
-        assert!((eval("math.sin(90)", &[]) - 1.0).abs() < 1e-9);
-        assert!((eval("math.cos(180)", &[]) - -1.0).abs() < 1e-9);
+    fn trig_and_math_functions_match_geckolib_26_3() {
+        // SinFunction / CosFunction take degrees; ATan2Function returns degrees.
+        assert!((eval("math.sin(90)", &[]) - 1.0).abs() < 1e-6);
+        assert!((eval("math.cos(180)", &[]) - -1.0).abs() < 1e-6);
         assert!(
-            (eval("math.sin(q.anim_time * 360)", &[("query.anim_time", 0.25)]) - 1.0).abs() < 1e-9
+            (eval("math.sin(q.anim_time * 360)", &[("query.anim_time", 0.25)]) - 1.0).abs() < 1e-6
         );
-        assert!((eval("math.asin(1)", &[]) - 90.0).abs() < 1e-9);
+        assert!((eval("math.atan2(1, 0)", &[]) - 90.0).abs() < 1e-4);
+        // ASinFunction / ACosFunction / ATanFunction return radians.
+        assert!((eval("math.asin(1)", &[]) - PI / 2.0).abs() < 1e-9);
+        assert!((eval("math.acos(-1)", &[]) - PI).abs() < 1e-9);
+        assert!((eval("math.atan(1)", &[]) - PI / 4.0).abs() < 1e-9);
+        // ModFunction returns 0 on modulus 0; SqrtFunction clamps negative to 0.
+        assert_eq!(eval("math.mod(5, 0)", &[]), 0.0);
+        assert_eq!(eval("math.sqrt(-4)", &[]), 0.0);
+        // RoundFunction matches Java Math.round (-0.5 -> 0); TruncateFunction casts to long.
+        assert_eq!(eval("math.round(-0.5)", &[]), 0.0);
+        assert_eq!(eval("math.round(2.5)", &[]), 3.0);
+        assert_eq!(eval("math.trunc(-2.9)", &[]), -2.0);
+        // Lerp, clamp, min_angle.
         assert!((eval("math.lerp(10, 20, 0.25)", &[]) - 12.5).abs() < 1e-9);
         assert!((eval("math.clamp(5, 0, 3)", &[]) - 3.0).abs() < 1e-9);
         assert!((eval("math.min_angle(270)", &[]) - -90.0).abs() < 1e-9);
+        // 1-arg and seeded 3-arg random, seeded 4-arg die_roll.
+        let r1 = eval("math.random(10)", &[]);
+        assert!((0.0..=10.0).contains(&r1));
+        assert_eq!(
+            eval("math.random(0, 10, 42)", &[]),
+            eval("math.random(0, 10, 42)", &[])
+        );
+        assert_eq!(
+            eval("math.die_roll(3, 1, 6, 42)", &[]),
+            eval("math.die_roll(3, 1, 6, 42)", &[])
+        );
+    }
+
+    #[test]
+    fn clamp_with_nan_bounds_never_panics() {
+        let v = eval("math.clamp(1, q.nan, q.nan)", &[("query.nan", f64::NAN)]);
+        assert_eq!(v, 1.0);
+        let v2 = eval("math.clamp(q.nan, 0, 10)", &[("query.nan", f64::NAN)]);
+        assert!(v2.is_nan());
+    }
+
+    #[test]
+    fn random_and_die_roll_at_extremes_never_panic_or_overflow() {
+        let _ = eval("math.random_integer(-1e30, 1e30)", &[]);
+        let _ = eval("math.random_integer(1e30)", &[]);
+        let _ = eval("math.die_roll_integer(5, -1e30, 1e30)", &[]);
+        assert_eq!(eval("math.die_roll(-1e30, 0, 1)", &[]), 0.0);
+        assert_eq!(eval("math.die_roll_integer(-1e30, 0, 1)", &[]), 0.0);
+        assert_eq!(
+            eval("math.die_roll(q.nan, 0, 1)", &[("query.nan", f64::NAN)]),
+            0.0
+        );
+    }
+
+    #[test]
+    fn deep_parens_and_long_sum_never_overflow_stack() {
+        let depth = 100_000;
+        let mut deep = String::with_capacity(depth * 2 + 4);
+        for _ in 0..depth {
+            deep.push('(');
+        }
+        deep.push_str("q.a");
+        for _ in 0..depth {
+            deep.push(')');
+        }
+        assert_eq!(eval(&deep, &[("query.a", 7.0)]), 7.0);
+
+        let terms = 100_000;
+        let mut sum = String::with_capacity(terms * 4 + 2);
+        sum.push('1');
+        for _ in 0..terms {
+            sum.push_str("+q.a");
+        }
+        assert_eq!(eval(&sum, &[("query.a", 1.0)]), 100_001.0);
     }
 
     #[test]
@@ -869,6 +911,7 @@ mod tests {
             eval("q.is_moving ? 15 : -5", &[("query.is_moving", 0.0)]),
             -5.0
         );
+        assert_eq!(eval("0 ? 1 : 1 ? 2 : 3", &[]), 2.0);
         assert_eq!(
             eval(
                 "t.a = q.anim_time * 2; return t.a + 3;",

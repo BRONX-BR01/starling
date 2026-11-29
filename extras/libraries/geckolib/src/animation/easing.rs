@@ -179,7 +179,7 @@ fn cubic(n: f64) -> f64 {
 }
 
 fn sine(n: f64) -> f64 {
-    1.0 - (n * PI / 2.0).cos()
+    1.0 - mod_api::java_math::cos(n * PI / 2.0)
 }
 
 fn circle(n: f64) -> f64 {
@@ -187,12 +187,13 @@ fn circle(n: f64) -> f64 {
 }
 
 fn exp(n: f64) -> f64 {
-    2.0_f64.powf(10.0 * (n - 1.0))
+    mod_api::java_math::pow(2.0, 10.0 * (n - 1.0))
 }
 
 fn elastic(t: f64, n: Option<f64>) -> f64 {
     let n2 = n.unwrap_or(1.0);
-    1.0 - (t * PI / 2.0).cos().powi(3) * (t * n2 * PI).cos()
+    let c = mod_api::java_math::cos(t * PI / 2.0);
+    1.0 - c * c * c * mod_api::java_math::cos(t * n2 * PI)
 }
 
 fn bounce(t: f64, n: Option<f64>) -> f64 {

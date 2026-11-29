@@ -32,7 +32,6 @@ pub mod native {
         pub id: &'static str,
         pub version: &'static str,
         pub side: crate::Side,
-        pub builtin: bool,
     }
 }
 
@@ -1000,6 +999,12 @@ pub mod game {
             }
         }
     }
+}
+
+/// Install the frozen per-stack instance identity component IDs so `mod_api::ItemStack::split`
+/// strips them on a partial split.
+pub fn install_instance_identity_components(ids: Vec<String>) {
+    crate::item::item_stack::install_instance_identity_components(ids);
 }
 
 /// Construct a fluid state from load-resolved data supplied by the engine boundary.

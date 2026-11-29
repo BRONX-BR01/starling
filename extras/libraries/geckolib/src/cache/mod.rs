@@ -9,8 +9,9 @@ use model::BakedGeoModel;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-/// Thread-safe cache of baked Bedrock geometry models and animations, keyed by resource ID
-/// (e.g. `"mymod:geo/entity/example.geo.json"` or `"mymod:animations/entity/example.animation.json"`).
+/// Thread-safe cache of baked Bedrock geometry models and animations, keyed by GeckoLib 26.3
+/// resource ID (e.g. `"mymod:entity/example"` under `assets/<ns>/geckolib/models/*.geo.json` and
+/// `assets/<ns>/geckolib/animations/*.animation.json`).
 #[derive(Default)]
 pub struct GeckoLibCache {
     models: RwLock<HashMap<String, Arc<BakedGeoModel>>>,
@@ -30,6 +31,20 @@ impl GeckoLibCache {
         }
         if let Ok(mut a) = self.animations.write() {
             a.clear();
+        }
+    }
+
+    /// Atomically replace all cached models (used by the client reload listener apply phase).
+    pub fn replace_models(&self, next: HashMap<String, Arc<BakedGeoModel>>) {
+        if let Ok(mut m) = self.models.write() {
+            *m = next;
+        }
+    }
+
+    /// Atomically replace all cached animations (used by the client reload listener apply phase).
+    pub fn replace_animations(&self, next: HashMap<String, Arc<BakedAnimations>>) {
+        if let Ok(mut a) = self.animations.write() {
+            *a = next;
         }
     }
 

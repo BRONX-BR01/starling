@@ -637,9 +637,7 @@ pub fn click_display(
             if carried.is_none()
                 && let Some(s) = shown
             {
-                let mut cloned = copy(s, max(s));
-                cloned.strip_instance_identity();
-                *carried = Some(cloned);
+                *carried = Some(s.clone_with_count(max(s)));
             }
             return DisplayClick::Nothing;
         }
@@ -702,16 +700,7 @@ fn same_item(a: &ItemStack, b: &ItemStack) -> bool {
 }
 
 fn split(stack: &mut ItemStack, amount: u32) -> ItemStack {
-    let real = amount.min(stack.count);
-    let partial = real < stack.count;
-    let mut out = stack.clone();
-    out.count = real;
-    stack.count -= real;
-    // Vanilla `ItemStack.split`: strip per-stack instance identity from the new stack on partial split.
-    if partial {
-        out.strip_instance_identity();
-    }
-    out
+    stack.split_off(amount)
 }
 
 /// `LecternBlockEntity.getPageCount`: a written book's pages, else a

@@ -732,6 +732,17 @@ pub struct StackSplit {
     pub remainder: Option<ItemStack>,
 }
 
+static INSTANCE_IDENTITY_COMPONENTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+pub(crate) fn install_instance_identity_components(mut ids: Vec<String>) {
+    if ids.is_empty() {
+        return;
+    }
+    ids.sort();
+    ids.dedup();
+    let _ = INSTANCE_IDENTITY_COMPONENTS.set(ids);
+}
+
 impl ItemStack {
     /// Construct a nonempty stack. Registry maxima are validated by the game on writes.
     pub fn new(item: ItemKey, count: u32) -> Option<Self> {
@@ -806,7 +817,9 @@ impl ItemStack {
         self.count = NonZeroU32::new(self.count().saturating_sub(count))?;
         Some(self)
     }
-    /// Take up to `count` items. A full split moves the patch without cloning it.
+    /// Take up to `count` items. A full split moves the patch without cloning it; a partial split
+    /// strips any `per_stack_instance_identity` components from the newly created stack (matching
+    /// vanilla `ItemStack.split`).
     pub fn split(mut self, count: u32) -> StackSplit {
         if count == 0 {
             return StackSplit {
@@ -822,6 +835,11 @@ impl ItemStack {
         }
         let mut taken = self.clone();
         taken.count = NonZeroU32::new(count).expect("partial split is nonzero");
+        if let Some(ids) = INSTANCE_IDENTITY_COMPONENTS.get() {
+            for id in ids {
+                taken.remove_component_value(id, false);
+            }
+        }
         self.count = NonZeroU32::new(self.count() - count).expect("partial split leaves items");
         StackSplit {
             taken: Some(taken),

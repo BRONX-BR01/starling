@@ -581,27 +581,39 @@ def api_route(out: Path, host: str, extra_libraries: list[dict] = ()) -> list[st
     # A cross build names the target and the linker Cargo would use, which a bare rustc does not read.
     linker = os.environ.get("CARGO_TARGET_" + host.upper().replace("-", "_") + "_LINKER")
     cross_args = ["--target", host, *(["-C", f"linker={linker}"] if linker else [])] if CROSS_TARGET else []
-    # Pure library built-ins (`extras/libraries/*`) are not statically linked into `sunrise-official`,
-    # so the dynamic game links their SDK dylibs and passes their `BuiltInMod` entries here.
+    # Pure library built-ins (`extras/libraries/*`) may not be statically linked into
+    # `sunrise-official`, so the dynamic game links their SDK dylibs and appends any not already
+    # present in `sunrise_official::BUILTINS`.
     library_externs = []
     library_entries = []
     for lib in extra_libraries:
         if not lib["dir"].startswith(f"{BUILTIN_MODS_SRC}/libraries/"):
             continue
         found_dylib = dylib(deps, lib["crate"])
-        if found_dylib:
-            library_externs.extend(["--extern", f"{lib['crate']}={found_dylib}"])
-            library_entries.append(
-                f"sunrise_mod_host::BuiltInMod {{ manifest_toml: {lib['crate']}::MANIFEST_TOML, hooks: {lib['crate']}::mod_hooks }}"
-            )
+        if not found_dylib:
+            sys.exit(f"built-in library {lib['package']} ({lib['crate']}) has no dylib in {deps}")
+        library_externs.extend(["--extern", f"{lib['crate']}={found_dylib}"])
+        library_entries.append(
+            f"sunrise_mod_host::BuiltInMod {{ manifest_toml: {lib['crate']}::MANIFEST_TOML, hooks: {lib['crate']}::mod_hooks }}"
+        )
     main_source = API_MAIN
     temp_main = None
     if library_entries:
         template_text = API_MAIN.read_text(encoding="utf-8")
+        needle = "sunrise_mod_host::main(builtins);"
+        if needle not in template_text:
+            sys.exit(f"{API_MAIN} no longer contains {needle!r}; cannot append built-in libraries")
         joined = ",\n        ".join(library_entries)
         patched = template_text.replace(
-            "sunrise_mod_host::main(builtins);",
-            f"let mut all_builtins = builtins.to_vec();\n    all_builtins.extend_from_slice(&[\n        {joined},\n    ]);\n    sunrise_mod_host::main(&all_builtins);",
+            needle,
+            "let mut all_builtins = builtins.to_vec();\n"
+            f"    for extra in [\n        {joined},\n    ] {{\n"
+            "        if !all_builtins.iter().any(|b| b.manifest_toml == extra.manifest_toml) {\n"
+            "            all_builtins.push(extra);\n"
+            "        }\n"
+            "    }\n"
+            "    sunrise_mod_host::main(&all_builtins);",
+            1,
         )
         temp_main = out / "_native_main_with_libs.rs"
         temp_main.write_text(patched, encoding="utf-8")
@@ -845,7 +857,8 @@ def _build_locked(out: Path, server: bool, target_dir: Path) -> None:
     official = not server
     packages = ["-p", GAME, "-p", OFFICIAL] if official else ["-p", GAME]
     side_name = "server" if server else "client"
-    for lib in discover_builtin_libraries(metadata):
+    discovered_libs = discover_builtin_libraries(metadata)
+    for lib in discovered_libs:
         if lib["side"] in ("both", side_name) and lib["package"] not in packages:
             packages.extend(["-p", lib["package"]])
     # Encoded flags take precedence over RUSTFLAGS in Cargo.
@@ -902,7 +915,6 @@ def _build_locked(out: Path, server: bool, target_dir: Path) -> None:
     if official and dylib(deps, "sunrise_official") is None:
         sys.exit("prebuilt client is missing the sunrise-official dylib")
     builtin_mods = copy_builtins(staged, out, server)
-    discovered_libs = discover_builtin_libraries(metadata)
     sliced = slices(metadata, copied, api_route(out, host, discovered_libs), builtin_mods)
     files = {str(path.relative_to(out).as_posix()): sha256(path) for path in sorted(out.rglob("*")) if path.is_file()}
     identity = {
@@ -927,7 +939,7 @@ def _build_locked(out: Path, server: bool, target_dir: Path) -> None:
         "native_links": native_links(metadata, GAME),
         "builtin_libraries": [
             {k: v for k, v in lib.items() if k != "package_id"}
-            for lib in discover_builtin_libraries(metadata)
+            for lib in discovered_libs
         ],
         "native_log": True,
         # The API route: the mods library's crate name and metadata, and which files the `runtime` and `api` archives
@@ -1353,7 +1365,7 @@ def smoke(out: Path) -> None:
             linked = ",".join(f"{m}={hashlib.sha256(recorded[m].encode()).hexdigest()}" for m in links) or "none"
             build = f"{identity['commit']} {mod} 0.1.0 {release} {hashlib.sha256(source.encode()).hexdigest()} {linked}"
             rows = {"NATIVE_BUILD": build, "MOD_ENTRIES": f'"{mod}" => crate::hooks,',
-                    "BUILT_MODS": f'mod_api::__private::native::BuiltMod {{ id: "{mod}", version: "0.1.0", side: mod_api::Side::Both, builtin: false }},',
+                    "BUILT_MODS": f'mod_api::__private::native::BuiltMod {{ id: "{mod}", version: "0.1.0", side: mod_api::Side::Both }},',
                     "MOD_REDIRECTS": ""}
             entry = template
             for marker, value in rows.items():

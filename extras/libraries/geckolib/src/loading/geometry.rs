@@ -50,27 +50,62 @@ fn bake_geometry_definition(def: &Value) -> Result<BakedGeoModel, GeometryLoadEr
         parsed_bones.push(parse_bone(raw)?);
     }
 
-    let mut children_map: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut name_to_idx: HashMap<&str, usize> = HashMap::with_capacity(parsed_bones.len());
+    for (idx, bone) in parsed_bones.iter().enumerate() {
+        name_to_idx.insert(bone.name.as_str(), idx);
+    }
+
+    let mut children_indices: Vec<Vec<usize>> = vec![Vec::new(); parsed_bones.len()];
     let mut top_indices = Vec::new();
     for (idx, bone) in parsed_bones.iter().enumerate() {
-        if let Some(parent) = &bone.parent {
-            children_map.entry(parent.clone()).or_default().push(idx);
+        if let Some(parent_name) = &bone.parent {
+            let Some(&parent_idx) = name_to_idx.get(parent_name.as_str()) else {
+                return Err(GeometryLoadError(format!(
+                    "bone '{}' references missing parent '{}'",
+                    bone.name, parent_name
+                )));
+            };
+            children_indices[parent_idx].push(idx);
         } else {
             top_indices.push(idx);
         }
     }
 
+    // Iterative BFS topological order from roots: detects cycles and gives a stack-safe
+    // bottom-up baking order (reversing `order` guarantees children are baked before parents).
+    let mut order = Vec::with_capacity(parsed_bones.len());
+    let mut queue = std::collections::VecDeque::from_iter(top_indices.iter().copied());
+    while let Some(idx) = queue.pop_front() {
+        order.push(idx);
+        for &child in &children_indices[idx] {
+            queue.push_back(child);
+        }
+    }
+    if order.len() != parsed_bones.len() {
+        return Err(GeometryLoadError(
+            "bone hierarchy contains a parent cycle".into(),
+        ));
+    }
+
     let mut all_locators = HashMap::new();
-    let mut top_level_bones = Vec::with_capacity(top_indices.len());
-    for idx in top_indices {
-        top_level_bones.push(bake_bone(
-            idx,
-            &parsed_bones,
-            &children_map,
+    let mut baked_slots: Vec<Option<GeoBone>> = (0..parsed_bones.len()).map(|_| None).collect();
+    for &idx in order.iter().rev() {
+        let children: Vec<GeoBone> = children_indices[idx]
+            .iter()
+            .map(|&child_idx| baked_slots[child_idx].take().unwrap())
+            .collect();
+        baked_slots[idx] = Some(bake_single_bone(
+            &parsed_bones[idx],
+            children,
             &props,
             &mut all_locators,
         ));
     }
+
+    let top_level_bones = top_indices
+        .into_iter()
+        .map(|idx| baked_slots[idx].take().unwrap())
+        .collect();
 
     Ok(BakedGeoModel {
         top_level_bones,
@@ -83,20 +118,20 @@ fn parse_description(desc: Option<&Value>) -> ModelProperties {
     let Some(obj) = desc.and_then(Value::as_object) else {
         return ModelProperties::default();
     };
+    let read_dim = |key: &str| -> u32 {
+        obj.get(key)
+            .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0) as u64)))
+            .unwrap_or(16) as u32
+    };
     ModelProperties {
         identifier: obj
             .get("identifier")
             .and_then(Value::as_str)
-            .unwrap_or_default()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("geometry.unknown")
             .to_owned(),
-        texture_width: obj
-            .get("texture_width")
-            .and_then(Value::as_u64)
-            .unwrap_or(64) as u32,
-        texture_height: obj
-            .get("texture_height")
-            .and_then(Value::as_u64)
-            .unwrap_or(64) as u32,
+        texture_width: read_dim("texture_width"),
+        texture_height: read_dim("texture_height"),
         visible_bounds_width: obj
             .get("visible_bounds_width")
             .and_then(Value::as_f64)
@@ -297,14 +332,12 @@ fn parse_uv(val: Option<&Value>) -> Result<RawUv, GeometryLoadError> {
     Err(GeometryLoadError("invalid 'uv' field on cube".into()))
 }
 
-fn bake_bone(
-    idx: usize,
-    all: &[RawBone],
-    children_map: &HashMap<String, Vec<usize>>,
+fn bake_single_bone(
+    raw: &RawBone,
+    children: Vec<GeoBone>,
     props: &ModelProperties,
     all_locators: &mut HashMap<String, GeoLocator>,
 ) -> GeoBone {
-    let raw = &all[idx];
     let cubes: Vec<GeoCube> = raw.cubes.iter().map(|c| bake_cube(c, raw, props)).collect();
     let mut locators = Vec::with_capacity(raw.locators.len());
     for (name, loc) in &raw.locators {
@@ -320,16 +353,6 @@ fn bake_bone(
         all_locators.insert(name.clone(), baked.clone());
         locators.push(baked);
     }
-
-    let children = children_map
-        .get(&raw.name)
-        .map(|indices| {
-            indices
-                .iter()
-                .map(|&child_idx| bake_bone(child_idx, all, children_map, props, all_locators))
-                .collect()
-        })
-        .unwrap_or_default();
 
     GeoBone {
         name: raw.name.clone(),
@@ -422,28 +445,32 @@ fn build_quad(
             let (uv_coords, face_size) = box_uv_for_direction(dir, *u, *v, uv_size);
             Some(bake_quad(
                 vertices,
-                uv_coords,
-                face_size,
-                UvFaceRotation::None,
-                true,
-                tex_w,
-                tex_h,
-                mirror,
-                dir,
+                QuadBakeSpec {
+                    uv_coords,
+                    uv_size: face_size,
+                    uv_rotation: UvFaceRotation::None,
+                    is_box_uv: true,
+                    tex_w,
+                    tex_h,
+                    mirror,
+                    dir,
+                },
             ))
         }
         RawUv::PerFace(map) => {
             let face = map.get(&dir)?;
             Some(bake_quad(
                 vertices,
-                face.uv,
-                face.uv_size,
-                face.uv_rotation,
-                false,
-                tex_w,
-                tex_h,
-                mirror,
-                dir,
+                QuadBakeSpec {
+                    uv_coords: face.uv,
+                    uv_size: face.uv_size,
+                    uv_rotation: face.uv_rotation,
+                    is_box_uv: false,
+                    tex_w,
+                    tex_h,
+                    mirror,
+                    dir,
+                },
             ))
         }
     }
@@ -466,9 +493,7 @@ fn box_uv_for_direction(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn bake_quad(
-    vertices: &VertexSet,
+struct QuadBakeSpec {
     uv_coords: (f64, f64),
     uv_size: (f64, f64),
     uv_rotation: UvFaceRotation,
@@ -477,22 +502,24 @@ fn bake_quad(
     tex_h: f64,
     mirror: bool,
     dir: FaceDirection,
-) -> GeoQuad {
-    let mut verts = vertices.vertices_for_quad(dir, is_box_uv, mirror);
-    let mut normal = dir.normal();
+}
 
-    let mut u = uv_coords.0 / tex_w;
-    let v = uv_coords.1 / tex_h;
-    let mut u_width = (uv_coords.0 + uv_size.0) / tex_w;
-    let v_height = (uv_coords.1 + uv_size.1) / tex_h;
+fn bake_quad(vertices: &VertexSet, spec: QuadBakeSpec) -> GeoQuad {
+    let mut verts = vertices.vertices_for_quad(spec.dir, spec.is_box_uv, spec.mirror);
+    let mut normal = spec.dir.normal();
 
-    if !mirror {
+    let mut u = spec.uv_coords.0 / spec.tex_w;
+    let v = spec.uv_coords.1 / spec.tex_h;
+    let mut u_width = (spec.uv_coords.0 + spec.uv_size.0) / spec.tex_w;
+    let v_height = (spec.uv_coords.1 + spec.uv_size.1) / spec.tex_h;
+
+    if !spec.mirror {
         std::mem::swap(&mut u, &mut u_width);
     } else {
         normal.x = -normal.x;
     }
 
-    let uvs = uv_rotation.rotated_uvs(u, v, u_width, v_height);
+    let uvs = spec.uv_rotation.rotated_uvs(u, v, u_width, v_height);
     for (vert, (tu, tv)) in verts.iter_mut().zip(uvs) {
         *vert = vert.with_uv(tu, tv);
     }
@@ -500,7 +527,7 @@ fn bake_quad(
     GeoQuad {
         vertices: verts,
         normal,
-        direction: dir,
+        direction: spec.dir,
     }
 }
 
