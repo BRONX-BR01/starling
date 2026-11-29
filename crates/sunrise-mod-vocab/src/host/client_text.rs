@@ -100,8 +100,10 @@ pub trait ClientTextClientHost {
     /// [`WorldDrawContext::text`] draws such text. Each call lays the line out twice (once for
     /// the GUI, once for the world) and looks at every held mesh once, releasing those whose
     /// glyphs moved. The mesh is valid until [`TextMeshRef::destroy`], its mod's disabling, the
-    /// next resource reload, or a move of the font's glyphs in the atlas; its draws then answer
-    /// stale.
+    /// next resource reload, a language change, or a move of the font's glyphs in the atlas;
+    /// its draws then answer stale. Available outside drawing and outside a logged-in world,
+    /// including client setup; a mesh made during client setup goes stale at the first resource
+    /// load, and a host with no client game answers [`TextMeshError::Stale`].
     #[forward_api_inputs]
     fn prepare_text(
         &self,

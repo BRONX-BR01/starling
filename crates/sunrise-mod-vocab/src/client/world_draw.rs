@@ -687,7 +687,17 @@ mod tests {
     mod_api::impl_host_areas!(Empty);
     impl ClientHost for Empty {}
     mod_api::impl_client_host_areas!(Empty);
-    impl WorldDrawContext for Empty {}
+    impl WorldDrawContext for Empty {
+        fn draw_text_mesh(
+            &mut self,
+            _: crate::TextMeshRef,
+            _: [f64; 3],
+            _: [f32; 12],
+            _: u32,
+        ) -> Result<f32, DrawError> {
+            Err(DrawError::StaleTextMesh)
+        }
+    }
     impl RenderLevelStageContext for Empty {}
     impl PrepareRenderBuffersContext for Empty {
         fn lines(

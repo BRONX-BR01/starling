@@ -907,9 +907,7 @@ pub trait WorldDrawContext {
         origin: [f64; 3],
         pose: [f32; 12],
         argb: u32,
-    ) -> Result<f32, DrawError> {
-        unimplemented!("WorldDrawContext::draw_text_mesh")
-    }
+    ) -> Result<f32, DrawError>;
     /// Draw every valid visible copy in `instances` of the resolved `model`.
     ///
     /// One batch per model. The engine uploads only the instance records on the opaque

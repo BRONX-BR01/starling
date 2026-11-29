@@ -439,7 +439,8 @@ exactly what `GuiCanvas::text` and `WorldDrawContext::text` draw for the same te
 `options` is a `WorldTextOptions`: the GUI draw uses its `at`, `color` and `shadow`, and moves with
 the canvas's pose; the world draw uses all of it. When the text changes, `destroy` the old mesh and
 prepare a new one. A draw answers stale (`GuiDrawError::StaleTextMesh`, `DrawError::StaleTextMesh`)
-after a resource reload or when the font's glyphs move in the atlas: prepare it again then. Prepare
+after a resource reload, when the language changes, or when the font's glyphs move in the atlas:
+prepare it again then. Prepare
 outside `draw_gui`. Wrapped labels (`GuiCanvas::text_with_word_wrap`), `DrawContext::text` and name
 tags are still laid out on each draw.
 

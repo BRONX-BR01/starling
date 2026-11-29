@@ -12,7 +12,7 @@ use crate::{InstanceGroupContext, TextFormError};
 /// or [`WorldDrawContext::draw_text_mesh`](crate::WorldDrawContext::draw_text_mesh); prepare a
 /// new one when the text changes and [`Self::destroy`] the old one.
 ///
-/// It goes stale after a resource reload, when
+/// It goes stale after a resource reload, when the language changes, when
 /// the font's glyphs move in the atlas (a font option such as "Force Unicode Font" changed, or
 /// the glyph cache filled and started again), when its mod is disabled, and after
 /// [`Self::destroy`]. Its draws then answer [`GuiDrawError::StaleTextMesh`](crate::GuiDrawError::StaleTextMesh)
@@ -60,8 +60,9 @@ impl crate::__private::game::Fields for TextMeshRef {
 #[non_exhaustive]
 #[derive(sunrise_mod_api_macros::Wire)]
 pub enum TextMeshError {
-    /// The mesh was destroyed, its mod was disabled, the resources reloaded or the font's glyphs
-    /// moved: prepare it again.
+    /// The mesh was destroyed, its mod was disabled, the resources reloaded, the language changed
+    /// or the font's glyphs moved: prepare it again. Also the answer of a host with no client
+    /// game.
     Stale,
     /// [`WorldTextOptions::at`](crate::WorldTextOptions::at) is not finite.
     NonFinite,

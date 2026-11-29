@@ -384,6 +384,28 @@ fn a_mesh_is_stale_after_a_resource_reload_and_when_its_glyphs_move() {
         let mesh = prepare(game, &text, options).unwrap();
         assert!(draw_world(game, mesh, u32::MAX).0.is_ok());
         assert_eq!(draw_gui(game, mesh).0, Ok(()));
+        // A language change: a translated line keeps the old language's words and direction,
+        // so it is released and stale, as on the resource reload vanilla's switch is.
+        let translated = prepare(
+            game,
+            &Text::translate("menu.singleplayer", Vec::new()),
+            options,
+        )
+        .unwrap();
+        assert!(draw_world(game, translated, u32::MAX).0.is_ok());
+        game.load_language("de_de");
+        assert_eq!(kept(game, translated), None);
+        assert_eq!(kept(game, mesh), None);
+        assert_eq!(
+            draw_world(game, translated, u32::MAX).0,
+            Err(DrawError::StaleTextMesh)
+        );
+        assert_eq!(
+            draw_gui(game, translated).0,
+            Err(GuiDrawError::StaleTextMesh)
+        );
+        let mesh = prepare(game, &text, options).unwrap();
+        assert!(draw_world(game, mesh, u32::MAX).0.is_ok());
         // A resource reload, as F3+T applies one: the meshes are released with it.
         let listeners = game.register_client_reload_listeners(
             &game
