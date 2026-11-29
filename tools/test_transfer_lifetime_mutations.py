@@ -6,7 +6,6 @@ are restored even on interruption. Logs are private build output under target.
 import argparse
 import os
 from pathlib import Path
-import re
 import signal
 import subprocess
 
@@ -16,11 +15,14 @@ def terminate(signum, _frame):
 
 
 signal.signal(signal.SIGTERM, terminate)
+if not os.environ.get('SUNRISE_TEST_RESOURCES'):
+    raise SystemExit('Set SUNRISE_TEST_RESOURCES')
 join = Path('crates/sunrise-sim/src/join_seq.rs')
 travel = Path('crates/sunrise-gameplay/src/game/world/server_travel.rs')
 levels = Path('crates/sunrise-gameplay/src/game/world/levels.rs')
 originals = {p: p.read_text() for p in (join, travel, levels)}
 logs = Path('target/transfer-lifetime-proof')
+logs.mkdir(parents=True, exist_ok=True)
 commands = {
     'removal': ['cargo', 'test', '-p', 'sunrise-gameplay', '--lib'],
     'arrival': ['cargo', 'test', '-p', 'sunrise-client', '--lib', '--no-default-features'],
@@ -31,7 +33,8 @@ cases = [
     ('omit-removal-retire', join, 'entity.attachment_lifetime().retire();', ';', removal),
     ('wrong-arrival-epoch', levels, 'level.epoch(), id',
      'mod_api::WorldEpoch::new(level.epoch().get() + 1), id', arrival),
-    ('wrong-destination-index', levels, 'self.common.attachment_indexes.entry(self.common.dim)',
+    ('wrong-destination-index', levels,
+     'self.common\n                .attachment_indexes\n                .entry(self.common.dim)',
      'self.common.attachment_indexes.entry(Dim::Overworld)', arrival),
     ('keep-source-join', travel,
      'v.set_join_seq(sunrise_sim::join_seq::JoinSeq::UNJOINED);', ';', arrival),
@@ -65,46 +68,19 @@ def baseline(label):
     run(label + '-arrival', arrival, ignored=True)
 
 
-def locate_anchor(content, needle, start=0):
-    tokens = re.findall(r'\w+|[^\w\s]', needle)
-    pattern = re.compile(r'\s*'.join(
-        rf'\b{re.escape(token)}\b' if token[0].isalnum() or token[0] == '_' else re.escape(token)
-        for token in tokens
-    ))
-    match = pattern.search(content, start)
-    if match is None:
-        raise ValueError(f'source anchor not found: {needle!r}')
-    return match.span()
-
-
-def mutation_span(label, content, needle):
-    start = 0
-    if label in ('wrong-arrival-epoch', 'wrong-destination-index'):
-        start, _ = locate_anchor(content, 'fn rebind_transferred_entity(')
-    return locate_anchor(content, needle, start)
-
-
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--only', choices=[case[0] for case in cases])
-parser.add_argument('--check-anchors', action='store_true', help='Check source anchors without building')
-args = parser.parse_args()
-selected = args.only
+selected = parser.parse_args().only
 if selected:
     cases = [case for case in cases if case[0] == selected]
-if args.check_anchors:
-    for label, path, old, _, _ in cases:
-        mutation_span(label, originals[path], old)
-    print(f'{len(cases)} source anchors matched')
-    raise SystemExit(0)
-if not os.environ.get('SUNRISE_TEST_RESOURCES'):
-    raise SystemExit('Set SUNRISE_TEST_RESOURCES')
-logs.mkdir(parents=True, exist_ok=True)
 baseline('baseline')
 try:
     for label, path, old, new, test in cases:
         content = originals[path]
-        start, end = mutation_span(label, content, old)
-        path.write_text(content[:start] + new + content[end:])
+        # The epoch expression also appears in other helpers: target this method only.
+        start = content.index('fn rebind_transferred_entity(') if label in ('wrong-arrival-epoch', 'wrong-destination-index') else 0
+        offset = content.index(old, start)
+        path.write_text(content[:offset] + new + content[offset + len(old):])
         run(label, test, ignored=test == arrival, kill=True)
         print(label + ': runtime kill', flush=True)
         path.write_text(content)
