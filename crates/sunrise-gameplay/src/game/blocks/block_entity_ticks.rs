@@ -369,29 +369,18 @@ impl ServerGame<'_> {
             if !inside {
                 continue;
             }
-            // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`). One read of
-            // the slot and the block entity gives what the ticker is bound to, as vanilla's
-            // `BoundTickingBlockEntity` holds its block entity and ticker.
-            let Some((entity, warned)) = this.world.block_entities.live_entity(ticker) else {
+            // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`): one read of the
+            // slot and the block entity.
+            let Some(entity) = this.world.block_entities.live_entity(ticker) else {
                 continue;
             };
             let Some((kind, mod_type)) = TickedKind::with_type(entity) else {
                 continue;
             };
-            let mod_tick = if let BlockEntity::Mod(m) = entity {
-                if mod_api::__private::block_entity_owner_disabled(m.id()) {
-                    continue;
-                }
-                m.tick_kind().zip(mod_type).map(|(key, numeric_id)| {
-                    crate::game::native_hooks::block_entity_tick::BoundModTick {
-                        key,
-                        numeric_id,
-                        warned,
-                    }
-                })
-            } else {
-                None
-            };
+            if matches!(entity, BlockEntity::Mod(m) if mod_api::__private::block_entity_owner_disabled(m.id()))
+            {
+                continue;
+            }
             let entity_id = match named {
                 Some((named_kind, id)) if named_kind == kind => id,
                 _ => {
@@ -447,16 +436,7 @@ impl ServerGame<'_> {
                 TickedKind::EndGateway => this.tick_end_gateway(pos),
                 TickedKind::Campfire => this.tick_campfire(pos)?,
                 TickedKind::Mod => {
-                    // What this visit read goes with the tick to `tick_mod_block_entity_loaded`.
-                    // A slot may have run a pass of its own since, whose visit here recorded a
-                    // warning after this pass read the ticker's.
-                    this.server.bound_mod_tick = mod_tick.map(|mut bound| {
-                        bound.warned |= S::RECHECK;
-                        (pos, bound)
-                    });
-                    let dispatched = this.tick_mod_block_entity(pos);
-                    this.server.bound_mod_tick = None;
-                    if !dispatched {
+                    if !this.tick_mod_block_entity(pos) {
                         continue;
                     }
                 }

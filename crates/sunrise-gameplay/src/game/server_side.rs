@@ -1144,12 +1144,6 @@ pub struct ServerState {
         HashMap<(&'static str, (i32, i32, i32)), mod_container_openers::ModContainerOpeners>,
     /// Where item entities are, while the block entities tick (hoppers).
     pub item_columns: Option<sunrise_gameplay_common::hoppers::ItemColumns>,
-    /// The ticker `block_entities.tick` bound for the mod block entity it is ticking, by position,
-    /// for `tick_mod_block_entity_loaded` to take; `None` between ticks.
-    pub(in crate::game) bound_mod_tick: Option<(
-        sunrise_level::block_entities::Pos,
-        crate::game::native_hooks::block_entity_tick::BoundModTick,
-    )>,
     /// The item columns for one pass of the players' pickups
     /// (`tick_guests`), rebuilt after any write to the items (a pickup, a
     /// command, an explosion): see `item_columns`.
@@ -1490,7 +1484,6 @@ impl ServerState {
             contents_changing: Vec::new(),
             mod_container_viewers: HashMap::new(),
             item_columns: None,
-            bound_mod_tick: None,
             pickup_columns: None,
             pass_mobs: None,
             held_out: Vec::with_capacity(4),

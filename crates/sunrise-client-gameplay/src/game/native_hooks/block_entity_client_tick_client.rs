@@ -155,7 +155,7 @@ impl crate::game::ClientGame<'_> {
             let key @ (x, y, z) = ticker.0;
             // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`). One read of
             // the slot and the block entity, as the server's pass reads them.
-            let Some((entity, _)) = self.common.world.block_entities.live_entity(ticker) else {
+            let Some(entity) = self.common.world.block_entities.live_entity(ticker) else {
                 continue;
             };
             let tick = ClientTick::of(entity);

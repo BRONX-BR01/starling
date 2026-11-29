@@ -1,10 +1,9 @@
-//! A mod's block entity tickers as `block_entities.tick` binds them (`BoundModTick`): read once
-//! per visit, they tick as vanilla's `LevelChunk.BoundTickingBlockEntity.tick` does, in the
+//! A mod's block entity tickers in `block_entities.tick`, which reads each slot and block entity
+//! once per visit: they tick as vanilla's `LevelChunk.BoundTickingBlockEntity.tick` does, in the
 //! ticker list's order, only in block-ticking chunks, never once removed, with the block state
 //! checked on every visit, and not while their mod is off or after their tick panicked.
 use super::tick_tests::{enable_block_ticks, with_mods_game};
 use mod_api::{BlockEntityPart, BlockEntityTickEvent, Hooks, ModEntry, Registrar};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use sunrise_gameplay::game::block_entity_ticks::{BlockEntityTick, BlockEntityTickSlot};
 use sunrise_gameplay::game::native_entity_refs::tests::run_fresh_cases;
@@ -296,59 +295,6 @@ fn a_mod_disabled_by_the_visiting_slot_does_not_tick_that_entry() {
         game.tick_block_entities_with(&mut slots.1).unwrap();
         assert_eq!(seen(ticker), [1]);
         assert_eq!(slots.1.0, [A]);
-    });
-}
-
-#[test]
-#[ignore = "daily"]
-fn a_warning_recorded_by_a_slots_nested_pass_is_cleared_by_the_valid_tick() {
-    const NAME: &str = "cut_layout::game::server_side::native_hooks_server::block_entity_tick::bound_tests::a_warning_recorded_by_a_slots_nested_pass_is_cleared_by_the_valid_tick";
-    if run_fresh_cases(NAME, "SUNRISE_BOUND_TICK_NESTED_WARNING", &["run"]) {
-        return;
-    }
-
-    struct Capture;
-    static WARNINGS: AtomicU32 = AtomicU32::new(0);
-    impl log::Log for Capture {
-        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-            metadata.level() == log::Level::Warn
-                && metadata
-                    .target()
-                    .ends_with("::native_hooks::block_entity_tick")
-        }
-        fn log(&self, record: &log::Record<'_>) {
-            if self.enabled(record.metadata()) {
-                WARNINGS.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        fn flush(&self) {}
-    }
-    log::set_logger(&Capture).unwrap();
-    log::set_max_level(log::LevelFilter::Warn);
-
-    with_bound(|game, ticker| {
-        place(game, A, 1);
-        // The slot leaves glass under A, runs a pass of its own (whose visit warns), then puts
-        // the valid block back: A's valid tick clears the warning the outer pass did not read.
-        let mut nested = Before {
-            at: A,
-            act: Some(|game| {
-                let valid = game.pack.assets.registry.default_state(MACHINE).unwrap();
-                let glass = glass(game);
-                game.world.set(A.0, A.1, A.2, glass).unwrap();
-                game.tick_block_entities_with(&mut ()).unwrap();
-                game.world.set(A.0, A.1, A.2, valid).unwrap();
-            }),
-        };
-        game.tick_block_entities_with(&mut nested).unwrap();
-        assert_eq!(WARNINGS.load(Ordering::Relaxed), 1);
-        assert_eq!(seen(ticker), [1]);
-        // So the next invalid visit warns again.
-        let glass = glass(game);
-        game.world.set(A.0, A.1, A.2, glass).unwrap();
-        game.tick_block_entities_with(&mut ()).unwrap();
-        assert_eq!(WARNINGS.load(Ordering::Relaxed), 2);
-        assert_eq!(seen(ticker), [1]);
     });
 }
 

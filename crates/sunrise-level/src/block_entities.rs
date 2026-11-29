@@ -1343,13 +1343,11 @@ impl BlockEntities {
             && self.map.contains_key(&pos)
     }
     /// [`Self::is_live`] and [`Self::get`] in one visit of each map: the block entity a slot from
-    /// `tickers` ticks while the slot is live, and whether its ticker holds an invalid-state
-    /// warning ([`Self::record_invalid_mod_tick`]) for [`Self::clear_ticker_warning`] to clear.
+    /// `tickers` ticks, while the slot is live.
     #[inline]
-    pub fn live_entity(&self, (pos, slot): (Pos, u32)) -> Option<(&BlockEntity, bool)> {
-        let ticker = self.live.get(&pos).filter(|ticker| ticker.slot == slot)?;
-        let entity = self.map.get(&pos)?;
-        Some((entity, ticker.warned_generation.is_some()))
+    pub fn live_entity(&self, (pos, slot): (Pos, u32)) -> Option<&BlockEntity> {
+        self.live.get(&pos).filter(|ticker| ticker.slot == slot)?;
+        self.map.get(&pos)
     }
     /// Record an invalid visit of the bound mod ticker. Returns the type name on
     /// the first such visit so the caller can log the incompatible block state.
@@ -1799,10 +1797,9 @@ mod tests {
         assert_eq!(order(&mut b, &s), [(2, 0, 0)]);
     }
 
-    /// `live_entity` answers what `is_live` and `get` answer together, and carries the ticker's
-    /// invalid-state warning until a valid tick clears it.
+    /// `live_entity` answers what `is_live` and `get` answer together.
     #[test]
-    fn a_live_entity_is_a_live_slot_with_its_block_entity_and_warning() {
+    fn a_live_entity_is_a_live_slot_with_its_block_entity() {
         let mut b = level();
         let (first, second) = ((0, 0, 0), (1, 0, 0));
         let s: HashMap<Pos, u32> = [(first, 1), (second, 1)].into_iter().collect();
@@ -1812,28 +1809,13 @@ mod tests {
         let agrees = |b: &BlockEntities, slot: (Pos, u32)| {
             let together = b.is_live(slot).then(|| b.get(&slot.0)).flatten();
             match (b.live_entity(slot), together) {
-                (Some((entity, _)), Some(got)) => std::ptr::eq(entity, got),
+                (Some(entity), Some(got)) => std::ptr::eq(entity, got),
                 (None, None) => true,
                 _ => false,
             }
         };
         assert!(slots.iter().all(|&slot| agrees(&b, slot)));
-        let generation = b.generation(&first).unwrap();
-        assert_eq!(
-            b.live_entity(slots[0]).map(|(_, warned)| warned),
-            Some(false)
-        );
-        // A hopper names no mod type, but its ticker still holds the warning.
-        assert_eq!(b.record_invalid_mod_tick(first, generation), None);
-        assert_eq!(
-            b.live_entity(slots[0]).map(|(_, warned)| warned),
-            Some(true)
-        );
-        b.clear_ticker_warning(first, generation);
-        assert_eq!(
-            b.live_entity(slots[0]).map(|(_, warned)| warned),
-            Some(false)
-        );
+        assert!(b.live_entity(slots[0]).is_some());
         // A removed block entity's slot is not live, nor is it once one is placed there again.
         b.remove(&second);
         assert!(b.live_entity(slots[1]).is_none());

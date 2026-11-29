@@ -46,25 +46,12 @@ impl crate::game::ServerGame<'_> {
     /// Deliver its attachment notice before lending its resident row to that tick.
     /// Returns whether the resident ticker was dispatched.
     pub fn tick_mod_block_entity(&mut self, pos: Pos) -> bool {
-        if self.owner_disabled_at(pos) || !self.fire_loads_keeping(pos) {
+        if mod_api::__private::any_mod_disabled()
+            && let Some(BlockEntity::Mod(entity)) = self.common.world.block_entities.get(&pos)
+            && mod_api::__private::block_entity_owner_disabled(entity.id())
+        {
             return false;
         }
-        self.tick_mod_block_entity_loaded(pos)
-    }
-    /// Whether the mod block entity at `pos` belongs to a mod that is off.
-    #[inline]
-    fn owner_disabled_at(&self, pos: Pos) -> bool {
-        mod_api::__private::any_mod_disabled()
-            && matches!(
-                self.common.world.block_entities.get(&pos),
-                Some(BlockEntity::Mod(entity))
-                    if mod_api::__private::block_entity_owner_disabled(entity.id())
-            )
-    }
-    /// Delivers the pending block entity notices; false if that replaced or removed the block
-    /// entity at `pos`. The notices record no ticker warning.
-    #[inline]
-    fn fire_loads_keeping(&mut self, pos: Pos) -> bool {
         if self.common.world.block_entities.has_pending_on_load()
             || self.common.world.block_entities.has_pending_data_load()
         {
@@ -74,7 +61,7 @@ impl crate::game::ServerGame<'_> {
                 return false;
             }
         }
-        true
+        self.tick_mod_block_entity_loaded(pos)
     }
 }
 
