@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use sunrise_client::sound_engine::InstanceId;
 use sunrise_core::identifier::Identifier;
+use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
 
 /// `Channel.setSelfPosition` sends float coordinates to the mixer.
 fn sound_position_readable(position: [f64; 3]) -> bool {
@@ -105,7 +106,11 @@ impl ClientGame<'_> {
         {
             return None;
         }
-        Some(self.client.mod_sounds.queue(sound, after))
+        let mut queued = sound.clone();
+        if queued.seed.is_none() && !queued.relative && self.native_client_level().is_some() {
+            queued.seed = Some(self.next_client_level_random_long());
+        }
+        Some(self.client.mod_sounds.queue(&queued, after))
     }
 
     /// Plays the sounds client mods asked for since the last update, then applies their stops
@@ -439,6 +444,219 @@ mod tests {
 
             let next = game.play_local_sound(&SoundPlay::ui(harp), 0).unwrap();
             assert!(next != stopped && next != queued, "a new handle");
+        });
+    }
+
+    /// `LevelRef::with_random` on a `ClientHost` lends `ClientLevel.random` (`Particles::level_random`)
+    /// directly in vanilla's order, shared with `ClientHost::play_local_sound`, `player_menu_sound`
+    /// and `lend_client_level_random` (`animate_tick`). Covers:
+    /// - before login, stale epoch and foreign dimension decline without running the closure;
+    /// - bundle-insert draw order: `nextFloat` for pitch then `nextLong` for seed, both from
+    ///   `ClientLevel.random`, with variant selection matching vanilla's `RandomSource.create(seed)`;
+    /// - explicit `SoundPlay::with_seed` draws nothing and picks the same vanilla variant;
+    /// - unseeded `SoundPlay::ui` and refused `play_local_sound` draw nothing;
+    /// - vanilla `player_menu_sound(INSERT)` advances the same stream in the same order;
+    /// - draws inside `lend_client_level_random` interleave on one stream and survive unwind.
+    #[test]
+    #[ignore = "daily"]
+    fn client_level_with_random_and_local_sounds_advance_one_stream_in_vanilla_order() {
+        use mod_api::{DimensionKey, HostSide, LevelRef, WorldEpoch};
+        use sunrise_core::random::{LegacyRandom, RandomSource as _};
+        use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
+
+        super::super::native_entity_refs::tests::with_client_game(|game| {
+            // Before login there is no loaded client level, so with_random declines.
+            let unlogged_level = LevelRef::new(WorldEpoch::new(0), game.common.dim.key());
+            let mut called = false;
+            {
+                let host: &mut dyn ClientHost = &mut *game;
+                assert_eq!(unlogged_level.with_random(host, |_| called = true), None);
+            }
+            assert!(!called, "declined before login without running draw");
+
+            let _server = super::super::native_client_session::tests::logged_client(game);
+            game.common.player = Some(sunrise_sim::motion::PlayerMotion::new(
+                game.common.motion,
+                sunrise_core::geometry::Vec3::new(1.0, 64.0, 1.0),
+            ));
+            let level = game.native_client_level().expect("logged-in client level");
+
+            // Register a multi-variant bundle insert event so we can verify vanilla's
+            // RandomSource.create(seed) -> WeighedSoundEvents.getSound choice.
+            game.client.audio.0.engine.registry.add_file(
+                "minecraft",
+                br#"{"item.bundle.insert":{"replace":true,"sounds":[
+                    {"name":"item/bundle/insert1","weight":1},
+                    {"name":"item/bundle/insert2","weight":3},
+                    {"name":"item/bundle/insert3","weight":2}
+                ]}}"#,
+                &|_, _| true,
+            );
+            game.client.audio.0.engine.loaded = true;
+
+            let expected_variant = |seed: i64| -> &'static str {
+                match LegacyRandom::new(seed).next_int_bound(6).unwrap() {
+                    0 => "minecraft:item/bundle/insert1",
+                    1..=3 => "minecraft:item/bundle/insert2",
+                    _ => "minecraft:item/bundle/insert3",
+                }
+            };
+
+            *game.client.particles.0.level_random() = LegacyRandom::new(0x5eed_cafe);
+            let mut expected = LegacyRandom::new(0x5eed_cafe);
+
+            // Stale epoch and foreign dimension decline without drawing.
+            let stale = LevelRef::new(
+                WorldEpoch::new(level.epoch().get().wrapping_add(1)),
+                level.dimension(),
+            );
+            let other_dim = if level.dimension() == DimensionKey::NETHER {
+                DimensionKey::OVERWORLD
+            } else {
+                DimensionKey::NETHER
+            };
+            let foreign = LevelRef::new(level.epoch(), other_dim);
+            {
+                let host: &mut dyn ClientHost = &mut *game;
+                assert_eq!(stale.with_random(host, |_| panic!("stale lent")), None);
+                assert_eq!(foreign.with_random(host, |_| panic!("foreign lent")), None);
+            }
+
+            // 1. Mod bundle insert with unseeded SoundPlay::at: nextFloat for pitch, then
+            //    play_local_sound draws nextLong at the call (before a subsequent draw in the
+            //    same tick), matching vanilla BundleItem.playInsertSound -> ClientLevel.playLocalSound.
+            let (pitch1, after1, handle1) = {
+                let host: &mut dyn ClientHost = &mut *game;
+                let pitch = 0.8 + level.with_random(host, |rng| rng.next_float()).unwrap() * 0.4;
+                let play = SoundPlay::at(
+                    "minecraft:item.bundle.insert",
+                    SoundSource::Players,
+                    [1.0, 64.0, 2.0],
+                )
+                .with_volume(0.8)
+                .with_pitch(pitch);
+                let handle = host.play_local_sound(&play, 0).unwrap();
+                let after = level.with_random(host, |rng| rng.next_int()).unwrap();
+                (pitch, after, handle)
+            };
+            assert_eq!(pitch1, 0.8 + expected.next_float() * 0.4);
+            let expected_seed1 = expected.next_long();
+            assert_eq!(
+                after1,
+                expected.next_int(),
+                "play_local_sound drew its seed at the call, before the next draw"
+            );
+            game.tick_sound_engine();
+            let inst1 = game.client.mod_sounds.started[&handle1.fields().id];
+            let sound1 = game
+                .client
+                .audio
+                .0
+                .engine
+                .instance(inst1)
+                .expect("sound instance started");
+            assert_eq!(sound1.seed, Some(expected_seed1));
+            assert_eq!(
+                sound1.sound.as_ref().expect("resolved").location,
+                expected_variant(expected_seed1)
+            );
+
+            // 2. Mod bundle insert via HostSide::Client drawing both pitch and seed explicitly,
+            //    then playing with SoundPlay::with_seed: play_local_sound draws nothing extra.
+            let (pitch2, seed2, handle2) = {
+                let mut side = HostSide::Client(&mut *game);
+                let (pitch, seed) = level
+                    .with_random(&mut side, |rng| {
+                        (0.8 + rng.next_float() * 0.4, rng.next_long())
+                    })
+                    .unwrap();
+                let HostSide::Client(client) = side else {
+                    unreachable!();
+                };
+                let play = SoundPlay::at(
+                    "minecraft:item.bundle.insert",
+                    SoundSource::Players,
+                    [1.0, 64.0, 2.0],
+                )
+                .with_volume(0.8)
+                .with_pitch(pitch)
+                .with_seed(seed);
+                let handle = client.play_local_sound(&play, 0).unwrap();
+                (pitch, seed, handle)
+            };
+            assert_eq!(pitch2, 0.8 + expected.next_float() * 0.4);
+            assert_eq!(seed2, expected.next_long());
+            game.tick_sound_engine();
+            let inst2 = game.client.mod_sounds.started[&handle2.fields().id];
+            let sound2 = game
+                .client
+                .audio
+                .0
+                .engine
+                .instance(inst2)
+                .expect("seeded sound instance started");
+            assert_eq!(sound2.seed, Some(seed2));
+            assert_eq!(
+                sound2.sound.as_ref().expect("resolved").location,
+                expected_variant(seed2)
+            );
+
+            // 3. Unseeded UI play and refused positional play do not advance ClientLevel.random.
+            {
+                let host: &mut dyn ClientHost = &mut *game;
+                let _ = host
+                    .play_local_sound(&SoundPlay::ui("minecraft:item.bundle.insert"), 0)
+                    .unwrap();
+                assert!(
+                    host.play_local_sound(
+                        &SoundPlay::at("not an id", SoundSource::Players, [0.0; 3]),
+                        0,
+                    )
+                    .is_none()
+                );
+            }
+            assert_eq!(
+                game.client.particles.0.level_random().state(),
+                expected.state(),
+                "UI and refused plays leave ClientLevel.random unchanged"
+            );
+
+            // 4. Vanilla client bundle insert (`player_menu_sound`) draws pitch then seed from
+            //    the same ClientLevel.random stream in the same order.
+            game.player_menu_sound(sunrise_items::bundle::INSERT);
+            let _ = expected.next_float();
+            let _ = expected.next_long();
+            assert_eq!(
+                game.client.particles.0.level_random().state(),
+                expected.state(),
+                "vanilla player_menu_sound advances ClientLevel.random by nextFloat then nextLong"
+            );
+
+            // 5. Interleaved draws inside lend_client_level_random share one stream, and draws
+            //    made before a panic stay in the stream.
+            game.lend_client_level_random(|game, part_rng| {
+                assert_eq!(part_rng.next_int(), expected.next_int());
+                let host: &mut dyn ClientHost = &mut *game;
+                assert_eq!(
+                    level.with_random(host, |rng| rng.next_long()),
+                    Some(expected.next_long())
+                );
+                assert_eq!(part_rng.next_float(), expected.next_float());
+            });
+            let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let host: &mut dyn ClientHost = &mut *game;
+                let _ = level.with_random(host, |rng| {
+                    let _ = rng.next_long();
+                    panic!("draw unwinds");
+                });
+            }));
+            assert!(panicked.is_err());
+            let _ = expected.next_long();
+            assert_eq!(
+                game.client.particles.0.level_random().next_long(),
+                expected.next_long(),
+                "draws before unwind stay in ClientLevel.random"
+            );
         });
     }
 }

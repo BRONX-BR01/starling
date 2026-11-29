@@ -30,7 +30,7 @@ impl ClientGame<'_> {
         let mut sound = LevelSound::new(event, [0.0; 3], volume, pitch)
             .in_source(mod_api::SoundSource::ALL[source]);
         sound.emitter = Some(id);
-        let seed = self.client.audio.0.next_sound_seed();
+        let seed = self.next_client_level_random_long();
         self.play_client_level_sound(sound, seed);
     }
 

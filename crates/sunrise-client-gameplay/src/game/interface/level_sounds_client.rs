@@ -62,7 +62,7 @@ impl ClientGame<'_> {
             !self.is_logical_server(),
             "play_client_local_sound called on Server role"
         );
-        let seed = self.client.audio.0.next_sound_seed();
+        let seed = self.next_client_level_random_long();
         let at = sound.at;
         if let Some(heard) = self.client_ask_level_sound(self.common.dim.id(), sound) {
             self.play_audio_on_seeded(
