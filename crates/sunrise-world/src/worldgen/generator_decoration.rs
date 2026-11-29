@@ -1118,7 +1118,7 @@ fn randomizable_container(name: &str) -> bool {
 /// entities as NBT: the compound a randomizable container's block entity takes, or
 /// None when the block there is not one. The seed is drawn only where vanilla draws
 /// it, inside the `instanceof RandomizableContainer` branch.
-fn loot_table_nbt(
+pub(crate) fn loot_table_nbt(
     registry: &crate::registry::BlockRegistry,
     state: BlockStateId,
     table: &str,
