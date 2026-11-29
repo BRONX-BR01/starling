@@ -189,11 +189,11 @@ impl crate::game::ServerGame<'_> {
         let offset = riders::vehicle_attachment(m, width);
         m.seated(vehicle, offset, player_box);
         m.previous = m.position;
+        m.extra.passenger = true;
         sunrise_sim::mobs::living::teleports::set_pos(m, Vec3::new(x, high[1] - offset, z));
         m.velocity = Vec3::ZERO;
         m.fall_distance = 0.0;
         m.ground.on_ground = false;
-        m.extra.passenger = true;
         m.ai.nav.stop();
         true
     }

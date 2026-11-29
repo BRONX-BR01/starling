@@ -1210,7 +1210,7 @@ impl crate::game::ServerGame<'_> {
         let at = at.unwrap_or(m.position);
         m.extra.passenger = false;
         m.extra.boarding_cooldown = super::super::boat_passengers::BOARDING_COOLDOWN;
-        sunrise_sim::mobs::living::teleports::dismount_to(m, at);
+        sunrise_sim::mobs::living::teleports::snap_to(m, at);
         self.snap_mob_passengers(rider);
         self.release_removed_vehicle(v);
     }

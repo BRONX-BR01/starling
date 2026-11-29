@@ -9,17 +9,6 @@
 use super::super::Mob;
 use sunrise_core::geometry::Vec3;
 
-/// Dismount `snapTo` records the raw old position before `Shulker.setPos` rounds it.
-pub fn dismount_to(m: &mut Mob, at: Vec3) {
-    m.previous = at;
-    let at = if m.species() == super::super::Species::Shulker && !m.extra.passenger {
-        super::super::shulker::block_centre(at)
-    } else {
-        at
-    };
-    set_pos(m, at);
-}
-
 /// `snapTo`: the position and the old position (`xo`) move together, and the motion stays.
 pub fn snap_to(m: &mut Mob, at: Vec3) {
     snap_to_with(m, at, None);
@@ -39,7 +28,14 @@ pub fn set_pos(m: &mut Mob, at: Vec3) {
 /// `setPos` with a live section observer supplied by the owning mob tick.
 pub fn set_pos_with(m: &mut Mob, at: Vec3, observer: Option<super::section_writes::Observer>) {
     let from = m.position;
-    m.position = at;
+    if m.species() == super::super::Species::Shulker {
+        let peek = m.extra.counter;
+        super::super::shulker::set_pos(m, at);
+        m.needs_sync |= m.extra.counter != peek;
+    } else {
+        m.position = at;
+    }
+    let at = m.position;
     if let Some(emission) = &mut m.movement_emission {
         // Exclude only this write's displacement. A walk earlier in this
         // tick still contributes its distance and landing state.
