@@ -58,10 +58,17 @@ impl Default for ModSounds {
 }
 impl ModSounds {
     /// Queues `sound` to start at the next audio update, `after` ticks from then.
-    pub fn queue(&self, sound: &SoundPlay, after: u32) -> SoundRef {
+    /// Queue `sound` for the next audio update. `seed` is the variant seed drawn at the call
+    /// (`ClientLevel.playLocalSound`'s `random.nextLong()`), stored on the queued copy so the
+    /// play is cloned once.
+    pub fn queue(&self, sound: &SoundPlay, seed: Option<i64>, after: u32) -> SoundRef {
         let id = self.last.get() + 1;
         self.last.set(id);
-        self.queued.borrow_mut().push((id, sound.clone(), after));
+        let mut queued = sound.clone();
+        if seed.is_some() {
+            queued.seed = seed;
+        }
+        self.queued.borrow_mut().push((id, queued, after));
         sound_ref(id)
     }
     pub(in crate::game::client_side) fn pending_checkpoint(&self) -> (usize, usize) {
@@ -106,11 +113,14 @@ impl ClientGame<'_> {
         {
             return None;
         }
-        let mut queued = sound.clone();
-        if queued.seed.is_none() && !queued.relative && self.native_client_level().is_some() {
-            queued.seed = Some(self.next_client_level_random_long());
-        }
-        Some(self.client.mod_sounds.queue(&queued, after))
+        // An unseeded positioned play draws its seed from `ClientLevel.random` at the call, as
+        // `ClientLevel.playLocalSound` does. Without a client level there is no such stream (and
+        // no vanilla `playLocalSound`), so the play stays unseeded, like a listener-relative one.
+        let seed = sound.seed.or_else(|| {
+            (!sound.relative && self.native_client_level().is_some())
+                .then(|| self.next_client_level_random_long())
+        });
+        Some(self.client.mod_sounds.queue(sound, seed, after))
     }
 
     /// Plays the sounds client mods asked for since the last update, then applies their stops

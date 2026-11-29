@@ -613,7 +613,8 @@ pub struct SoundPlay {
     /// plays (`!relative`) draw `ClientLevel.random.nextLong()` at the `play_local_sound` call
     /// while a client level is loaded (matching `ClientLevel.playLocalSound`), and relative
     /// plays (`relative`, such as [`SoundPlay::ui`]) use an unseeded random (matching
-    /// `SimpleSoundInstance.forUI`) without advancing `ClientLevel.random`.
+    /// `SimpleSoundInstance.forUI`) without advancing `ClientLevel.random`. With no client
+    /// level loaded, a positioned play is unseeded too and draws from no stream.
     pub seed: Option<i64>,
 }
 

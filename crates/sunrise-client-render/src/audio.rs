@@ -2217,12 +2217,11 @@ impl Audio {
     /// A client mod's sound (`ClientHost::play_local_sound`), as its `SoundPlay` gives it,
     /// starting `after` sound-engine ticks from now (`SoundEngine.playDelayed`) or at once.
     pub fn play_mod_sound(&mut self, sound: &mod_api::SoundPlay, after: u32) -> InstanceId {
+        // The caller draws a positioned play's seed from `ClientLevel.random` (see
+        // `ClientHost::play_local_sound`); an unseeded play (listener-relative, or with no client
+        // level) uses an unseeded random and advances no stream, as `forUI` does.
         let (seed, random) = match sound.seed {
             Some(seed) => (Some(seed), LegacyRandom::new(seed)),
-            None if !sound.relative => {
-                let seed = self.random.next_long();
-                (Some(seed), LegacyRandom::new(seed))
-            }
             None => (None, crate::random_source::create()),
         };
         if let Some(capture) = self.capture.as_mut().filter(|_| !sound.relative) {
