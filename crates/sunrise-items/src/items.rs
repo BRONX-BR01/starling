@@ -3835,17 +3835,23 @@ mod bucket_use_tests {
     }
 }
 
-/// The items of the prepared resources, when they are on this machine, for
-/// tests: the block registry and facts as the client's `Assets::load` reads them.
+/// The prepared resources' root for tests: `SUNRISE_TEST_RESOURCES`, else the checkout's `.local/`.
 #[cfg(test)]
-pub(crate) fn prepared_items() -> Option<Items> {
-    let root = std::env::var_os("SUNRISE_TEST_RESOURCES")
+pub(crate) fn prepared_root() -> std::path::PathBuf {
+    std::env::var_os("SUNRISE_TEST_RESOURCES")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../.local/sunrise-client")
                 .join(sunrise_core::VANILLA_VERSION)
-        });
+        })
+}
+
+/// The items of the prepared resources, when they are on this machine, for
+/// tests: the block registry and facts as the client's `Assets::load` reads them.
+#[cfg(test)]
+pub(crate) fn prepared_items() -> Option<Items> {
+    let root = prepared_root();
     if !root.join("items.json").exists() {
         return None;
     }

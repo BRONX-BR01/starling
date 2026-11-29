@@ -113,8 +113,7 @@ fn the_games_own_silk_touch_predicate_still_drops_stone() {
     let Some(items) = crate::items::prepared_items() else {
         return;
     };
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.local/sunrise-client/26.3");
+    let root = crate::items::prepared_root();
     let Ok((registry, _)) =
         BlockRegistry::from_facts_json_with_flags(fs::File::open(root.join("facts.json")).unwrap())
     else {
