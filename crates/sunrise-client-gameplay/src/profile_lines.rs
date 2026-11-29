@@ -130,6 +130,10 @@ pub fn started(side: Option<ProfileSide>) -> Notice {
     say(tr(key, &[stop()]))
 }
 
+pub fn rttime_wall_only() -> Notice {
+    say(tr("sunrise.perf.rttime_wall_only", &[]))
+}
+
 /// The answer to a status, a start while one runs, and (idle) a stop or mark with nothing to stop.
 pub fn status(sides: &[ProfileSide], elapsed_s: Option<f64>) -> Notice {
     let Some(elapsed) = elapsed_s.filter(|_| !sides.is_empty()) else {

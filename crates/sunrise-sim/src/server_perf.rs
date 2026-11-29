@@ -258,6 +258,14 @@ impl ServerPerf {
         self.session.is_some()
     }
 
+    /// Whether the running stack sampler switched to wall time because RTTIME is zero.
+    pub fn rttime_wall_only(&self) -> bool {
+        self.session
+            .as_ref()
+            .and_then(|session| session.sampling.as_ref())
+            .is_some_and(Sampling::rttime_wall_only)
+    }
+
     pub fn health(&self) -> &HealthRecorder {
         &self.health
     }
@@ -468,6 +476,10 @@ impl ServerPerf {
         start.started_unix_ms = now_ms;
         start.uptime_s = t - self.base;
         let sampled = session.sampling.is_some();
+        let rttime_wall_only = session
+            .sampling
+            .as_ref()
+            .is_some_and(Sampling::rttime_wall_only);
         let threads = match (sampled, options.sampler.all_threads) {
             (false, _) => ThreadSelection::Unspecified,
             (true, false) => ThreadSelection::Main,
@@ -482,7 +494,7 @@ impl ServerPerf {
             },
             threads: threads as i32,
             ticks_over_ms: options.sampler.over_ms.filter(|_| sampled),
-            wall: sampled && options.sampler.wall,
+            wall: sampled && (options.sampler.wall || rttime_wall_only),
             samples: sampled,
             gpu: options.gpu as i32,
             timeline: session.timeline.is_some(),
@@ -491,6 +503,14 @@ impl ServerPerf {
             build.symbols = Sampling::symbols() as i32;
         }
         session.tx.send(Field::Start(start));
+        if rttime_wall_only {
+            session.tx.send(Field::Warning(Warning {
+                side: session.side as i32,
+                t: t - session.origin,
+                code: WarningCode::RttimeWallOnly as i32,
+                args: Vec::new(),
+            }));
+        }
         let mut world = world::snapshot("start", 0.0, &options.levels, None, &mut session.strings);
         world.side = self.role.side as i32;
         session.entries();

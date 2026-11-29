@@ -595,6 +595,9 @@ impl ClientGame<'_> {
             start,
             Vec::new(),
         )?;
+        if trigger == Trigger::Command && self.client.profile.perf.rttime_wall_only() {
+            self.notify(lines::rttime_wall_only());
+        }
         self.client.profile.started_by = trigger;
         self.client.profile.gpu = options.gpu;
         self.client.profile.trace_file = options.file.as_ref().map(|f| f.display().to_string());
@@ -647,9 +650,12 @@ impl ClientGame<'_> {
             viewer: Some(sunrise_client::client_perf::request::viewer),
         };
         let handoff = live.clone();
-        let path = integrated
+        let (path, rttime_wall_only) = integrated
             .ask(|reply| OwnerRequest::StartServerCapture(target, handoff, Some(reply)))
             .ok_or(NO_ANSWER)??;
+        if trigger == Trigger::Command && rttime_wall_only {
+            self.notify(lines::rttime_wall_only());
+        }
         let started = Started {
             ok: true,
             sides: vec![ProfileSide::Server],

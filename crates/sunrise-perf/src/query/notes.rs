@@ -38,6 +38,9 @@ pub fn warning_text(w: &Warning) -> String {
         WarningCode::GpuUnavailable => {
             "GPU pass timing was asked for, but this device or run gave no pass times".into()
         }
+        WarningCode::RttimeWallOnly => {
+            "using wall-clock stack samples because the Linux real-time CPU limit (RLIMIT_RTTIME) is zero".into()
+        }
         WarningCode::Unspecified => format!("unknown warning {:?}", w.args),
     }
 }

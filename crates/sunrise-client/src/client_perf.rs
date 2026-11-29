@@ -104,6 +104,11 @@ impl ClientPerf {
         self.perf.capturing()
     }
 
+    /// Whether the running stack sampler switched to wall time because RTTIME is zero.
+    pub fn rttime_wall_only(&self) -> bool {
+        self.perf.rttime_wall_only()
+    }
+
     pub fn health(&self) -> &sunrise_perf_format::HealthRecorder {
         self.perf.health()
     }
