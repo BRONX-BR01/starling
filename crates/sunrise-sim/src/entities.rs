@@ -678,7 +678,7 @@ impl ItemEntity {
             return;
         }
         let check_honey =
-            !self.ground.on_ground && (self.velocity.y / f64::from(0.98_f32) + 0.08) < -0.08;
+            !self.ground.on_ground && (self.core.velocity.y / f64::from(0.98_f32) + 0.08) < -0.08;
         let air = world.air;
         let single_chunk = (min_x >> 4) == (max_x >> 4) && (min_z >> 4) == (max_z >> 4);
         let mut stuck = None;
