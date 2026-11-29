@@ -208,5 +208,24 @@ mod tests {
                 sort_key: Some("key.keyboard.r".into()),
             })
         );
+        // Invalid or unbound sort keys are ignored (carried over from #2737's settings test).
+        assert_eq!(
+            LegacyExtras::parse("sort:true\nsortKey:key.keyboard.r\nsortKey:nonsense\n"),
+            Some(LegacyExtras {
+                mouse_tweaks: false,
+                mouse_tweaks_wheel: true,
+                sort: true,
+                sort_key: Some("key.keyboard.r".into()),
+            })
+        );
+        assert_eq!(
+            LegacyExtras::parse("sort:true\nsortKey:key.keyboard.unknown\n"),
+            Some(LegacyExtras {
+                mouse_tweaks: false,
+                mouse_tweaks_wheel: true,
+                sort: true,
+                sort_key: None,
+            })
+        );
     }
 }
