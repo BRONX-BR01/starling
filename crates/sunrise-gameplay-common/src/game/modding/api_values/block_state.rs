@@ -147,11 +147,25 @@ fn prepare_mod_tickers(
     role: Option<crate::game::execution_role::ExecutionRole>,
 ) -> [Arc<ModTickerStates>; 2] {
     use sunrise_game_data::block_entity_types;
+    prepare_mod_tickers_with(registry, values, role, block_entity_types::current())
+}
+
+/// [`prepare_mod_tickers`] over an explicit type table, so a test bakes without installing one
+/// process-wide.
+fn prepare_mod_tickers_with(
+    registry: &BlockRegistry,
+    values: &[BlockState],
+    role: Option<crate::game::execution_role::ExecutionRole>,
+    types: Option<&sunrise_game_data::block_entity_types::BlockEntityTypes>,
+) -> [Arc<ModTickerStates>; 2] {
     use sunrise_level::fast_hash::FxHashMap;
     let mut tables = [ModTickerStates::default(), ModTickerStates::default()];
-    let eval_server = role.is_none_or(|r| r.is_logical_server());
-    let eval_client = role.is_none_or(|r| r.is_client());
-    let Some(types) = block_entity_types::current() else {
+    // A bake is shared by every registry interned from the same metadata snapshot, so it covers
+    // every side this process can host. A client can open a single-player world, whose integrated
+    // server reuses this bake: it needs the server table. Only a dedicated server has no client.
+    let eval_server = true;
+    let eval_client = role.is_none_or(|r| !r.is_dedicated_server());
+    let Some(types) = types else {
         return tables.map(Arc::new);
     };
     let mut by_block = FxHashMap::<_, Vec<_>>::default();
@@ -499,5 +513,73 @@ impl<C: ?Sized> TryIntoEngine<C> for BlockState {
                 .ok_or(BlockStateError::Unavailable)?
                 .to_engine(*self)
         })
+    }
+}
+
+#[cfg(test)]
+mod integrated_server_ticker_tests {
+    use super::*;
+    use crate::game::execution_role::ExecutionRole;
+    use sunrise_game_data::block_entity_types::BlockEntityTypes;
+
+    /// A single-player client bakes before its integrated server exists. The bake is shared
+    /// through the registry, so a client bake must already carry the server table, and a
+    /// dedicated server must not pay for a client table.
+    #[test]
+    fn a_client_bake_keeps_the_server_table_for_an_integrated_server() {
+        mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+        let facts = r#"{"defaults":{"minecraft:air":1,"minecraft:stone":0},"states":[["s",false,false,"","minecraft:stone"],["a",true,false,"","minecraft:air"]]}"#;
+        let registry = BlockRegistry::from_facts_json(facts.as_bytes()).unwrap();
+        super::super::resolve_block_definitions(&registry).unwrap();
+        let values: Vec<BlockState> = (0..registry.len())
+            .map(|id| {
+                registry
+                    .state(BlockStateId(id as u32))
+                    .unwrap()
+                    .try_into_api()
+                    .unwrap()
+            })
+            .collect();
+
+        let key = mod_api::__private::parts_installation::block_entity_type_key(0);
+        let mut types = BlockEntityTypes::new(
+            [("minecraft:stone".to_owned(), "test:machine".to_owned())].into(),
+            vec!["test:machine".to_owned()],
+            ["test:machine".to_owned()],
+        );
+        types.bind_tick_parts(|_| (Some(key), Some(key)));
+        let types = Some(&types);
+
+        // The machine is state 0 and its type's numeric wire id is 0.
+        let entry = (0, 0);
+        for role in [
+            Some(ExecutionRole::Client),
+            Some(ExecutionRole::IntegratedServer),
+            None,
+        ] {
+            let tables = prepare_mod_tickers_with(&registry, &values, role, types);
+            assert_eq!(
+                tables[0].get(&entry),
+                Some(&Ticking::Yes),
+                "server table for {role:?}"
+            );
+            assert_eq!(
+                tables[1].get(&entry),
+                Some(&Ticking::Yes),
+                "client table for {role:?}"
+            );
+        }
+        let dedicated = prepare_mod_tickers_with(
+            &registry,
+            &values,
+            Some(ExecutionRole::DedicatedServer),
+            types,
+        );
+        assert_eq!(dedicated[0].get(&entry), Some(&Ticking::Yes));
+        assert_eq!(
+            dedicated[1].get(&entry),
+            None,
+            "a dedicated server bakes no client table"
+        );
     }
 }

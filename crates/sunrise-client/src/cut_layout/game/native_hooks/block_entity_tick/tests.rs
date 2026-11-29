@@ -1134,6 +1134,68 @@ pub(crate) fn with_ticker_mods(
     });
 }
 
+/// The single-player order: the client loads the pack and bakes the tick tables before its
+/// integrated server exists, then the integrated server is built on those same resources and
+/// reuses the shared bake. The native Part must still tick there (#6984).
+#[test]
+#[ignore = "daily"]
+fn a_client_loaded_pack_ticks_native_block_entities_on_the_integrated_server() {
+    use sunrise_gameplay::game::native_entity_refs::tests::load_fixture_server_resources_uncached;
+    use sunrise_gameplay_common::game::Options;
+    use sunrise_gameplay_common::game::execution_role::ExecutionRole;
+    use sunrise_gameplay_common::game::test_fixtures::offline_profiles;
+    use sunrise_level::sim_settings::SimSettings;
+
+    let effects = Effects::default();
+    let mods: mod_api::Mods = vec![ModEntry::new("view_tick", Box::new(effects.clone()))].into();
+    mod_platform::testing::with_mods(mods.clone(), || {
+        sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
+        mod_api::__private::mark_game_thread();
+        let base = sunrise_gameplay::game::native_entity_refs::tests::fixture_root();
+        let root =
+            sunrise_gameplay_common::game::mods::content_root(&base, &Default::default()).unwrap();
+
+        // A client loading a single-player pack: its bake is the client role's.
+        let (resources, pack) =
+            load_fixture_server_resources_uncached(root.prepared(), ExecutionRole::Client);
+        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+        options.resources = root.prepared().to_owned();
+        options.execution_role = ExecutionRole::IntegratedServer;
+        options.game_dir =
+            Some(std::env::temp_dir().join(format!("sunrise-client-bake-{}", std::process::id())));
+        let mut game = sunrise_gameplay::game::ServerGame::new(
+            &resources,
+            pack,
+            options,
+            SimSettings::default(),
+            None,
+            offline_profiles,
+        )
+        .unwrap();
+        game.native_lifecycle
+            .begin_open(Some(mod_api::Authority::IntegratedServer));
+        sunrise_gameplay::game::native_entity_refs::tests::resolve_parts(&game).unwrap();
+
+        // The server binds its side at world load, then a player places the machine.
+        game.bind_server_ticking_states();
+        game.world
+            .chunks
+            .insert(CHUNK, Arc::new(Chunk::empty(0, 0)));
+        let level = game.level(game.dim.id()).unwrap();
+        let machine = game.pack.assets.registry.default_state(MACHINE).unwrap();
+        assert!(
+            game.level_set_block(level, AT, machine, BlockUpdateFlags::NONE)
+                .unwrap()
+        );
+        game.tick_block_entities().unwrap();
+        game.tick_block_entities().unwrap();
+        assert!(
+            effects.ticks.load(Ordering::Relaxed) > 0,
+            "the native Part ticked on the integrated server from the client-loaded pack"
+        );
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn an_invalid_resident_block_entity_is_not_dispatched() {
