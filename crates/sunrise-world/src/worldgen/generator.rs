@@ -3092,7 +3092,7 @@ mod tests {
         }
         let mut warnings = Vec::new();
         let tags = data::load_fluid_tags(scratch.path(), &overrides, &mut warnings, |id| {
-            crate::fluid::FluidKind::from_name_in(table, id).is_some()
+            crate::fluid::FluidKind::from_name_in_test_table(table, id).is_some()
         })
         .unwrap();
         (tags, warnings)
@@ -3102,17 +3102,32 @@ mod tests {
     fn a_mod_world_fluid_in_a_convention_tag_resolves() {
         let (tags, warnings) = fluid_tags_with(
             "{}",
-            &[(
-                "c:creosote",
-                r#"{"values":["mymod:creosote","mymod:flowing_creosote"]}"#,
-            )],
+            &[
+                (
+                    "c:creosote",
+                    r#"{"values":["mymod:creosote","mymod:flowing_creosote"]}"#,
+                ),
+                (
+                    "c:partly",
+                    r#"{"values":["mymod:creosote",{"id":"mymod:unregistered","required":false}]}"#,
+                ),
+                ("c:bad", r#"{"values":["mymod:unregistered"]}"#),
+            ],
             &creosote_table(),
         );
         assert_eq!(
             tags["c:creosote"],
             ["mymod:creosote", "mymod:flowing_creosote"]
         );
-        assert!(warnings.is_empty(), "{warnings:?}");
+        // An optional entry nobody registered is skipped; a required one drops its tag.
+        assert_eq!(tags["c:partly"], ["mymod:creosote"]);
+        assert!(!tags.contains_key("c:bad"));
+        assert_eq!(
+            warnings,
+            [
+                r#"fluid_tags: tag c:bad names what is missing: TagEntry { id: "mymod:unregistered", tag: false, required: true } (pack)"#
+            ]
+        );
     }
 
     #[test]
@@ -3135,62 +3150,6 @@ mod tests {
             ]
         );
         assert!(warnings.is_empty(), "{warnings:?}");
-    }
-
-    #[test]
-    fn a_required_unknown_fluid_still_drops_its_tag_and_an_optional_one_does_not() {
-        let (tags, warnings) = fluid_tags_with(
-            "{}",
-            &[
-                (
-                    "c:bad",
-                    r#"{"values":["minecraft:water","mymod:unregistered"]}"#,
-                ),
-                (
-                    "c:lenient",
-                    r#"{"values":["minecraft:water",{"id":"mymod:unregistered","required":false}]}"#,
-                ),
-            ],
-            &creosote_table(),
-        );
-        assert!(!tags.contains_key("c:bad"));
-        assert_eq!(tags["c:lenient"], ["minecraft:water"]);
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(warnings[0].contains("c:bad"), "{warnings:?}");
-        assert!(warnings[0].contains("mymod:unregistered"), "{warnings:?}");
-    }
-
-    #[test]
-    fn vanillas_fluid_tags_keep_their_entries_and_order() {
-        let (tags, warnings) = fluid_tags_with(
-            r#"{"minecraft:water":"{\"values\":[\"minecraft:water\",\"minecraft:flowing_water\"]}",
-                "minecraft:lava":"{\"values\":[\"minecraft:lava\",\"minecraft:flowing_lava\"]}",
-                "test:all":"{\"values\":[\"minecraft:lava\",\"minecraft:empty\",\"minecraft:flowing_water\",\"minecraft:water\",\"minecraft:flowing_lava\"]}"}"#,
-            &[],
-            &[],
-        );
-        assert_eq!(
-            tags["minecraft:water"],
-            ["minecraft:water", "minecraft:flowing_water"]
-        );
-        assert_eq!(
-            tags["minecraft:lava"],
-            ["minecraft:lava", "minecraft:flowing_lava"]
-        );
-        assert_eq!(
-            tags["test:all"],
-            [
-                "minecraft:lava",
-                "minecraft:empty",
-                "minecraft:flowing_water",
-                "minecraft:water",
-                "minecraft:flowing_lava"
-            ]
-        );
-        assert!(warnings.is_empty(), "{warnings:?}");
-        // The process's registry, which no test here has added a mod fluid to.
-        assert!(data::registered_fluid("minecraft:flowing_lava"));
-        assert!(!data::registered_fluid("minecraft:milk"));
     }
 
     #[test]

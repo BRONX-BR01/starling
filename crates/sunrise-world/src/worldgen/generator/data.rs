@@ -416,14 +416,15 @@ pub(in crate::worldgen) fn load_block_tags(
 }
 
 /// Whether `id` is in the fluid registry: vanilla's five fluids and every world fluid a mod
-/// registered (`TagLoader`'s `ElementLookup` over `Registries.FLUID`).
+/// registered (`TagLoader.ElementLookup.fromFrozenRegistry` over `Registries.FLUID`).
 pub(in crate::worldgen) fn registered_fluid(id: &str) -> bool {
     crate::fluid::FluidKind::from_name(id).is_some()
 }
 
-/// `TagLoader.loadTagsForRegistry` for `Registries.FLUID`: an entry resolves when `known` names
-/// it, so a tag may name a mod's registered fluid; a tag with a required entry that `known`
-/// refuses is left out and reported in `warnings`.
+/// The fluid tags, as `TagLoader.loadPendingTags` builds them for the static `Registries.FLUID`:
+/// an entry resolves when `known` names it, so a tag may name a mod's registered fluid; a tag
+/// with a required entry that `known` refuses is left out and reported in `warnings`; with no
+/// pack fluid tags, an unresolved prepared entry is an error.
 pub(in crate::worldgen) fn load_fluid_tags(
     dir: &Path,
     overrides: &WorldgenOverrides,
