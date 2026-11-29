@@ -107,8 +107,10 @@ impl MovementColliders {
 
 impl Drop for MovementColliders {
     fn drop(&mut self) {
-        self.0.clear();
-        MOVEMENT_COLLIDERS.with(|list| *list.borrow_mut() = std::mem::take(&mut self.0));
+        if self.0.capacity() <= MAX_RETAINED_SHAPE_BYTES / std::mem::size_of::<MovementCollider>() {
+            self.0.clear();
+            MOVEMENT_COLLIDERS.with(|list| *list.borrow_mut() = std::mem::take(&mut self.0));
+        }
     }
 }
 
@@ -393,14 +395,16 @@ mod movement_scratch_tests {
             .unwrap()
         };
         let retained = || {
-            SHAPES.with(|scratch| scratch.borrow().capacity() * std::mem::size_of::<VoxelShape>())
+            MOVEMENT_COLLIDERS.with(|scratch| {
+                scratch.borrow().capacity() * std::mem::size_of::<MovementCollider>()
+            })
         };
         assert_eq!(resolve(&mut floor, 0.25), Vec3::new(0.25, 0.0, 0.25));
         assert!((1..=MAX_RETAINED_SHAPE_BYTES).contains(&retained()));
         floor.shapes = 0;
         assert_eq!(resolve(&mut floor, 80.0), Vec3::new(80.0, 0.0, 79.4));
         assert!(
-            floor.obstacle_after.unwrap() * std::mem::size_of::<VoxelShape>()
+            floor.obstacle_after.unwrap() * std::mem::size_of::<MovementCollider>()
                 > MAX_RETAINED_SHAPE_BYTES
         );
         assert!(retained() <= MAX_RETAINED_SHAPE_BYTES);

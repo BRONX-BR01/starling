@@ -1069,6 +1069,7 @@ version = \"0.1.0\"
 /// own markers put `MotionResources::load_with_conditions` in the index, so a mod weave entry
 /// that replaces it (a movement-table library) passes the package check.
 #[test]
+#[ignore = "daily"]
 fn the_motion_tables_loader_is_replaceable() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let layout = crate::source::SourceLayout::read(&root).unwrap();
