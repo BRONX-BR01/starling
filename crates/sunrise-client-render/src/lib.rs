@@ -207,5 +207,6 @@ mod glsl_spirv_dump_tests;
 pub(crate) mod prepared_test_root;
 #[cfg(test)]
 use sunrise_level::test_log;
-#[cfg(test)]
-mod test_process;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_process;
