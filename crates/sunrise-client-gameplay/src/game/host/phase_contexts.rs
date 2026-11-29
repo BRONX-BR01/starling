@@ -30,23 +30,6 @@ impl ClientReloadHost for ClientGame<'_> {
     fn block_sprites(&self, blocks: &[BlockState]) -> Vec<Option<BlockSprites>> {
         <Self as prelude::ClientRenderClientHost>::block_sprites(self, blocks)
     }
-    fn item_sprites(&self, items: &[ItemKey]) -> Vec<Option<ItemSprites>> {
-        <Self as prelude::ClientRenderClientHost>::item_sprites(self, items)
-    }
-    fn open_resource(
-        &self,
-        pack_type: PackType,
-        identifier: &Identifier,
-    ) -> Result<Option<Box<dyn std::io::Read + '_>>, ResourceOpenError> {
-        <Self as prelude::ResourcesHost>::open_resource(self, pack_type, identifier)
-    }
-    fn read_resource_image(
-        &self,
-        pack_type: PackType,
-        identifier: &Identifier,
-    ) -> Result<Option<ResourceImage>, ResourceImageError> {
-        <Self as prelude::ResourcesHost>::read_resource_image(self, pack_type, identifier)
-    }
     fn texture_sprites(&self, textures: &[&str]) -> Vec<Option<SpriteRef>> {
         <Self as prelude::ClientRenderClientHost>::texture_sprites(self, textures)
     }

@@ -51,8 +51,45 @@ pub struct JeiRegistry {
     pub aliases: HashMap<String, Vec<String>>,
 }
 
+/// JEI `PluginCaller` (`mezz.jei.library.load.PluginCaller`): isolates every plugin callback
+/// so a panicking plugin is logged and skipped without breaking JEI or other plugins.
+pub fn call_plugin<F, R>(plugin_uid: &str, phase: &str, f: F) -> Option<R>
+where
+    F: FnOnce() -> R,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(val) => Some(val),
+        Err(_) => {
+            eprintln!(
+                "[jei] PluginCaller: plugin '{plugin_uid}' panicked during {phase}; skipping"
+            );
+            None
+        }
+    }
+}
+
 impl JeiRegistry {
-    /// Build a fresh registry by running all `plugins` in registration order.
+    /// Resolve the canonical UID for `ing`, delegating custom ingredients to their registered
+    /// [`IngredientTypeHandler::unique_id`] when present.
+    pub fn ingredient_uid(
+        &self,
+        host: &dyn Host,
+        ing: &TypedIngredient,
+        context: UidContext,
+    ) -> String {
+        if let TypedIngredient::Custom(custom) = ing
+            && let Some(handler) = self.ingredient_handlers.get(&custom.type_id)
+            && let Some(uid) = call_plugin(&custom.type_id.0, "unique_id", || {
+                handler.unique_id(custom, context)
+            })
+        {
+            return format!("{}:{uid}", custom.type_id.0);
+        }
+        self.subtypes.uid(host, ing, context)
+    }
+
+    /// Build a fresh registry by running all `plugins` in registration order through
+    /// JEI's `PluginCaller` isolation boundary.
     pub fn build(
         host: &dyn ClientHost,
         base_ingredients: Vec<(TypedIngredient, SearchEntry)>,
@@ -62,11 +99,16 @@ impl JeiRegistry {
 
         // 1. Subtypes
         for plugin in plugins {
+            let uid = plugin.plugin_uid().to_owned();
             let mut sub_reg = SubtypeRegistration {
                 manager: &mut reg.subtypes,
             };
-            plugin.register_item_subtypes(&mut sub_reg);
-            plugin.register_fluid_subtypes(&mut sub_reg);
+            call_plugin(&uid, "register_item_subtypes", || {
+                plugin.register_item_subtypes(&mut sub_reg);
+            });
+            call_plugin(&uid, "register_fluid_subtypes", || {
+                plugin.register_fluid_subtypes(&mut sub_reg);
+            });
         }
 
         // 2. Custom ingredient types & extra ingredients & aliases
@@ -74,13 +116,20 @@ impl JeiRegistry {
         let mut extra_reg = ExtraIngredientRegistration::default();
         let mut alias_reg = AliasRegistration::default();
         for plugin in plugins {
-            plugin.register_ingredients(&mut ing_reg);
-            plugin.register_extra_ingredients(&mut extra_reg);
-            plugin.register_ingredient_aliases(&mut alias_reg);
+            let uid = plugin.plugin_uid().to_owned();
+            call_plugin(&uid, "register_ingredients", || {
+                plugin.register_ingredients(&mut ing_reg);
+            });
+            call_plugin(&uid, "register_extra_ingredients", || {
+                plugin.register_extra_ingredients(&mut extra_reg);
+            });
+            call_plugin(&uid, "register_ingredient_aliases", || {
+                plugin.register_ingredient_aliases(&mut alias_reg);
+            });
         }
         reg.ingredient_handlers = ing_reg.handlers;
         for (ing, alias_list) in alias_reg.aliases {
-            let uid = reg.subtypes.uid(host, &ing, UidContext::Ingredient);
+            let uid = reg.ingredient_uid(host, &ing, UidContext::Ingredient);
             reg.aliases
                 .entry(uid)
                 .or_default()
@@ -90,7 +139,7 @@ impl JeiRegistry {
         // Deduplicate ingredients preserving order.
         let mut seen = HashSet::new();
         for (ing, mut entry) in base_ingredients {
-            let uid = reg.subtypes.uid(host, &ing, UidContext::Ingredient);
+            let uid = reg.ingredient_uid(host, &ing, UidContext::Ingredient);
             if seen.insert(uid.clone()) {
                 if let Some(extra_aliases) = reg.aliases.get(&uid) {
                     entry.aliases.extend(extra_aliases.iter().cloned());
@@ -99,7 +148,7 @@ impl JeiRegistry {
             }
         }
         for ing in ing_reg.ingredients.into_iter().chain(extra_reg.extras) {
-            let uid = reg.subtypes.uid(host, &ing, UidContext::Ingredient);
+            let uid = reg.ingredient_uid(host, &ing, UidContext::Ingredient);
             if seen.insert(uid.clone()) {
                 let res_id = ing.resource_id(host);
                 let mod_id = ing.mod_id(host);
@@ -123,7 +172,10 @@ impl JeiRegistry {
         // 3. Categories
         let mut cat_reg = CategoryRegistration::default();
         for plugin in plugins {
-            plugin.register_categories(&mut cat_reg);
+            let uid = plugin.plugin_uid().to_owned();
+            call_plugin(&uid, "register_categories", || {
+                plugin.register_categories(&mut cat_reg);
+            });
         }
         for cat in cat_reg.categories {
             let id = cat.recipe_type();
@@ -137,14 +189,20 @@ impl JeiRegistry {
         // 4. Catalysts
         let mut cat_catalyst_reg = CatalystRegistration::default();
         for plugin in plugins {
-            plugin.register_recipe_catalysts(&mut cat_catalyst_reg);
+            let uid = plugin.plugin_uid().to_owned();
+            call_plugin(&uid, "register_recipe_catalysts", || {
+                plugin.register_recipe_catalysts(&mut cat_catalyst_reg);
+            });
         }
         reg.catalysts_by_type = cat_catalyst_reg.catalysts;
 
         // 5. Recipes
         let mut recipe_reg = RecipeRegistration::default();
         for plugin in plugins {
-            plugin.register_recipes(host, &mut recipe_reg);
+            let uid = plugin.plugin_uid().to_owned();
+            call_plugin(&uid, "register_recipes", || {
+                plugin.register_recipes(host, &mut recipe_reg);
+            });
         }
         let empty_focus = FocusGroup::empty();
         for (recipe_type, recipes) in recipe_reg.recipes {
@@ -155,16 +213,22 @@ impl JeiRegistry {
             let mut indexed = Vec::with_capacity(recipes.len());
             for recipe in recipes {
                 let mut layout = RecipeLayoutBuilder::default();
-                category.set_recipe(&mut layout, &recipe, &empty_focus);
+                let ok = call_plugin(&recipe_type.0, "set_recipe", || {
+                    category.set_recipe(&mut layout, &recipe, &empty_focus);
+                })
+                .is_some();
+                if !ok {
+                    continue;
+                }
                 let input_uids = layout
                     .ingredients_for_role(RecipeIngredientRole::Input)
                     .into_iter()
-                    .map(|i| reg.subtypes.uid(host, i, UidContext::Recipe))
+                    .map(|i| reg.ingredient_uid(host, i, UidContext::Recipe))
                     .collect();
                 let output_uids = layout
                     .ingredients_for_role(RecipeIngredientRole::Output)
                     .into_iter()
-                    .map(|i| reg.subtypes.uid(host, i, UidContext::Recipe))
+                    .map(|i| reg.ingredient_uid(host, i, UidContext::Recipe))
                     .collect();
                 indexed.push(IndexedRecipe {
                     recipe_type: recipe_type.clone(),
@@ -184,8 +248,13 @@ impl JeiRegistry {
         let mut transfer_reg = TransferRegistration::default();
         let mut gui_reg = GuiHandlerRegistration::default();
         for plugin in plugins {
-            plugin.register_recipe_transfer_handlers(&mut transfer_reg);
-            plugin.register_gui_handlers(&mut gui_reg);
+            let uid = plugin.plugin_uid().to_owned();
+            call_plugin(&uid, "register_recipe_transfer_handlers", || {
+                plugin.register_recipe_transfer_handlers(&mut transfer_reg);
+            });
+            call_plugin(&uid, "register_gui_handlers", || {
+                plugin.register_gui_handlers(&mut gui_reg);
+            });
         }
         reg.transfer_handlers = transfer_reg.handlers;
         reg.gui_handlers = gui_reg.container_handlers;
@@ -222,9 +291,7 @@ impl JeiRegistry {
                 out.push((cat_idx, (0..recipes.len()).collect()));
                 continue;
             };
-            let target_uid = self
-                .subtypes
-                .uid(host, &focus.ingredient, UidContext::Recipe);
+            let target_uid = self.ingredient_uid(host, &focus.ingredient, UidContext::Recipe);
             match focus.role {
                 RecipeIngredientRole::Output => {
                     let matching: Vec<usize> = recipes
@@ -239,7 +306,7 @@ impl JeiRegistry {
                 RecipeIngredientRole::Input => {
                     let is_catalyst = self.catalysts_by_type.get(&rtype).is_some_and(|cats| {
                         cats.iter()
-                            .any(|c| self.subtypes.uid(host, c, UidContext::Recipe) == target_uid)
+                            .any(|c| self.ingredient_uid(host, c, UidContext::Recipe) == target_uid)
                     });
                     if is_catalyst {
                         out.push((cat_idx, (0..recipes.len()).collect()));
@@ -257,7 +324,7 @@ impl JeiRegistry {
                 RecipeIngredientRole::Catalyst => {
                     let is_catalyst = self.catalysts_by_type.get(&rtype).is_some_and(|cats| {
                         cats.iter()
-                            .any(|c| self.subtypes.uid(host, c, UidContext::Recipe) == target_uid)
+                            .any(|c| self.ingredient_uid(host, c, UidContext::Recipe) == target_uid)
                     });
                     if is_catalyst {
                         out.push((cat_idx, (0..recipes.len()).collect()));
@@ -396,5 +463,29 @@ mod tests {
         // Unrelated item returns empty
         let unrelated = reg.lookup(&host, Some(&Focus::output(test_ing("minecraft:diamond"))));
         assert!(unrelated.is_empty());
+    }
+
+    struct PanickingPlugin;
+    impl JeiPlugin for PanickingPlugin {
+        fn plugin_uid(&self) -> String {
+            "badmod:panicking_plugin".to_owned()
+        }
+        fn register_categories(&self, _registration: &mut CategoryRegistration) {
+            panic!("simulated plugin crash in register_categories");
+        }
+        fn register_recipes(&self, _host: &dyn ClientHost, _registration: &mut RecipeRegistration) {
+            panic!("simulated plugin crash in register_recipes");
+        }
+    }
+
+    #[test]
+    fn panicking_plugin_is_isolated_and_other_plugins_still_load() {
+        let host = DummyClientHost;
+        let plugins: Vec<Arc<dyn JeiPlugin>> =
+            vec![Arc::new(PanickingPlugin), Arc::new(TestPlugin)];
+        let reg = JeiRegistry::build(&host, Vec::new(), &plugins);
+        assert_eq!(reg.categories.len(), 1);
+        let by_output = reg.lookup(&host, Some(&Focus::output(test_ing("minecraft:gravel"))));
+        assert_eq!(by_output, vec![(0, vec![0])]);
     }
 }

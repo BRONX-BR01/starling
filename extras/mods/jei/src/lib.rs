@@ -161,6 +161,16 @@ impl mod_api::Hooks for JeiMod {
         gui::mark_needs_rebuild();
     }
 
+    fn client_tick_post(
+        &self,
+        host: &mut dyn mod_api::ClientHost,
+        _event: &mut mod_api::ClientTickPostEvent,
+    ) {
+        if gui::take_needs_rebuild() {
+            gui::rebuild_registry(host);
+        }
+    }
+
     fn client_player_logging_out(
         &self,
         host: &mut dyn mod_api::ClientHost,

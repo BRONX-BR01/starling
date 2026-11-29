@@ -138,26 +138,6 @@ pub trait ClientReloadHost:
     fn block_sprites(&self, blocks: &[crate::BlockState]) -> Vec<Option<crate::BlockSprites>> {
         vec![None; blocks.len()]
     }
-    /// Resolved default-model sprites for each requested item (`ItemModelResolver.updateForTopItem`).
-    fn item_sprites(&self, items: &[crate::ItemKey]) -> Vec<Option<crate::ItemSprites>> {
-        vec![None; items.len()]
-    }
-    /// Open the winning pack's raw resource bytes over the merged pack view (`ResourceManager.getResource`).
-    fn open_resource(
-        &self,
-        _pack_type: crate::PackType,
-        _identifier: &crate::Identifier,
-    ) -> Result<Option<Box<dyn std::io::Read + '_>>, crate::ResourceOpenError> {
-        Ok(None)
-    }
-    /// Read and decode a PNG resource as straight-alpha RGBA8 pixels (`NativeImage.read`).
-    fn read_resource_image(
-        &self,
-        _pack_type: crate::PackType,
-        _identifier: &crate::Identifier,
-    ) -> Result<Option<crate::ResourceImage>, crate::ResourceImageError> {
-        Ok(None)
-    }
     /// Resolved block-atlas sprites for each requested texture name.
     fn texture_sprites(&self, textures: &[&str]) -> Vec<Option<crate::SpriteRef>> {
         vec![None; textures.len()]

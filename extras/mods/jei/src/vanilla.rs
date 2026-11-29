@@ -82,13 +82,33 @@ pub fn collect_base_ingredients(host: &mut dyn ClientHost) -> Vec<(TypedIngredie
     }
 
     let loaded_mods = host.mods();
-    // #7179 + #7160: resolve default-model item sprites once and sample RGBA pixels for `^color` search.
-    let item_keys: Vec<mod_api::ItemKey> = stacks.iter().map(|(_, s)| s.item()).collect();
-    let resolved_sprites = host.item_sprites(&item_keys);
+    // JEI `ColorGetter` (`mezz.jei.library.color.ColorGetter`): sample RGBA pixels from the
+    // already-stitched block atlas via `block_sprites` + `render_assets().atlas_sprite_pixels`
+    // (zero PNG disk I/O at startup).
+    let mut block_indices: Vec<usize> = Vec::new();
+    let mut block_states: Vec<mod_api::BlockState> = Vec::new();
+    for (idx, (resource_id, _)) in stacks.iter().enumerate() {
+        if let Some(bkey) = host.block_key(resource_id)
+            && let Some(state) = host.block_state_default(bkey)
+        {
+            block_indices.push(idx);
+            block_states.push(state);
+        }
+    }
+    let resolved_block_sprites = host.block_sprites(&block_states);
+    let mut item_block_sprite: Vec<Option<mod_api::SpriteRef>> = vec![None; stacks.len()];
+    for (idx, bs) in block_indices.into_iter().zip(resolved_block_sprites) {
+        if let Some(bs) = bs {
+            item_block_sprite[idx] = bs
+                .particle
+                .or_else(|| bs.sides.iter().flatten().next().map(|f| f.sprite));
+        }
+    }
+    let render_assets = host.render_assets();
     let mut sprite_rgb_cache: HashMap<String, Option<[u8; 3]>> = HashMap::new();
 
     let mut out = Vec::with_capacity(stacks.len());
-    for ((resource_id, stack), item_sprites) in stacks.into_iter().zip(resolved_sprites) {
+    for ((resource_id, stack), sprite_ref) in stacks.into_iter().zip(item_block_sprite) {
         let mod_id = crate::api::ingredient::namespace_of(&resource_id).to_owned();
         let mod_name = loaded_mods
             .display_name(&mod_id)
@@ -106,9 +126,9 @@ pub fn collect_base_ingredients(host: &mut dyn ClientHost) -> Vec<(TypedIngredie
             }
         }
 
-        let colors = item_sprites
-            .as_ref()
-            .map(|sprites| dominant_color_names(host, sprites, &mut sprite_rgb_cache))
+        let colors = sprite_ref
+            .and_then(|sprite| dominant_color_name(render_assets, sprite, &mut sprite_rgb_cache))
+            .map(|name| vec![name])
             .unwrap_or_default();
 
         let creative_tabs = item_tabs.get(&resource_id).cloned().unwrap_or_default();
@@ -128,40 +148,20 @@ pub fn collect_base_ingredients(host: &mut dyn ClientHost) -> Vec<(TypedIngredie
     out
 }
 
-/// JEI `ColorGetter`: compute nearest JEI colour name(s) from an item's default model sprites
-/// (`ClientHost::item_sprites`) and decoded PNG pixels (`Host::read_resource_image`).
-fn dominant_color_names(
-    host: &dyn ClientHost,
-    sprites: &mod_api::ItemSprites,
+/// JEI `ColorGetter`: compute nearest JEI colour name from an already-stitched block atlas sprite
+/// (`RenderAssets::atlas_sprite_pixels`).
+fn dominant_color_name(
+    render_assets: &dyn mod_api::RenderAssets,
+    sprite: mod_api::SpriteRef,
     cache: &mut HashMap<String, Option<[u8; 3]>>,
-) -> Vec<String> {
-    let mut names = Vec::new();
-    for layer in &sprites.layers {
-        let avg = *cache.entry(layer.sprite.to_string()).or_insert_with(|| {
-            let tex_path = format!("textures/{}.png", layer.sprite.path());
-            let tex_id = Identifier::from_parts(layer.sprite.namespace(), &tex_path).ok()?;
-            let img = host
-                .read_resource_image(mod_api::PackType::ClientResources, &tex_id)
-                .ok()??;
-            average_opaque_rgb(&img.rgba)
-        });
-        let Some([mut r, mut g, mut b]) = avg else {
-            continue;
-        };
-        if let Some(tint) = layer.default_tint {
-            let tr = ((tint >> 16) & 0xFF) as u16;
-            let tg = ((tint >> 8) & 0xFF) as u16;
-            let tb = (tint & 0xFF) as u16;
-            r = ((u16::from(r) * tr) / 255) as u8;
-            g = ((u16::from(g) * tg) / 255) as u8;
-            b = ((u16::from(b) * tb) / 255) as u8;
-        }
-        let name = nearest_jei_color_name(r, g, b).to_owned();
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names
+) -> Option<String> {
+    let key = format!("{sprite:?}");
+    let avg = *cache.entry(key).or_insert_with(|| {
+        let pixels = render_assets.atlas_sprite_pixels(sprite).ok()?;
+        average_opaque_rgb(&pixels.rgba)
+    });
+    let [r, g, b] = avg?;
+    Some(nearest_jei_color_name(r, g, b).to_owned())
 }
 
 fn average_opaque_rgb(rgba: &[u8]) -> Option<[u8; 3]> {

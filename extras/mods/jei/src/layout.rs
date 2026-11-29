@@ -263,6 +263,8 @@ impl RecipeGuiLayout {
     pub const CARD_PADDING: i32 = 8;
 
     /// Compute the centered Recipe View layout for a category with `(card_w, card_h)` cards.
+    /// Clamps malformed plugin dimensions (`<= 0` or extreme values) as JEI's `RecipesGui` does,
+    /// so a bad category size (e.g. `height == -8`) never divides by zero or overflows.
     pub fn compute(
         screen_size: [i32; 2],
         tab_count: usize,
@@ -270,13 +272,19 @@ impl RecipeGuiLayout {
         card_w: i32,
         card_h: i32,
     ) -> Self {
-        let panel_w = (card_w + 24).max(176);
-        let max_panel_h = (screen_size[1] - 48).max(120);
-        let avail_cards_h =
-            (max_panel_h - Self::HEADER_HEIGHT - Self::FOOTER_HEIGHT - 12).max(card_h);
-        let card_stride = card_h + Self::CARD_PADDING;
+        let card_w = card_w.clamp(1, 1024);
+        let card_h = card_h.clamp(1, 1024);
+        let panel_w = card_w.saturating_add(24).max(176);
+        let max_panel_h = screen_size[1].saturating_sub(48).max(120);
+        let avail_cards_h = max_panel_h
+            .saturating_sub(Self::HEADER_HEIGHT + Self::FOOTER_HEIGHT + 12)
+            .max(card_h);
+        let card_stride = card_h.saturating_add(Self::CARD_PADDING).max(1);
         let cards_per_page = (avail_cards_h / card_stride).clamp(1, 4);
-        let panel_h = Self::HEADER_HEIGHT + Self::FOOTER_HEIGHT + cards_per_page * card_stride + 8;
+        let panel_h = Self::HEADER_HEIGHT
+            + Self::FOOTER_HEIGHT
+            + cards_per_page.saturating_mul(card_stride)
+            + 8;
 
         let panel_x = (screen_size[0] - panel_w) / 2;
         let panel_y = (screen_size[1] - panel_h) / 2;
@@ -394,5 +402,25 @@ mod tests {
             OverlayLayout::compute_bookmark_list(window, [640, 360], &[], DEFAULT_MAX_COLUMNS);
         assert!(layout.has_room);
         assert_eq!(layout.overlay_area.x, BORDER_PADDING);
+    }
+
+    #[test]
+    fn recipe_gui_layout_handles_bad_plugin_sizes_without_panic() {
+        for (w, h) in [
+            (100, -8),
+            (-8, -8),
+            (0, 0),
+            (-100, -100),
+            (i32::MIN, i32::MIN),
+            (i32::MAX, i32::MAX),
+        ] {
+            let layout = RecipeGuiLayout::compute([640, 360], 2, 1, w, h);
+            assert!(
+                !layout.recipe_cards.is_empty() && layout.recipe_cards.len() <= 4,
+                "bad category size ({w}, {h}) must clamp cleanly"
+            );
+            assert!(layout.panel.width >= 176);
+            assert!(layout.panel.height > 0);
+        }
     }
 }

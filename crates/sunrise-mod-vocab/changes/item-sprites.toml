@@ -1,3 +1,0 @@
-[change]
-kind = "added"
-summary = "Add ClientRenderClientHost::item_sprites (and ClientReloadHost::item_sprites) returning default item model sprite layers, tint indices, default tints, and particle sprites"

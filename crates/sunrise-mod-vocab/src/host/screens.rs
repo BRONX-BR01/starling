@@ -18,13 +18,6 @@ pub trait ScreensClientHost {
     /// window is in the background. Each mod's hold is its own; a disabled mod's holds
     /// nothing. False, changing nothing, outside a mod's call.
     fn set_toasts_held(&self, held: bool) -> bool;
-    /// Side: client.
-    /// Currently visible toasts in vanilla's draw order (`ToastManager.visibleToasts` /
-    /// `ToastInstance`), each as `[x, y, width, height]` in GUI pixels using the same
-    /// top-right placement, slide-in offset, width, and height that the toast renderer draws.
-    /// Returns one rectangle per visible toast (not a single union box), or an empty vector
-    /// when no toasts are visible, when F1 hides ordinary toasts, or outside a client window.
-    fn visible_toasts(&self) -> Vec<[f32; 4]>;
     /// A copy of the open `world_preset_editor` screen's working dimension stems.
     /// Stays available to screen hooks while `world_preset_editor` is open alongside the bound
     /// [`PresetEditor`].
