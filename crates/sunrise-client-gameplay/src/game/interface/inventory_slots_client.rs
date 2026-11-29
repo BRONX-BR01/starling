@@ -923,7 +923,7 @@ mod plain_stack_decorations_tests {
     }
 
     #[test]
-    fn size_16_scale_skip_preserves_exact_vertices_and_scissors() {
+    fn scale_since_at_one_is_not_a_bitwise_identity() {
         let mut exact = HudBatch::scratch([320, 240]);
         let mut scaled_by_one = HudBatch::scratch([320, 240]);
         let mut scaled_by_two = HudBatch::scratch([320, 240]);
