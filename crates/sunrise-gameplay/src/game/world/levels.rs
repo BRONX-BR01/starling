@@ -1285,6 +1285,11 @@ impl crate::game::ServerGame<'_> {
     /// Exchange the level in place with `p`.
     fn swap_level(&mut self, p: &mut Parked) {
         use std::mem::swap;
+        // Caches registered while this level was in place must re-check once it is parked.
+        self.common
+            .world
+            .capability_generations
+            .invalidate_all_listeners();
         swap(&mut self.common.world, &mut p.world);
         // The carrier first-use gate belongs to the world, not the
         // level: a level swap keeps it.
