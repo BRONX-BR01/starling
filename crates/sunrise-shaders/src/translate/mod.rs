@@ -5215,6 +5215,54 @@ in VertexData {{ {member} }} vIn;
     }
 
     #[test]
+    fn struct_chain_at_nesting_limit_translates_on_shader_pack_stack() {
+        const SHADER_PACK_STACK_BYTES: usize = 8 * 1024 * 1024;
+        let handle = std::thread::Builder::new()
+            .stack_size(SHADER_PACK_STACK_BYTES)
+            .spawn(|| {
+                let limit = naga::front::glsl::MAX_RECURSION_DEPTH as usize;
+                let expected_msg = format!("Shader nesting exceeds {limit} levels");
+                for delta in 0..=1 {
+                    // A struct's depth is one more than its deepest member's, a type without
+                    // arrays or structs has 0: `S0 { float }` is 1 and `S<k>` (holding one
+                    // `S<k-1>`) is `k + 1`. `limit + delta` structs end at `S<limit + delta - 1>`,
+                    // depth `limit + delta`: 200 is accepted, 201 is refused at that struct.
+                    // Line 1 is `#version`, `S<k>` is on line `k + 2`.
+                    let count = limit + delta;
+                    let mut fragment = String::from("#version 120\n");
+                    fragment.push_str("struct S0 { float a; };\n");
+                    for k in 1..count {
+                        writeln!(fragment, "struct S{k} {{ S{} a; }};", k - 1).unwrap();
+                    }
+                    fragment.push_str("void main() {\n    gl_FragColor = vec4(1.0);\n}\n");
+                    let result = program(
+                        &[("composite.vsh", VSH_120), ("composite.fsh", &fragment)],
+                        Target::Window,
+                    );
+                    if delta == 0 {
+                        result.unwrap_or_else(|errors| {
+                            panic!("struct chain of depth {count} must translate: {errors:?}")
+                        });
+                    } else {
+                        let Err(errors) = result else {
+                            panic!("struct chain of depth {count} must be refused");
+                        };
+                        assert_eq!(errors.len(), 1, "{errors:?}");
+                        assert_eq!(errors[0].file, "composite.fsh", "{errors:?}");
+                        assert_eq!(
+                            errors[0].line,
+                            u32::try_from(count + 1).unwrap(),
+                            "{errors:?}"
+                        );
+                        assert_eq!(errors[0].message, expected_msg, "{errors:?}");
+                    }
+                }
+            })
+            .unwrap();
+        handle.join().unwrap();
+    }
+
+    #[test]
     fn deeply_nested_compute_stage_is_refused_with_location_before_translation() {
         let depth = naga::front::glsl::MAX_RECURSION_DEPTH as usize;
         let compute = format!(

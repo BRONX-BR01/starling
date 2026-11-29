@@ -211,6 +211,9 @@ pub struct Frontend {
 
     lookup_function: FastHashMap<String, FunctionDeclaration>,
     lookup_type: FastHashMap<String, Handle<Type>>,
+    /// The nesting depth of each array and struct type the parser built, bounded by
+    /// [`MAX_RECURSION_DEPTH`]; see `Frontend::set_type_depth`.
+    type_depths: FastHashMap<Handle<Type>, u32>,
 
     global_variables: Vec<(String, GlobalLookup)>,
 
@@ -233,6 +236,7 @@ impl Frontend {
 
         self.lookup_function.clear();
         self.lookup_type.clear();
+        self.type_depths.clear();
         self.global_variables.clear();
         self.entry_args.clear();
         self.layouter.clear();

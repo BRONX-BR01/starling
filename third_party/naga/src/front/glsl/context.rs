@@ -1714,31 +1714,40 @@ impl StmtContext {
     /// [`super::MAX_RECURSION_DEPTH`], returning a source-located error before lowering if
     /// exceeded.
     pub(crate) fn push_expr(&mut self, expr: HirExpr) -> Result<Handle<HirExpr>> {
-        let height = match &expr.kind {
+        let height = match expr.kind {
             HirExprKind::Literal(_) | HirExprKind::Variable(_) => 0,
-            HirExprKind::Unary { expr: child, .. }
-            | HirExprKind::Select { base: child, .. }
-            | HirExprKind::PrePostfix { expr: child, .. } => self.hir_heights[child.index()] + 1,
-            HirExprKind::Binary { left, right, .. } => {
-                self.hir_heights[left.index()].max(self.hir_heights[right.index()]) + 1
+            HirExprKind::Unary {
+                expr: ref child, ..
             }
-            HirExprKind::Access { base, index } => {
-                self.hir_heights[base.index()].max(self.hir_heights[index.index()]) + 1
+            | HirExprKind::Select {
+                base: ref child, ..
             }
-            HirExprKind::Assign { tgt, value } => {
+            | HirExprKind::PrePostfix {
+                expr: ref child, ..
+            } => self.hir_heights[child.index()] + 1,
+            HirExprKind::Binary {
+                ref left,
+                ref right,
+                ..
+            } => self.hir_heights[left.index()].max(self.hir_heights[right.index()]) + 1,
+            HirExprKind::Access {
+                ref base,
+                ref index,
+            } => self.hir_heights[base.index()].max(self.hir_heights[index.index()]) + 1,
+            HirExprKind::Assign { ref tgt, ref value } => {
                 self.hir_heights[tgt.index()].max(self.hir_heights[value.index()]) + 1
             }
             HirExprKind::Conditional {
-                condition,
-                accept,
-                reject,
+                ref condition,
+                ref accept,
+                ref reject,
             } => {
                 self.hir_heights[condition.index()]
                     .max(self.hir_heights[accept.index()])
                     .max(self.hir_heights[reject.index()])
                     + 1
             }
-            HirExprKind::Call(call) => {
+            HirExprKind::Call(ref call) => {
                 call.args
                     .iter()
                     .map(|a| self.hir_heights[a.index()])
@@ -1747,14 +1756,16 @@ impl StmtContext {
                     + 1
             }
             HirExprKind::Method {
-                expr: obj, args, ..
+                expr: ref obj,
+                ref args,
+                ..
             } => {
                 args.iter()
                     .map(|a| self.hir_heights[a.index()])
                     .fold(self.hir_heights[obj.index()], u32::max)
                     + 1
             }
-            HirExprKind::Sequence { exprs } => {
+            HirExprKind::Sequence { ref exprs } => {
                 exprs
                     .iter()
                     .map(|e| self.hir_heights[e.index()])

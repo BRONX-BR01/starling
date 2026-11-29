@@ -570,6 +570,7 @@ impl ParsingContext<'_> {
         })?;
         self.expect(frontend, TokenValue::RightBrace)?;
 
+        let depth = frontend.struct_depth(&members);
         let mut ty = ctx.module.types.insert(
             Type {
                 name: Some(ty_name),
@@ -580,6 +581,7 @@ impl ParsingContext<'_> {
             },
             Default::default(),
         );
+        frontend.set_type_depth(ty, depth, meta)?;
 
         let token = self.bump(frontend)?;
         let name = match token.value {
@@ -665,6 +667,9 @@ impl ParsingContext<'_> {
                     &mut ctx.module.types,
                     &mut frontend.errors,
                 )?;
+                // The laid-out member is a new handle for the same nesting.
+                let depth = frontend.type_depth(ty);
+                frontend.type_depths.insert(info.ty, depth);
 
                 let member_alignment = info.align;
                 span = member_alignment.round_up(span);
