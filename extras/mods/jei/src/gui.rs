@@ -299,7 +299,7 @@ fn player_can_cheat(host: &dyn ServerHost, player: mod_api::PlayerRef) -> bool {
 
 /// Server-side cheat-mode give validator (`mezz.jei.common.util.ServerCommandUtil.executeGive`).
 /// Refuses non-op survival clients, unregistered/air items, and zero-count stacks, and clamps
-/// the stack count to `1..=max_stack_size` while validating components server-side.
+/// the stack count to `1..=max_stack_size`.
 pub fn validate_cheat_give(
     has_permission: bool,
     stack: &mod_api::ItemStack,
@@ -745,7 +745,7 @@ fn draw_jei_overlay(
                 ing,
                 &st.registry.ingredient_handlers,
                 hovered,
-                false,
+                SlotBg::None,
             );
             if hovered {
                 hovered_hit = Some(SlotHit {
@@ -815,7 +815,7 @@ fn draw_jei_overlay(
                 ing,
                 &st.registry.ingredient_handlers,
                 hovered,
-                false,
+                SlotBg::None,
             );
             if hovered {
                 hovered_hit = Some(SlotHit {
@@ -926,7 +926,7 @@ fn draw_recipe_view_screen(
                         &ing,
                         &st.registry.ingredient_handlers,
                         false,
-                        false,
+                        SlotBg::None,
                     );
                 }
                 CategoryIcon::Sprite(sprite) => {
@@ -954,7 +954,7 @@ fn draw_recipe_view_screen(
                 cat_ing,
                 &st.registry.ingredient_handlers,
                 hovered,
-                false,
+                SlotBg::Normal,
             );
             let hit = SlotHit {
                 rect: *slot_rect,
@@ -1061,7 +1061,11 @@ fn draw_recipe_view_screen(
                         &ing,
                         &st.registry.ingredient_handlers,
                         hovered,
-                        is_output,
+                        if is_output {
+                            SlotBg::Output
+                        } else {
+                            SlotBg::Normal
+                        },
                     );
                     let hit = SlotHit {
                         rect: slot_rect,
@@ -1272,6 +1276,18 @@ fn draw_header_bar(draw: &mut dyn DrawContext, bar: HeaderBar) {
     );
 }
 
+#[derive(Clone, Copy)]
+enum SlotBg {
+    None,
+    Normal,
+    Output,
+}
+
+/// Draw a single ingredient slot.
+///
+/// Mirrors Java JEI's `IngredientListRenderer` / `IngredientGrid`: the ingredient list and
+/// bookmark list draw only the ingredient and hover highlight (`SlotBg::None`), while recipe
+/// slots and catalysts draw a slot background (`SlotBg::Normal` / `SlotBg::Output`).
 fn draw_ingredient_slot(
     host: &dyn ClientHost,
     draw: &mut dyn DrawContext,
@@ -1279,22 +1295,21 @@ fn draw_ingredient_slot(
     ingredient: &TypedIngredient,
     handlers: &HashMap<crate::api::IngredientTypeId, Arc<dyn crate::api::IngredientTypeHandler>>,
     hovered: bool,
-    is_output: bool,
+    bg: SlotBg,
 ) {
-    draw.fill(
-        rect.to_f32(),
-        if is_output {
-            COLOR_SLOT_OUTPUT_BG
-        } else {
-            COLOR_SLOT_BG
-        },
-    );
+    match bg {
+        SlotBg::None => {}
+        SlotBg::Normal => draw.fill(rect.to_f32(), COLOR_SLOT_BG),
+        SlotBg::Output => draw.fill(rect.to_f32(), COLOR_SLOT_OUTPUT_BG),
+    }
     let at = [(rect.x + 1) as f32, (rect.y + 1) as f32];
     match ingredient {
         TypedIngredient::Item(stack) => {
             if stack.count() > 1 {
                 let text = stack.count().to_string();
                 draw.gui_draw_item_with(stack, at, Some(&text));
+            } else if stack.damage() == 0 && stack.components().is_none() {
+                draw.item(stack.item(), at, 16.0);
             } else {
                 draw.item_stack(stack, at, 16.0);
             }
@@ -1932,20 +1947,78 @@ pub fn registry_stats() -> (usize, usize, HashMap<String, usize>) {
 mod tests {
     use super::*;
 
+    use mod_api::__private::game::BackendRefOf as _;
+
+    struct MockServerHost {
+        op_level: u8,
+        creative: bool,
+    }
+    impl mod_api::Backend for MockServerHost {}
+    impl mod_api::Host for MockServerHost {
+        fn backend(&self) -> Option<mod_api::BackendRef<'_>> {
+            Some(mod_api::BackendRef::of(self))
+        }
+    }
+    mod_api::impl_host_areas!(MockServerHost);
+    mod_api::impl_backend_areas!(MockServerHost, except(player_modes, player_session));
+    impl mod_api::ServerHost for MockServerHost {}
+    mod_api::impl_server_host_areas!(MockServerHost);
+    impl mod_api::prelude::PlayerModesBackend for MockServerHost {
+        fn player_is_creative(&self, _player: mod_api::PlayerRef) -> Option<bool> {
+            Some(self.creative)
+        }
+    }
+    impl mod_api::prelude::PlayerSessionBackend for MockServerHost {
+        fn player_permission_level(&self, _player: mod_api::PlayerRef) -> Option<u8> {
+            Some(self.op_level)
+        }
+    }
+
     #[test]
     fn cheat_give_refuses_non_op_survival_and_clamps_for_op_or_creative() {
+        let player = mod_api::__private::game::player_ref(
+            mod_api::EntityRef::new(mod_api::WorldEpoch::new(1), 1),
+            1,
+        );
         let key = mod_api::__private::parts_installation::item_key(1);
         let stack = mod_api::ItemStack::new(key, 64).unwrap();
 
-        // Non-op survival client must always be refused server-side.
-        assert!(validate_cheat_give(false, &stack, Some("minecraft:diamond"), 64).is_none());
-        // Air or unknown item is refused even with permission.
-        assert!(validate_cheat_give(true, &stack, Some("minecraft:air"), 64).is_none());
-        assert!(validate_cheat_give(true, &stack, None, 64).is_none());
-        // Permitted player gets stack clamped to max_stack_size (e.g. 16 for ender pearls).
-        let clamped = validate_cheat_give(true, &stack, Some("minecraft:ender_pearl"), 16)
-            .expect("permitted give must succeed");
+        // Non-op survival (level 0 or 1, not creative) must be refused via `player_can_cheat`.
+        for lvl in [0, 1] {
+            let host = MockServerHost {
+                op_level: lvl,
+                creative: false,
+            };
+            let permitted = player_can_cheat(&host, player);
+            assert!(!permitted, "op level {lvl} survival must not cheat");
+            assert!(
+                validate_cheat_give(permitted, &stack, Some("minecraft:diamond"), 64).is_none()
+            );
+        }
+
+        // Creative non-op (level 0, creative) is permitted and clamped to max_stack_size.
+        let creative_host = MockServerHost {
+            op_level: 0,
+            creative: true,
+        };
+        let creative_ok = player_can_cheat(&creative_host, player);
+        assert!(creative_ok);
+        let clamped = validate_cheat_give(creative_ok, &stack, Some("minecraft:ender_pearl"), 16)
+            .expect("creative give must succeed");
         assert_eq!(clamped.count(), 16);
+
+        // Survival op (level >= 2) is permitted, but air/unknown items are still refused.
+        let op_host = MockServerHost {
+            op_level: 2,
+            creative: false,
+        };
+        let op_ok = player_can_cheat(&op_host, player);
+        assert!(op_ok);
+        assert!(validate_cheat_give(op_ok, &stack, Some("minecraft:air"), 64).is_none());
+        assert!(validate_cheat_give(op_ok, &stack, None, 64).is_none());
+        let given = validate_cheat_give(op_ok, &stack, Some("minecraft:diamond"), 64)
+            .expect("op level 2 give must succeed");
+        assert_eq!(given.count(), 64);
     }
 
     #[test]

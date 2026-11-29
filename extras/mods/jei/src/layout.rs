@@ -1,8 +1,8 @@
 //! JEI 26.3 overlay and recipe-GUI layout engine.
 //!
 //! Computes exact GUI-pixel rectangles for:
-//! - Right-side ingredient list overlay (20px page bar, 18x18 slot grid avoiding exclusion areas
-//!   and visible toasts, 20px search box + 20x20 config button at bottom)
+//! - Right-side ingredient list overlay (20px page bar, 18x18 slot grid avoiding exclusion areas,
+//!   20px search box + 20x20 config button at bottom)
 //! - Left-side bookmark list overlay (20px page bar, 18x18 slot grid avoiding exclusion areas)
 //! - Centered Recipe View GUI (`RecipesGui`: top category tabs, left catalyst column, recipe cards,
 //!   pagination controls, back button)
@@ -54,7 +54,7 @@ impl OverlayLayout {
     ///
     /// `window_rect` is the open container screen's panel `[x, y, width, height]`.
     /// `screen_size` is `[width, height]` in GUI pixels.
-    /// `exclusions` combines container exclusions, mod exclusions, and visible toasts.
+    /// `exclusions` combines container exclusions and mod exclusion areas.
     pub fn compute_ingredient_list(
         window_rect: Rect2i,
         screen_size: [i32; 2],
@@ -263,7 +263,7 @@ impl RecipeGuiLayout {
     pub const CARD_PADDING: i32 = 8;
 
     /// Compute the centered Recipe View layout for a category with `(card_w, card_h)` cards.
-    /// Clamps malformed plugin dimensions (`<= 0` or extreme values) as JEI's `RecipesGui` does,
+    /// Clamps invalid non-positive plugin dimensions (`<= 0`) to `1` as JEI's `RecipesGui` does,
     /// so a bad category size (e.g. `height == -8`) never divides by zero or overflows.
     pub fn compute(
         screen_size: [i32; 2],
@@ -272,8 +272,8 @@ impl RecipeGuiLayout {
         card_w: i32,
         card_h: i32,
     ) -> Self {
-        let card_w = card_w.clamp(1, 1024);
-        let card_h = card_h.clamp(1, 1024);
+        let card_w = card_w.max(1);
+        let card_h = card_h.max(1);
         let panel_w = card_w.saturating_add(24).max(176);
         let max_panel_h = screen_size[1].saturating_sub(48).max(120);
         let avail_cards_h = max_panel_h
@@ -281,10 +281,9 @@ impl RecipeGuiLayout {
             .max(card_h);
         let card_stride = card_h.saturating_add(Self::CARD_PADDING).max(1);
         let cards_per_page = (avail_cards_h / card_stride).clamp(1, 4);
-        let panel_h = Self::HEADER_HEIGHT
-            + Self::FOOTER_HEIGHT
-            + cards_per_page.saturating_mul(card_stride)
-            + 8;
+        let panel_h = (Self::HEADER_HEIGHT + Self::FOOTER_HEIGHT)
+            .saturating_add(cards_per_page.saturating_mul(card_stride))
+            .saturating_add(8);
 
         let panel_x = (screen_size[0] - panel_w) / 2;
         let panel_y = (screen_size[1] - panel_h) / 2;
@@ -366,32 +365,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ingredient_list_skips_visible_toast_exclusion_areas() {
+    fn ingredient_list_skips_exclusion_areas() {
         // Standard 176x166 container centered in a 640x360 GUI screen.
         let window = Rect2i::new(232, 97, 176, 166);
         let screen = [640, 360];
-        let no_toast =
+        let no_excl =
             OverlayLayout::compute_ingredient_list(window, screen, &[], DEFAULT_MAX_COLUMNS, false);
-        assert!(no_toast.has_room);
+        assert!(no_excl.has_room);
 
-        // Two toasts in the top-right corner (160x32 each).
-        let toast1 = Rect2i::new(480, 0, 160, 32);
-        let toast2 = Rect2i::new(480, 32, 160, 32);
-        let with_toasts = OverlayLayout::compute_ingredient_list(
+        // Two exclusion rectangles in the top-right corner (160x32 each).
+        let area1 = Rect2i::new(480, 0, 160, 32);
+        let area2 = Rect2i::new(480, 32, 160, 32);
+        let with_excl = OverlayLayout::compute_ingredient_list(
             window,
             screen,
-            &[toast1, toast2],
+            &[area1, area2],
             DEFAULT_MAX_COLUMNS,
             false,
         );
-        assert!(with_toasts.has_room);
+        assert!(with_excl.has_room);
         assert!(
-            with_toasts.nav_bar.y >= toast2.bottom(),
-            "nav bar should push below visible toasts"
+            with_excl.nav_bar.y >= area2.bottom(),
+            "nav bar should push below exclusion areas"
         );
-        for slot in &with_toasts.slots {
-            assert!(!slot.intersects(toast1));
-            assert!(!slot.intersects(toast2));
+        for slot in &with_excl.slots {
+            assert!(!slot.intersects(area1));
+            assert!(!slot.intersects(area2));
         }
     }
 

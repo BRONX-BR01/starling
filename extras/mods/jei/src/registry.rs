@@ -60,8 +60,8 @@ where
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(val) => Some(val),
         Err(_) => {
-            eprintln!(
-                "[jei] PluginCaller: plugin '{plugin_uid}' panicked during {phase}; skipping"
+            log::warn!(
+                "jei: PluginCaller: plugin '{plugin_uid}' panicked during {phase}; skipping"
             );
             None
         }

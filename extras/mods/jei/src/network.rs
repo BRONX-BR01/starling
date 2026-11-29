@@ -22,8 +22,8 @@ pub struct CheatPermission {
 }
 
 /// C2S: client requests giving `stack` to the player (JEI `PacketGiveItemStack`).
-/// The server enforces vanilla `/give` permission (op level >= 2) or creative mode
-/// and validates stack count and components before giving.
+/// The server enforces vanilla `/give` permission (op level >= 2) or creative mode,
+/// rejects air/unknown/zero-count stacks, and clamps stack count to `1..=max_stack_size`.
 #[derive(Clone, Debug, PartialEq, Wire)]
 pub struct GiveItemStack {
     pub stack: ItemStack,
