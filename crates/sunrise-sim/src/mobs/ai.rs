@@ -2536,6 +2536,14 @@ impl MobBlockWalk {
             }
             self.stationary_done = true;
         }
+        // Stationary mobs whose deflated box held no contacting block or fluid
+        // already checked every cell the zero-length move would re-sweep.
+        if self.movement.from == self.movement.to
+            && self.movement.original.is_none()
+            && self.visited.is_empty()
+        {
+            return true;
+        }
         !matches!(
             self.travel.run(
                 &mut inside,
@@ -2777,12 +2785,7 @@ impl crate::block_contact::InsideWalk for MobInside<'_, '_, '_> {
         self.w.world.block(at.x, at.y, at.z)
     }
     fn is_air(&self, state: sunrise_world::registry::BlockStateId) -> bool {
-        self.w.registry.state(state).is_none_or(|d| {
-            matches!(
-                d.name.as_str(),
-                "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
-            )
-        })
+        self.w.facts.is_air(state)
     }
     fn inside_shape(
         &mut self,
@@ -2850,7 +2853,7 @@ impl crate::block_contact::InsideWalk for MobInside<'_, '_, '_> {
                 effects,
             );
         }
-        let name = self.w.block_name(x, y, z);
+        let name = &*self.w.facts.get(state).name;
         crate::block_contact::queue_block_effects(effects, name, state, at);
         match name {
             "minecraft:cactus" => {

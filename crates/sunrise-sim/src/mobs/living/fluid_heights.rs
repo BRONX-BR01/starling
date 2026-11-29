@@ -31,35 +31,82 @@ impl MobWorld<'_> {
         let b = bounds.deflate(Vec3::new(0.001, 0.001, 0.001));
         let (lo, hi) = (b.min_position(), b.max_position());
         let mut out = Fluids::default();
+        let (x0, y0, z0) = (
+            lo.x.floor() as i32,
+            lo.y.floor() as i32,
+            lo.z.floor() as i32,
+        );
+        let (x1, y1, z1) = (
+            hi.x.ceil() as i32 - 1,
+            hi.y.ceil() as i32 - 1,
+            hi.z.ceil() as i32 - 1,
+        );
         // The eye column below, in the box but for a box thinner than the
         // deflation.
         let (ex, ez) = (
             ((lo.x + hi.x) / 2.0).floor() as i32,
             ((lo.z + hi.z) / 2.0).floor() as i32,
         );
-        // Most boxes are in sections without a fluid: no cell to read.
-        let cells = (
-            [
-                (lo.x.floor() as i32).min(ex),
-                lo.y.floor() as i32,
-                (lo.z.floor() as i32).min(ez),
-            ],
-            [
-                (hi.x.ceil() as i32 - 1).max(ex),
-                hi.y.ceil() as i32 - 1,
-                (hi.z.ceil() as i32 - 1).max(ez),
-            ],
-        );
-        if !self
-            .world
-            .may_hold(cells.0, cells.1, |s| self.facts.get(s).fluid != Fluid::None)
-        {
-            return out;
-        }
-        for x in lo.x.floor() as i32..=(hi.x.ceil() as i32 - 1) {
-            for y in lo.y.floor() as i32..=(hi.y.ceil() as i32 - 1) {
-                for z in lo.z.floor() as i32..=(hi.z.ceil() as i32 - 1) {
-                    let (fluid, h) = self.fluid_height(x, y, z);
+        let (cx0, cx1) = (x0.min(ex) >> 4, x1.max(ex) >> 4);
+        let (cz0, cz1) = (z0.min(ez) >> 4, z1.max(ez) >> 4);
+        let single_chunk = if cx0 == cx1 && cz0 == cz1 {
+            let chunk = self.world.chunk_at(cx0, cz0);
+            let Some(chunk) = chunk else {
+                return out;
+            };
+            let layout = self.world.layout();
+            let (bottom_y, top_y) = (layout.min_y(), layout.max_y() - 1);
+            let s0 = ((y0.max(bottom_y) - bottom_y) >> 4).max(0);
+            let s1 = ((y1.min(top_y) - bottom_y) >> 4).min(chunk.sections.len() as i32 - 1);
+            let mut any_fluid = false;
+            for s in s0..=s1 {
+                let blocks = &chunk.sections[s as usize].blocks;
+                if blocks.is_global()
+                    || blocks.maybe_has(|v| {
+                        self.facts
+                            .get(sunrise_world::registry::BlockStateId(v))
+                            .fluid
+                            != Fluid::None
+                    })
+                {
+                    any_fluid = true;
+                    break;
+                }
+            }
+            if !any_fluid {
+                return out;
+            }
+            Some(chunk)
+        } else {
+            // Most boxes are in sections without a fluid: no cell to read.
+            let cells = ([x0.min(ex), y0, z0.min(ez)], [x1.max(ex), y1, z1.max(ez)]);
+            if !self
+                .world
+                .may_hold(cells.0, cells.1, |s| self.facts.get(s).fluid != Fluid::None)
+            {
+                return out;
+            }
+            None
+        };
+        let block_at = |x: i32, y: i32, z: i32| match single_chunk {
+            Some(chunk) => chunk.block(x & 15, y, z & 15),
+            None => self.world.block(x, y, z),
+        };
+        let fluid_height_at = |x: i32, y: i32, z: i32| {
+            let f = self.facts.get(block_at(x, y, z));
+            if f.fluid == Fluid::None {
+                return (Fluid::None, 0.0);
+            }
+            let above = self.facts.get(block_at(x, y + 1, z));
+            if above.fluid == f.fluid {
+                return (f.fluid, 1.0);
+            }
+            (f.fluid, f64::from(f.fluid_level) / 9.0)
+        };
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                for z in z0..=z1 {
+                    let (fluid, h) = fluid_height_at(x, y, z);
                     if fluid == Fluid::None {
                         continue;
                     }
@@ -82,11 +129,16 @@ impl MobWorld<'_> {
                 }
             }
         }
+        // When the eye column was already scanned above and neither water nor lava
+        // reached `lo.y`, no eye-in-fluid block can exist either.
+        if !out.in_water && !out.in_lava && (x0..=x1).contains(&ex) && (z0..=z1).contains(&ez) {
+            return out;
+        }
         // EntityFluidInteraction.update: the eyes are in a fluid block of
         // the box in the entity's column, between its bottom and its height
         // for the camera, for water and for lava.
-        for y in lo.y.floor() as i32..=(hi.y.ceil() as i32 - 1) {
-            let (fluid, h) = self.fluid_height(ex, y, ez);
+        for y in y0..=y1 {
+            let (fluid, h) = fluid_height_at(ex, y, ez);
             // `updateFluidOnEyes` tracks every fluid tag: water and lava.
             let eyes = match fluid {
                 Fluid::Water => &mut out.eye_in_water,
@@ -96,13 +148,13 @@ impl MobWorld<'_> {
             if f64::from(y) + h < lo.y || eye_y < f64::from(y) {
                 continue;
             }
-            let state = self.world.block(ex, y, ez);
+            let state = block_at(ex, y, ez);
             let source = self
                 .registry
                 .state(state)
                 .and_then(|s| s.properties.get("level"))
                 .is_none_or(|l| l == "0");
-            let above = self.facts.get(self.world.block(ex, y + 1, ez));
+            let above = self.facts.get(block_at(ex, y + 1, ez));
             let camera = if source && above.sturdy_full & 1 != 0 {
                 1.0
             } else {

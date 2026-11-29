@@ -3762,6 +3762,7 @@ impl Mob {
         }
     }
     /// `Entity.makeBoundingBox(position)`.
+    #[inline]
     pub fn bounds_at(&self, position: Vec3) -> Aabb {
         // Shulker.makeBoundingBox: the lid's lift, not the dimensions.
         if self.kind.species == Species::Shulker {
