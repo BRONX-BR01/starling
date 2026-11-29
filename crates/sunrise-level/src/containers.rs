@@ -941,7 +941,7 @@ pub use crate::providers::Providers;
 
 /// A `ChestBlock`, which `ChestBlock.combine` can join into a double chest:
 /// chests, trapped chests and copper chests in every weathering state, waxed
-/// or not (`CopperChestBlock` overrides `ChestBlock`'s `chestCanConnectTo`).
+/// or not (`CopperChestBlock` extends `ChestBlock`).
 /// Ender chests are `EnderChestBlock`s and always single. `minecraft:` ids
 /// only: `false` for any other namespace, whatever the id ends in.
 pub fn is_chest_block(name: &str) -> bool {
