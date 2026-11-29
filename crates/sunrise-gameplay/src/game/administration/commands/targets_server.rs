@@ -63,7 +63,7 @@ use sunrise_gameplay_common::game::dragon_common::DragonCommonGameExt1 as _;
 mod projection_tests {
     use super::*;
     use sunrise_core::geometry::Vec3;
-    use sunrise_gameplay_common::game::{entity::Entity, entity_memory::OffLevel};
+    use sunrise_gameplay_common::game::entity_memory::OffLevel;
     use sunrise_sim::mobs::Mob;
 
     #[test]
