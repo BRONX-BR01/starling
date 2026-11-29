@@ -1064,8 +1064,11 @@ mod tests {
         }
     }
 
+    /// Not a vanilla comparison: the reference is the untiled mesh's own order (cells in rings
+    /// around the snapped origin), which the tiled mesh must reproduce along every ray.
     #[test]
-    fn tiled_cloud_draw_order_matches_vanilla_along_every_ray() {
+    #[ignore = "daily"]
+    fn tiled_cloud_draw_order_matches_the_untiled_snapped_origin_order_along_every_ray() {
         // Checkerboard-plus-stripes cloud texture so adjacent cells have distinct
         // exterior side faces that overlap along shallow rays.
         let mut cells_tex = vec![false; 32 * 32];
@@ -1161,8 +1164,8 @@ mod tests {
             let (key, _) = input.state(SNAP_CELLS);
             let off = glam::Vec3::from_array(uniform.offset());
 
-            // Build untiled vanilla cell-ring reference with the exact same MeshKey.
-            let mut vanilla_verts = Vec::new();
+            // Build the untiled snapped-origin cell-ring reference with the exact same MeshKey.
+            let mut untiled_verts = Vec::new();
             for (dx, dz) in self::cells(key.radius) {
                 let (cx, cz) = (key.cell_x + i64::from(dx), key.cell_z + i64::from(dz));
                 if !filled(cx, cz) {
@@ -1180,7 +1183,7 @@ mod tests {
                     ],
                 );
                 emit_faces(
-                    &mut vanilla_verts,
+                    &mut untiled_verts,
                     mask,
                     dx as f32 * 12.0,
                     dz as f32 * 12.0,
@@ -1200,11 +1203,11 @@ mod tests {
                     let rad = (deg as f32).to_radians();
                     let dir = glam::Vec3::new(rad.cos(), dy, rad.sin()).normalize();
                     let got = trace_ray(dir, &mesh.vertices, off, &uniform.colors);
-                    let want = trace_ray(dir, &vanilla_verts, off, &uniform.colors);
+                    let want = trace_ray(dir, &untiled_verts, off, &uniform.colors);
                     for c in 0..3 {
                         assert!(
                             (got[c] - want[c]).abs() < 1e-5,
-                            "cam ({cam_x},{cam_y},{cam_z}) deg={deg} dy={dy}: got {got:?} != vanilla {want:?}"
+                            "cam ({cam_x},{cam_y},{cam_z}) deg={deg} dy={dy}: got {got:?} != untiled order {want:?}"
                         );
                     }
                 }
