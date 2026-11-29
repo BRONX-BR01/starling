@@ -1921,7 +1921,7 @@ impl crate::game::ServerGame<'_> {
         let wall = method.as_secs_f32() * 1000.0;
         let cpu = sunrise_level::spans::thread_cpu()
             .zip(cpu)
-            .map(|(end, start)| (end - start).as_secs_f32() * 1000.0);
+            .map(|(end, start)| end.saturating_sub(start).as_secs_f32() * 1000.0);
         // Taken every tick: nothing else takes this thread's spans.
         let raw = sunrise_level::spans::take_raw();
         // The spans go to the slow ring; whose packets or events took the tick stays in the owner's log.

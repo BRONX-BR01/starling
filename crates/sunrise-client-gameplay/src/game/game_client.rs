@@ -1939,7 +1939,11 @@ impl crate::game::ClientGame<'_> {
                     self.observe_fullscreen();
                     self.sync_ime();
                     let now = Instant::now();
-                    let cpu_at_redraw = sunrise_level::spans::thread_cpu();
+                    let cpu_at_redraw = if cfg!(windows) && !self.client.profile.perf.capturing() {
+                        None
+                    } else {
+                        sunrise_level::spans::thread_cpu()
+                    };
                     sunrise_threads::work::tick_start();
                     let elapsed = now.duration_since(self.common.previous);
                     self.client.frame_ticks = elapsed.as_secs_f32() * 20.0;

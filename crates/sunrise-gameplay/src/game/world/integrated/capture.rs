@@ -33,7 +33,7 @@ pub(in crate::game) struct ServerSide {
     viewer: Option<fn() -> Option<String>>,
     /// The `profile stop` waiting for the file, on an owner.
     reply: Option<Sender<String>>,
-    spans_were_on: bool,
+    spans_were_on: spans::RecordingMode,
 }
 
 impl ServerSide {
@@ -47,7 +47,7 @@ impl ServerSide {
             owner: false,
             viewer: None,
             reply: None,
-            spans_were_on: false,
+            spans_were_on: spans::RecordingMode::default(),
         }
     }
 
@@ -125,8 +125,7 @@ impl crate::game::ServerGame<'_> {
         };
         let capture = self.server_capture_options(&options, trigger);
         let t = side.now();
-        let was_on = spans::recording_here();
-        spans::record_here(true);
+        let was_on = spans::record_here_with_cpu();
         let (began, window) = match target {
             Target::Join(join) => {
                 let origin = side.at(join.origin);
@@ -148,7 +147,7 @@ impl crate::game::ServerGame<'_> {
         let path = match began {
             Ok(path) => path,
             Err(e) => {
-                spans::record_here(was_on);
+                spans::restore_here(was_on);
                 return Err(e.to_string());
             }
         };
@@ -245,7 +244,7 @@ impl crate::game::ServerGame<'_> {
             .recording
             .take()
             .map_or_else(CaptureEnd::default, |r| self.capture_end(&r));
-        spans::record_here(side.spans_were_on);
+        spans::restore_here(side.spans_were_on);
         side.window = None;
         let t = side.now();
         side.perf.begin_stop(t, reason, end);
