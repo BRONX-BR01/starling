@@ -8,6 +8,7 @@ use super::{
 mod spatial;
 #[path = "table/uuid_index.rs"]
 mod uuid_index;
+use super::member::Member;
 use crate::join_seq::JoinSeq;
 use spatial::SpatialIndex;
 pub use spatial::{SectionCandidate, SectionKey, SectionSearch};
@@ -93,14 +94,22 @@ impl EntityTable {
             lifted: FxHashMap::default(),
         }
     }
-    pub fn is_settled(&self, owner: Owner, identity: Identity) -> bool {
-        self.rows.get(&identity.id).is_some_and(|row| {
-            row.location.owner == owner
-                && row.location.join == identity.join
-                && row.location.source == identity.source
-                && row.details == identity.details
-        }) && !self.extracted.contains_key(&identity.id)
+    pub fn is_settled_player(&self, member: &Member) -> bool {
+        let Some((journal, owner, identity)) = member.binding.as_ref() else {
+            return false;
+        };
+        let (owner, identity) = (*owner, *identity);
+        owner.kind == Kind::Player
+            && self.journal.same_epoch(journal)
+            && self.rows.get(&identity.id).is_some_and(|row| {
+                row.location.owner == owner
+                    && row.location.join == identity.join
+                    && row.location.source == identity.source
+                    && row.details == identity.details
+            })
+            && !self.extracted.contains_key(&identity.id)
             && !self.lifted.contains_key(&owner)
+            && self.journal.player_events_are_neutral(owner, identity)
     }
 
     /// Check the current owner and id once, returning its already located value.
@@ -521,6 +530,52 @@ mod tests {
                 self.source.get(&location).copied()
             })
         }
+    }
+
+    #[test]
+    fn settled_players_require_their_epoch_and_neutral_pending_events() {
+        let mut f = Fixture::new();
+        let owner = Owner {
+            kind: Kind::Player,
+            ..HOME
+        };
+        let mut member = Member::default();
+        member.bind(&f.journal, owner, 41, super::super::Source::Guest(1), None);
+        assert!(!f.table.is_settled_player(&member));
+        f.table.drain();
+        assert!(f.table.is_settled_player(&member));
+        member.extract();
+        assert!(!f.table.is_settled_player(&member));
+        member.put_back();
+        assert!(f.table.is_settled_player(&member));
+
+        let mut other = Member::default();
+        other.bind(&f.journal, owner, 42, super::super::Source::Guest(2), None);
+        assert!(f.table.is_settled_player(&member));
+
+        let foreign = Journal::default();
+        let mut foreign_table = EntityTable::new(foreign.clone());
+        foreign.push(Event {
+            owner,
+            change: Change::Install(member.identity().unwrap()),
+        });
+        foreign_table.drain();
+        assert!(!foreign_table.is_settled_player(&member));
+
+        f.journal.push(Event {
+            owner,
+            change: Change::Remove(member.identity().unwrap()),
+        });
+        member.extract();
+        member.put_back();
+        assert!(!f.table.is_settled_player(&member));
+        f.table.drain();
+        assert!(f.table.is_settled_player(&member));
+
+        member.extract();
+        assert!(!f.table.is_settled_player(&member));
+        f.journal.clear();
+        assert!(f.table.is_settled_player(&member));
     }
 
     #[test]

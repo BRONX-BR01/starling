@@ -6,7 +6,7 @@ use crate::join_seq::JoinSeq;
 #[derive(Debug)]
 pub struct Member {
     join: JoinSeq,
-    binding: Option<(Journal, Owner, Identity)>,
+    pub(super) binding: Option<(Journal, Owner, Identity)>,
 }
 impl Default for Member {
     fn default() -> Self {

@@ -994,6 +994,7 @@ fn check_clean_mob_cuts() {
     mod_platform::testing::with_mods(Arc::from([]), || {
         with_level(check_parked_guest_view);
         with_level(check_parked_guest_read_order);
+        check_parked_guest_regressions();
     });
     drop(_registration);
     let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
@@ -1317,7 +1318,7 @@ fn check_parked_guest_view(game: &mut ServerGame<'_>) {
         change: Change::Remove(identity),
     });
     table.drain();
-    assert!(!table.is_settled(before.0.owner, identity));
+    assert!(!table.is_settled_player(&guest.residency));
     drop(table);
     let n = GUEST_VIEW_LOANS.get();
     assert_eq!(game.resume_guest_views().len(), 1);
@@ -1362,6 +1363,171 @@ fn check_parked_guest_read_order(game: &mut ServerGame<'_>) {
 }
 
 #[inline(always)]
+fn check_parked_guest_regressions() {
+    use crate::game::server_side::lan_mobs::GUEST_VIEW_LOANS;
+    use sunrise_gameplay_common::game::held_items::OFFHAND_SLOT;
+    use sunrise_protocol::{buf::Reader, packets::play::Clientbound as Packet};
+    use sunrise_sim::{
+        join_seq::{
+            JoinSeq,
+            residency::{Change, Event},
+        },
+        lan::Out,
+    };
+
+    for case in [
+        "remove",
+        "extract",
+        "yaw",
+        "pitch",
+        "flying",
+        "walking",
+        "walking_finite",
+        "offhand",
+    ] {
+        let mut expected = None;
+        for forced in [true, false] {
+            with_level(|game| {
+                prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 4));
+                let receivers = install_bench_guests(game, 1);
+                game.lan_guest_views();
+                let before = guest_table_state(game);
+                receivers[0].try_iter().for_each(drop);
+                let host = game.server.lan.as_mut().unwrap();
+                host.hub.guests.update(0, |g| {
+                    let p = g.motion.as_mut().unwrap();
+                    match case {
+                        "yaw" => {
+                            g.yaw = f32::NAN;
+                            p.yaw = g.yaw;
+                        }
+                        "pitch" => {
+                            g.pitch = f32::NAN;
+                            p.pitch = g.pitch;
+                        }
+                        "flying" => {
+                            g.abilities.flying_speed = f32::NAN;
+                            p.flying_speed = g.abilities.flying_speed;
+                        }
+                        "walking" => g.abilities.walking_speed = f32::NAN,
+                        "walking_finite" => g.abilities.walking_speed = 0.2,
+                        "offhand" => {
+                            g.selected = OFFHAND_SLOT;
+                            g.offhand = Some(ItemStack::new("minecraft:shield", 1));
+                        }
+                        _ => {}
+                    }
+                });
+                let g = &host.hub.guests[0];
+                let identity = g.residency.identity().unwrap();
+                if let Some(change) = match case {
+                    "remove" => Some(Change::Remove(identity)),
+                    "extract" => Some(Change::Extract(identity)),
+                    _ => None,
+                } {
+                    game.common
+                        .resident_entities
+                        .table
+                        .borrow()
+                        .producer()
+                        .push(Event {
+                            owner: before.0.owner,
+                            change,
+                        });
+                }
+
+                let n = GUEST_VIEW_LOANS.get();
+                let join = JoinSeq::upcoming().get();
+                let views = if forced {
+                    game.lan_guest_views()
+                } else {
+                    game.resume_guest_views()
+                };
+                assert_eq!(
+                    GUEST_VIEW_LOANS.get() - n,
+                    usize::from(forced || !matches!(case, "offhand" | "walking_finite")),
+                    "{case}"
+                );
+                assert_eq!(
+                    JoinSeq::upcoming().get(),
+                    join,
+                    "{case} drained during sampling"
+                );
+                assert_eq!(views.len(), 1);
+                if case == "offhand" {
+                    assert_eq!(views[0].1.main_hand.as_deref(), Some("minecraft:shield"));
+                }
+
+                let after = guest_table_state(game);
+                assert_eq!((after.0, after.1), (before.0, before.1));
+                assert_eq!(after.2 != before.2, case == "remove");
+                assert_eq!(
+                    JoinSeq::upcoming().get() - join,
+                    u64::from(case == "remove")
+                );
+                let g = &game.server.lan.as_ref().unwrap().hub.guests[0];
+                let body = g.motion.as_ref().unwrap();
+                let packets = receivers[0]
+                    .try_iter()
+                    .flat_map(|packet| match packet {
+                        Out::Packet(bytes) => vec![bytes],
+                        Out::Packets(bodies) => bodies,
+                        Out::Disconnect(_) => panic!("unexpected disconnect"),
+                    })
+                    .collect::<Vec<_>>();
+                let mut teleport = 0;
+                let mut abilities = 0;
+                for bytes in &packets {
+                    let mut reader = Reader::new(bytes);
+                    let id = reader.varint().unwrap();
+                    match Packet::decode(id, reader.rest()).unwrap() {
+                        Packet::PlayerPosition(_) => teleport += 1,
+                        Packet::PlayerAbilities(_) => abilities += 1,
+                        _ => {}
+                    }
+                }
+                assert_eq!(
+                    teleport,
+                    usize::from(matches!(case, "yaw" | "pitch")),
+                    "{case}"
+                );
+                assert_eq!(
+                    abilities,
+                    usize::from(matches!(case, "flying" | "walking")),
+                    "{case}"
+                );
+                let snapshot = (
+                    format!("{views:?}"),
+                    [
+                        g.yaw,
+                        g.pitch,
+                        g.abilities.flying_speed,
+                        g.abilities.walking_speed,
+                        body.yaw,
+                        body.pitch,
+                        body.flying_speed,
+                    ]
+                    .map(f32::to_bits),
+                    (
+                        g.teleport_counter,
+                        g.awaiting_teleport,
+                        g.previous_position,
+                        g.position,
+                    ),
+                    (g.selected, body.main_hand.clone()),
+                    packets,
+                );
+                if let Some(expected) = &expected {
+                    assert_eq!(&snapshot, expected, "{case}");
+                } else {
+                    expected = Some(snapshot);
+                }
+            });
+        }
+    }
+}
+
+#[inline(always)]
 fn guest_table_state(
     game: &ServerGame<'_>,
 ) -> (
@@ -1377,7 +1543,7 @@ fn guest_table_state(
     let uuid = table.resident_uuid(id);
     let admission = table.admission_order()(id);
     let section = table.section_entry_order()(id);
-    assert!(table.is_settled(location.owner, guest.residency.identity().unwrap()));
+    assert!(table.is_settled_player(&guest.residency));
     use sunrise_sim::join_seq::residency::table::EntityLookup;
     assert!(matches!(
         table.entity_lookup(&location.owner.dimension, id, |at| game.locate_server_resident_owner(at)),

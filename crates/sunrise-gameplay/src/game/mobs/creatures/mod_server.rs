@@ -5026,6 +5026,10 @@ impl crate::game::ServerGame<'_> {
     }
     #[inline(always)]
     pub fn player_view(&self) -> Option<PlayerView> {
+        self.player_view_body()
+    }
+
+    fn player_view_body(self: &Self) -> Option<PlayerView> {
         if self.server.lan_acting_fake {
             return None;
         }
@@ -5099,9 +5103,8 @@ impl crate::game::ServerGame<'_> {
                 .and_then(|id| self.mob_player_vehicle(id)),
         })
     }
-    #[inline(always)]
     pub(in crate::game) fn mob_player_vehicle(
-        &self,
+        self: &Self,
         id: u32,
     ) -> Option<sunrise_sim::mobs::Vehicle> {
         if let Some(b) = self.common.entities.boats.iter().find(|b| b.id == id) {

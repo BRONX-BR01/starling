@@ -114,7 +114,6 @@ fn refreshes_selection(pause: Option<&Pause>) -> bool {
     )
 }
 
-#[inline(always)]
 fn guest_slot_index<T>(guests: &[(u32, T)]) -> sunrise_level::fast_hash::FxHashMap<u32, usize> {
     guests
         .iter()
@@ -123,7 +122,6 @@ fn guest_slot_index<T>(guests: &[(u32, T)]) -> sunrise_level::fast_hash::FxHashM
         .collect()
 }
 
-#[inline(always)]
 fn refresh_guest_slot_index<T>(
     slots: &mut sunrise_level::fast_hash::FxHashMap<u32, usize>,
     previous: &[(u32, T)],

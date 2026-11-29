@@ -11,6 +11,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use sunrise_core::fast_hash::FxHashMap;
 
 #[path = "residency/member.rs"]
 pub mod member;
@@ -154,9 +155,65 @@ pub(super) struct SavedUuidUpdate {
     pub uuid: Option<[i32; 4]>,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum PlayerEvents {
+    Extracted(Owner, Identity),
+    Paired(Owner, Identity),
+    Other,
+}
+
+#[derive(Debug, Default)]
+struct PendingPlayers {
+    by_id: FxHashMap<NonZeroU32, PlayerEvents>,
+    owner_event: bool,
+}
+
+impl PendingPlayers {
+    fn push(&mut self, Event { owner, change }: Event) {
+        use PlayerEvents::{Extracted, Other, Paired};
+
+        let (identity, next) = match change {
+            Change::Extract(identity) => (identity, Extracted(owner, identity)),
+            Change::PutBack(identity) => (identity, Paired(owner, identity)),
+            Change::Install(identity) | Change::Spawned(identity) | Change::Remove(identity) => {
+                (identity, Other)
+            }
+            Change::Lifted | Change::Restored => {
+                self.owner_event = true;
+                return;
+            }
+        };
+        let entry = self.by_id.entry(identity.id);
+        match entry {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(if matches!(next, Extracted(..)) {
+                    next
+                } else {
+                    Other
+                });
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                let paired = match (*slot.get(), next) {
+                    (Extracted(a, i), Paired(b, j)) | (Paired(a, i), Extracted(b, j)) => {
+                        a == b && i == j
+                    }
+                    _ => false,
+                };
+                slot.insert(if paired { next } else { Other });
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.by_id.clear();
+        self.owner_event = false;
+    }
+}
+
 #[derive(Debug, Default)]
 struct Batches {
     structural: Vec<Event>,
+    players: PendingPlayers,
     saved_uuids: Vec<SavedUuidUpdate>,
 }
 
@@ -175,8 +232,7 @@ struct Pending {
     observer: OnceLock<Journal>,
 }
 
-/// Shared only by the owners of one game instance and its parked dimensions.
-/// A view-only read of a parked guest does not publish a residency transition.
+/// One game’s residency journal; a view-only parked guest read publishes no transition.
 #[derive(Clone, Debug, Default)]
 pub struct Journal(Arc<Pending>);
 impl Journal {
@@ -203,12 +259,26 @@ impl Journal {
             events.structural.len() < 1_000_000,
             "entity journal was not drained"
         );
+        if event.owner.kind == Kind::Player {
+            events.players.push(event);
+        }
         events.structural.push(event);
         #[cfg(any(test, feature = "test-residency-observer"))]
         if let Some(observer) = self.0.observer.get() {
             observer.push(event);
         }
         self.0.ready.store(true, Ordering::Release);
+    }
+
+    // Only complete matching swaps are inert when the applied row is already settled.
+    fn player_events_are_neutral(&self, owner: Owner, identity: Identity) -> bool {
+        let events = self.0.events.lock().unwrap();
+        !events.players.owner_event
+            && match events.players.by_id.get(&identity.id) {
+                None => true,
+                Some(PlayerEvents::Paired(bound, member)) => *bound == owner && *member == identity,
+                _ => false,
+            }
     }
 
     /// Record a write in the level's persisted UUID store.
@@ -249,6 +319,7 @@ impl Journal {
         }
         let mut events = self.0.events.lock().unwrap();
         std::mem::swap(&mut events.structural, scratch);
+        events.players.clear();
         if let Some(saved_uuids) = saved_uuids {
             assert!(
                 saved_uuids.is_empty(),
@@ -278,6 +349,7 @@ impl Journal {
     pub fn clear(&self) {
         let mut events = self.0.events.lock().unwrap();
         events.structural.clear();
+        events.players.clear();
         events.saved_uuids.clear();
         self.0.ready.store(false, Ordering::Release);
     }

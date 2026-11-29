@@ -374,10 +374,13 @@ impl<G: FnMut() -> i32> LiveAttributes<G> {
         &self.data.catalog
     }
     pub fn key(&self, name: &str) -> Option<Key> {
+        self.key_ref(name).cloned()
+    }
+    pub fn key_ref(&self, name: &str) -> Option<&Key> {
         self.data
             .catalog
             .id(name)
-            .map(|id| self.data.keys[id.index()].clone())
+            .map(|id| &self.data.keys[id.index()])
     }
     pub fn keys(&self) -> &[Key] {
         &self.data.keys

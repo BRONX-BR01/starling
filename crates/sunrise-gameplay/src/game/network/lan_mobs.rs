@@ -28,8 +28,7 @@ enum ViewLoan {
     Other,
 }
 
-#[inline(always)]
-fn publish_view_counts(counts: [u64; 9]) {
+fn publish_view_counts(counts: impl IntoIterator<Item = u64>) {
     use std::sync::OnceLock;
     use sunrise_perf_format::Counter;
     static COUNTERS: OnceLock<[Counter; 9]> = OnceLock::new();
@@ -59,7 +58,7 @@ impl ServerGame<'_> {
     /// How mobs see each guest in play with the guest swapped in.
     #[inline(always)]
     pub fn lan_guest_views(&mut self) -> GuestViews {
-        self.collect_guest_views(false)
+        self.collect_guest_views::<false>()
     }
 
     #[inline(always)]
@@ -68,11 +67,10 @@ impl ServerGame<'_> {
         if FORCE_GUEST_VIEW_LOAN.get() {
             return self.lan_guest_views();
         }
-        self.collect_guest_views(true)
+        self.collect_guest_views::<true>()
     }
 
-    #[inline(always)]
-    fn collect_guest_views(&mut self, parked: bool) -> GuestViews {
+    fn collect_guest_views<const PARKED: bool>(&mut self) -> GuestViews {
         let Some(host) = self.server.lan.as_ref() else {
             return Vec::new();
         };
@@ -90,13 +88,12 @@ impl ServerGame<'_> {
             return Vec::new();
         }
         if crate::tick_profile::guest_views_captured() {
-            self.project_guest_views::<true>(conns, parked)
+            self.project_guest_views::<true>(conns, PARKED)
         } else {
-            self.project_guest_views::<false>(conns, parked)
+            self.project_guest_views::<false>(conns, PARKED)
         }
     }
 
-    #[inline(always)]
     fn project_guest_views<const CAPTURE: bool>(
         &mut self,
         conns: Vec<(u32, u128, [f64; 3])>,
@@ -136,22 +133,31 @@ impl ServerGame<'_> {
         views
     }
 
-    #[inline(always)]
     fn parked_guest_view(
-        &self,
+        self: &Self,
         conn: u32,
         uuid: u128,
         moved: [f64; 3],
     ) -> Result<PlayerView, ViewLoan> {
         use sunrise_core::geometry::border::BorderStatus;
-        use sunrise_gameplay_common::game::view_vector;
+        use sunrise_gameplay_common::game::{held_items::OFFHAND_SLOT, view_vector};
         use sunrise_sim::{
             first_person_sim::Hand,
             join_seq::residency::{Kind, Source},
         };
 
+        if self.server.lan_acting.is_some()
+            || !self.server.lan_guest_swaps.is_empty()
+            || !self.server.lan_displaced_players.0.is_empty()
+            || super::lan_actions_server::BUILDING_CACHE.with_borrow(Option::is_some)
+        {
+            return Err(ViewLoan::NestedBuildingCache);
+        }
         let host = self.server.lan.as_ref().ok_or(ViewLoan::Other)?;
         let g = host.hub.guest(conn).ok_or(ViewLoan::Other)?;
+        if g.attachments.registration().is_some() {
+            return Err(ViewLoan::Attachments);
+        }
         let p = g.motion.as_deref().ok_or(ViewLoan::Other)?;
         let play = host.play.get(&conn).ok_or(ViewLoan::Other)?;
         let combat = self
@@ -164,16 +170,6 @@ impl ServerGame<'_> {
         let owner = g.residency.location().ok_or(ViewLoan::Other)?.owner;
         let border = p.border.as_ref().ok_or(ViewLoan::Border)?;
         let level_border = self.common.border.geometry();
-        if g.attachments.registration().is_some() {
-            return Err(ViewLoan::Attachments);
-        }
-        if self.server.lan_acting.is_some()
-            || !self.server.lan_guest_swaps.is_empty()
-            || !self.server.lan_displaced_players.0.is_empty()
-            || super::lan_actions_server::BUILDING_CACHE.with_borrow(Option::is_some)
-        {
-            return Err(ViewLoan::NestedBuildingCache);
-        }
         if border.status() != BorderStatus::Stationary
             || level_border.status() != BorderStatus::Stationary
             || border.center().map(f64::to_bits) != level_border.center().map(f64::to_bits)
@@ -200,7 +196,12 @@ impl ServerGame<'_> {
         {
             return Err(ViewLoan::Other);
         }
-        if !self.server.interrupted_turns.is_empty()
+        // The acting copy can compare unequal to the parked values when they contain NaN.
+        let acting_rotation = [g.yaw, g.pitch];
+        let acting_abilities = g.abilities;
+        if (g.vehicle.is_none() && acting_rotation != [g.yaw, g.pitch])
+            || acting_abilities != g.abilities
+            || !self.server.interrupted_turns.is_empty()
             || self.server.ender_open.is_some()
             || self.common.hook.is_some()
             || play.hook.is_some()
@@ -255,8 +256,7 @@ impl ServerGame<'_> {
             .iter()
             .any(|name| {
                 p.attributes
-                    .key(name)
-                    .as_ref()
+                    .key_ref(name)
                     .and_then(|key| p.attributes.lookup(Some(key)))
                     .is_some_and(|handle| {
                         !p.attributes.instance(&handle).is_ok_and(|a| !a.is_dirty())
@@ -268,7 +268,7 @@ impl ServerGame<'_> {
                 .table
                 .try_borrow()
                 .map_err(|_| ViewLoan::Other)?
-                .is_settled(owner, member)
+                .is_settled_player(&g.residency)
             || self
                 .common
                 .resident_entities
@@ -279,6 +279,13 @@ impl ServerGame<'_> {
             return Err(ViewLoan::Other);
         }
 
+        if self.common.native_lifecycle.epoch().is_some()
+            && g.armor.iter().flatten().any(|stack| {
+                mod_api::__private::item_listens(mod_api::HookId::MakesPiglinsNeutral, &stack.item)
+            })
+        {
+            return Err(ViewLoan::ArmourCallback);
+        }
         let position = p.position;
         let width = f64::from(p.dimensions.width) / 2.0;
         let bounds = Aabb::new(
@@ -289,13 +296,6 @@ impl ServerGame<'_> {
                 position.z + width,
             ),
         );
-        if self.common.native_lifecycle.epoch().is_some()
-            && g.armor.iter().flatten().any(|stack| {
-                mod_api::__private::item_listens(mod_api::HookId::MakesPiglinsNeutral, &stack.item)
-            })
-        {
-            return Err(ViewLoan::ArmourCallback);
-        }
         Ok(PlayerView {
             position,
             bounds,
@@ -312,9 +312,10 @@ impl ServerGame<'_> {
             sneaking: g.sneaking,
             swimming: p.swimming,
             look: view_vector(g.yaw, g.pitch),
-            main_hand: match self.common.hand {
-                Hand::Main => selected,
-                Hand::Off => g.offhand.as_ref(),
+            main_hand: if self.common.hand == Hand::Off || g.selected == OFFHAND_SLOT {
+                g.offhand.as_ref()
+            } else {
+                selected
             }
             .map(|s| s.item.clone()),
             off_hand: g.offhand.as_ref().map(|s| s.item.clone()),

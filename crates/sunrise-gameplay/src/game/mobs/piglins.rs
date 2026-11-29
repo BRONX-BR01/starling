@@ -271,7 +271,6 @@ impl ServerGame<'_> {
         })
     }
 
-    #[inline(always)]
     pub(in crate::game::server_side) fn piglin_safe_armor(
         &self,
         armor: &[Option<ItemStack>; 4],
