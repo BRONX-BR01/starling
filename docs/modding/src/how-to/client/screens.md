@@ -481,7 +481,7 @@ The label draws as `options.generic_value` of the label and value, sliding when 
 `.label_format(|value| ...)` replaces it, and `.glyph_scale(scale)` on a `Button` scales its glyph
 label. Read `value()` or install `.on_change(|value, host| ...)`, which runs on every value step;
 `.on_release(|value, host| ...)` runs once with the final value when a mouse drag ends
-(`AbstractSliderButton.onRelease`), the moment to commit a setting that is costly to apply.
+(at the moment vanilla's `AbstractSliderButton.onRelease` runs), the moment to commit a setting that is costly to apply.
 
 Mount [`ScrollPanel`] with `event.widgets.add_widget(Box::new(ScrollPanel::new(rect,
 content_height).content(|draw, viewport| { /* draw the content in viewport */ })))`. The panel owns

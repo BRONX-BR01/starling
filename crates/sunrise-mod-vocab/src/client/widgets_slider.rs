@@ -140,8 +140,9 @@ impl Slider {
         self
     }
 
-    /// Run `callback` once with the final value when the player lets go of a mouse drag
-    /// (`AbstractSliderButton.onRelease`), the moment to commit a setting that is costly to
+    /// Run `callback` once with the final value when the player lets go of a mouse drag,
+    /// at the moment vanilla's `AbstractSliderButton.onRelease` runs (it ends the drag and plays
+    /// the click sound; vanilla's `OptionInstance` slider commits there), the moment to commit a setting that is costly to
     /// apply. It runs whether or not the drag changed the value; a keyboard edit commits through
     /// [`on_change`](Self::on_change) on each step, as in vanilla, and never calls it.
     pub fn on_release(
