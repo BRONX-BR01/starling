@@ -3685,6 +3685,8 @@ pub mod tests {
             Light::Uniform(0xF0),
             Light::Uniform(0xF2),
             Light::Uniform(0xE0),
+            Light::Uniform(0x00),
+            Light::Uniform(0x02),
             Light::Sky(Box::new(sky_a), 0),
             Light::Sky(Box::new(sky_b), 0),
             Light::Sky(Box::new(sky_a), 2),
