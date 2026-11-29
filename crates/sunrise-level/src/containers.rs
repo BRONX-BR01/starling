@@ -251,7 +251,7 @@ pub const HOPPER_SLOTS: usize = 5;
 /// `ShulkerBoxBlockEntity`. `minecraft:` ids only: `None` for any other
 /// namespace, whatever the id ends in.
 pub fn default_name_key(block: &str) -> Option<&'static str> {
-    let block = vanilla_factory(block)?;
+    let block = stock_factory(block)?;
     Some(match block {
         "minecraft:chest" | "minecraft:trapped_chest" => "container.chest",
         n if n.ends_with("copper_chest") => "container.chest",
@@ -430,6 +430,17 @@ impl SkullSkin {
 fn vanilla_factory(name: &str) -> Option<&str> {
     name.starts_with("minecraft:").then_some(name)
 }
+/// The stock factory `name`'s block entity is built from: its declared vanilla template, or
+/// itself, in vanilla's namespace only; `None` when the block's factory is refused. A mod block
+/// on no vanilla template is `None` whatever its id ends in, and one on a template gets the
+/// template's stock answer whatever its id: `BlockEntity::for_block`'s rule, and the engine's
+/// model of vanilla keying these on the block entity type's valid blocks.
+pub fn stock_factory(name: &str) -> Option<&str> {
+    if crate::block_entity_types::factory_valid(name) == Some(false) {
+        return None;
+    }
+    vanilla_factory(crate::block_entity_types::factory_block(name))
+}
 /// The item slots of the container `name`'s block carries, if any.
 fn container_size(name: &str) -> Option<usize> {
     match name {
@@ -571,11 +582,7 @@ impl BlockEntity {
     }
 
     pub fn for_block(name: &str) -> Option<Self> {
-        let factory = crate::block_entity_types::factory_block(name);
-        if crate::block_entity_types::factory_valid(name) == Some(false) {
-            return None;
-        }
-        Self::for_factory(factory)
+        Self::for_factory(stock_factory(name)?)
     }
 
     fn for_factory(name: &str) -> Option<Self> {
@@ -945,7 +952,7 @@ pub use crate::providers::Providers;
 /// Ender chests are `EnderChestBlock`s and always single. `minecraft:` ids
 /// only: `false` for any other namespace, whatever the id ends in.
 pub fn is_chest_block(name: &str) -> bool {
-    let Some(name) = vanilla_factory(name) else {
+    let Some(name) = stock_factory(name) else {
         return false;
     };
     matches!(name, "minecraft:chest" | "minecraft:trapped_chest") || name.ends_with("copper_chest")
@@ -1019,7 +1026,7 @@ pub fn create_experience(
 /// and droppers, `HopperMenu` for hoppers. None for other blocks, and for any
 /// id outside the `minecraft:` namespace.
 pub fn block_menu_type(block: &str) -> Option<&'static str> {
-    let block = vanilla_factory(block)?;
+    let block = stock_factory(block)?;
     Some(match block {
         "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" => {
             "minecraft:generic_9x3"

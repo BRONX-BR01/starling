@@ -2220,7 +2220,7 @@ impl crate::game::CommonGame<'_> {
             return (player_context && self.held().is_some_and(|s| *s.item == **name))
                 .then_some([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
         }
-        if !name.ends_with("shulker_box") {
+        if !crate::chests::is_shulker_box(name) {
             return None;
         }
         let progress = shulkers.get(&pos).map_or(0.0, |s| s.progress);
