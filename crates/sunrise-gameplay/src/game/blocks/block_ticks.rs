@@ -236,6 +236,19 @@ impl crate::game::ServerGame<'_> {
         self.random_tick_chunks(&mut scratch.ticking);
         sunrise_threads::work::clear_work();
         self.with_level(|b, level, ticks| {
+            // The masks the random ticks will read, built on helper threads first while the
+            // parallel tick is on (`SUNRISE_PARALLEL_TICK`): the draws and ticks don't depend on them.
+            if !debug && sunrise_sim::parallel::lanes() > 1 {
+                sunrise_level::spans::time("random_tick_masks", || {
+                    let chunks = &level.world.chunks;
+                    level.random_tick_sections.prepare_masks(
+                        &scratch.ticking,
+                        |key| chunks.get(&key).cloned(),
+                        level.facts,
+                        b,
+                    );
+                });
+            }
             sunrise_level::spans::time("random_ticks", || {
                 let _rng =
                     crate::rng_count::guard_consumer(crate::rng_count::Consumer::RandomBlockTicks);
@@ -252,12 +265,9 @@ impl crate::game::ServerGame<'_> {
                     let mut from = min_y_limit;
                     let mut cur_min_y: Option<i32> = None;
                     let mut drawn = 0;
-                    // Cached section bitmask for `(x, z)` while `world.revision`
-                    // does not change. Reading the `speed` drawn blocks directly
-                    // from the borrowed chunk avoids building 4,096-block masks
-                    // and per-section chunk map lookups.
-                    let mut cached_sections: Option<sunrise_sim::random_tick_sections::Sections> =
-                        None;
+                    // Borrow the chunk and its cached `RandomTickMask` slice once
+                    // across all ticking sections while no candidate hits, avoiding
+                    // per-section chunk lookups, refreshes, and `Rc` refcount churn.
                     loop {
                         enum Step {
                             Hit(BlockPos, BlockStateId),
@@ -265,9 +275,14 @@ impl crate::game::ServerGame<'_> {
                             Done,
                         }
                         let step = if let Some(chunk) = level.world.chunks.get(&(x, z)) {
-                            let sections = *cached_sections.get_or_insert_with(|| {
-                                level.random_tick_sections.get((x, z), chunk, level.facts)
-                            });
+                            let (sections, masks) = level.random_tick_sections.tick_chunk_view(
+                                (x, z),
+                                chunk,
+                                level.facts,
+                                |id| b.random_tick_candidate(BlockStateId(id)),
+                                cur_min_y.unwrap_or(from),
+                                max_y_limit,
+                            );
                             let mut out = Step::Done;
                             loop {
                                 let min_y = match cur_min_y {
@@ -288,19 +303,38 @@ impl crate::game::ServerGame<'_> {
                                     continue;
                                 };
                                 let blocks = &section.blocks;
-                                while drawn < speed {
-                                    let p = ticks.block_random_pos(min_x, min_y, min_z, 15);
-                                    drawn += 1;
-                                    let state = BlockStateId(
-                                        blocks.get(sunrise_level::chunk::index(p.x, p.y, p.z)),
-                                    );
-                                    if b.random_tick_candidate(state) {
-                                        if drawn >= speed {
-                                            cur_min_y = None;
-                                            from = min_y + 16;
+                                if let Some(mask) = masks.get(sec_idx).and_then(Option::as_deref) {
+                                    while drawn < speed {
+                                        let p = ticks.block_random_pos(min_x, min_y, min_z, 15);
+                                        drawn += 1;
+                                        if mask.may_tick(p) {
+                                            let state =
+                                                BlockStateId(blocks.get(
+                                                    sunrise_level::chunk::index(p.x, p.y, p.z),
+                                                ));
+                                            if drawn >= speed {
+                                                cur_min_y = None;
+                                                from = min_y + 16;
+                                            }
+                                            out = Step::Hit(p, state);
+                                            break;
                                         }
-                                        out = Step::Hit(p, state);
-                                        break;
+                                    }
+                                } else {
+                                    while drawn < speed {
+                                        let p = ticks.block_random_pos(min_x, min_y, min_z, 15);
+                                        drawn += 1;
+                                        let state = BlockStateId(
+                                            blocks.get(sunrise_level::chunk::index(p.x, p.y, p.z)),
+                                        );
+                                        if b.random_tick_candidate(state) {
+                                            if drawn >= speed {
+                                                cur_min_y = None;
+                                                from = min_y + 16;
+                                            }
+                                            out = Step::Hit(p, state);
+                                            break;
+                                        }
                                     }
                                 }
                                 if matches!(out, Step::Hit(..)) {
@@ -315,11 +349,7 @@ impl crate::game::ServerGame<'_> {
                         };
                         match step {
                             Step::Hit(p, state) => {
-                                let rev_before = level.world.revision;
                                 b.random_tick_state(level, ticks, p, state);
-                                if level.world.revision != rev_before {
-                                    cached_sections = None;
-                                }
                             }
                             Step::Unloaded => {
                                 if let Some(min_y) = cur_min_y {
