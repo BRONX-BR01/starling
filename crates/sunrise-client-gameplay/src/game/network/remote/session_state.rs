@@ -200,6 +200,9 @@ pub struct Remote {
     pub builtin: Arc<Builtin>,
     pub(in crate::game) lang: Arc<Language>,
     pub registries: Arc<Dynamic>,
+    /// Pre-resolved `minecraft:in_fire` membership against `registries`, refreshed when synced
+    /// registries or tags are applied so render/lighting passes do not scan the registry or tags.
+    pub(in crate::game) fire_damage: Option<sunrise_sim::item_damage::ResolvedDamageType>,
     /// Data-driven mob variant tables decoded from `registries` in server sync order.
     pub variants: Arc<sunrise_sim::mobs::variants::VariantTables>,
     /// The block, item and fluid tags of `registries` by name, as native mods read them

@@ -626,17 +626,22 @@ impl crate::game::ClientGame<'_> {
             })
         };
         laps.lap("eg_prep");
+        let item_now = std::time::Instant::now();
+        let item_range_sq = self.dropped_item_range_sq();
         for item in &self.common.entities.dropped {
             if self.hides_as_camera(item.id) {
                 continue;
             }
-            if item.fire_ticks > 0
-                && self
-                    .stack_can_be_hurt_by(&item.stack, "minecraft:in_fire")
-                    .unwrap_or(true)
-            {
+            if self.dropped_item_is_on_fire(item) {
                 let at = item.previous.lerp(item.position, alpha);
-                if !fire_visible([at.x, at.y, at.z], 0.25, 0.25) {
+                if !self.dropped_item_visible(
+                    item,
+                    [at.x, at.y, at.z],
+                    camera,
+                    item_range_sq,
+                    item_now,
+                ) || !fire_visible([at.x, at.y, at.z], 0.25, 0.25)
+                {
                     continue;
                 }
                 sunrise_client::fire_render::flames(
@@ -646,11 +651,7 @@ impl crate::game::ClientGame<'_> {
                     camera,
                     fire_yaw,
                     &self.client.gui.atlas.sprites,
-                    self.common.world.light(
-                        at.x.floor() as i32,
-                        at.y.floor() as i32,
-                        at.z.floor() as i32,
-                    ),
+                    self.dropped_item_eye_light([at.x, at.y, at.z]),
                     &mut out,
                 );
             }
@@ -734,7 +735,7 @@ impl crate::game::ClientGame<'_> {
                 F::Item => {
                     // `ItemEntityRenderer`.
                     self.mark_entity(out.len(), "minecraft:item");
-                    self.dropped_item_geometry(camera, alpha, &mut out, range);
+                    self.dropped_item_geometry_at(camera, alpha, item_now, &mut out, range);
                 }
                 F::Orb => {
                     self.mark_entity(out.len(), "minecraft:experience_orb");
@@ -5697,7 +5698,5 @@ use sunrise_gameplay_common::game::game_mode_common::GameModeCommonGameExt1 as _
 use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 
 use sunrise_gameplay_common::game::integrated_common::IntegratedCommonGameExt1 as _;
-
-use sunrise_gameplay_common::game::native_components::NativeComponentsGameExt1 as _;
 
 use sunrise_gameplay_common::game::native_hooks::build_creative_mode_tab_contents::GameHooks as _;

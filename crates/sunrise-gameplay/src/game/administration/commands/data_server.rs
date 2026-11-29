@@ -263,6 +263,7 @@ impl crate::game::ServerGame<'_> {
                     new.join = slot.join;
                     new.bob_offset = slot.bob_offset;
                     new.random = slot.random.clone();
+                    new.synced_fire = slot.synced_fire;
                     sunrise_sim::join_seq::store_back(slot, new);
                 }
             }
