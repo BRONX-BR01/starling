@@ -2244,12 +2244,13 @@ impl ClientGame<'_> {
                         capacity,
                         reserved_quads,
                     );
-                    submit_material_model_copy(
+                    submit_material_model_copy_tinted(
                         &mut scope,
-                        faces,
+                        faces.iter(),
                         pose,
                         copy.light,
                         options,
+                        |index| faces.default_tint(index),
                         |name| {
                             layers
                                 .get(name)
@@ -2319,6 +2320,7 @@ fn submit_opaque_model_copy(
         .retain_valid_since(start);
 }
 
+#[cfg(test)]
 fn submit_material_model_copy(
     scope: &mut sunrise_client::gfx::EntityQuadScope<'_>,
     faces: &[sunrise_client::models::catalog::BakedFace],
@@ -2327,9 +2329,27 @@ fn submit_material_model_copy(
     options: terrain_model::NativeModelRenderOptions<'_>,
     sprite_layer: impl Fn(&str) -> Option<u32>,
 ) {
-    terrain_model::draw_model(faces, pose, light, options, sprite_layer, |quad| {
-        scope.submit_quad(quad)
-    });
+    submit_material_model_copy_tinted(scope, faces, pose, light, options, |_| None, sprite_layer);
+}
+
+fn submit_material_model_copy_tinted<'a>(
+    scope: &mut sunrise_client::gfx::EntityQuadScope<'_>,
+    faces: impl IntoIterator<Item = &'a sunrise_client::models::catalog::BakedFace>,
+    pose: Mat4,
+    light: u32,
+    options: terrain_model::NativeModelRenderOptions<'_>,
+    default_tint: impl Fn(i32) -> Option<u32>,
+    sprite_layer: impl Fn(&str) -> Option<u32>,
+) {
+    terrain_model::draw_model_tinted(
+        faces,
+        pose,
+        light,
+        options,
+        default_tint,
+        sprite_layer,
+        |quad| scope.submit_quad(quad),
+    );
 }
 /// Refuse a `Vertices` draw whose engine-generated indices (`Quads`, `Lines`, `TriangleFan`)
 /// would need a larger index buffer than the device allows, as a draw with no vertex-step
@@ -2836,7 +2856,7 @@ mod tests {
                         let faces = game.model_faces(slot).unwrap();
                         faces
                             .iter()
-                            .map(|face| (face.quad.tint_index, face.quad.color))
+                            .map(|face| (face.quad.tint_index, faces.face_color(face)))
                             .collect::<Vec<_>>()
                     };
                     let tinted = |faces: &[(i32, Option<i32>)]| {

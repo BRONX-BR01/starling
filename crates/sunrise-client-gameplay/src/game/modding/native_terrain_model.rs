@@ -7,7 +7,7 @@ use sunrise_client::{
     models::catalog::BakedFace,
     terrain_model::{
         NativeModelMaterial, NativeModelRenderOptions, NativeModelShade, NativeModelUvShift,
-        draw_model,
+        draw_model_tinted,
     },
 };
 
@@ -33,9 +33,10 @@ impl crate::game::ClientGame<'_> {
             .ok_or(ModelError::UnknownModel)?;
         let layers = &self.client.client_pack.render.sprite_layers;
         let color = options.color;
-        draw_terrain_model(
+        draw_terrain_model_tinted(
             draw,
-            faces,
+            faces.iter(),
+            |index| faces.default_tint(index),
             |name| {
                 layers
                     .get(name)
@@ -84,9 +85,21 @@ fn engine_options(options: TerrainModelOptions<'_>) -> NativeModelRenderOptions<
 
 /// Appends each valid quad of `faces` under `draw`'s pose, then `special`'s vertices under the
 /// same pose and light, within `draw`'s device-derived batch capacity.
+#[cfg(test)]
 pub(super) fn draw_terrain_model(
     draw: &mut BlockEntityDraw,
     faces: &[BakedFace],
+    sprite_layer: impl Fn(&str) -> Option<u32>,
+    options: TerrainModelOptions<'_>,
+    special: impl FnOnce(glam::Mat4, u32, &mut sunrise_client::gfx::EntityQuadScope<'_>),
+) {
+    draw_terrain_model_tinted(draw, faces, |_| None, sprite_layer, options, special);
+}
+
+fn draw_terrain_model_tinted<'a>(
+    draw: &mut BlockEntityDraw,
+    faces: impl IntoIterator<Item = &'a BakedFace>,
+    default_tint: impl Fn(i32) -> Option<u32>,
     sprite_layer: impl Fn(&str) -> Option<u32>,
     options: TerrainModelOptions<'_>,
     special: impl FnOnce(glam::Mat4, u32, &mut sunrise_client::gfx::EntityQuadScope<'_>),
@@ -99,11 +112,12 @@ pub(super) fn draw_terrain_model(
         if !scope.has_room() {
             return;
         }
-        draw_model(
+        draw_model_tinted(
             faces,
             pose,
             light,
             engine_options(options),
+            default_tint,
             sprite_layer,
             |quad| scope.submit_quad(quad),
         );
