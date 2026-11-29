@@ -1483,6 +1483,14 @@ fn output_callbacks<T: cpal::SizedSample + cpal::FromSample<f32>>(
     )
 }
 
+/// Runs the real output callbacks without opening an audio device.
+#[doc(hidden)]
+#[cfg(all(feature = "audio", feature = "test-support", target_os = "linux"))]
+pub fn test_output_callbacks() -> (impl FnMut(&mut [f32]), impl FnMut()) {
+    let (data, mut error) = output_callbacks(48_000, 2, Arc::new(Mutex::new(Mixer::default())));
+    (data, move || error(cpal::StreamError::DeviceNotAvailable))
+}
+
 /// Available audio output device names.
 #[cfg(feature = "audio")]
 pub fn output_devices() -> Vec<String> {
@@ -2570,91 +2578,6 @@ impl Sounds for Audio {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(all(feature = "audio", target_os = "linux"))]
-    #[global_allocator]
-    static ALLOC: sunrise_threads::heap_sample::SamplingAllocator =
-        sunrise_threads::heap_sample::SamplingAllocator;
-
-    #[cfg(all(feature = "audio", target_os = "linux"))]
-    #[test]
-    fn both_output_callbacks_keep_their_workers_out_of_heap_samples() {
-        use std::sync::Barrier;
-        use sunrise_threads::heap_sample::{self, Config};
-
-        let ready = Arc::new(Barrier::new(4));
-        let run = Arc::new(Barrier::new(4));
-        let mut workers = Vec::new();
-        for (name, error_first) in [("audio-data-test", false), ("audio-err-test", true)] {
-            let (ready, run) = (ready.clone(), run.clone());
-            workers.push(
-                std::thread::Builder::new()
-                    .name(name.into())
-                    .spawn(move || {
-                        let (mut data, mut error) = output_callbacks::<f32>(
-                            48_000,
-                            2,
-                            Arc::new(Mutex::new(Mixer::default())),
-                        );
-                        let mut buffer = [0.0; 2048];
-                        let (_, warnings) = crate::test_log::capture(|| {
-                            ready.wait();
-                            run.wait();
-                            if error_first {
-                                error(cpal::StreamError::DeviceNotAvailable);
-                            }
-                            data(&mut buffer);
-                            if !error_first {
-                                error(cpal::StreamError::DeviceNotAvailable);
-                            }
-                        });
-                        assert!(
-                            warnings
-                                .iter()
-                                .any(|warning| warning.contains("Sunrise: audio stream error:"))
-                        );
-                    })
-                    .unwrap(),
-            );
-        }
-        let (control_ready, control_run) = (ready.clone(), run.clone());
-        workers.push(
-            std::thread::Builder::new()
-                .name("heap-control".into())
-                .spawn(move || {
-                    control_ready.wait();
-                    control_run.wait();
-                    std::hint::black_box(vec![0u8; 8192]);
-                })
-                .unwrap(),
-        );
-
-        ready.wait();
-        let session = heap_sample::start(Config {
-            interval: 1,
-            block_s: 1.0,
-        })
-        .unwrap();
-        run.wait();
-        for worker in workers {
-            worker.join().unwrap();
-        }
-        let profile = session.stop().unwrap();
-        assert!(
-            profile
-                .agg
-                .threads
-                .iter()
-                .any(|name| name == "heap-control")
-        );
-        assert!(
-            !profile
-                .agg
-                .threads
-                .iter()
-                .any(|name| name.starts_with("audio-"))
-        );
-    }
-
     use super::*;
 
     /// A run of backend errors close together is a dead stream; one or two, or errors far apart,
