@@ -38,11 +38,12 @@ impl Seat {
 
     pub fn position_mob(&self, mob: &mut sunrise_sim::mobs::Mob) {
         let offset = sunrise_sim::mobs::riders::vehicle_attachment(mob, self.width);
-        mob.extra.passenger = true;
         Self::place_mob(mob, self.passenger_position(offset));
     }
 
     pub fn place_mob(mob: &mut sunrise_sim::mobs::Mob, at: Vec3) {
+        // A seated mob is a passenger before its position is written, so Shulker.setPos keeps it exact.
+        mob.extra.passenger = true;
         sunrise_sim::mobs::living::teleports::snap_to(mob, at);
         mob.velocity = Vec3::ZERO;
         mob.fall_distance = 0.0;
