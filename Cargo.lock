@@ -5799,6 +5799,7 @@ dependencies = [
  "png",
  "sunrise-core",
  "sunrise-glsl",
+ "sunrise-mod-pipeline",
  "zip",
 ]
 
