@@ -3,7 +3,7 @@ use sunrise_core::geometry::Vec3;
 pub trait GameHooks<'g>: crate::game::SideGame<'g> {
     /// `Entity.positionRider` as the vehicle type's entity part answers it. Both sides.
     fn native_rider_position(&self, call: mod_api::__private::RiderPositionCall<'_>, kind: &str) {
-        super::fire::FireHooks::fire_rider_position(self, call, kind);
+        crate::game::native_hooks::fire::FireHooks::fire_rider_position(self, call, kind);
     }
 
     /// Ask a mod-declared vehicle type where to place this rider, or leave the default in force.

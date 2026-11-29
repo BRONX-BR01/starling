@@ -74,9 +74,9 @@ Display.tick	port	crates/sunrise-client-gameplay/src/game/entities/text_displays
 Display.defineSynchedData	port	crates/sunrise-client/src/text_display.rs::TextDisplayData::default	the defaults of entries 8 to 22
 Display.readAdditionalSaveData	port	crates/sunrise-gameplay/src/game/world/persist/display.rs::ServerGame::read_display_nbt	decode the resident display fields, matrix transformation included
 Display.setTransformation	port	crates/sunrise-gameplay/src/game/modding/native_display_refs.rs::ServerGame::display_set_transformation	the four transformation components are set directly on the resident display
-Display.addAdditionalSaveData	port	crates/sunrise-gameplay/src/game/world/persist/display.rs::Game::write_display_nbt	the display transformation, duration, culling, brightness, billboard and shadow settings in the saved compound
-Display.BlockDisplay.addAdditionalSaveData	inline	crates/sunrise-gameplay/src/game/world/persist/display.rs::Game::write_display_nbt	block_state, defaulting to air
-Display.ItemDisplay.addAdditionalSaveData	inline	crates/sunrise-gameplay/src/game/world/persist/display.rs::Game::write_display_nbt	item_display context and the nonempty item stack
+Display.addAdditionalSaveData	port	crates/sunrise-sim/src/text_display_data/resident.rs::DisplayState::write_nbt	the display transformation, duration, culling, brightness, billboard and shadow settings in the saved compound
+Display.BlockDisplay.addAdditionalSaveData	inline	crates/sunrise-sim/src/text_display_data/resident.rs::DisplayState::write_nbt	block_state, defaulting to air
+Display.ItemDisplay.addAdditionalSaveData	inline	crates/sunrise-sim/src/text_display_data/resident.rs::DisplayState::write_nbt	item_display context and the nonempty item stack
 Display.getInterpolatedBoundingBox	port	crates/sunrise-client-gameplay/src/game/entities/text_displays.rs::RemoteTextDisplay::interpolated_bounding_box	translates the cached culling box to the interpolated origin for Game::display_in_view_with_frustum
 Display.setBrightnessOverride	missing		minor: server side setter; there is no local display entity
 Display.getBrightnessOverride	inline	crates/sunrise-client-gameplay/src/game/entities/text_displays.rs::Game::text_display_geometry	the packed sky and block light of the brightness entry (-1 uses the world light)
@@ -92,8 +92,8 @@ Display.TextDisplay.defineSynchedData	port	crates/sunrise-client/src/text_displa
 Display.TextDisplay.onSyncedDataUpdated	port	crates/sunrise-client-gameplay/src/game/entities/text_displays.rs::RemoteTextDisplay::metadata	the text render state ids mark the render state dirty
 Display.TextDisplay.loadFlag	inline	crates/sunrise-gameplay/src/game/world/persist/display.rs::ServerGame::read_display_nbt	load the resident style flags and alignment; the tracker packs the synched byte
 Display.TextDisplay.readAdditionalSaveData	port	crates/sunrise-gameplay/src/game/world/persist/display.rs::ServerGame::read_display_nbt	a saved text display's fields are loaded once as resident settings
-Display.TextDisplay.storeFlag	inline	crates/sunrise-gameplay/src/game/world/persist/display.rs::ServerGame::write_display_nbt	writes the three resident style flags as NBT booleans
-Display.TextDisplay.addAdditionalSaveData	port	crates/sunrise-gameplay/src/game/world/persist/display.rs::ServerGame::write_display_nbt	text, layout, opacity, background and style flags; gap: dynamic text resolution
+Display.TextDisplay.storeFlag	inline	crates/sunrise-sim/src/text_display_data/resident.rs::DisplayState::write_nbt	writes the three resident style flags as NBT booleans
+Display.TextDisplay.addAdditionalSaveData	port	crates/sunrise-sim/src/text_display_data/resident.rs::DisplayState::write_nbt	text, layout, opacity, background and style flags; gap: dynamic text resolution
 Display.TextDisplay.updateRenderSubState	port	crates/sunrise-client/src/text_display.rs::TextDisplayData::blend	text, line width, opacity and background blend over the interpolation
 Display.TextDisplay.createFreshTextRenderState	inline	crates/sunrise-client-gameplay/src/game/entities/text_displays.rs::RemoteTextDisplay::tick	the plain copy of the synced text data
 Display.TextDisplay.createInterpolatedTextRenderState	port	crates/sunrise-client/src/text_display.rs::TextDisplayData::blend	opacity and the four background channels interpolate linearly
