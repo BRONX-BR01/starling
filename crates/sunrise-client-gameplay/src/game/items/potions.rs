@@ -139,7 +139,22 @@ impl crate::game::ClientGame<'_> {
                 continue;
             }
             let p = previous.lerp(position, alpha);
-            let owner = owner_at(p.to_array(), 0.0, &t.stack.item);
+            self.run_stock_render_state_modifiers(&t.stack.item, t.id, || {
+                let partial = alpha as f32;
+                super::native_render_state_modifiers::basic_entity_render_state(
+                    t.id,
+                    partial,
+                    t.age as f32 + partial,
+                    0.0,
+                    0.0,
+                    p.to_array(),
+                    [0.25, 0.25],
+                    0.25 * 0.85,
+                    camera,
+                )
+            });
+            let mut owner = owner_at(p.to_array(), 0.0, &t.stack.item);
+            owner.entity_id = (t.id != 0).then_some(t.id);
             let state = self.resolve_item(&t.stack, DisplayContext::Ground, Some(&owner), 0);
             if state.is_empty() {
                 continue;

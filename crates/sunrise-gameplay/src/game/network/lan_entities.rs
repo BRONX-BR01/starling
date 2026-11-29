@@ -127,6 +127,48 @@ fn vehicle_meta(e: &mut EntityState, hurt_time: i32, hurt_dir: i32, damage: f32)
     e.defaults.push((10, serializer::FLOAT, Value::Float(0.0)));
 }
 
+/// `Painting.DATA_PAINTING_VARIANT_ID`, a registry holder (id + 1). Its default is the
+/// registry's first variant (`VariantUtils.getAny`), so id 0 is recorded as the default
+/// the tracker resends when a painting goes back to it, and any other id is set.
+fn painting_variant_meta(
+    e: &mut EntityState,
+    p: &sunrise_sim::entities::Painting,
+    key: &str,
+    id: i32,
+) {
+    let asset_id = p
+        .asset
+        .as_deref()
+        .map(|a| {
+            if a.contains(':') {
+                a.to_owned()
+            } else {
+                format!("minecraft:{a}")
+            }
+        })
+        .unwrap_or_else(|| key.to_owned());
+    let entry = (
+        9,
+        serializer::PAINTING_VARIANT,
+        Value::PaintingVariant(PaintingHolder::Reference {
+            id,
+            name: key.to_owned(),
+            variant: PaintingVariant {
+                width: p.width,
+                height: p.height,
+                asset_id,
+                title: None,
+                author: None,
+            },
+        }),
+    );
+    if id == 0 {
+        e.defaults.push(entry)
+    } else {
+        e.meta.push(entry)
+    }
+}
+
 /// `AbstractMinecart`'s DATA_ID_CUSTOM_DISPLAY_BLOCK (entry 11, an optional
 /// block state, empty by default) and DATA_ID_DISPLAY_OFFSET (entry 12, the
 /// kind's `getDefaultDisplayOffset` by default).
@@ -635,42 +677,13 @@ impl ServerGame<'_> {
                 e.meta.push((8, serializer::DIRECTION, Value::Id(facing)));
             }
             e.defaults.push((8, serializer::DIRECTION, Value::Id(3)));
-            // Painting.DATA_PAINTING_VARIANT_ID, a registry holder (id + 1),
-            // set unless it is the registry's first variant (VariantUtils.getAny).
             let Some(host) = self.server.lan.as_ref() else {
                 return;
             };
-            if let Some(id) = host
-                .hub
-                .registry_id("minecraft:painting_variant", &p.variant)
-                && id != 0
+            if let Some(key) = p.variant.as_deref()
+                && let Some(id) = host.hub.registry_id("minecraft:painting_variant", key)
             {
-                let asset_id = p
-                    .asset
-                    .as_deref()
-                    .map(|a| {
-                        if a.contains(':') {
-                            a.to_owned()
-                        } else {
-                            format!("minecraft:{a}")
-                        }
-                    })
-                    .unwrap_or_else(|| p.variant.to_string());
-                e.meta.push((
-                    9,
-                    serializer::PAINTING_VARIANT,
-                    Value::PaintingVariant(PaintingHolder::Reference {
-                        id,
-                        name: p.variant.to_string(),
-                        variant: PaintingVariant {
-                            width: p.width,
-                            height: p.height,
-                            asset_id,
-                            title: None,
-                            author: None,
-                        },
-                    }),
-                ));
+                painting_variant_meta(e, p, key, id);
             }
         }
         for c in self
@@ -748,15 +761,18 @@ impl ServerGame<'_> {
     pub fn lan_entity_uuids(&mut self, states: &mut States) {
         // A bare state is never paired: its UUID is never read.
         for e in states.as_mut_slice().iter_mut().filter(|e| !e.bare) {
-            e.uuid = ints_uuid(self.uuid_for(e.id as u32));
+            let id = e.id as u32;
+            e.uuid = ints_uuid(self.uuid_for(id));
             if !self.common.persist.sync_body_position.is_empty() {
-                e.sync_position |= self
-                    .common
-                    .persist
-                    .sync_body_position
-                    .contains(&(e.id as u32));
+                e.sync_position |= self.common.persist.sync_body_position.contains(&id);
             }
-            if let Some(bits) = self.common.persist.forced_meta.get(&(e.id as u32)) {
+            if !self.common.persist.needs_sync_entities.is_empty() {
+                e.needs_sync |= self.common.persist.needs_sync_entities.contains(&id);
+            }
+            if !self.common.persist.sync_velocity_entities.is_empty() {
+                e.sync_velocity |= self.common.persist.sync_velocity_entities.contains(&id);
+            }
+            if let Some(bits) = self.common.persist.forced_meta.get(&id) {
                 e.forced_meta = *bits;
             }
         }
@@ -767,6 +783,8 @@ impl ServerGame<'_> {
     /// tracking pass are taken.
     pub(in crate::game::server_side) fn lan_syncs_looked(&mut self) {
         self.common.persist.sync_body_position.clear();
+        self.common.persist.needs_sync_entities.clear();
+        self.common.persist.sync_velocity_entities.clear();
         for m in &mut self.common.entities.mobs {
             m.needs_sync = false;
             m.sync_position = false;
@@ -844,6 +862,7 @@ impl ServerGame<'_> {
             let (p, v) = (row.position, row.velocity);
             e.position = [p.x, p.y, p.z];
             e.velocity = [v.x, v.y, v.z];
+            e.sync_velocity = self.common.persist.sync_velocity_entities.contains(&row.id);
             [e.yaw, e.pitch] = row.rotation;
             e.head_yaw = row.rotation[0];
             e.general = Some(catalog.tracking(row.type_slot));
@@ -2537,6 +2556,48 @@ mod tests {
 #[cfg(test)]
 mod vehicle_meta_tests {
     use super::*;
+
+    #[test]
+    fn a_paintings_first_variant_is_its_reset_default_and_others_are_set() {
+        let p = sunrise_sim::entities::Painting {
+            attachment_lifetime: Default::default(),
+            join: Default::default(),
+            id: 14,
+            pos: [0, 64, 0],
+            facing: 0,
+            variant: Some("minecraft:kebab".into()),
+            asset: None,
+            width: 1,
+            height: 1,
+            check_interval: 0,
+            ticks: 0,
+        };
+        let kebab = |id| {
+            (
+                9u8,
+                serializer::PAINTING_VARIANT,
+                Value::PaintingVariant(PaintingHolder::Reference {
+                    id,
+                    name: "minecraft:kebab".into(),
+                    variant: PaintingVariant {
+                        width: 1,
+                        height: 1,
+                        asset_id: "minecraft:kebab".into(),
+                        title: None,
+                        author: None,
+                    },
+                }),
+            )
+        };
+        let mut first = EntityState::default();
+        painting_variant_meta(&mut first, &p, "minecraft:kebab", 0);
+        assert!(first.meta.is_empty());
+        assert_eq!(first.defaults, vec![kebab(0)]);
+        let mut other = EntityState::default();
+        painting_variant_meta(&mut other, &p, "minecraft:kebab", 7);
+        assert_eq!(other.meta, vec![kebab(7)]);
+        assert!(other.defaults.is_empty());
+    }
 
     #[test]
     fn vehicle_wobble_state_carries_its_defaults() {
