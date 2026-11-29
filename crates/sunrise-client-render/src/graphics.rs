@@ -71,14 +71,6 @@ pub(crate) fn peak_step_of(nits: f32) -> f32 {
 }
 /// The steps of Paper White's and UI Brightness's scale: Auto (0), then 10 to 480 nits by 10.
 pub const NITS_STEPS: u32 = 48;
-/// Paper White's or UI Brightness's setting at slider position `v`, 0 to 1 ([`NITS_STEPS`]).
-pub(crate) fn nits_at(v: f32) -> u32 {
-    (v * NITS_STEPS as f32).round() as u32 * 10
-}
-/// Where a Paper White or UI Brightness setting sits on its slider, 0 to 1.
-pub(crate) fn nits_position(nits: u32) -> f32 {
-    nits as f32 / (NITS_STEPS * 10) as f32
-}
 /// A saved Paper White or UI Brightness: Auto (0), or 10 to 480 nits.
 fn nits_setting(nits: u32) -> u32 {
     match nits {
@@ -990,18 +982,6 @@ impl Graphics {
         }
         true
     }
-    /// `before`, as Undo brings it back, but never the hold on a driver HDR output failed to
-    /// start on: that stays as it is now, and goes when Undo changes the mode, as any change of
-    /// the mode drops it.
-    pub(crate) fn undone_to(&self, before: &Self) -> Self {
-        Self {
-            hdr_failed_start: self
-                .hdr_failed_start
-                .clone()
-                .filter(|_| self.hdr == before.hdr),
-            ..before.clone()
-        }
-    }
     pub fn parse(text: &str) -> Self {
         let mut g = Self::default();
         // UI Brightness: `hdrUiNits`, else an older file's share of Paper White.
@@ -1263,6 +1243,7 @@ impl Graphics {
         }
     }
     /// How HDR is set up for the display the system `reported`.
+    #[cfg(test)]
     pub(crate) fn hdr_setup(&self, reported: Option<Reported>) -> HdrSetup {
         match reported {
             None => HdrSetup::Unknown,
@@ -1307,9 +1288,7 @@ impl Graphics {
     }
 }
 
-#[path = "graphics_preset.rs"]
-mod preset;
-pub use preset::apply_preset;
+// Graphics presets moved to the built-in Video+ mod (`extras/mods/video-plus/`).
 
 #[cfg(test)]
 mod tests {
@@ -1919,39 +1898,6 @@ mod tests {
     }
 
     #[test]
-    fn presets_leave_gpu_culling_off_and_keep_the_players_choice() {
-        // Its picture isn't proven to be vanilla's, so no preset turns it on.
-        for preset in Preset::ALL {
-            let mut s = crate::settings::Settings::default();
-            apply_preset(preset, &mut s);
-            assert_eq!(s.sunrise.gpu_culling, GpuCullingMode::Off, "{preset:?}");
-        }
-        // A choice made in the options, saved Auto included, outlasts every preset.
-        for mode in GpuCullingMode::ALL {
-            for preset in Preset::ALL {
-                let mut s = crate::settings::Settings::default();
-                s.sunrise.gpu_culling = mode;
-                apply_preset(preset, &mut s);
-                assert_eq!(s.sunrise.gpu_culling, mode, "{preset:?}");
-                assert_eq!(Graphics::parse(&s.sunrise.serialize()).gpu_culling, mode);
-            }
-        }
-    }
-
-    #[test]
-    fn presets_keep_the_leaf_culling_choice() {
-        for mode in LeafCullingMode::ALL {
-            for preset in Preset::ALL {
-                let mut s = crate::settings::Settings::default();
-                s.sunrise.leaf_culling = mode;
-                apply_preset(preset, &mut s);
-                assert_eq!(s.sunrise.leaf_culling, mode, "{preset:?}");
-                assert_eq!(Graphics::parse(&s.sunrise.serialize()), s.sunrise);
-            }
-        }
-    }
-
-    #[test]
     fn custom_packs_turn_leaf_culling_off() {
         let g = Graphics {
             leaf_culling: LeafCullingMode::Hollow,
@@ -1992,21 +1938,6 @@ mod tests {
             "removing the server pack restores the selected local mode"
         );
         assert!(g.vanilla_models_with_server_packs(selected, []));
-    }
-
-    #[test]
-    fn every_preset_keeps_the_animated_textures_on() {
-        // The Performance preset used to turn them off, which froze the fire,
-        // the water, the lava and the portals (#2064).
-        assert!(Graphics::default().animated_textures);
-        for preset in Preset::ALL {
-            let mut s = crate::settings::Settings::default();
-            apply_preset(preset, &mut s);
-            assert!(
-                s.sunrise.animated_textures,
-                "{preset:?} turned the animated textures off"
-            );
-        }
     }
 
     #[test]

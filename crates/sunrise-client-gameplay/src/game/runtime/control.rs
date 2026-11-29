@@ -1263,10 +1263,7 @@ impl crate::game::ClientGame<'_> {
                 use sunrise_client::options_ui::Page;
                 let page = match words.get(1).copied().unwrap_or("main") {
                     "main" => Page::Main,
-                    // `video` keeps its published target, Sunrise's graphics screen (as `graphics`);
-                    // `video-vanilla` is vanilla's Video Settings, which Video Settings... opens.
-                    "video" => Page::Graphics,
-                    "video-vanilla" => Page::Video,
+                    "video" | "video-vanilla" => Page::Video,
                     "sound" => Page::Sound,
                     "controls" => Page::Controls,
                     "keybinds" => Page::KeyBinds,
@@ -1278,9 +1275,6 @@ impl crate::game::ClientGame<'_> {
                     "packs" => Page::Packs,
                     "mods" => Page::Mods,
                     "shader-packs" => Page::ShaderPacks,
-                    "graphics" => Page::Graphics,
-                    "graphics-advanced" => Page::GraphicsAdvanced,
-                    "graphics-hdr" => Page::GraphicsHdr,
                     "extras" => Page::Extras,
                     "credits" => Page::Credits,
                     "sunrise" => Page::Sunrise,

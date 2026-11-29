@@ -37,7 +37,7 @@ pub use sunrise_client_render::{
     cit, cit_armor, cit_assets, cit_glint, client_resources, clouds, collisions, columns,
     command_block, containers, crash, custom_lightmap, custom_sky, datapack, dynamic_light,
     dynamic_resolution, effects, environment, extras, fast_hash, fluid_models, fluid_render, fog,
-    font, gfx, graphics, graphics_style, graphics_ui, hdr_calibration, hud, hud_kit, hud_layout,
+    font, gfx, graphics, graphics_style, hdr_calibration, hud, hud_kit, hud_layout,
     hud_overlays, inventory_effects, java_text, jigsaw_block, json_folder, level_loading, light,
     logging, mark_sprite, menu_blur, menu_style, mesher, mipmap, mod_chunk_tickets, mod_hooks,
     mod_list, mod_pipelines, model_library, models, mods_screen, monitor, multiline_edit,

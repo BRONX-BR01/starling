@@ -16,7 +16,6 @@ impl OptionsUi {
         }
     }
     pub(super) fn shell_mut(&mut self) -> Option<&mut dyn shell::Hosted> {
-        self.sunrise.screen.graphics.output = self.output;
         if Self::sunrise_tab(self.page()).is_some() {
             self.sunrise_packs();
         }
@@ -73,7 +72,7 @@ impl OptionsUi {
     /// The window's size, for the graphics screen's rows that step an option (`Opt::cycle`, which
     /// a fullscreen resolution needs): before each input that can press one.
     pub(super) fn shell_framebuffers(&mut self) {
-        self.sunrise.screen.graphics.framebuffer = self.framebuffer;
+        let _ = self.framebuffer;
     }
     /// The binding the screen waits on: a page's key row, or a key's.
     pub(super) fn waiting(&self) -> Option<shell::Capture> {

@@ -767,8 +767,7 @@ impl Settings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opt {
     Fov,
-    RenderDistance,
-    /// `RenderDistance` on the classic Video Settings page: vanilla's range (2..=32), same saved value.
+    /// Render distance on vanilla's Video Settings page (2..=32).
     VanillaRenderDistance,
     SimulationDistance,
     Sensitivity,

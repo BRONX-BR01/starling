@@ -1336,10 +1336,6 @@ impl<R> Row<R> {
         self.why = why;
         self
     }
-    pub(crate) fn cost(mut self, cost: style::Cost) -> Self {
-        self.cost = Some(cost);
-        self
-    }
     /// The same row under another screen's id (a screen that hosts another's rows).
     pub(crate) fn map_id<T>(self, id: impl FnOnce(R) -> T) -> Row<T> {
         Row {
@@ -3407,6 +3403,7 @@ impl<S: Screen + Default> Hosted for Shell<S> {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 impl<S: Screen> Shell<S> {
     /// A point on `row`, scrolled into view.
     pub(crate) fn point_at(&mut self, s: &Settings, size: (f32, f32), row: S::Row) -> (f32, f32) {
