@@ -3,7 +3,7 @@ use super::{
     creatures_server::{BORROWED_MOB_REFRESHES, BORROWED_MOB_YIELDS, FORCE_LEGACY_MOB_REFRESH},
     dispense_fixture,
     native_entity_refs::tests::{
-        bind_local_player, prepare_entity_ticking_neighborhood, with_game,
+        bind_local_player, prepare_entity_ticking_neighborhood, with_game_at,
     },
 };
 use mod_api::{
@@ -218,7 +218,11 @@ fn with_parked_level(test: impl FnOnce(&mut ServerGame<'_>)) {
 
 #[inline(always)]
 fn with_level_membership(enabled: bool, test: impl FnOnce(&mut ServerGame<'_>)) {
-    with_game(|game| {
+    let root = crate::prepared_test_root::prepared_root(&[
+        sunrise_core::prepared_test_support::SERVER_INPUTS,
+        sunrise_core::prepared_test_support::WORLDGEN_INPUTS,
+    ]);
+    with_game_at(root, |game| {
         game.options.dedicated = Some(Vec::new());
         game.native_level_opened(Dim::Overworld);
         game.build_registries();
