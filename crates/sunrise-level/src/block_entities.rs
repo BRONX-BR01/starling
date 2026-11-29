@@ -198,6 +198,12 @@ pub struct BlockEntities {
     /// The API snapshots a client's mod block entities are ticked with
     /// (`take_client_snapshots`), by position.
     client_snapshots: FxHashMap<Pos, ClientSnapshot>,
+    /// Push-invalidated capability listeners notified whenever a block entity at `pos` is
+    /// inserted (with new identity), removed, replaced, or cleared.
+    capability_listeners: sunrise_mod_runtime::capability_generations::CapabilityListeners,
+    /// True once any invalid-ticker warning has been recorded, so `clear_ticker_warning` is a
+    /// 1-byte check on the hot path when no warnings exist.
+    has_ticker_warnings: bool,
 }
 
 /// Split borrows used by a resident editor and its lazy before-image.
@@ -929,6 +935,7 @@ impl BlockEntities {
         if new_identity {
             self.retire(pos);
             self.new_generation(pos);
+            self.capability_listeners.invalidate_pos(pos);
         }
         self.replace_taken(pos);
         let new_box = shows_box(&entity);
@@ -994,6 +1001,7 @@ impl BlockEntities {
         self.out.remove(pos);
         self.retire(*pos);
         self.generations.remove(pos);
+        self.capability_listeners.invalidate_pos(*pos);
         self.wake_at(pos);
         self.cancel(pos);
         let removed = self.map.remove(pos);
@@ -1109,6 +1117,7 @@ impl BlockEntities {
     /// the positions `gone` names and changes none it keeps, so those that
     /// sleep stay asleep (a moving player unloads chunks most ticks).
     pub fn unload(&mut self, mut gone: impl FnMut(&Pos) -> bool) {
+        self.capability_listeners.invalidate_matching(&mut gone);
         self.carried.retain(|_, payloads| {
             payloads.retain(|p, _| !gone(p));
             !payloads.is_empty()
@@ -1215,6 +1224,8 @@ impl BlockEntities {
         self.replaced.clear();
         self.carried.clear();
         self.client_snapshots.clear();
+        self.capability_listeners.invalidate_all();
+        self.has_ticker_warnings = false;
         self.freed = false;
     }
     /// A loaded or generated chunk's block entities, in the order the chunk
@@ -1342,6 +1353,16 @@ impl BlockEntities {
             .is_some_and(|ticker| ticker.slot == slot)
             && self.map.contains_key(&pos)
     }
+    /// Register a `BlockCapabilityCache` validity flag to be cleared if the block entity at `pos`
+    /// is added, replaced, removed, or cleared.
+    pub fn register_capability_listener(
+        &mut self,
+        pos: Pos,
+        flag: &Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        self.capability_listeners.register(pos, flag);
+    }
+
     /// Record an invalid visit of the bound mod ticker. Returns the type name on
     /// the first such visit so the caller can log the incompatible block state.
     pub fn record_invalid_mod_tick(&mut self, pos: Pos, generation: u64) -> Option<&str> {
@@ -1349,13 +1370,18 @@ impl BlockEntities {
         if ticker.warned_generation.replace(generation) == Some(generation) {
             return None;
         }
+        self.has_ticker_warnings = true;
         match self.map.get(&pos)? {
             BlockEntity::Mod(entity) => Some(entity.id()),
             _ => None,
         }
     }
     /// A valid tick completed; don't clear a warning made by a replacement instance.
+    #[inline]
     pub fn clear_ticker_warning(&mut self, pos: Pos, generation: u64) {
+        if !self.has_ticker_warnings {
+            return;
+        }
         if let Some(ticker) = self.live.get_mut(&pos)
             && ticker.warned_generation == Some(generation)
         {

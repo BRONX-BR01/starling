@@ -148,6 +148,7 @@ impl crate::game::ServerGame<'_> {
         };
         let outer = self.common.transactions.closing.replace(closing);
         let guard = ClosingPhase::new(self, outer);
+        let mut level = *level;
         let mut merchant_corrections = std::mem::take(&mut level.trades.refused_clicks);
         merchant_corrections.append(&mut level.trades.correct_on_abort);
         let mount_replies = std::mem::take(&mut level.mount_replies);
@@ -181,25 +182,97 @@ impl crate::game::ServerGame<'_> {
         }
         guard.game.settle_mount_replies(mount_replies);
     }
+    /// Restore lightweight `SimpleEnergyHandler` snapshots taken at this depth.
+    fn restore_energy_only(
+        &mut self,
+        entries: &mut Vec<sunrise_gameplay_common::game::transactions::KeptEnergy>,
+    ) {
+        if entries.is_empty() {
+            return;
+        }
+        let key = crate::game::server_side::machines::native_energy::energy_nbt_key();
+        for kept in entries.drain(..) {
+            if self.common.world.block_entities.generation(&kept.pos) != kept.generation {
+                continue;
+            }
+            if let Some(BlockEntity::Mod(m)) = self.common.world.block_entities.get_mut(&kept.pos) {
+                match kept.energy {
+                    Some(tag) => {
+                        if let Some(slot) = m.nbt.get_mut(key) {
+                            *slot = tag;
+                        } else {
+                            m.nbt.insert(key.clone(), tag);
+                        }
+                    }
+                    None => {
+                        m.nbt.remove(key);
+                    }
+                }
+            }
+        }
+    }
+
     /// What closing `level` does, with the closing phase already set.
-    pub(in crate::game) fn close_level(&mut self, mut level: Level, commit: bool) {
+    pub(in crate::game) fn close_level(&mut self, mut level: Box<Level>, commit: bool) {
         if let Some(scope) = level.packets.take()
             && commit
             && let Some(packets) = scope.finish()
         {
             level.captured_packets.push(packets);
         }
+        debug_assert_eq!(
+            level.dimension,
+            Some(self.dim),
+            "transaction closed in a different level"
+        );
+        // Fast path for transactions that only touched lightweight journals (e.g. energy moves
+        // or read-only checks): skip scanning ~40 empty collections and recycle the `Level`
+        // frame so the next `open_storage_transaction` reuses its pre-initialized empty maps.
+        if level.is_lightweight() && level.lifetimes.is_empty_for_commit() {
+            if commit {
+                self.common
+                    .transactions
+                    .close_retained_originals(level.frame, true);
+                if let Some(outer) = self.common.transactions.levels.last_mut() {
+                    if outer.dimension == level.dimension {
+                        outer.merge_energy_only(&mut level.energy_only);
+                    } else {
+                        for kept in level.energy_only.drain(..) {
+                            self.common
+                                .world
+                                .modified
+                                .insert((kept.pos.0 >> 4, kept.pos.2 >> 4));
+                        }
+                    }
+                } else {
+                    for kept in level.energy_only.drain(..) {
+                        self.common
+                            .world
+                            .modified
+                            .insert((kept.pos.0 >> 4, kept.pos.2 >> 4));
+                    }
+                }
+                self.common.transactions.recycle_level(level);
+                return;
+            }
+            if JoinSeq::upcoming() == level.lifetimes.mark
+                && self.common.potions.thrown.len() == level.lifetimes.potions
+            {
+                self.common
+                    .transactions
+                    .close_retained_originals(level.frame, false);
+                self.restore_energy_only(&mut level.energy_only);
+                self.common.transactions.recycle_level(level);
+                return;
+            }
+        }
+        let mut level = *level;
         let mut merchant_corrections = std::mem::take(&mut level.trades.refused_clicks);
         if !commit {
             merchant_corrections.append(&mut level.trades.correct_on_abort);
         }
         let mount_replies = std::mem::take(&mut level.mount_replies);
         let departed = std::mem::take(&mut level.departed);
-        debug_assert_eq!(
-            level.dimension,
-            Some(self.dim),
-            "transaction closed in a different level"
-        );
         // A nested operation can briefly put another dimension in place. Its inline snapshot
         // belongs to that stream, not to the parent's in-place slot.
         let child_random_owner = if commit
@@ -975,6 +1048,12 @@ impl crate::game::ServerGame<'_> {
             }
         }
         // Storage is final. Publish save marks before any callback can unwind or start a save.
+        for kept in level.energy_only.drain(..) {
+            self.common
+                .world
+                .modified
+                .insert((kept.pos.0 >> 4, kept.pos.2 >> 4));
+        }
         for (dim, chunk, _) in level.save_chunks {
             let world = if dim == self.common.dim {
                 Some(&mut self.common.world)
@@ -1440,6 +1519,9 @@ impl crate::game::ServerGame<'_> {
                 None => self.server.hoppers.remove(&pos),
             };
         }
+        // After the whole entities: an energy snapshot kept here was captured before any whole
+        // capture of its entity at this depth, so its tag is the older one.
+        self.restore_energy_only(&mut level.energy_only);
         // After the whole entities: a slot kept here was kept before any whole capture of its
         // entity at this depth, so its stack is the older one. Only into the block entity it
         // was taken from: one a write replaced (a `set_block` in the transaction) is left as is.

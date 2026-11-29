@@ -376,6 +376,11 @@ impl ServerGame<'_> {
             {
                 continue;
             }
+            let cached_work_id = if S::RECHECK {
+                0
+            } else {
+                sunrise_threads::work::entity_id(ticker_name(entity))
+            };
             match slot.before(&mut BlockEntityTick {
                 game: this,
                 pos,
@@ -400,9 +405,14 @@ impl ServerGame<'_> {
                 continue;
             }
             sunrise_threads::work::set_chunk(chunk.0, chunk.1);
-            sunrise_threads::work::set_entity(sunrise_threads::work::entity_id(
-                this.world.block_entities.get(&pos).map_or("", ticker_name),
-            ));
+            let work_id = if S::RECHECK {
+                sunrise_threads::work::entity_id(
+                    this.world.block_entities.get(&pos).map_or("", ticker_name),
+                )
+            } else {
+                cached_work_id
+            };
+            sunrise_threads::work::set_entity(work_id);
             match kind {
                 TickedKind::Hopper => this.tick_hopper(pos),
                 TickedKind::Crafter => this.tick_crafter(pos),
