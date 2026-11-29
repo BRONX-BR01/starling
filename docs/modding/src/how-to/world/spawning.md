@@ -331,13 +331,18 @@ In `finalize_spawn` (hook version 3), `event.mob` is a scoped `UnspawnedMobEdito
 not in a level, so it is not an `EntityRef`, and the borrow lasts only for this hook call. Read it directly without
 `host` (`kind`, `position`, `equipment`, `attribute_base`, `attribute_value`, `tags`, `custom_name`, or `as_view` for a
 read-only `UnspawnedMobView<'_>`) and edit it directly: equipment (an API-owned `ItemStack`), an attribute's base or a
-permanent modifier, tags and the custom name. An edit applies at once, so later reads and the next listener see it.
+permanent modifier, tags and the custom name, and its flags and values: `set_no_ai` (`Mob.setNoAi`), `set_silent`,
+`set_baby` (`Unsupported` for a mob that cannot be a baby), `set_health` (kept between 0 and the max health it has
+now, so set `minecraft:max_health` first to raise it) and `set_fire_ticks` (`Entity.setRemainingFireTicks`). An edit
+applies at once, so later reads and the next listener see it.
 
 ```rust,ignore
 fn finalize_spawn(&self, _: &dyn mod_api::Host, event: &mut mod_api::FinalizeSpawnEvent<'_>) -> mod_api::Flow {
     if event.mob.kind().is_ok_and(|kind| kind.path() == "zombie") {
         let health = mod_api::Identifier::parse("minecraft:max_health").unwrap();
         let _ = event.mob.set_attribute_base(&health, 40.0);
+        let _ = event.mob.set_health(40.0);
+        let _ = event.mob.set_silent(true);
         let _ = event.mob.add_tag("mymod:tough");
     }
     mod_api::Flow::Continue
@@ -345,7 +350,8 @@ fn finalize_spawn(&self, _: &dyn mod_api::Host, event: &mut mod_api::FinalizeSpa
 ```
 
 Listeners run before finalization. Finalization's own rolls follow them: equipment it rolls for a
-slot replaces what a listener put there, and the attribute bonuses it adds apply on top of a listener's base. Return
+slot replaces what a listener put there, the attribute bonuses it adds apply on top of a listener's base, and a baby
+it rolls from the pack's group data (or a zombie leader's full health) replaces a listener's. Return
 `Flow::Cancel` to keep exactly what the listener left, since no finalization runs. Attribute edits reach the
 attributes a mob keeps itself (max health, movement speed, follow range, attack damage, knockback resistance,
 spawn reinforcements, jump strength, burning time, flying speed); the others answer `Unsupported` until the mob has
