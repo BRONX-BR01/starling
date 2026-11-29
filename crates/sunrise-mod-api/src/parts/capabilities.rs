@@ -1528,14 +1528,13 @@ pub mod tests {
         assert_eq!(host.has_item_capability(chest, None), Some(true));
         assert!(here().capability(&mut host, &ITEMS, chest, None).is_some());
 
-        // A view that cannot tell whether the game's buffer answers (a client's) asks only the
-        // providers ahead of the game's slot, and answers None where it reaches that slot.
+        // A view that cannot resolve the game's buffer at a resident mod block entity (a
+        // client's, whose declared-buffer table is never built) asks only the providers ahead
+        // of the game's slot, and answers None where it reaches that slot.
         for (pos, answer, visited) in [
             (contested_open, Some(true), vec!["first"]),
             (contested, None, vec!["first"]),
             (closed, None, vec!["first"]),
-            // The port's provider comes after the game's slot.
-            (port, None, vec![]),
         ] {
             let at = BlockSide {
                 level: here(),

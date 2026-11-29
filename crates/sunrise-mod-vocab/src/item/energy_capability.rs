@@ -113,7 +113,8 @@ pub const ENERGY: CapabilityKey<dyn EnergyHandler> = CapabilityKey {
 
 /// Project the first [`ENERGY`] answer into a presence result without constructing any handler.
 /// `game` is whether the game's own buffer answers at `site`, `None` where the view cannot tell
-/// (a client has no declared buffers). Then the providers ahead of the game's slot are still
+/// (the declared-buffer table is built only by the server's block entity pass, so a client
+/// view cannot resolve the game's buffer). Then the providers ahead of the game's slot are still
 /// asked, and the answer is `None` only when the game's slot is reached: no provider after it is
 /// asked, as acquisition would not ask one when the game answers.
 pub fn energy_capability_present(

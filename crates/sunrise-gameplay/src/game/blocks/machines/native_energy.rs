@@ -210,9 +210,6 @@ mod tests {
                 extract_faces: faces,
                 ..buffer(1000, 1000, 1000)
             };
-            game.world
-                .block_entities
-                .set_mod_energy(FxHashMap::from_iter([(block.0, Arc::new(declared))]));
             let pos = [0, 64, 0];
             assert_eq!(
                 game.level_set_block(level, pos, block, BlockUpdateFlags::NEIGHBORS),
@@ -224,6 +221,32 @@ mod tests {
                 (0, 64, 0),
                 BlockEntity::Mod(Box::new(ModBlockEntity::new("test:battery".into(), fields))),
             );
+            use mod_api::LevelHost as _;
+            use sunrise_gameplay_common::game::GameGameExt1 as _;
+            // Before the block entity pass builds the declared-buffer table (as on a client,
+            // which never builds it), the view cannot resolve the game's buffer at the mod
+            // block entity, and still tells a block with none.
+            assert!(!game.world.block_entities.has_mod_energy_table());
+            game.with_level(|_, world, ticks| {
+                let view = world.view(ticks);
+                assert_eq!(view.has_energy_capability(pos, None), None);
+                assert_eq!(view.has_energy_capability([1, 64, 0], None), Some(false));
+            });
+            game.world
+                .block_entities
+                .set_mod_energy(FxHashMap::from_iter([(block.0, Arc::new(declared))]));
+            // A placement preview that staged a block at `pos` sees no block entity there, so
+            // the buffer does not answer; without the staged block it does.
+            let staged = sunrise_world::level::PreviewBlocks::from_iter([(
+                sunrise_core::position::BlockPos::new(0, 64, 0),
+                block,
+            )]);
+            game.with_placement_preview_level(|_, world, ticks| {
+                let preview = world.view(ticks).previewing(Some(&staged));
+                assert_eq!(preview.has_energy_capability(pos, None), Some(false));
+                let live = world.view(ticks).previewing(None);
+                assert_eq!(live.has_energy_capability(pos, None), Some(true));
+            });
             for id in [13, 14] {
                 game.entities
                     .armor_stands
@@ -239,8 +262,6 @@ mod tests {
             // A level view asks presence without a host or a handler, by the same buffer rule
             // as acquisition: the buffer answers unsided and from every side but the bottom; a
             // neighbouring air block and an unloaded column do not.
-            use mod_api::LevelHost as _;
-            use sunrise_gameplay_common::game::GameGameExt1 as _;
             for (at, side, expected) in [
                 (pos, None, Some(true)),
                 (pos, Some(Direction::Up), Some(true)),
