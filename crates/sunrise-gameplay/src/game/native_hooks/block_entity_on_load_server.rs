@@ -1,4 +1,3 @@
-use super::block_entity_tick::BoundModTick;
 pub(crate) use super::block_entity_tick::ResidentBlockEntityAccess;
 use super::*;
 use mod_api::{BlockEntityScope, BlockEntitySideScope};
@@ -51,28 +50,6 @@ impl crate::game::ServerGame<'_> {
             return false;
         }
         self.tick_mod_block_entity_loaded(pos)
-    }
-    /// [`Self::tick_mod_block_entity`] for the block entity `block_entities.tick` just read, with
-    /// what its ticker is bound to. The pass checked its owner just before; `recheck` (a mod's
-    /// slot ran since) checks it again, as the unbound path does.
-    pub(in crate::game) fn tick_bound_mod_block_entity(
-        &mut self,
-        pos: Pos,
-        mut bound: BoundModTick,
-        recheck: bool,
-    ) -> bool {
-        if recheck {
-            if self.owner_disabled_at(pos) {
-                return false;
-            }
-            // The slot may have run a pass of its own, whose visit here recorded a warning
-            // after the pass read this ticker's.
-            bound.warned = true;
-        }
-        if !self.fire_loads_keeping(pos) {
-            return false;
-        }
-        self.tick_bound_mod_block_entity_loaded(pos, bound)
     }
     /// Whether the mod block entity at `pos` belongs to a mod that is off.
     #[inline]

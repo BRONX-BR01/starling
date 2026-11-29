@@ -350,41 +350,34 @@ impl crate::game::ServerGame<'_> {
     }
     /// `LevelChunk.BoundTickingBlockEntity.tick` for a resident mod block entity.
     /// Returns whether the ticker was dispatched, so skipped rows have no after-slot.
+    ///
+    /// The ticker is the one `block_entities.tick` bound for `pos` when it read the block entity
+    /// (`ServerState::bound_mod_tick`), or one read here for any other call.
     pub(crate) fn tick_mod_block_entity_loaded(&mut self, pos: Pos) -> bool {
-        if !self.common.world.block_entities.has_states() {
-            self.bind_server_ticking_states();
-        }
-        let Some(BlockEntity::Mod(entity)) = self.common.world.block_entities.get(&pos) else {
-            return false;
-        };
-        let Some(key) = entity.tick_kind() else {
-            return false;
-        };
-        // A typed ticker is only bound to a registered type with a numeric id.
-        let numeric_id = entity.numeric_id().expect("registered ticker type");
-        self.tick_bound_mod_block_entity_loaded(
-            pos,
-            BoundModTick {
-                key,
-                numeric_id,
-                warned: true,
-            },
-        )
-    }
-    /// [`Self::tick_mod_block_entity_loaded`] for the mod block entity at `pos`, whose ticker is
-    /// `bound` (read from that block entity since anything else ran): vanilla's
-    /// `BoundTickingBlockEntity.tick` after `isRemoved`, its block state's validity check, then the
-    /// ticker.
-    pub(in crate::game) fn tick_bound_mod_block_entity_loaded(
-        &mut self,
-        pos: Pos,
-        bound: BoundModTick,
-    ) -> bool {
         use sunrise_level::block_entities::Ticking;
 
         if !self.common.world.block_entities.has_states() {
             self.bind_server_ticking_states();
         }
+        let bound = match self.server.bound_mod_tick.take() {
+            Some((at, bound)) if at == pos => bound,
+            _ => {
+                let Some(BlockEntity::Mod(entity)) = self.common.world.block_entities.get(&pos)
+                else {
+                    return false;
+                };
+                let Some(key) = entity.tick_kind() else {
+                    return false;
+                };
+                // A typed ticker is only bound to a registered type with a numeric id.
+                let numeric_id = entity.numeric_id().expect("registered ticker type");
+                BoundModTick {
+                    key,
+                    numeric_id,
+                    warned: true,
+                }
+            }
+        };
         let Some(generation) = self.common.world.block_entities.generation(&pos) else {
             return false;
         };

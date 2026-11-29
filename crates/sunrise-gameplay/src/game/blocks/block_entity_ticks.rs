@@ -447,11 +447,15 @@ impl ServerGame<'_> {
                 TickedKind::EndGateway => this.tick_end_gateway(pos),
                 TickedKind::Campfire => this.tick_campfire(pos)?,
                 TickedKind::Mod => {
-                    let dispatched = match mod_tick {
-                        Some(bound) => this.tick_bound_mod_block_entity(pos, bound, S::RECHECK),
-                        // No typed ticker to bind: the unbound path, which checks it all again.
-                        None => this.tick_mod_block_entity(pos),
-                    };
+                    // What this visit read goes with the tick to `tick_mod_block_entity_loaded`.
+                    // A slot may have run a pass of its own since, whose visit here recorded a
+                    // warning after this pass read the ticker's.
+                    this.server.bound_mod_tick = mod_tick.map(|mut bound| {
+                        bound.warned |= S::RECHECK;
+                        (pos, bound)
+                    });
+                    let dispatched = this.tick_mod_block_entity(pos);
+                    this.server.bound_mod_tick = None;
                     if !dispatched {
                         continue;
                     }
