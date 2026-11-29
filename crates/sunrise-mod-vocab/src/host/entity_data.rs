@@ -15,6 +15,7 @@ pub trait EntityDataBackend {
     fn entity_tags(&self, entity: EntityRef) -> Option<EntityTags<'_>>;
 }
 /// The handles' client reads of the `entity_data` area, reached through [`Backend`].
+// hidden: the client-read backend of the entity_data area, reached through Backend; not a mod surface.
 #[doc(hidden)]
 #[sunrise_mod_api_macros::host_area]
 pub trait EntityDataClientBackend {

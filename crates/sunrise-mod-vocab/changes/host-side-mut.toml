@@ -1,8 +1,9 @@
 ids = [
     "trait:item::menu::AnvilUpdateHost",
     "method:item::menu::AnvilUpdateHost::anvil_update_host",
-    "trait:HostSideMut",
-    "method:HostSideMut::host_side_mut",
+    "trait:backend::HostSideMut",
+    "method:backend::HostSideMut::host_side_mut",
+    "type:HostSide",
     "handle:PlayerRef::anvil_update",
 ]
 why = "Replace the anvil-specific `AnvilUpdateHost` trait with the general `HostSideMut` trait in `backend` (re-exported at the API root as `HostSideMut`) so both-sided handle operations share one trait instead of duplicating it."

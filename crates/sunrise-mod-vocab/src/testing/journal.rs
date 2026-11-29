@@ -55,6 +55,7 @@ impl<S> Clone for FakeJournal<S> {
 impl<S> FakeJournal<S> {
     /// Enlists a mod [`SnapshotJournal`](crate::SnapshotJournal) participant in the innermost
     /// open frame on this journal.
+    // hidden: test-support hook that enlists a journal in the open frame; not a mod surface.
     #[doc(hidden)]
     pub fn enlist_snapshot_journal(
         &mut self,

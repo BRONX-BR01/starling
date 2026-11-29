@@ -285,6 +285,7 @@ fn drop_panic_payload(payload: Box<dyn Any + Send>) {
 
 /// Propagates the first settlement panic after all remaining journals have settled, without
 /// double-panicking when already unwinding.
+// hidden: engine-side settlement helper called by the game after journals settle; not a mod surface.
 #[doc(hidden)]
 pub fn resume_settlement_panic(panic: Option<Box<dyn Any + Send>>) {
     if let Some(payload) = panic {
@@ -408,6 +409,7 @@ impl SnapshotJournalCoordinator {
 
 /// Internal helper that projects a host's [`SnapshotJournalCoordinator`] without forcing
 /// higher-ranked `'static` bounds on generic snapshot state in test journals.
+// hidden: engine-side projection of the host's journal coordinator; not a mod surface.
 #[doc(hidden)]
 pub trait SnapshotCoordinatorAccess<H> {
     fn coordinator<'a>(&'a mut self, host: &'a mut H) -> &'a mut SnapshotJournalCoordinator;
@@ -426,6 +428,7 @@ where
 /// Matches NeoForge's `TransactionManager.processRootCommitQueue`: nested root commits append to
 /// the active drain rather than draining reentrantly, and a panicking callback does not stop
 /// remaining queued journals from running.
+// hidden: engine-side drain of the root-commit journals, called by the game around a transaction; not a mod surface.
 #[doc(hidden)]
 pub fn drain_root_commits<H: ServerHost>(
     host: &mut H,

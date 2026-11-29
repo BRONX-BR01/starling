@@ -334,6 +334,16 @@ pub struct AttachmentCodec<T> {
     pub decode: fn(&Compound, &CodecContext) -> Result<T, AttachmentError>,
 }
 
+impl<T> AttachmentCodec<T> {
+    /// A codec from its encode and decode function pointers.
+    pub const fn new(
+        encode: fn(&T, &CodecContext) -> Result<Option<Compound>, AttachmentError>,
+        decode: fn(&Compound, &CodecContext) -> Result<T, AttachmentError>,
+    ) -> Self {
+        Self { encode, decode }
+    }
+}
+
 impl<T> Clone for AttachmentCodec<T> {
     fn clone(&self) -> Self {
         *self
@@ -367,6 +377,16 @@ pub struct AttachmentSyncCodec<T> {
     pub encode: fn(&T, &CodecContext, bool) -> Result<Option<Compound>, AttachmentError>,
     /// Deserialize a synced NBT compound on the client.
     pub decode: fn(&Compound, &CodecContext) -> Result<T, AttachmentError>,
+}
+
+impl<T> AttachmentSyncCodec<T> {
+    /// A sync codec from its encode and decode function pointers.
+    pub const fn new(
+        encode: fn(&T, &CodecContext, bool) -> Result<Option<Compound>, AttachmentError>,
+        decode: fn(&Compound, &CodecContext) -> Result<T, AttachmentError>,
+    ) -> Self {
+        Self { encode, decode }
+    }
 }
 
 impl<T> Clone for AttachmentSyncCodec<T> {
