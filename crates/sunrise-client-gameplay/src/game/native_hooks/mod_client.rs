@@ -2162,6 +2162,13 @@ impl crate::game::ClientGame<'_> {
         Some((x, y))
     }
 
+    /// Where the open mod screen puts equipment slot `slot` (500..505), for a menu type
+    /// declaring `player_equipment`.
+    pub(in crate::game) fn native_screen_equipment_slot(&self, slot: usize) -> Option<(f32, f32)> {
+        let [x, y] = self.shown_native_screen()?.equipment_slot_position(slot)?;
+        Some((x, y))
+    }
+
     /// Next-frame position of menu slot `slot` on open mod menu `menu`.
     pub fn screen_slot(&self, menu: &str, slot: usize) -> Option<[f32; 2]> {
         let s = self.shown_native_screen().filter(|s| s.menu.name == menu)?;

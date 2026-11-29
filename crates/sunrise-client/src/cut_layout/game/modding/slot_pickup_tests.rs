@@ -232,6 +232,7 @@ fn pot_type() -> &'static ModMenuType {
         owner: "test",
         slots: SLOTS,
         player_inventory: true,
+        player_equipment: false,
         data_slots: 0,
         owned_slots: None,
         results: vec![RESULT],

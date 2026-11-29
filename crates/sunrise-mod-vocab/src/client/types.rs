@@ -1049,6 +1049,17 @@ pub struct MenuScreenLayout {
     pub inventory_y: f32,
     /// The inventory's left column (vanilla's is 8).
     pub inventory_x: f32,
+    /// Top left of the armour column, head first with each slot 18 below the last, when the
+    /// menu type declares `player_equipment` (`InventoryMenu`'s is `[8, 8]`); unused otherwise.
+    /// An empty armour slot shows vanilla's empty-slot sprite for its piece.
+    pub armor_x: f32,
+    /// See [`Self::armor_x`].
+    pub armor_y: f32,
+    /// Top left of the off-hand slot when the menu type declares `player_equipment`
+    /// (`InventoryMenu`'s is `[77, 62]`); unused otherwise. Empty, it shows the shield sprite.
+    pub offhand_x: f32,
+    /// See [`Self::offhand_x`].
+    pub offhand_y: f32,
     /// Title label position in GUI pixels from the screen's top-left corner.
     /// `None` uses vanilla's `[8, 6]`. Ignored when `own_labels` is true.
     pub title_label: Option<[f32; 2]>,

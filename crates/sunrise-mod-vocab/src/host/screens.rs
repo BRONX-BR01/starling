@@ -51,7 +51,7 @@ pub trait ScreensClientHost {
     /// Where the shown mod menu screen for `menu` puts menu slot `slot` from the next
     /// frame (`Slot.x`, `Slot.y` in GUI pixels from the screen's top left, the item's top left
     /// corner): where `set_screen_slot` last put it, else where the screen declared it. `slot`
-    /// ranges over `0..(container_len + player_slots)` as `set_screen_slot` documents. None
+    /// ranges over the menu's slots as `set_screen_slot` documents. None
     /// for an inactive/hidden slot, a slot the menu does not have, another menu type's screen,
     /// or no shown mod screen.
     fn screen_slot(&self, menu: &str, slot: usize) -> Option<[f32; 2]>;
@@ -59,12 +59,15 @@ pub trait ScreensClientHost {
     /// Moves menu slot `slot` of the open screen of mod menu type `menu` to `pos`, or
     /// deactivates/hides it with None, as a Java screen that lays its slots out again sets
     /// `Slot.x`/`Slot.y` or toggles `Slot.isActive()` (Tinkers' station layouts). `slot`
-    /// ranges over `0..(container_len + player_slots)`, in menu order
+    /// ranges over `0..(container_len + player_slots + equipment)`, in menu order
     /// (`AbstractContainerMenu.addStandardInventorySlots`): `0..container_len` indexes
     /// `MenuScreenLayout::slots` (including slots declared `None` at open, which start
     /// inactive and may be activated later with `Some([x, y])`), and the `player_slots` the
     /// menu declared (`MenuScreenOpen::player_slots`) follow: the main inventory's three rows,
     /// then the hotbar. A player slot starts at the screen's `inventory_x`/`inventory_y` grid.
+    /// A menu type declaring `player_equipment` adds 5 more (`equipment`; 0 otherwise): the
+    /// armour from head to feet, from `armor_x`/`armor_y`, then the off hand at
+    /// `offhand_x`/`offhand_y`.
     /// From the next frame the slot is a vanilla slot at that position: the hovered slot (the
     /// 18 by 18 box around it), its highlight, its contents, its empty-slot icon and the
     /// recipe book's ghost items; a hidden one is none of these, and is neither a drag target
