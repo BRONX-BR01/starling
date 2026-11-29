@@ -33,6 +33,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -68,6 +69,39 @@ def varint(data, at):
     return value, at
 
 
+def stop_games_on(socket, grace=10.0):
+    """Stops every game started with `--control-socket socket` (sunrise-ctl's launch passes it), found in Linux's
+    /proc; where there is no /proc there is nothing to scan. SIGTERM first, SIGKILL after `grace` seconds."""
+    proc = Path('/proc')
+    if not proc.is_dir():
+        return
+    wanted = {str(socket), str(Path(socket).resolve())}
+    pids = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            words = [w.decode(errors='replace') for w in (entry / 'cmdline').read_bytes().split(b'\0')]
+        except OSError:
+            continue
+        if any(w == '--control-socket' and words[i + 1:i + 2] and words[i + 1] in wanted for i, w in enumerate(words)):
+            pids.append(int(entry.name))
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.time() + grace
+    while pids and time.time() < deadline:
+        pids = [pid for pid in pids if Path(f'/proc/{pid}').exists()]
+        time.sleep(0.2)
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
 class Side:
     """One server and its two clients."""
 
@@ -100,6 +134,10 @@ class Side:
             self.captures[name] = build / f'{label}-{name}.jsonl'
             stop = net_capture.start_background(listen, f'127.0.0.1:{self.port}', self.captures[name], full=True)
             self.cleanups.append((f'{name} proxy', stop.set))
+            # A client that stalls before it opens its control socket makes `launch` fail with no game to quit:
+            # it is stopped by that socket instead, registered before the launch.
+            sock = self.work / f'game-{name}' / 'c.sock'
+            self.cleanups.append((f'{name} client launch', lambda sock=sock: stop_games_on(sock)))
             game = Game(bins, resources, self.work / f'game-{name}')
             self.cleanups.append((f'{name} client', game.quit))
             game('connect', f'127.0.0.1:{listen}', name)
