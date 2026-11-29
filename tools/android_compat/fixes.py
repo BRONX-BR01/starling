@@ -158,6 +158,45 @@ def _shorthand(source: bytes, start: int, end: int) -> bool:
     return False
 
 
+# Sunrise's methods that took a new argument, for a mod written before: (method, the new argument's type) -> the
+# value that keeps the old behaviour, as the change's record says (crates/sunrise-mod-vocab/changes/*.toml).
+NEW_ARGUMENTS = {
+    # mipmapped-dynamic-textures: "Pass 1 as mip_levels to create_dynamic_texture and 0 as mip_level to
+    # update_dynamic_texture_region."
+    ("create_dynamic_texture", "u32"): "1",
+    ("update_dynamic_texture_region", "u32"): "0",
+}
+# Sunrise's methods whose new argument also changed what they return: the old call takes the old shape from
+# `sunrise_compat` (tools/android_compat/sunrise_compat.rs), as (method, new argument's type) -> (the trait's
+# method, the trait).
+OLD_SHAPES = {
+    # level-clip-collision-context: `CollisionContext::Empty`, and the old `Option<ClipHit>`.
+    ("clip", "CollisionContext"): ("clip_as_before", "ClipAsBefore"),
+}
+SUNRISE_COMPAT = Path(__file__).with_name("sunrise_compat.rs")
+
+
+def _missing_argument(diag: dict) -> str:
+    """The type of the argument an E0061 says is missing (`argument #4 of type `u32` is missing`), when one is."""
+    for s in diag.get("spans", []) + [s for c in diag.get("children", []) for s in c.get("spans", [])]:
+        m = re.search(r"argument #\d+ of type `([^`]+)` is missing", s.get("label") or "")
+        if m:
+            return re.sub(r"^(?:[\w]+::)*", "", m.group(1))
+    m = re.search(r"argument #\d+ of type `([^`]+)` is missing", json.dumps(diag))
+    return re.sub(r"^(?:[\w]+::)*", "", m.group(1)) if m else ""
+
+
+def _crate_root(path: Path, folder: Path) -> Path | None:
+    """The `src/lib.rs` of the crate `path` is in, within the mod's `folder`."""
+    for parent in path.parents:
+        if (parent / "Cargo.toml").is_file():
+            lib = parent / "src" / "lib.rs"
+            return lib if lib.is_file() else None
+        if parent == folder:
+            return None
+    return None
+
+
 def fixes(diagnostics: list[dict], folder: Path, root: Path) -> list[tuple[Path, int, int, str]]:
     """The edits (file, byte start, byte end, new text) for `diagnostics` inside `folder`."""
     edits = []
@@ -168,6 +207,29 @@ def fixes(diagnostics: list[dict], folder: Path, root: Path) -> list[tuple[Path,
             texts[path] = path.read_bytes()
         return texts[path]
 
+    shaped = []
+    for diag in diagnostics:
+        if (diag.get("code") or {}).get("code") != "E0061":
+            continue
+        span = _span(diag, folder, root)
+        path = span and _inside(span, folder, root)
+        if not path:
+            continue
+        name = text_of(path)[span["byte_start"]:span["byte_end"]].decode("utf-8", "replace")
+        shape = OLD_SHAPES.get((name, _missing_argument(diag)))
+        lib = _crate_root(path, folder)
+        if not shape or not lib:
+            continue
+        method, trait = shape
+        edits.append((path, span["byte_start"], span["byte_end"], method))
+        edits.append((path, len(text_of(path)), len(text_of(path)),
+                      f"\n#[allow(unused_imports)]\nuse crate::sunrise_compat::{trait} as _;\n"))
+        if not (lib.parent / "sunrise_compat.rs").exists():
+            (lib.parent / "sunrise_compat.rs").write_bytes(SUNRISE_COMPAT.read_bytes())
+        if b"mod sunrise_compat;" not in text_of(lib):
+            edits.append((lib, len(text_of(lib)), len(text_of(lib)), "\n#[doc(hidden)]\nmod sunrise_compat;\n"))
+        shaped.append((path, span["byte_start"]))
+
     for diag in diagnostics:
         code = (diag.get("code") or {}).get("code", "")
         span = _span(diag, folder, root)
@@ -177,6 +239,9 @@ def fixes(diagnostics: list[dict], folder: Path, root: Path) -> list[tuple[Path,
         if not path:
             continue
         start, end = span["byte_start"], span["byte_end"]
+        if any(p == path and start <= at < end or (code == "E0061" and p == path and at == start)
+               for p, at in shaped):
+            continue
         source = text_of(path)
         expr = source[start:end].decode("utf-8", "replace")
         # rustc's own fix, where it is sure of it.
@@ -254,6 +319,13 @@ def fixes(diagnostics: list[dict], folder: Path, root: Path) -> list[tuple[Path,
                     init = source[stmt_start:line_end]
                     if re.search(rb"\.unwrap_or(?:_default\(\)|\(\"\"\))\s*$", init):
                         edits.append((path, line_end, line_end, ".to_owned()"))
+        elif code == "E0061" and (expr, _missing_argument(diag)) in NEW_ARGUMENTS:
+            value = NEW_ARGUMENTS[(expr, _missing_argument(diag))]
+            for s in (s for c in diag.get("children", []) for s in c.get("spans", [])):
+                new = s.get("suggested_replacement")
+                if new and _inside(s, folder, root) == path and new.count("/* ") == 1:
+                    edits.append((path, s["byte_start"], s["byte_end"], re.sub(r"/\* [^*]+ \*/", value, new)))
+                    break
         elif code in ("E0061", "E0050"):
             # Horizon's per-index `insert(host, tx, index, resource, amount)` is Sunrise's `insert_at` (its
             # `insert` is the old `insert_any`): a call with the old arity, or a handler's method with the old
@@ -290,6 +362,29 @@ def fixes(diagnostics: list[dict], folder: Path, root: Path) -> list[tuple[Path,
                             edits.append((path, len(before) - 1, end, ""))
                         else:
                             edits.append((path, start, end, "self as _"))
+        elif code == "E0659":
+            # `Name` is ambiguous between two glob imports, `mod_api::*` and one of the mod's own: Sunrise's API
+            # grew a name the mod already had. The mod was written before, so it meant its own, and an explicit
+            # import of it beside its glob settles the module. Nothing when neither or both globs are mod_api's.
+            m = re.search(r"`(\w+)` is ambiguous", diag["message"])
+            globs = []
+            for child in diag.get("children", []):
+                for s in child.get("spans", []):
+                    at = _inside(s, folder, root)
+                    if at:
+                        glob = text_of(at)[s["byte_start"]:s["byte_end"]].decode("utf-8", "replace")
+                        if glob.endswith("::*"):
+                            globs.append((at, s["byte_start"], glob[:-3]))
+            api = [g for g in globs if g[2] == "mod_api" or g[2].startswith("mod_api::")]
+            own = [g for g in globs if g not in api]
+            if m and len(api) == 1 and len(own) == 1:
+                at, glob_start, prefix = own[0]
+                data = text_of(at)
+                line = data.rfind(b"\n", 0, glob_start) + 1
+                head = re.fullmatch(rb"(\s*)((?:pub(?:\([\w:]+\))?\s+)?)use\s+", data[line:glob_start])
+                if head:
+                    indent, vis = head.group(1).decode(), head.group(2).decode()
+                    edits.append((at, line, line, f"{indent}{vis}use {prefix}::{m.group(1)};\n"))
         elif code == "E0614" and expr.startswith("*"):
             # `*pos` where `pos` is a value now.
             edits.append((path, start, end, expr[1:]))
