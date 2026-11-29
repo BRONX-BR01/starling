@@ -303,7 +303,9 @@ for it then, and a join you cancel still counts as a spawn for the spawner's eff
 near for the next attempt. A spawner's entity is a fresh spawn: no `entities_load` fires for it, and a lightning
 bolt it makes fires no `lightning_strike`. Spawners do not yet make the ender dragon (#7306), and
 an entity riding a spawned entity is kept only when it is a mob, a general type or a lightning bolt
-(#7307).
+(#7307). A fishing bobber spawner leaves no hook in the level, where vanilla keeps the ownerless hook
+until its first tick (#7448). The `entity_place` of an entity kept out of the level (a cancelled join, or
+nothing left resident) carries no source entity, where vanilla passes the entity itself.
 Trial spawners still spawn only types in the mob table.
 
 To keep a monster spawner running with no player near, or idle with one beside it, answer [`spawner_active`](https://github.com/sunrise-org/sunrise/blob/main/crates/sunrise-mod-vocab/src/hooks/spawner_active.rs).

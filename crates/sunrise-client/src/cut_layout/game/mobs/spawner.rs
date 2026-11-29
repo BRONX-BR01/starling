@@ -132,7 +132,7 @@ pub(crate) mod tests {
     const AT: (i32, i32, i32) = (8, 64, 8);
 
     /// A game from the prepared resources with the nine empty columns around `AT` resident and
-    /// the player 13 blocks above it: in the spawner's 16-block range, clear of a dragon's box.
+    /// the player 13 blocks above it: in the spawner's 16-block range.
     fn with_spawner_game(test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>)) {
         let root = crate::prepared_test_root::prepared_root(&[]);
         sunrise_gameplay::game::native_entity_refs::tests::with_game_at(root, |game| {
