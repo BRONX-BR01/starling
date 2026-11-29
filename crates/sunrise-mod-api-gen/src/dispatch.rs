@@ -556,15 +556,25 @@ pub(super) fn emit<'a>(
                         let scope = entity_server_scope.expect("checked is_some");
                         format!("entity_key({scope}.route_kind_key())")
                     }
+                    "& str" if table == "item" => {
+                        format!("item_key(super::content::registry_keys::item_key({key}))")
+                    }
+                    "& str" if table == "entity" => {
+                        format!(
+                            "entity_key(super::content::registry_keys::resolved_entity_type_key({key}))"
+                        )
+                    }
                     "& str" => format!("{table}(|| Some({key}))"),
                     "EntityRef" | "MobRef" | "UnspawnedMobRef" if table == "entity" => {
                         entity_kind_param = true;
-                        "entity(|| Some(__entity_kind))".to_owned()
+                        "entity_key(super::content::registry_keys::resolved_entity_type_key(__entity_kind))".to_owned()
                     }
                     "& mut GoalRegistrar < '_ >" | "& mut BehaviorRegistrar < '_ >"
                         if table == "entity" =>
                     {
-                        format!("entity(|| Some({key}.route_kind()))")
+                        format!(
+                            "entity_key(super::content::registry_keys::resolved_entity_type_key({key}.route_kind()))"
+                        )
                     }
                     "BlockEntityRef" if table == "block_entity" => {
                         let host = &host.as_ref().ok_or("block entity handle needs a Host")?.0;
@@ -572,7 +582,9 @@ pub(super) fn emit<'a>(
                     }
                     // An entity's type id need not be its block's: its own table.
                     "& ModBlockEntity" | "BlockEntityDataView < '_ >" => {
-                        format!("block_entity_kind(|| Some({key}.id()))")
+                        format!(
+                            "block_entity_kind_key(super::content::registry_keys::block_entity_type_key({key}.id()))"
+                        )
                     }
                     "BlockEntityClientScope < '_ >" | "BlockEntityClientReadScope < '_ >"
                         if table == "block_entity" =>
@@ -2371,7 +2383,15 @@ pub(super) fn emit<'a>(
                     .chain(dispatch_params[host_count..].iter().cloned())
                     .collect::<Vec<_>>()
                     .join(", ");
-                let lookup = part_selection(&format!("{table}(|| Some({part_key}))"));
+                let lookup = match part_kind {
+                    PartKind::Item => part_selection(&format!(
+                        "item_key(super::content::registry_keys::item_key({part_key}))"
+                    )),
+                    PartKind::Entity => part_selection(&format!(
+                        "entity_key(super::content::registry_keys::resolved_entity_type_key({part_key}))"
+                    )),
+                    _ => part_selection(&format!("{table}(|| Some({part_key}))")),
+                };
                 let part_step = plain_cancel_step(&cancel_invocation(&part_item, &listener_id));
                 let o = cancel_out.unwrap();
                 dispatch.push_str(&format!(
@@ -3958,7 +3978,9 @@ fn main() {{ game::run(); }}
         assert!(compact.contains("pubfndispatch_stacked_part_test_part(host:&mutdynServerHost,part_key:&str,value:u32,canceled:&mutbool)"));
         assert!(compact.contains("super::has_part_hook(HookId::StackedPartTest)"));
         assert!(compact.contains("super::parts(HookId::StackedPartTest,\"stacked_part_test\")"));
-        assert!(compact.contains("table.item(||Some(part_key))"));
+        assert!(
+            compact.contains("table.item_key(super::content::registry_keys::item_key(part_key))")
+        );
     }
 }
 fn contains_boundary(ty: &Type, names: &[&str]) -> bool {

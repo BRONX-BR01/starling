@@ -36,6 +36,19 @@ mod content {
                 _ => None,
             }
         }
+        pub(in crate::tests) fn block_entity_type_key(
+            _: &str,
+        ) -> Option<super::super::BlockEntityTypeKey> {
+            Some(super::super::BlockEntityTypeKey(0))
+        }
+        pub(in crate::tests) fn item_key(id: &str) -> Option<super::super::ItemKey> {
+            Some(super::super::ItemKey(Box::leak(
+                id.to_owned().into_boxed_str(),
+            )))
+        }
+        pub(in crate::tests) fn resolved_entity_type_key(_: &str) -> Option<u32> {
+            Some(0)
+        }
         pub(in crate::tests) fn effect_id(key: super::super::EffectKey) -> Option<&'static str> {
             match key.0 {
                 0 => Some("test:effect"),
@@ -495,20 +508,11 @@ impl Parts {
     ) -> &[&'static dyn BlockEntityPart] {
         &self.block_entities
     }
-    fn block_entity_kind<'k>(
-        &self,
-        _: impl FnOnce() -> Option<&'k str>,
-    ) -> &[&'static dyn BlockEntityPart] {
-        &self.block_entities
-    }
     fn block_entity_kind_key(
         &self,
         _: Option<BlockEntityTypeKey>,
     ) -> &[&'static dyn BlockEntityPart] {
         &self.block_entities
-    }
-    fn item<'k>(&self, _: impl FnOnce() -> Option<&'k str>) -> &[&'static dyn ItemPart] {
-        &self.items
     }
     fn item_key(&self, _: Option<ItemKey>) -> &[&'static dyn ItemPart] {
         &self.items
@@ -530,9 +534,6 @@ impl Parts {
     }
     fn fluid<'k>(&self, _: impl FnOnce() -> Option<&'k str>) -> &[&'static dyn FluidPart] {
         &self.fluids
-    }
-    fn entity<'k>(&self, _: impl FnOnce() -> Option<&'k str>) -> &[&'static dyn EntityPart] {
-        &self.entities
     }
     fn entity_key(&self, _: Option<u32>) -> &[&'static dyn EntityPart] {
         &self.entities

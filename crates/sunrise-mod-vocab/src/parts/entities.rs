@@ -19,16 +19,6 @@ where
 pub type EntityProvider<T, C = ()> = dyn EntityCapabilityProvider<T, C>;
 
 impl HookParts {
-    pub(crate) fn entity<'k>(
-        &self,
-        id: impl FnOnce() -> Option<&'k str>,
-    ) -> &[Attached<dyn EntityPart>] {
-        if self.entity_keys.is_empty() {
-            return &[];
-        }
-        let key = id().and_then(crate::content::registry_keys::resolved_entity_type_key);
-        self.entity_key(key)
-    }
     pub(crate) fn entity_key(
         &self,
         key: Option<crate::EntityTypeKey>,

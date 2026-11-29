@@ -878,7 +878,11 @@ mod lookup_context_tests {
         // Unresolved entity types keep an empty slot table (no string fallback).
         let entity_table = parts.for_hook(HookId::GeneralEntityTick).unwrap();
         assert!(entity_table.entity_keys.is_empty());
-        assert!(entity_table.entity(|| Some("probe:robot")).is_empty());
+        assert!(
+            entity_table
+                .entity_key(Some(crate::EntityTypeKey(0)))
+                .is_empty()
+        );
     }
 }
 

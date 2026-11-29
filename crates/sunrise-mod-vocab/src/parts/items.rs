@@ -150,22 +150,6 @@ pub struct ItemKeyError {
 }
 
 impl HookParts {
-    pub(crate) fn item<'k>(
-        &self,
-        id: impl FnOnce() -> Option<&'k str>,
-    ) -> &[Attached<dyn ItemPart>] {
-        if self.item_keys.is_empty() {
-            return &[];
-        }
-        let Some(id) = id() else {
-            return &[];
-        };
-        let names = crate::content::registry_keys::resolved_items()
-            .get()
-            .unwrap_or(&requested_keys().items);
-        let key = names.slots.get(id).copied().map(crate::ItemKey);
-        self.item_key(key)
-    }
     pub(crate) fn item_key(&self, key: Option<crate::ItemKey>) -> &[Attached<dyn ItemPart>] {
         key.and_then(|key| self.item_keys.get(key.0 as usize))
             .map_or(&[], Vec::as_slice)
@@ -225,7 +209,16 @@ pub fn item_listens(hook: HookId, id: &str) -> bool {
     }
     parts(hook, "item routing")
         .for_hook(hook)
-        .is_some_and(|table| !table.item(|| Some(id)).is_empty())
+        .is_some_and(|table| {
+            let key = crate::content::registry_keys::resolved_items()
+                .get()
+                .unwrap_or(&requested_keys().items)
+                .slots
+                .get(id)
+                .copied()
+                .map(crate::ItemKey);
+            !table.item_key(key).is_empty()
+        })
 }
 
 /// Registrar operations for items.

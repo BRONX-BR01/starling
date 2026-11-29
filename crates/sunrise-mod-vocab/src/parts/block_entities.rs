@@ -102,7 +102,16 @@ pub fn block_entity_type_listens(hook: HookId, id: &str) -> bool {
     has_part_hook(hook)
         && parts(hook, "block entity routing")
             .for_hook(hook)
-            .is_some_and(|table| !table.block_entity_kind(|| Some(id)).is_empty())
+            .is_some_and(|table| {
+                let key = resolved_block_entity_types()
+                    .get()
+                    .unwrap_or(&requested_keys().block_entity_types)
+                    .slots
+                    .get(id)
+                    .copied()
+                    .map(crate::BlockEntityTypeKey);
+                !table.block_entity_kind_key(key).is_empty()
+            })
 }
 
 /// Whether this block has a block entity Part subscribing to `hook`.
@@ -119,22 +128,6 @@ impl HookParts {
         id: impl FnOnce() -> Option<&'k str>,
     ) -> &[Attached<dyn BlockEntityPart>] {
         attached(&self.block_entities, id)
-    }
-    pub(crate) fn block_entity_kind<'k>(
-        &self,
-        id: impl FnOnce() -> Option<&'k str>,
-    ) -> &[Attached<dyn BlockEntityPart>] {
-        if self.block_entity_kind_keys.is_empty() {
-            return &[];
-        }
-        let Some(id) = id() else {
-            return &[];
-        };
-        let names = resolved_block_entity_types()
-            .get()
-            .unwrap_or(&requested_keys().block_entity_types);
-        let key = names.slots.get(id).copied().map(crate::BlockEntityTypeKey);
-        self.block_entity_kind_key(key)
     }
     pub(crate) fn block_entity_kind_key(
         &self,
