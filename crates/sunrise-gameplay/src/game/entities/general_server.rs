@@ -255,7 +255,7 @@ impl crate::game::ServerGame<'_> {
         }
         #[cfg(feature = "state-digest")]
         if crate::game::state_transcript::is_recording() {
-            for (_, row, _) in &extracted {
+            for (_, row, _, _) in &extracted {
                 crate::game::state_transcript::record_departure(
                     source_dim,
                     row.id,
