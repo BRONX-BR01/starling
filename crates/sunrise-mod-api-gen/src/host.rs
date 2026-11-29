@@ -288,6 +288,8 @@ pub(crate) struct Area {
     tables: BTreeMap<Tier, String>,
     /// Tiers carrying `#[server_only]` on the trait itself.
     server_only_tiers: std::collections::BTreeSet<Tier>,
+    /// Tiers carrying `#[doc(hidden)]` on the trait itself.
+    doc_hidden_tiers: std::collections::BTreeSet<Tier>,
 }
 
 impl Area {
@@ -366,11 +368,6 @@ fn area_tiers(camel: &str, file: syn::File) -> Result<BTreeMap<Tier, Vec<Entry>>
                 "unrecognised trait `{name}`: expected `{camel}<Host|ServerHost|ClientHost|Backend|ClientBackend|BackendMut|ClientBackendMut>` or an explicitly listed draw context or service"
             ));
         };
-        if tier.backend() && !has_doc_hidden(&item.attrs) {
-            return Err(format!(
-                "handle backend trait `{name}` must carry `#[doc(hidden)]` so it does not leak into the public API surface"
-            ));
-        }
         let entries = item
             .items
             .into_iter()
@@ -432,6 +429,45 @@ fn server_only_tiers(camel: &str, file: &syn::File) -> std::collections::BTreeSe
     set
 }
 
+/// Tiers carrying `#[doc(hidden)]` on the trait declaration itself.
+fn doc_hidden_tiers(camel: &str, file: &syn::File) -> std::collections::BTreeSet<Tier> {
+    let mut set = std::collections::BTreeSet::new();
+    for item in &file.items {
+        let Item::Trait(item) = item else { continue };
+        if !has_doc_hidden(&item.attrs) {
+            continue;
+        }
+        let name = item.ident.to_string();
+        if let Some(tier) = Tier::ALL
+            .into_iter()
+            .find(|tier| name == format!("{camel}{}", tier.suffix()))
+        {
+            set.insert(tier);
+        }
+    }
+    set
+}
+
+/// Every handle backend trait in the head tree must carry `#[doc(hidden)]` so it does not leak
+/// into the public API surface. Kept out of [`load`] so catalog readers stay permissive when
+/// auditing an older base tree.
+pub(crate) fn check_backend_visibility(root: &Path, areas: &[Area]) -> Result<(), String> {
+    let dir = root.join(DIRECTORY);
+    for area in areas {
+        for &tier in area.tiers.keys() {
+            if tier.backend() && !area.doc_hidden_tiers.contains(&tier) {
+                let path = dir.join(format!("{}.rs", area.stem));
+                let name = area.trait_name(tier);
+                return Err(format!(
+                    "{}: handle backend trait `{name}` must carry `#[doc(hidden)]` so it does not leak into the public API surface",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The area files, sorted by name, as the catalog's are.
 pub(crate) fn load(root: &Path) -> Result<Vec<Area>, String> {
     load_tracked(root, &mut crate::Inputs::default())
@@ -450,6 +486,7 @@ pub(crate) fn load_tracked(root: &Path, inputs: &mut crate::Inputs) -> Result<Ve
         let tables =
             table_backends(&camel, &file).map_err(|e| format!("{}: {e}", path.display()))?;
         let server_only_tiers = server_only_tiers(&camel, &file);
+        let doc_hidden_tiers = doc_hidden_tiers(&camel, &file);
         let tiers = area_tiers(&camel, file).map_err(|e| format!("{}: {e}", path.display()))?;
         areas.push(Area {
             stem,
@@ -457,6 +494,7 @@ pub(crate) fn load_tracked(root: &Path, inputs: &mut crate::Inputs) -> Result<Ve
             tiers,
             tables,
             server_only_tiers,
+            doc_hidden_tiers,
         });
     }
     Ok(areas)
@@ -2363,6 +2401,7 @@ mod tests {
             tiers: BTreeMap::new(),
             tables: BTreeMap::new(),
             server_only_tiers: std::collections::BTreeSet::new(),
+            doc_hidden_tiers: std::collections::BTreeSet::new(),
         };
         assert_eq!(
             goal_view(&[], &[(&area, Tier::Backend, &method)], &[], false),
@@ -2499,6 +2538,7 @@ mod tests {
             ]),
             tables: BTreeMap::from([(Tier::Backend, "crate::game::Tables".into())]),
             server_only_tiers: Default::default(),
+            doc_hidden_tiers: Default::default(),
         };
         let forwards = render_forwarders(&forwarder_plan(&[area]).unwrap(), None).unwrap();
         let fixture = tempfile::tempdir().unwrap();
@@ -2675,7 +2715,7 @@ fn main() {{
     #[test]
     fn an_area_file_reads_its_tier_traits() {
         let file = syn::parse_str(
-            "pub trait ItemsHost { fn a(&self); } #[doc(hidden)] pub trait ItemsBackendMut { fn b(&mut self); }",
+            "pub trait ItemsHost { fn a(&self); } pub trait ItemsBackendMut { fn b(&mut self); }",
         )
         .unwrap();
         let tiers = area_tiers("Items", file).unwrap();
@@ -2687,27 +2727,37 @@ fn main() {{
     }
 
     #[test]
-    fn handle_backend_traits_must_be_doc_hidden() {
+    fn reader_accepts_unhidden_backend_traits_and_head_check_refuses_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let host_dir = root.join(DIRECTORY);
+        fs::create_dir_all(&host_dir).unwrap();
+        let file_path = host_dir.join("items.rs");
+
         for name in [
             "ItemsBackend",
             "ItemsBackendMut",
             "ItemsClientBackend",
             "ItemsClientBackendMut",
         ] {
-            let visible = syn::parse_str(&format!("pub trait {name} {{ fn f(&self); }}")).unwrap();
-            let error = area_tiers("Items", visible).err().unwrap();
+            fs::write(&file_path, format!("pub trait {name} {{ fn f(&self); }}\n")).unwrap();
+            let areas = load(root).unwrap();
+            let error = check_backend_visibility(root, &areas).unwrap_err();
             assert!(error.contains(name), "{error}");
             assert!(error.contains("#[doc(hidden)]"), "{error}");
 
-            let hidden = syn::parse_str(&format!(
-                "#[doc(hidden)] pub trait {name} {{ fn f(&self); }}"
-            ))
+            fs::write(
+                &file_path,
+                format!("#[doc(hidden)] pub trait {name} {{ fn f(&self); }}\n"),
+            )
             .unwrap();
-            assert!(area_tiers("Items", hidden).is_ok(), "{name}");
+            let areas = load(root).unwrap();
+            assert!(check_backend_visibility(root, &areas).is_ok(), "{name}");
         }
         for name in ["ItemsHost", "ItemsServerHost", "ItemsClientHost"] {
-            let visible = syn::parse_str(&format!("pub trait {name} {{ fn f(&self); }}")).unwrap();
-            assert!(area_tiers("Items", visible).is_ok(), "{name}");
+            fs::write(&file_path, format!("pub trait {name} {{ fn f(&self); }}\n")).unwrap();
+            let areas = load(root).unwrap();
+            assert!(check_backend_visibility(root, &areas).is_ok(), "{name}");
         }
     }
 
@@ -2782,6 +2832,7 @@ fn main() {{
             tiers: BTreeMap::new(),
             tables: BTreeMap::new(),
             server_only_tiers: BTreeSet::new(),
+            doc_hidden_tiers: BTreeSet::new(),
         };
         let code = goal_view(&[], &[(&area, Tier::Backend, &method)], &[], true).unwrap();
         assert!(code.contains(
@@ -2794,6 +2845,7 @@ fn main() {{
     fn every_area_file_of_the_checkout_loads() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let areas = load(&root).unwrap();
+        check_backend_visibility(&root, &areas).unwrap();
         assert!(areas.iter().any(|area| area.stem == "config"));
         assert!(
             areas
