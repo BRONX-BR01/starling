@@ -1538,11 +1538,9 @@ one, where vanilla gives the `by` one.
   start of the next tick, as in vanilla. Call it when what clients show changes, not for every tick's progress: a menu's
   data slots carry that.
 
-- `entity_leave_level(dimension, entity, kind)` (v4), an entity leaving a level on either logical side (NeoForge's
-  `EntityLeaveLevelEvent`, vanilla's `EntityCallbacks.onTrackingEnd`): on `HostSide::Server`, removed for any reason or
-  its chunk unloading (not the entities still loaded when the server stops); on `HostSide::Client`, removed from the
-  client level (`RemoveEntities`, level replacement on dimension change, or disconnect). It only hears; check `host`
-  (`HostSide::Server` vs `HostSide::Client`) and `kind`.
+- `entity_leave_level(dimension, entity, kind)` (v4), an entity leaving a level on either logical side (NeoForge's `EntityLeaveLevelEvent`, vanilla's `EntityCallbacks.onTrackingEnd`):
+  on `HostSide::Server`, removed for any reason or its chunk unloading (not the entities still loaded when the server stops); on `HostSide::Client`, removed from the client level
+  (`RemoveEntities`, level replacement on dimension change, or disconnect). It only hears; check `host` (`HostSide::Server` vs `HostSide::Client`) and `kind`.
 
 - Fluid tanks on a mod block's block entity, in millibuckets (a bucket is a thousand). `r.block_fluids(&block, tanks)` registers `ModFluidTanks`, as `r.block_container(&block, container)` registers slots: each tank's capacity, the
   tanks each face reaches, and which a fill may reach and a drain may take; the tanks' contents live in the entity's saved compound under

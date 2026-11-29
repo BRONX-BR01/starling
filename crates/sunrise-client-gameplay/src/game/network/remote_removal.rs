@@ -1,6 +1,7 @@
 //! Removing entities a server dropped (`RemoveEntities`), out of remote.rs,
 //! which may not grow.
 use crate::game::ClientGame;
+use sunrise_gameplay_common::game::native_hooks::entity_leave_level::GameHooks as _;
 
 impl ClientGame<'_> {
     pub fn remove_entity(&mut self, id: i32) {

@@ -314,19 +314,6 @@ impl crate::game::ClientGame<'_> {
     pub(crate) fn native_client_level_unload(&mut self, dimension: &str) {
         self.fire_client_level_unload(dimension);
     }
-    /// An entity left the client level `dimension` (NeoForge's `EntityLeaveLevelEvent`,
-    /// `ClientLevel.EntityCallbacks.onTrackingEnd`): fired after the entity has been removed
-    /// from the client level's lists (`RemoveEntities`, level replacement, or disconnect).
-    pub(in crate::game) fn native_entity_leave_level(
-        &mut self,
-        dimension: &str,
-        entity: u32,
-        kind: &str,
-    ) {
-        sunrise_gameplay_common::game::native_hooks::fire::FireHooks::fire_entity_leave_level(
-            self, dimension, entity, kind,
-        );
-    }
     /// Render-thread notification after a resource-pack reload has applied successfully.
     /// Atlas, models, renderer and client caches already refer to the new resources.
     /// Selection/F3+T and server-pack reloads share this point; initial startup does not
