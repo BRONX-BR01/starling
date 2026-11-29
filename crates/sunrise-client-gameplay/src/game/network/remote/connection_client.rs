@@ -218,13 +218,6 @@ impl crate::game::ClientGame<'_> {
         )
     }
     // handle_command_suggestions: remote/commands.rs
-    /// Another player of this level, whose copy passes every click (`Player.interactOn`).
-    pub(in crate::game::client_side) fn is_level_player(&self, id: i32) -> bool {
-        self.client
-            .remote
-            .as_ref()
-            .is_some_and(|r| r.level_players.contains_key(&id))
-    }
     /// The Disconnected screen just shown offers to connect again when the answer to the
     /// connection's end asked to: its line, or the connection on the next frame (`follow_retry`)
     /// when it is due at once.
@@ -347,6 +340,7 @@ impl crate::game::ClientGame<'_> {
             r.chunk_format =
                 Arc::new(ChunkFormat::new(&r.dimension, biomes, bits).in_column(column));
             r.registries = registries;
+            r.refresh_fire_damage();
             r.variants = variants;
             r.biome_keys = biome_keys;
             r.resolve_clocks();
