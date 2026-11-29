@@ -11,7 +11,6 @@ use crate::game::ClientGame;
 use crate::game::host::draw::GameWorldDrawContext;
 use glam::{Mat4, Vec3};
 use mod_api::client::hud_layout::PoseOp;
-use mod_api::prelude::ClientTextClientHost as _;
 use mod_api::{
     ClientHost, DrawError, GuiCanvas, GuiDrawError, Text, TextMeshError, TextMeshRef,
     WorldDrawContext, WorldTextOptions,

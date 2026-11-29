@@ -611,11 +611,11 @@ pub(in crate::game) struct PreparedItem {
 pub(in crate::game) type PreparedItemStorage = OwnedSlots<PreparedItem>;
 
 /// The live prepared item `handle` names, resolved under the current resources.
-fn prepared_item<'s>(
-    storage: &'s PreparedItemStorage,
+fn prepared_item(
+    storage: &PreparedItemStorage,
     handle: PreparedItemRef,
     resource_generation: u64,
-) -> Result<&'s PreparedItem, ModelError> {
+) -> Result<&PreparedItem, ModelError> {
     let fields = handle.fields();
     storage
         .get(fields.generation, fields.slot)
