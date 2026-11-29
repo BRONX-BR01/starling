@@ -210,21 +210,20 @@ impl<T: ?Sized + 'static> BlockProviders<T> {
         })
     }
 
-    pub(crate) fn present(&self, view: &dyn LevelHost, game: bool) -> bool {
-        !matches!(
-            self.resolve(game, false, |provider| {
-                let mut found = false;
-                provider.provide(
-                    view,
-                    self.site.at,
-                    self.site.state,
-                    self.site.entity,
-                    &mut BlockCapabilityOffer::presence(&mut found),
-                );
-                found.then_some(())
-            }),
-            Answer::Nobody
-        )
+    /// Who answers first in [`LevelRef::capability`]'s order, the game's slot answering when
+    /// `game`, asking each provider for presence only, so no handler is constructed.
+    pub(crate) fn presence(&self, view: &dyn LevelHost, game: bool) -> Answer<()> {
+        self.resolve(game, false, |provider| {
+            let mut found = false;
+            provider.provide(
+                view,
+                self.site.at,
+                self.site.state,
+                self.site.entity,
+                &mut BlockCapabilityOffer::presence(&mut found),
+            );
+            found.then_some(())
+        })
     }
 
     fn resolve<R>(

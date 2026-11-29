@@ -328,7 +328,16 @@ impl<'g, G: crate::game::SideGame<'g>> LevelHost for ReadLevel<'_, 'g, G> {
             pos,
             side,
         })?;
-        Some(mod_api::__private::energy_capability_present(self, site))
+        let world = self.world();
+        let [x, y, z] = pos;
+        let game = crate::game::machine_containers::builtin_energy(
+            world,
+            pos,
+            world.block(x, y, z),
+            false,
+            side,
+        );
+        mod_api::__private::energy_capability_present(self, site, game)
     }
     #[inline]
     fn container_size(&self, at: mod_api::BlockSide) -> Option<usize> {

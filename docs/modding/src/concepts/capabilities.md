@@ -35,6 +35,8 @@ Coverage queries see built-ins and registrations so far, including earlier decla
 same mod. They do not run future callbacks or promise that a provider will answer at a specific
 position or face. A read-only item or energy probe distinguishes an offer, no offer and an unavailable
 position. It does not load chunks or open loot; a client probes its local view, not the server's.
+A declared energy buffer is known only on the server, so a client's energy probe answers
+unavailable where that buffer would decide.
 Look up a neighbour again on the next tick, or use a
 [kept capability](capabilities/keeping-a-block-capability.md) to handle invalidation explicitly.
 

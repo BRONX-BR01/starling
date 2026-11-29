@@ -385,10 +385,18 @@ impl mod_api::LevelHost for FireOddsLevel<'_> {
     ) -> Option<bool> {
         let level = self.base.fire_api_level()?;
         let at = mod_api::BlockSide { level, pos, side };
-        let site = self
-            .base
-            .fire_capability_site(at, self.block_entity_removed(pos))?;
-        Some(mod_api::__private::energy_capability_present(self, site))
+        let removed = self.block_entity_removed(pos);
+        let site = self.base.fire_capability_site(at, removed)?;
+        let world = self.base.fire_world();
+        let [x, y, z] = pos;
+        let game = crate::game::machine_containers::builtin_energy(
+            world,
+            pos,
+            world.block(x, y, z),
+            removed,
+            side,
+        );
+        mod_api::__private::energy_capability_present(self, site, game)
     }
     #[inline]
     fn block_entity(&self, pos: [i32; 3]) -> Option<mod_api::BlockEntityRef> {
@@ -535,10 +543,11 @@ impl mod_api::LevelHost for super::GameLevel<'_> {
         let level = self.api_level?;
         let [x, y, z] = pos;
         let at = mod_api::BlockSide { level, pos, side };
-        let site = self
-            .containers()
-            .capability_site(at, self.world.block(x, y, z), false)?;
-        Some(mod_api::__private::energy_capability_present(self, site))
+        let state = self.world.block(x, y, z);
+        let site = self.containers().capability_site(at, state, false)?;
+        let game =
+            crate::game::machine_containers::builtin_energy(self.world, pos, state, false, side);
+        mod_api::__private::energy_capability_present(self, site, game)
     }
     #[inline]
     fn block_entity(&self, pos: [i32; 3]) -> Option<mod_api::BlockEntityRef> {
@@ -1172,7 +1181,14 @@ impl<
             state,
             preview.is_some(),
         )?;
-        Some(mod_api::__private::energy_capability_present(self, site))
+        let game = crate::game::machine_containers::builtin_energy(
+            self.level.world,
+            pos,
+            state,
+            preview.is_some(),
+            side,
+        );
+        mod_api::__private::energy_capability_present(self, site, game)
     }
     fn block_entity(&self, pos: [i32; 3]) -> Option<mod_api::BlockEntityRef> {
         // A block the preview changed has no block entity left.

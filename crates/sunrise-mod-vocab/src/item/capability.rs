@@ -49,8 +49,6 @@ pub struct BlockCapabilitySite {
     pub(crate) kind: Option<BlockEntityTypeKey>,
     /// Whether the game offers its own item handler at this site.
     pub(crate) builtin_items: bool,
-    /// Whether the game offers its own energy handler at this site.
-    pub(crate) builtin_energy: bool,
 }
 
 impl BlockCapabilitySite {
@@ -69,15 +67,7 @@ impl BlockCapabilitySite {
             entity,
             kind,
             builtin_items,
-            builtin_energy: false,
         }
-    }
-
-    /// Record that the game offers its own energy handler at this site, as
-    /// [`ENERGY`](crate::ENERGY)'s default would answer it. Sites start without one.
-    pub fn with_builtin_energy(mut self, builtin_energy: bool) -> Self {
-        self.builtin_energy = builtin_energy;
-        self
     }
 }
 
@@ -119,7 +109,7 @@ impl<'a, T: ?Sized> BlockCapabilityOffer<'a, T> {
 /// Project the first answer into a presence result without constructing any handler.
 pub fn item_capability_present(view: &dyn LevelHost, site: BlockCapabilitySite) -> bool {
     BlockProviders::at(&ITEMS, site).map_or(site.builtin_items, |providers| {
-        providers.present(view, site.builtin_items)
+        !matches!(providers.presence(view, site.builtin_items), Answer::Nobody)
     })
 }
 

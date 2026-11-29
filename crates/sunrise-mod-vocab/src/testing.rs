@@ -735,7 +735,8 @@ impl crate::LevelHost for FakeHost {
             self,
             at,
             &mut |view, site| {
-                answer = Some(crate::__private::energy_capability_present(view, site));
+                let game = crate::prelude::FluidsEnergyBackend::energy_amount(self, at).is_some();
+                answer = crate::__private::energy_capability_present(view, site, Some(game));
             },
         )
         .ok()?;
@@ -767,11 +768,9 @@ impl crate::prelude::LevelBlocksBackend for FakeHost {
                 )
             });
         let builtin_items = crate::prelude::ItemsBackend::container_size(self, at).is_some();
-        let builtin_energy = crate::prelude::FluidsEnergyBackend::energy_amount(self, at).is_some();
         visit(
             self,
-            crate::BlockCapabilitySite::new(at, state, resident, builtin_items)
-                .with_builtin_energy(builtin_energy),
+            crate::BlockCapabilitySite::new(at, state, resident, builtin_items),
         );
         Ok(())
     }

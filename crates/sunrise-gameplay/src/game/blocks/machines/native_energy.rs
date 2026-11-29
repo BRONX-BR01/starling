@@ -7,6 +7,7 @@ use crate::game::ServerGame;
 use mod_api::{BlockSide, TransactionContext};
 use std::sync::Arc;
 use sunrise_core::nbt::{Compound, JavaString, Tag};
+use sunrise_gameplay_common::game::machine_containers::mod_energy_buffer;
 use sunrise_level::containers::{BlockEntity, ModEnergyBuffer};
 
 /// The amount in `nbt`: the int `energy`, as `SimpleEnergyHandler` saves it;
@@ -42,18 +43,15 @@ impl ServerGame<'_> {
             return None;
         }
         let [x, y, z] = at.pos;
-        let buffer = self
-            .common
-            .world
-            .block_entities
-            .mod_energy(self.common.world.block(x, y, z).0)?;
-        let reached = at.side.is_none_or(|face| {
-            buffer.insert_faces[face as usize] || buffer.extract_faces[face as usize]
-        });
-        match self.common.world.block_entities.get(&(x, y, z)) {
-            Some(BlockEntity::Mod(m)) if reached => Some((Arc::clone(buffer), read_energy(&m.nbt))),
-            _ => None,
-        }
+        let world = &self.common.world;
+        let (buffer, entity) = mod_energy_buffer(
+            world,
+            world.block(x, y, z),
+            world.block_entities.get(&(x, y, z)),
+            at.side,
+        )
+        .flatten()?;
+        Some((Arc::clone(buffer), read_energy(&entity.nbt)))
     }
     /// What the buffer at `at` takes (`insert`) or gives of up to `amount` through its side,
     /// written into its block entity, saved with its chunk and kept by the transaction.
@@ -204,12 +202,17 @@ mod tests {
                 .registry
                 .default_state("minecraft:stone")
                 .unwrap();
+            // Neither a fill nor a drain by the bottom.
+            let mut faces = [true; 6];
+            faces[Direction::Down as usize] = false;
+            let declared = ModEnergyBuffer {
+                insert_faces: faces,
+                extract_faces: faces,
+                ..buffer(1000, 1000, 1000)
+            };
             game.world
                 .block_entities
-                .set_mod_energy(FxHashMap::from_iter([(
-                    block.0,
-                    Arc::new(buffer(1000, 1000, 1000)),
-                )]));
+                .set_mod_energy(FxHashMap::from_iter([(block.0, Arc::new(declared))]));
             let pos = [0, 64, 0];
             assert_eq!(
                 game.level_set_block(level, pos, block, BlockUpdateFlags::NEIGHBORS),
@@ -233,13 +236,16 @@ mod tests {
                 game.entity(14).unwrap(),
                 game.entity(15).unwrap(),
             );
-            // A level view asks presence without a host or a handler: the buffer answers from
-            // every side, a neighbouring air block and an unloaded column do not.
+            // A level view asks presence without a host or a handler, by the same buffer rule
+            // as acquisition: the buffer answers unsided and from every side but the bottom; a
+            // neighbouring air block and an unloaded column do not.
             use mod_api::LevelHost as _;
             use sunrise_gameplay_common::game::GameGameExt1 as _;
             for (at, side, expected) in [
                 (pos, None, Some(true)),
                 (pos, Some(Direction::Up), Some(true)),
+                (pos, Some(Direction::North), Some(true)),
+                (pos, Some(Direction::Down), Some(false)),
                 ([1, 64, 0], None, Some(false)),
                 ([16, 64, 0], None, None),
             ] {
@@ -250,6 +256,11 @@ mod tests {
                         "{at:?} {side:?}"
                     );
                 });
+                if expected.is_some() {
+                    let host: &mut dyn ServerHost = &mut *game;
+                    let acquired = level.capability(host, &ENERGY, at, side).is_some();
+                    assert_eq!(Some(acquired), expected, "{at:?} {side:?}");
+                }
             }
             let host: &mut dyn ServerHost = game;
             assert!(pig.capability(host, &ENTITY_ENERGY, None).is_none());

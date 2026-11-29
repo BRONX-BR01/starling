@@ -112,13 +112,23 @@ pub const ENERGY: CapabilityKey<dyn EnergyHandler> = CapabilityKey {
 };
 
 /// Project the first [`ENERGY`] answer into a presence result without constructing any handler.
+/// `game` is whether the game's own buffer answers at `site`, `None` where the view cannot tell
+/// (a client has no declared buffers). Then the providers ahead of the game's slot are still
+/// asked, and the answer is `None` only when the game's slot is reached: no provider after it is
+/// asked, as acquisition would not ask one when the game answers.
 pub fn energy_capability_present(
     view: &dyn crate::LevelHost,
     site: crate::BlockCapabilitySite,
-) -> bool {
-    crate::BlockProviders::at(&ENERGY, site).map_or(site.builtin_energy, |providers| {
-        providers.present(view, site.builtin_energy)
-    })
+    game: Option<bool>,
+) -> Option<bool> {
+    let Some(providers) = crate::BlockProviders::at(&ENERGY, site) else {
+        return game;
+    };
+    match providers.presence(view, game.unwrap_or(true)) {
+        crate::Answer::Mod(..) => Some(true),
+        crate::Answer::Game => game,
+        crate::Answer::Nobody => Some(false),
+    }
 }
 
 /// Energy held by an item, as NeoForge 26.3's `Capabilities.Energy.ITEM`: a handler for the item at
