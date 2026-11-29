@@ -646,8 +646,7 @@ pub use list_borrows::entity_lists_of;
 pub use list_borrows::{borrow_level_list, borrow_lists};
 #[allow(unused_imports)]
 pub use projection::{
-    DragonPartRef, EntityProjection, common_saved_uuid, extents_aabb, knot_bounds,
-    with_common_entity_projection,
+    DragonPartRef, EntityProjection, extents_aabb, knot_bounds, with_common_entity_projection,
 };
 #[doc(hidden)]
 #[macro_export]
@@ -1425,9 +1424,8 @@ impl Entity for Projectile {
     fn piston_slime_bounce(&mut self, movement: Direction) {
         Projectile::piston_slime_bounce(self, movement);
     }
-    fn is_pickable(&self) -> bool {
-        super::deflect_common::attackable(self)
-    }
+    // `Projectile.isPickable` reads the level's bound `#minecraft:redirectable_projectile`,
+    // which this trait cannot see: it is `HeldItemsGameExt1::projectile_is_pickable`.
 }
 
 impl Entity for Rocket {

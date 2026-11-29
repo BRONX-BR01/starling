@@ -560,6 +560,12 @@ impl crate::game::ServerGame<'_> {
         let (id, join) = (hook.id, hook.join);
         let damage = self.retrieve_hook_extracted(rod, &mut hook);
         self.common.hook.retire_extracted(id, join);
+        crate::game::record_departure!(
+            self.common.dim,
+            id,
+            "minecraft:fishing_bobber",
+            Some("discarded")
+        );
         damage
     }
     pub fn retrieve_hook_extracted(&mut self, rod: &ItemStack, hook: &mut Hook) -> u32 {
@@ -985,6 +991,12 @@ impl crate::game::ServerGame<'_> {
             }
             None => {
                 self.common.hook.retire_extracted(id, join);
+                crate::game::record_departure!(
+                    self.common.dim,
+                    id,
+                    "minecraft:fishing_bobber",
+                    Some("discarded")
+                );
                 None
             }
         }
@@ -993,6 +1005,7 @@ impl crate::game::ServerGame<'_> {
     pub fn tick_fishing(&mut self) {
         if let Some((id, from, to)) = self.with_extracted_hook(|game, hook| {
             let (id, from) = (hook.id, hook.position);
+            crate::game::record_turn!(game.common.dim, id, "minecraft:fishing_bobber", None);
             let hook = game.tick_fishing_extracted(hook)?;
             let to = hook.position;
             Some((hook, (id, from, to)))
@@ -1842,8 +1855,9 @@ use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(in crate::game) mod tests {
+    #[cfg(test)]
     use super::{Hook, cast_direction, entity_hit_margin, first_entity_hit, pull_item, rebound};
 
     /// `fishing_medium`'s surface: a bobber is in the medium below `floor(surface) + 1`, and a
@@ -2080,8 +2094,12 @@ pub(in crate::game) mod tests {
         }
     }
 
-    use sunrise_core::geometry::{Aabb, Vec3};
+    #[cfg(test)]
+    use sunrise_core::geometry::Aabb;
+    use sunrise_core::geometry::Vec3;
+    #[cfg(test)]
     use sunrise_items::items::ItemStack;
+    #[cfg(test)]
     use sunrise_sim::entities::ItemEntity;
 
     #[test]
@@ -2135,6 +2153,7 @@ pub(in crate::game) mod tests {
             ground: sunrise_world::ground_support::GroundState::from_ground_flag(true),
             vertical_collision: false,
             age: 0,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,

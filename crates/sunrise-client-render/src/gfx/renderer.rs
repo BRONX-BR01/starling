@@ -424,12 +424,21 @@ pub struct Renderer {
     pub(crate) hdr_lighting_setting: bool,
     /// The shader pack's post-processing, and the dimension (legacy id) it was loaded for.
     pub(crate) pack_post: Option<(i32, Option<pack_post::PackPost>)>,
+    /// How many shader-pack builds have been installed to run (`install_shader_pack`): the
+    /// running one's number (`running_shader_pack`).
+    pub(crate) pack_builds: u64,
     /// A `shaders/` pack whose pipelines build on a thread of their own (`load_shader_pack`).
     pub(crate) pack_loading: Option<PackLoading>,
     /// Pack builds dropped before they ended, joined before the renderer goes.
     pub(crate) retired_pack_builds: super::RetiredPackBuilds,
-    /// Counts shader packs loaded, switched or turned off (`ShaderPackState::generation`).
+    /// Counts shader packs loaded, switched or turned off (`ShaderPackState::generation`),
+    /// continuing the count of the renderer this one replaced (`continue_pack_generation`).
     pub(crate) pack_generation: u32,
+    /// Free for a test to set, to tell this renderer from the one that replaces it: every new
+    /// renderer starts at 0 and nothing else writes it.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub test_mark: u32,
     /// Time the shader pack's passes on the GPU (F3, or a capture made with `--gpu`).
     pub(crate) pass_timing: bool,
     /// Times the parts of passes too (`set_pass_detail`).

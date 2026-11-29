@@ -831,6 +831,7 @@ fn stock_menu_data_sync_round_trips_above_255_and_enforces_signed_short_boundary
                 guest.dimension = "minecraft:overworld".into();
                 guest.menu = Some(Menu {
                     window: 1,
+                    active_chest: None,
                     kind: 2,
                     pos: Some(pos),
                     slots: Slots::Block(pos),
@@ -933,6 +934,7 @@ fn player_slots_follow_the_container_slots_in_menu_order() {
                 owner: "test",
                 slots: 2,
                 player_inventory,
+                player_equipment: false,
                 data_slots: 0,
                 owned_slots: None,
                 results: vec![],

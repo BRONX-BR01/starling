@@ -94,6 +94,7 @@ fn setup(game: &mut sunrise_gameplay::game::ServerGame<'_>) -> &'static ModMenuT
         owner: "test",
         slots: 37,
         player_inventory: true,
+        player_equipment: false,
         data_slots: 0,
         owned_slots: None,
         results: vec![],
@@ -145,6 +146,7 @@ fn setup(game: &mut sunrise_gameplay::game::ServerGame<'_>) -> &'static ModMenuT
     guest.loaded = true;
     guest.menu = Some(HubMenu {
         window: WINDOW,
+        active_chest: None,
         kind: 0,
         registry_id: t.id.into(),
         pos: Some(STATION),
@@ -410,6 +412,7 @@ fn menu_links_keep_past_sixty_four_and_preserve_order_without_duplicates_or_self
                 owner: "test",
                 slots: 80,
                 player_inventory: true,
+                player_equipment: false,
                 data_slots: 0,
                 owned_slots: None,
                 results: vec![],

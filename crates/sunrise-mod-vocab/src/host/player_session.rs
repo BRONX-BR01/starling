@@ -75,6 +75,18 @@ pub trait PlayerSessionBackend {
     /// The brand borrows the host.
     fn player_client_brand(&self, player: PlayerRef) -> Option<&str>;
     /// Side: server.
+    /// Whether the player's connection completed Sunrise's `sunrise:payloads` negotiation
+    /// (`ConnectionType::Sunrise`) or did not (`ConnectionType::Other`), mirroring NeoForge's
+    /// `ICommonPacketListener.getConnectionType()`.
+    ///
+    /// `Sunrise` is returned only when Sunrise's negotiation ran and matched — never from the
+    /// self-declared `minecraft:brand` string ([`PlayerRef::client_brand`]). Kept across
+    /// reconfiguration until a new negotiation completes, kept for disconnect callbacks
+    /// (`player_logged_out`), and displaced online players keep theirs. Returns `None` on a
+    /// client, before the first negotiation finishes, for a stale or offline player, or for a
+    /// connectionless fake player.
+    fn player_connection_type(&self, player: PlayerRef) -> Option<ConnectionType>;
+    /// Side: server.
     /// A shared snapshot, in announcement order, of the plugin channels the client announced
     /// with `minecraft:register` and has not withdrawn with `minecraft:unregister`, during
     /// configuration and play (Bukkit's `Player.getListeningPluginChannels`). Malformed
