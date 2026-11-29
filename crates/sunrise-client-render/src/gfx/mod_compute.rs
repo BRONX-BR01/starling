@@ -672,12 +672,19 @@ mod tests {
                 })
             },
         );
+        let sub = set.built()[1]
+            .as_ref()
+            .expect("the subgroup compute shader t:sub should translate");
+        assert!(
+            sub.shader.uses_subgroup,
+            "t:sub should be marked as using subgroup operations"
+        );
         let mut compute = ModCompute::default();
         compute.build(&device, &set);
         let subgroup = device.features().contains(wgpu::Features::SUBGROUP);
         assert_eq!(
             set.resolve(&Identifier::parse("t:sub").unwrap()).is_ok(),
-            set.built()[1].is_some() && subgroup,
+            subgroup,
             "adapter subgroup support: {}",
             adapter.features().contains(wgpu::Features::SUBGROUP)
         );
