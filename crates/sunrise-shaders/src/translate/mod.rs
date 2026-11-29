@@ -5133,38 +5133,81 @@ in VertexData {{ {member} }} vIn;
             .stack_size(SHADER_PACK_STACK_BYTES)
             .spawn(|| {
                 let limit = naga::front::glsl::MAX_RECURSION_DEPTH as usize;
-                // 1. Parentheses at the parser recursion boundary (`parse_statement` takes 1).
-                let parens = format!(
-                    "#version 120\nvoid main() {{\n    float x = {}1.0{};\n    gl_FragColor = vec4(x);\n}}\n",
-                    "(".repeat(limit - 1),
-                    ")".repeat(limit - 1),
-                );
-                // 2. Left-associative binary chain at the HIR height boundary.
-                let chain = format!(
-                    "#version 120\nvoid main() {{\n    float x = 0.001;\n    float y = x{};\n    gl_FragColor = vec4(y);\n}}\n",
-                    " + x".repeat(limit),
-                );
-                // 3. Nested `do` statements at the parser statement boundary: the innermost
-                // `gl_FragColor = vec4(1.0);` takes 3 levels (`parse_statement`,
-                // `parse_assignment` for `=`, and `parse_function_call_args` for `vec4(1.0)`).
-                let nested_do = format!(
-                    "#version 120\nvoid main() {{\n    {}gl_FragColor = vec4(1.0);{}\n}}\n",
-                    "do ".repeat(limit - 3),
-                    " while (false);".repeat(limit - 3),
-                );
-                for (case, fragment) in [
-                    ("parens", &parens),
-                    ("chain", &chain),
-                    ("nested_do", &nested_do),
-                ] {
-                    let built = program(
-                        &[("composite.vsh", VSH_120), ("composite.fsh", fragment)],
-                        Target::Window,
-                    )
-                    .unwrap_or_else(|errors| {
-                        panic!("boundary shader `{case}` must translate: {errors:?}")
-                    });
-                    check_shipped_writers(&built.fragment);
+                let expected_msg = format!("Shader nesting exceeds {limit} levels");
+                for delta in 0..=1 {
+                    let depth = limit + delta;
+                    // 1. Parentheses: 1 (`parse_statement`) + `limit - 1 + delta` (`LeftParen`)
+                    //    = `limit + delta`.
+                    let parens = format!(
+                        "#version 120\nvoid main() {{\n    float x = {}1.0{};\n    gl_FragColor = vec4(x);\n}}\n",
+                        "(".repeat(limit - 1 + delta),
+                        ")".repeat(limit - 1 + delta),
+                    );
+                    // 2. Left-associative binary chain: HIR height 0 (leaf `x`) + `limit + delta`
+                    //    (`+ x` nodes) = `limit + delta`; `parse_binary` is iterative (parser
+                    //    depth stays 1).
+                    let chain = format!(
+                        "#version 120\nvoid main() {{\n    float x = 0.001;\n    float y = x{};\n    gl_FragColor = vec4(y);\n}}\n",
+                        " + x".repeat(limit + delta),
+                    );
+                    // 3. Braced nested `do` statements: each `do { ... } while (false);` takes 2
+                    //    levels (`do` + `{ ... }`), innermost `gl_FragColor = vec4(1.0);` takes 3
+                    //    (`parse_statement` + `parse_assignment` + `parse_function_call_args`),
+                    //    and `blocks` outer `{ ... }` blocks make up the remainder:
+                    //    `blocks + 2 * loops + 3 = limit + delta` (1 + 2*98 + 3 = 200; +1 block
+                    //    gives 201).
+                    let loops = (limit - 3) / 2;
+                    let blocks = depth - 2 * loops - 3;
+                    let nested_do = format!(
+                        "#version 120\nvoid main() {{\n    {}{}gl_FragColor = vec4(1.0);{}{}\n}}\n",
+                        "{".repeat(blocks),
+                        "do {".repeat(loops),
+                        "} while (false);".repeat(loops),
+                        "}".repeat(blocks),
+                    );
+                    for (case, expected_line, fragment) in [
+                        ("parens", 3, &parens),
+                        ("chain", 4, &chain),
+                        ("braced_nested_do", 3, &nested_do),
+                    ] {
+                        let result = program(
+                            &[("composite.vsh", VSH_120), ("composite.fsh", fragment)],
+                            Target::Window,
+                        );
+                        if delta == 0 {
+                            let built = result.unwrap_or_else(|errors| {
+                                panic!(
+                                    "boundary shader `{case}` at depth {depth} must translate: \
+                                     {errors:?}"
+                                )
+                            });
+                            check_shipped_writers(&built.fragment);
+                        } else {
+                            let Err(errors) = result else {
+                                panic!(
+                                    "boundary shader `{case}` at depth {depth} must be refused"
+                                );
+                            };
+                            assert_eq!(errors.len(), 1, "{case} depth {depth}: {errors:?}");
+                            assert_eq!(
+                                errors[0].file, "composite.fsh",
+                                "{case} depth {depth}: {errors:?}"
+                            );
+                            assert_eq!(
+                                errors[0].line, expected_line,
+                                "{case} depth {depth}: {errors:?}"
+                            );
+                            assert_eq!(
+                                errors[0].stage,
+                                Some(ShaderStage::Fragment),
+                                "{case} depth {depth}: {errors:?}"
+                            );
+                            assert_eq!(
+                                errors[0].message, expected_msg,
+                                "{case} depth {depth}: {errors:?}"
+                            );
+                        }
+                    }
                 }
             })
             .unwrap();
