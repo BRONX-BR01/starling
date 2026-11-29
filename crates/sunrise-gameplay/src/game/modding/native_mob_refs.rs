@@ -792,7 +792,7 @@ impl crate::game::ServerGame<'_> {
             .entities
             .mobs
             .iter_mut()
-            .find(|m| m.id == id && !m.removed)
+            .find(|m| m.core.id == id && !m.removed)
             .map(|m| m.ai.restore_home(at, radius))
             .is_some()
     }
