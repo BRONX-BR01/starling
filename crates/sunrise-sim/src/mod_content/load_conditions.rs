@@ -284,6 +284,44 @@ pub fn build_with_conditions(
             }
         }
     }
+    // Bind static-layer registries and enabled mods' collected tag layers once before
+    // evaluating content-mod damage_type, modifier, and worldgen winners (`ConditionalOps`).
+    let mut mod_tag_files: Vec<(String, Vec<Vec<u8>>)> = Vec::new();
+    for (file, merge) in &tags {
+        let Some(rest) = file.strip_prefix("data/") else {
+            continue;
+        };
+        let Some((ns, rest)) = rest.split_once('/') else {
+            continue;
+        };
+        let Some(rel) = rest
+            .strip_prefix("tags/")
+            .and_then(|s| s.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let layers: Vec<_> = merge
+            .layers
+            .iter()
+            .map(|(values, remove)| TagLayers { values, remove })
+            .collect();
+        let merged = merge_tag(None, &layers, merge.replaced, file, conditions)?;
+        mod_tag_files.push((format!("tags/{ns}:{rel}"), vec![merged.into_bytes()]));
+    }
+    let mod_tag_overlay = sunrise_world::loot::PackOverlay {
+        conditions,
+        files: &mod_tag_files,
+        ..sunrise_world::loot::PackOverlay::default()
+    };
+    let static_view = crate::lan::data::bind_static_layer(
+        &tables_root,
+        &mod_tag_overlay,
+        std::iter::empty::<(&str, std::iter::Empty<(&str, bool)>)>(),
+    )?;
+    let bound_conditions =
+        static_view.apply_to(&conditions.clone().with_features(["minecraft:vanilla"]));
+    let conditions = &bound_conditions;
+
     // RegistryDataLoader loads every pack's `damage_type` entries before TagLoader binds
     // `tags/damage_type`, and the tag files merged below name the mods' types. The root
     // holds their definitions too, so a loader that reads the root alone (the startup

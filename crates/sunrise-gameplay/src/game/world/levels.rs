@@ -1043,7 +1043,7 @@ impl crate::game::ServerGame<'_> {
                         &base_conditions,
                         &self.common.options.resources,
                         &enabled,
-                    );
+                    )?;
                 super::world_loading::worldgen_overrides_of(&self.server.fns.0.data, &conditions)?.0
             }
         };
