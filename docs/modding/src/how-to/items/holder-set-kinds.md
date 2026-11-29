@@ -44,8 +44,8 @@ member IDs in the iteration order callers should observe:
   tags as empty.
 - `lookup.resolve_nested(value)` decodes a nested holder-set operand (entry ID, `#tag`, list,
   `neoforge:*`, or any registered custom kind) through the same decoder as a top-level set. A kind
-  that resolves back to itself in a cycle is refused with an error rather than overflowing the
-  stack.
+  that resolves back to itself with the same data is refused with an error. A kind that builds new
+  data at every step recurses as it would under NeoForge.
 
 The engine validates every returned entry ID against the target registry and deduplicates while
 preserving first-occurrence order. Returning an empty `Vec` produces a valid empty set.
