@@ -335,20 +335,23 @@ impl crate::game::ServerGame<'_> {
         #[cfg(feature = "state-digest")]
         if crate::game::state_transcript::is_recording() {
             for t in self.common.entities.tridents.iter() {
-                if gone(t.position) {
+                if gone(t.core.position) {
                     crate::game::state_transcript::record_departure(
                         dim,
-                        t.id,
+                        t.core.id,
                         "minecraft:trident",
                         Some("unloaded_to_chunk"),
                     );
                 }
             }
         }
-        self.common
-            .entities
-            .tridents
-            .retain(|t| keep_row(t.id, t.position, &mut self.common.persist.transient));
+        self.common.entities.tridents.retain(|t| {
+            keep_row(
+                t.core.id,
+                t.core.position,
+                &mut self.common.persist.transient,
+            )
+        });
         #[cfg(feature = "state-digest")]
         if crate::game::state_transcript::is_recording() {
             for t in self.common.entities.tnts.iter() {

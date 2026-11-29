@@ -371,7 +371,7 @@ impl crate::game::ServerGame<'_> {
 
     pub fn assign_pending_join_ids(&mut self) {
         self.assign_dragon_and_crystal_ids();
-        use super::entity_residency::assign_resident_ids;
+        use super::entity_residency::{assign_resident_core_ids, assign_resident_ids};
         assign_resident_ids!(
             self.common.entities.tnts,
             t,
@@ -390,7 +390,7 @@ impl crate::game::ServerGame<'_> {
             &mut self.server.next_entity,
             Some(&p.attachment_lifetime)
         );
-        assign_resident_ids!(
+        assign_resident_core_ids!(
             self.common.entities.tridents,
             t,
             &mut self.server.next_entity,

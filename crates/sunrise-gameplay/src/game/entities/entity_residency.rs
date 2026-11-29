@@ -50,6 +50,37 @@ macro_rules! assign_resident_ids {
 }
 pub(crate) use assign_resident_ids;
 
+macro_rules! assign_resident_core_id {
+    ($list:expr, $index:expr, $entity:ident, $next:expr, $lifetime:expr) => {{
+        let index = $index;
+        if $list[index].core.id == 0 {
+            let id = $list.update(index, |$entity| {
+                $crate::game::entity_server::assign_stored_id(
+                    $next,
+                    &mut $entity.core.id,
+                    $lifetime,
+                )
+            });
+            $list.id_assigned(index);
+            id
+        } else {
+            $list[index].core.id
+        }
+    }};
+}
+pub(crate) use assign_resident_core_id;
+
+macro_rules! assign_resident_core_ids {
+    ($list:expr, $entity:ident, $next:expr, $lifetime:expr) => {
+        for index in 0..$list.len() {
+            $crate::game::entity_residency::assign_resident_core_id!(
+                $list, index, $entity, $next, $lifetime
+            );
+        }
+    };
+}
+pub(crate) use assign_resident_core_ids;
+
 macro_rules! resident_owners {
     ($then:ident, $this:ident, $($others:tt).+) => {
         $then! {
@@ -79,6 +110,16 @@ macro_rules! resident_owners {
     };
 }
 pub(crate) use resident_owners;
+
+macro_rules! resident_id {
+    (Trident, $entity:expr) => {
+        $entity.core.id
+    };
+    ($kind:ident, $entity:expr) => {
+        $entity.id
+    };
+}
+pub(crate) use resident_id;
 
 macro_rules! resident_visible {
     (Mob, $entity:expr) => {
@@ -157,7 +198,7 @@ macro_rules! define_resident_access {
                     let index = $this$(.$field)+.locate(at.join)?;
                     let entity = &$this$(.$field)+[index];
                     let visible = $crate::game::entity_residency::resident_visible!($kind, entity);
-                    let id = entity.id;
+                    let id = $crate::game::entity_residency::resident_id!($kind, entity);
                     Some(SourceEntity { id, value: (Target::$target(id), visible) })
                 })*
                 Kind::Projectile => {
@@ -243,7 +284,7 @@ macro_rules! define_level_sources {
         ) -> Result<(), WalkError> {
             $(for row in $sources$(.$field)+.iter() {
                 let owner = Owner { dimension, kind: Kind::$kind };
-                visit(LevelBody::new(owner, row.join_seq(), row.id, MembershipBody::$kind(row)))?;
+                visit(LevelBody::new(owner, row.join_seq(), resident_id!($kind, row), MembershipBody::$kind(row)))?;
             })*
             if let Some(row) = $sources.entities.dragon.as_ref() {
                 let owner = Owner { dimension, kind: Kind::Dragon };
