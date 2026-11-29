@@ -3051,10 +3051,146 @@ mod tests {
         )
         .unwrap();
         let mut warnings = Vec::new();
-        let loaded = data::load_fluid_tags(dir, &WorldgenOverrides::default(), &mut warnings);
+        let loaded = data::load_fluid_tags(
+            dir,
+            &WorldgenOverrides::default(),
+            &mut warnings,
+            data::registered_fluid,
+        );
         let error = loaded.expect_err("prepared fluid tags must still resolve");
         assert!(error.to_string().contains("test:broken"), "{error}");
         assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    /// One mod world fluid, in a registry table of its own: the process's fluid table stays
+    /// untouched. `known` over it is what `registered_fluid` is over the process's table.
+    fn creosote_table() -> Vec<&'static crate::fluid::ModFluidType> {
+        vec![Box::leak(Box::new(crate::fluid::ModFluidType {
+            id: "mymod:creosote".into(),
+            flowing_id: "mymod:flowing_creosote".into(),
+            block_id: "mymod:creosote".into(),
+            bucket: None,
+            rules: crate::fluid::ModFluidRules {
+                tick_delay: 5,
+                drop_off: 1,
+                slope_find_distance: 4,
+                converts_to_source: false,
+            },
+        }))]
+    }
+
+    fn fluid_tags_with(
+        prepared: &str,
+        packs: &[(&str, &str)],
+        table: &[&crate::fluid::ModFluidType],
+    ) -> (BTreeMap<String, Vec<String>>, Vec<String>) {
+        let scratch = tempfile::tempdir().unwrap();
+        fs::write(scratch.path().join("fluid_tags.json"), prepared).unwrap();
+        let mut overrides = WorldgenOverrides::default();
+        for (id, json) in packs {
+            overrides.add_tag("fluid_tags", id, "pack", (*json).to_owned());
+        }
+        let mut warnings = Vec::new();
+        let tags = data::load_fluid_tags(scratch.path(), &overrides, &mut warnings, |id| {
+            crate::fluid::FluidKind::from_name_in(table, id).is_some()
+        })
+        .unwrap();
+        (tags, warnings)
+    }
+
+    #[test]
+    fn a_mod_world_fluid_in_a_convention_tag_resolves() {
+        let (tags, warnings) = fluid_tags_with(
+            "{}",
+            &[(
+                "c:creosote",
+                r#"{"values":["mymod:creosote","mymod:flowing_creosote"]}"#,
+            )],
+            &creosote_table(),
+        );
+        assert_eq!(
+            tags["c:creosote"],
+            ["mymod:creosote", "mymod:flowing_creosote"]
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_mod_world_fluid_listed_in_minecraft_water_joins_vanillas_entries() {
+        let (tags, warnings) = fluid_tags_with(
+            r#"{"minecraft:water":"{\"values\":[\"minecraft:water\",\"minecraft:flowing_water\"]}"}"#,
+            &[(
+                "minecraft:water",
+                r#"{"values":["mymod:creosote","mymod:flowing_creosote"]}"#,
+            )],
+            &creosote_table(),
+        );
+        assert_eq!(
+            tags["minecraft:water"],
+            [
+                "minecraft:water",
+                "minecraft:flowing_water",
+                "mymod:creosote",
+                "mymod:flowing_creosote"
+            ]
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_required_unknown_fluid_still_drops_its_tag_and_an_optional_one_does_not() {
+        let (tags, warnings) = fluid_tags_with(
+            "{}",
+            &[
+                (
+                    "c:bad",
+                    r#"{"values":["minecraft:water","mymod:unregistered"]}"#,
+                ),
+                (
+                    "c:lenient",
+                    r#"{"values":["minecraft:water",{"id":"mymod:unregistered","required":false}]}"#,
+                ),
+            ],
+            &creosote_table(),
+        );
+        assert!(!tags.contains_key("c:bad"));
+        assert_eq!(tags["c:lenient"], ["minecraft:water"]);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("c:bad"), "{warnings:?}");
+        assert!(warnings[0].contains("mymod:unregistered"), "{warnings:?}");
+    }
+
+    #[test]
+    fn vanillas_fluid_tags_keep_their_entries_and_order() {
+        let (tags, warnings) = fluid_tags_with(
+            r#"{"minecraft:water":"{\"values\":[\"minecraft:water\",\"minecraft:flowing_water\"]}",
+                "minecraft:lava":"{\"values\":[\"minecraft:lava\",\"minecraft:flowing_lava\"]}",
+                "test:all":"{\"values\":[\"minecraft:lava\",\"minecraft:empty\",\"minecraft:flowing_water\",\"minecraft:water\",\"minecraft:flowing_lava\"]}"}"#,
+            &[],
+            &[],
+        );
+        assert_eq!(
+            tags["minecraft:water"],
+            ["minecraft:water", "minecraft:flowing_water"]
+        );
+        assert_eq!(
+            tags["minecraft:lava"],
+            ["minecraft:lava", "minecraft:flowing_lava"]
+        );
+        assert_eq!(
+            tags["test:all"],
+            [
+                "minecraft:lava",
+                "minecraft:empty",
+                "minecraft:flowing_water",
+                "minecraft:water",
+                "minecraft:flowing_lava"
+            ]
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // The process's registry, which no test here has added a mod fluid to.
+        assert!(data::registered_fluid("minecraft:flowing_lava"));
+        assert!(!data::registered_fluid("minecraft:milk"));
     }
 
     #[test]

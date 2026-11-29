@@ -206,19 +206,20 @@ impl FluidKind {
         }
     }
     pub fn from_name(name: &str) -> Option<Self> {
+        Self::from_name_in(&mod_fluid_table(), name)
+    }
+    /// [`Self::from_name`] over `table`: vanilla's registry, then the mods' fluids in `table`.
+    pub(crate) fn from_name_in(table: &[&ModFluidType], name: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|kind| kind.name() == name)
             .or_else(|| {
-                mod_fluid_table()
-                    .iter()
-                    .enumerate()
-                    .find_map(|(at, fluid)| {
-                        let id = ModFluid(at as u16);
-                        (fluid.id == name)
-                            .then_some(Self::Mod(id))
-                            .or((fluid.flowing_id == name).then_some(Self::ModFlowing(id)))
-                    })
+                table.iter().enumerate().find_map(|(at, fluid)| {
+                    let id = ModFluid(at as u16);
+                    (fluid.id == name)
+                        .then_some(Self::Mod(id))
+                        .or((fluid.flowing_id == name).then_some(Self::ModFlowing(id)))
+                })
             })
     }
     /// Its place in vanilla's fluid registry, the order of [`Self::ALL`]; a mod's fluid has none.

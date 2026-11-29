@@ -415,10 +415,20 @@ pub(in crate::worldgen) fn load_block_tags(
     )
 }
 
+/// Whether `id` is in the fluid registry: vanilla's five fluids and every world fluid a mod
+/// registered (`TagLoader`'s `ElementLookup` over `Registries.FLUID`).
+pub(in crate::worldgen) fn registered_fluid(id: &str) -> bool {
+    crate::fluid::FluidKind::from_name(id).is_some()
+}
+
+/// `TagLoader.loadTagsForRegistry` for `Registries.FLUID`: an entry resolves when `known` names
+/// it, so a tag may name a mod's registered fluid; a tag with a required entry that `known`
+/// refuses is left out and reported in `warnings`.
 pub(in crate::worldgen) fn load_fluid_tags(
     dir: &Path,
     overrides: &WorldgenOverrides,
     warnings: &mut Vec<String>,
+    known: impl Fn(&str) -> bool,
 ) -> Result<BTreeMap<String, Vec<String>>, GeneratorError> {
     let name = "fluid_tags";
     let raw = read_registry_bundle(dir, overrides, name)?.unwrap_or_default();
@@ -427,16 +437,7 @@ pub(in crate::worldgen) fn load_fluid_tags(
         &raw,
         overrides,
         name,
-        |id| {
-            matches!(
-                id,
-                "minecraft:water"
-                    | "minecraft:flowing_water"
-                    | "minecraft:lava"
-                    | "minecraft:flowing_lava"
-                    | "minecraft:empty"
-            )
-        },
+        known,
         |message| Err(resource(message)),
     )?;
     // Preserve the prepared-only fluid bundle's strict resolution policy.
@@ -533,7 +534,7 @@ impl GeneratorData {
             return Err(resource("block_flags.json does not match the registry"));
         }
         let block_tags = load_block_tags(dir, ov, true, &mut warnings, registry)?;
-        let fluid_tags = load_fluid_tags(dir, ov, &mut warnings)?;
+        let fluid_tags = load_fluid_tags(dir, ov, &mut warnings, registered_fluid)?;
         // The three biggest reads (the block tables, the structure templates
         // and the block behaviours) need only the tags: they run on threads of
         // their own while this one reads the rest. A new world's first chunks
