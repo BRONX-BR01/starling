@@ -476,6 +476,7 @@ mod recipe_check_tests {
                 owner: "test",
                 slots: 10,
                 player_inventory: true,
+                player_equipment: false,
                 data_slots: 0,
                 owned_slots: None,
                 results: vec![],
@@ -522,6 +523,7 @@ mod recipe_check_tests {
             guest.inventory[0] = Some(ItemStack::new("minecraft:oak_planks", 2));
             guest.menu = Some(HubMenu {
                 window: WINDOW,
+                active_chest: None,
                 kind: 0,
                 registry_id: "test:station".into(),
                 pos: Some(STATION),

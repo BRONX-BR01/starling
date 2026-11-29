@@ -1462,11 +1462,27 @@ impl crate::game::ServerGame<'_> {
             }
             Target::Item(id) => {
                 if let Some(i) = self.common.entities.dropped.iter().position(|i| i.id == id) {
+                    #[cfg(feature = "state-digest")]
+                    let _reason =
+                        crate::game::state_transcript::override_departure_reason("killed");
                     self.remove_dropped(i);
                 }
             }
             // Entity.kill removes the orb.
-            Target::Orb(id) => self.common.entities.orbs.retain(|o| o.id != id),
+            Target::Orb(id) => {
+                #[cfg(feature = "state-digest")]
+                if crate::game::state_transcript::is_recording()
+                    && self.common.entities.orbs.iter().any(|o| o.id == id)
+                {
+                    crate::game::state_transcript::record_departure(
+                        self.common.dim,
+                        id,
+                        "minecraft:experience_orb",
+                        Some("killed"),
+                    );
+                }
+                self.common.entities.orbs.retain(|o| o.id != id);
+            }
             Target::Projectile(id) => self.remove_projectile(id),
             Target::Stand(id) => {
                 if !self.remove_armor_stand_after(id, |_| {}) {
@@ -1485,9 +1501,33 @@ impl crate::game::ServerGame<'_> {
                 {
                     self.remove_framed_map(&frame);
                 }
+                #[cfg(feature = "state-digest")]
+                if crate::game::state_transcript::is_recording()
+                    && let Some(f) = self.common.entities.item_frames.iter().find(|f| f.id == id)
+                {
+                    crate::game::state_transcript::record_departure(
+                        self.common.dim,
+                        id,
+                        f.kind(),
+                        Some("killed"),
+                    );
+                }
                 self.common.entities.item_frames.retain(|f| f.id != id);
             }
-            Target::Painting(id) => self.common.entities.paintings.retain(|p| p.id != id),
+            Target::Painting(id) => {
+                #[cfg(feature = "state-digest")]
+                if crate::game::state_transcript::is_recording()
+                    && self.common.entities.paintings.iter().any(|p| p.id == id)
+                {
+                    crate::game::state_transcript::record_departure(
+                        self.common.dim,
+                        id,
+                        "minecraft:painting",
+                        Some("killed"),
+                    );
+                }
+                self.common.entities.paintings.retain(|p| p.id != id);
+            }
             Target::Boat(_) | Target::Cart(_) => {
                 if !self.kill_vehicle_object(t) {
                     return false;
@@ -1496,6 +1536,17 @@ impl crate::game::ServerGame<'_> {
             Target::Other(id) => {
                 if self
                     .with_destroying_vehicle(t, |game| {
+                        #[cfg(feature = "state-digest")]
+                        if crate::game::state_transcript::is_recording()
+                            && let Some(o) = game.server.others.0.iter().find(|o| o.id == id)
+                        {
+                            crate::game::state_transcript::record_departure(
+                                game.common.dim,
+                                id,
+                                &o.kind,
+                                Some("killed"),
+                            );
+                        }
                         game.server.others.0.retain(|o| o.id != id);
                         game.forget_entity(id);
                     })
@@ -1504,7 +1555,20 @@ impl crate::game::ServerGame<'_> {
                     return false;
                 }
             }
-            Target::Fangs(id) => self.common.entities.fangs.list.retain(|f| f.id != id),
+            Target::Fangs(id) => {
+                #[cfg(feature = "state-digest")]
+                if crate::game::state_transcript::is_recording()
+                    && self.common.entities.fangs.list.iter().any(|f| f.id == id)
+                {
+                    crate::game::state_transcript::record_departure(
+                        self.common.dim,
+                        id,
+                        "minecraft:evoker_fangs",
+                        Some("killed"),
+                    );
+                }
+                self.common.entities.fangs.list.retain(|f| f.id != id);
+            }
             Target::Crystal(id) => self.kill_crystal(id),
             Target::Dragon(id) => self.kill_dragon(id),
             Target::Tnt(id) => {
@@ -1517,9 +1581,48 @@ impl crate::game::ServerGame<'_> {
                     return false;
                 }
             }
-            Target::Falling(id) => self.common.entities.falling.retain(|f| f.id != id),
-            Target::Rocket(id) => self.common.entities.rockets.retain(|r| r.id != id),
-            Target::Trident(id) => self.common.entities.tridents.retain(|t| t.id != id),
+            Target::Falling(id) => {
+                #[cfg(feature = "state-digest")]
+                if crate::game::state_transcript::is_recording()
+                    && self.common.entities.falling.iter().any(|f| f.id == id)
+                {
+                    crate::game::state_transcript::record_departure(
+                        self.common.dim,
+                        id,
+                        "minecraft:falling_block",
+                        Some("killed"),
+                    );
+                }
+                self.common.entities.falling.retain(|f| f.id != id);
+            }
+            Target::Rocket(id) => {
+                #[cfg(feature = "state-digest")]
+                if crate::game::state_transcript::is_recording()
+                    && self.common.entities.rockets.iter().any(|r| r.id == id)
+                {
+                    crate::game::state_transcript::record_departure(
+                        self.common.dim,
+                        id,
+                        "minecraft:firework_rocket",
+                        Some("killed"),
+                    );
+                }
+                self.common.entities.rockets.retain(|r| r.id != id);
+            }
+            Target::Trident(id) => {
+                #[cfg(feature = "state-digest")]
+                if crate::game::state_transcript::is_recording()
+                    && self.common.entities.tridents.iter().any(|t| t.id == id)
+                {
+                    crate::game::state_transcript::record_departure(
+                        self.common.dim,
+                        id,
+                        "minecraft:trident",
+                        Some("killed"),
+                    );
+                }
+                self.common.entities.tridents.retain(|t| t.id != id);
+            }
             Target::Spawner(id) => self.remove_ominous_spawner(id),
             Target::Cloud(id) => self.remove_breath_cloud(id),
             Target::Bolt(id) => self.remove_bolt(id),
@@ -2027,6 +2130,7 @@ impl crate::game::ServerGame<'_> {
                 dim: level,
                 at: pos,
                 rotation,
+                motion,
                 vehicle: None,
             });
         Ok(true)
