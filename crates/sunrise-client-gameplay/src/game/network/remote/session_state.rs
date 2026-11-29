@@ -349,6 +349,11 @@ pub struct Remote {
     /// Generation-bound biome keys built from the server's synchronized `minecraft:worldgen/biome`
     /// registry so typed `BiomeKey` / `BiomeView` / `ReloadContext::data_map` reads work on clients.
     pub biome_keys: Option<Arc<mod_api::__private::BiomeKeys>>,
+    /// Base `minecraft:block_transformer` registry synced from the remote server.
+    pub client_base_transformers: Option<Arc<sunrise_sim::block_transform::Transformers>>,
+    /// Effective remote `Transformers` generation (base + synced data-map appenders,
+    /// generated oxidizable/waxable rules, and transformables), cleared on reconfigure/disconnect.
+    pub client_effective_transformers: Option<Arc<sunrise_sim::block_transform::Transformers>>,
     /// Decoded vanilla codec values for [`Self::datapacks`], swapped on join and reload.
     pub datapack_vanilla_values:
         Option<Arc<sunrise_gameplay_common::game::native_datapack_values::DatapackVanillaValues>>,

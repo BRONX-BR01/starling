@@ -1014,6 +1014,8 @@ impl crate::game::ClientGame<'_> {
             client_data_maps: Default::default(),
             client_data_maps_received: false,
             biome_keys: None,
+            client_base_transformers: None,
+            client_effective_transformers: None,
             constructing_level: None,
             level_load: sunrise_client_render::level_loading::LevelLoadTracker::new(0),
             sent_info: init.sent_info,

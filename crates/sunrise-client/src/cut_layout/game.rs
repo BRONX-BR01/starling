@@ -140,6 +140,9 @@ mod crop_grow_tests;
 #[path = "game/entities/cushion_refind_tests.rs"]
 mod cushion_refind_tests;
 #[cfg(test)]
+#[path = "game/modding/data_map_daily_proofs_tests.rs"]
+mod data_map_daily_proofs_tests;
+#[cfg(test)]
 #[path = "game/modding/declared_vegetation_tests.rs"]
 mod declared_vegetation_tests;
 #[cfg(test)]
