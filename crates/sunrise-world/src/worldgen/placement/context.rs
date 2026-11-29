@@ -197,6 +197,23 @@ pub trait PlacementContext {
         Err(PlacementQueryError::Unavailable)
     }
 
+    /// A live `LiquidBlockContainer.placeLiquid` override can also make a
+    /// non-waterloggable template block a liquid container.
+    fn has_template_liquid_override(&self, _state: crate::registry::BlockStateId) -> bool {
+        false
+    }
+
+    /// Restore fluid directly, without asking the container's acceptance
+    /// predicate. `None` is an unhandled restore; use the vanilla template.
+    fn place_template_liquid(
+        &mut self,
+        _position: [i32; 3],
+        _state: crate::registry::BlockStateId,
+        _fluid: crate::fluid::FluidState,
+    ) -> Option<bool> {
+        None
+    }
+
     /// Request destruction with no responsible entity. The world adapter owns
     /// replacement, drops, block entities and updates; false is a rejected request.
     fn destroy_block_without_entity(
@@ -305,6 +322,12 @@ pub trait PlacementContext {
     ) -> Result<crate::worldgen::biome::BiomeId, PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
     }
+    /// The mod API's key of the biome [`biome_identity`](Self::biome_identity) reads at
+    /// `position`, in the world's published `ModBiomeKeys`: what a mod feature's
+    /// `FeatureContext::biome` answers.
+    fn biome_key(&mut self, _position: [i32; 3]) -> Result<mod_api::BiomeKey, PlacementQueryError> {
+        Err(PlacementQueryError::Unavailable)
+    }
     fn top_feature(&self) -> Option<FeatureIdentity> {
         None
     }
@@ -323,7 +346,7 @@ pub trait PlacementContext {
     ) -> Result<crate::registry::BlockStateId, PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
     }
-    /// Whether `state` is in block tag `tag` (a mod feature's own staged block).
+    /// Whether `state` is in block tag `tag`.
     fn state_matches_tag(
         &mut self,
         _state: crate::registry::BlockStateId,

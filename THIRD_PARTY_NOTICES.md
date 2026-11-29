@@ -102,6 +102,20 @@ The GLSL frontend also resets the common type for each comma-separated declarato
 variable's array specifier does not change later variables.
 It also reads a struct member outside a constant expression through a pointer to the member,
 not out of a loaded copy of the whole struct, so a member an atomic function uses can be read.
+An array, struct or block too large to lay out (past naga's type size limit) is a parse error at its
+declaration, not a panic at the next array. `Options::interface_limits` carries the device's stage
+interface limits (`max_inter_stage_shader_variables`, `max_vertex_attributes`; wgpu's defaults
+when not given): a stage whose location-bound variables of one direction take more is a parse error
+before an entry-point argument is made per element. An interface variable whose elements or
+members would take a location past `u32` (each taking the next after its `layout(location = N)`)
+is a parse error at its declaration, not an overflow.
+An integer literal whose bit pattern does not fit in 32 bits is a parse error at the literal, not
+lowered to its low 32 bits (GLSL 4.60 §4.1.3).
+A constant expression inside a function (an array size, a `case` label) names the `const` locals
+in scope there, the innermost declaration of a name first, as a global `const` is named (GLSL
+4.60 §4.3.3); so does a constant expression nested in it (an array constructor's size).
+A name declared in an `if` or `else` statement, a `while` or `do` body (braced or not) or a
+`switch` body is scoped to its end (GLSL 4.60 §4.2.2, §6.2), not to the enclosing block.
 The HLSL backend writes an ordinary level-zero texture sample as `SampleLevel(..., 0.0)`, while
 comparison textures keep `SampleCmpLevelZero`; HLSL has no ordinary `SampleLevelZero` method.
 The shared interpolation defaults also compile with `glsl-in` alone, without needing the
@@ -131,7 +145,7 @@ files ship beside the DLL as `DXC-LICENSE-MS.txt` and `DXC-LICENSE-LLVM.txt`, wi
   ([REDIST.TXT lists](https://learn.microsoft.com/en-us/legal/windows-sdk/redist), updated 2024-10-21) names
   `Redist\D3D\x64\dxcompiler.dll` and `dxil.dll` and their x86 copies, for classic Windows applications (Sunrise is
   one), and no ARM64 copy. The release zip's own `LICENSE-MS.txt` refers to a list of distributable files that the zip
-  doesn't contain, so the SDK's list is the one followed. The Windows ARM64 build ships no DXC and compiles with FXC.
+  doesn't contain, so the SDK's list is the one followed.
 - No `dxil.dll`: since DXC 1.8.2505 the compiler signs shaders with its own validator and no longer loads it, and
   wgpu never does.
 
@@ -140,9 +154,24 @@ files ship beside the DLL as `DXC-LICENSE-MS.txt` and `DXC-LICENSE-LLVM.txt`, wi
 `third_party/libmimalloc-sys` is [libmimalloc-sys](https://github.com/purpleprotocol/mimalloc_rust)
 0.1.49 by Octavian Oncescu, with the [mimalloc](https://github.com/microsoft/mimalloc) v3 sources it
 bundles (Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen), both under the MIT license
-(`LICENSE.txt` and `c_src/mimalloc/v3/LICENSE` in that folder). It holds only the v3 sources. One
-change: `mi_popcount` in `include/mimalloc/bits.h` uses mimalloc's portable bit count on MSVC
-x86/x64 instead of the POPCNT instruction, which CPUs before Nehalem lack (#7264).
+(`LICENSE.txt` and `c_src/mimalloc/v3/LICENSE` in that folder). It holds only the v3 sources. Three
+changes: `mi_popcount` in `include/mimalloc/bits.h` uses mimalloc's portable bit count on MSVC
+x86/x64 instead of the POPCNT instruction, which CPUs before Nehalem lack (#7264);
+`build.rs` reruns when a file under `c_src/mimalloc/v3` changes, so a kept build directory never links stale
+sources (#3299); and
+`_mi_arenas_page_free` in `src/arena.c` lowers the `malloc_huge` statistic when a huge page is freed, at
+every `MI_STAT` level as `src/page.c` raises it, instead of `mi_stat_free` (`src/free.c`) and
+`_mi_theap_page_destroy` (`src/theap.c`) lowering it only with detailed statistics (#3299).
+
+## winit
+
+`third_party/winit` is [winit](https://github.com/rust-windowing/winit) 0.30.13 by the winit
+contributors, licensed under Apache-2.0 (`LICENSE` in that folder), without its examples and tests.
+One change: its X11 backend takes raw motion from the enabled slave pointers instead of the master
+pointer's copy, tracking them from each device-hierarchy event in stream order; raw buttons and keys
+still come from the masters. While winit holds its own pointer grab (`CursorGrabMode::Confined`, the
+grab mode winit's X11 backend supports), an X server speaking XInput 2.1 or later sends a client
+each master raw event twice, so mouse look turned twice as far (#3022); each slave's arrives once.
 
 ## Pixelify Sans
 
@@ -256,38 +285,6 @@ licensed under the MIT license:
 > DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-## BlueMap
-
-`crates/sunrise-client-render/src/bluemap.rs` reads the lowres tiles of a server's
-[BlueMap](https://github.com/BlueMap-Minecraft/BlueMap) web map. It follows three of BlueMap's files:
-`core/src/main/java/de/bluecolored/bluemap/core/map/lowres/LowresLayer.java` (`saveTile`) for the
-tiles' pixel layout, `common/webapp/src/js/util/Utils.js` (`pathFromCoords`) for their paths, and
-`core/src/main/java/de/bluecolored/bluemap/core/map/MapSettingsSerializer.java` for a map's
-`settings.json`, at commit
-[96ae320d1d39](https://github.com/BlueMap-Minecraft/BlueMap/tree/96ae320d1d39581c10058d8222f2290f2fcb5333).
-BlueMap is licensed under the MIT license:
-
-> Copyright (c) Blue (Lukas Rieger) <https://bluecolored.de>
-> Copyright (c) contributors
->
-> Permission is hereby granted, free of charge, to any person obtaining a copy
-> of this software and associated documentation files (the "Software"), to deal
-> in the Software without restriction, including without limitation the rights
-> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-> copies of the Software, and to permit persons to whom the Software is
-> furnished to do so, subject to the following conditions:
->
-> The above copyright notice and this permission notice shall be included in
-> all copies or substantial portions of the Software.
->
-> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-> THE SOFTWARE.
-
 ## JOML
 
 `crates/sunrise-client-render/src/camera.rs` (`joml::Mat4::rotation`, `invert_orthonormal`) and
@@ -305,6 +302,12 @@ both files.
 `Matrix4f.rotateAffine` and `Vector4f.mulAffine` (`joml::Quat::rotation_x`/`_y`/`_z`,
 `joml::Mat4::rotate_affine`, `transform_affine`), for the sky's positions shader packs read.
 Changes: ported to Rust; `rotate_affine` keeps only the affine case.
+
+`camera.rs` also adapts `Quaternionf.rotationZYX`, `Matrix4f.rotate(Quaternionfc)` (choosing
+`rotation`, `rotateTranslation` or `rotateAffine` as JOML does), `Matrix4f.scale` and
+`Matrix4f.transformPosition` (`joml::Quat::rotation_zyx`, `joml::Mat4::rotate`, `scale`,
+`transform_position`), for the poses block entity renderers hand to the item renderer.
+Changes: ported to Rust.
 
 ```
 The MIT License
@@ -364,14 +367,27 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+## zlib
+
+`crates/sunrise-deflate` is a Rust port of parts of [zlib](https://zlib.net/) 1.3.2 (`deflate.c` and
+`trees.c`, from the official `zlib-1.3.2.tar.gz`, SHA-256
+`bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16`), altered to cover only level 6 with
+the default strategy, so that saves carry the bytes the JDK's bundled zlib writes. It is under the zlib
+license; its notice and what was altered are in `crates/sunrise-deflate/LICENSE` and the header of each
+ported file:
+
+```
+(C) 1995-2026 Jean-loup Gailly and Mark Adler
+```
+
 ## fdlibm
 
-`crates/sunrise-core/src/jmath/fdlibm.rs` and the `fdlibm_asin`, `fdlibm_atan` and
-`fdlibm_atan2` functions in `crates/sunrise-core/src/geometry/trig.rs` are Rust ports of
+`crates/sunrise-core/src/jmath/fdlibm.rs` and the `fdlibm_atan` and `fdlibm_atan2`
+functions in `crates/sunrise-core/src/geometry/trig.rs` are Rust ports of
 [fdlibm](https://www.netlib.org/fdlibm/) 5.3, Sun's freely distributable math library, whose
 results the Java SE API specifies for `StrictMath`. `fdlibm.rs` ports `e_log.c`, `e_log10.c`,
 `s_cbrt.c` and `e_hypot.c`, and, with fused multiply-adds, `s_sin.c`, `s_cos.c`, `k_sin.c`,
-`k_cos.c` and `e_rem_pio2.c`; `trig.rs` ports `e_asin.c`, `s_atan.c` and `e_atan2.c`.
+`k_cos.c` and `e_rem_pio2.c`; `trig.rs` ports `s_atan.c` and `e_atan2.c`.
 
 The strict additions in `crates/sunrise-core/src/jmath/fdlibm/strict_exp_pow.rs`
 adapt netlib's original `e_exp.c` 1.6 (2004-04-22), `e_pow.c` 1.5
@@ -396,6 +412,45 @@ Developed at SunSoft, a Sun Microsystems, Inc. business.
 Permission to use, copy, modify, and distribute this
 software is freely granted, provided that this notice
 is preserved.
+```
+
+## Intel's libm
+
+`crates/sunrise-core/src/jmath/intel_trig.rs` is a Rust translation of Intel's libm: `s_sin.S`, `s_cos.S` and
+`s_tan.S` from [bionic's `libm/x86_64`](https://android.googlesource.com/platform/bionic/+/refs/tags/android-9.0.0_r1/libm/x86_64/)
+(tag android-9.0.0_r1), the algorithms HotSpot runs for `Math.sin`, `Math.cos` and `Math.tan` on x86-64. Changes:
+translated from x86-64 assembly to Rust, with the same floating-point operations in the same order (the packed SSE2
+ones through the `safe_arch` crate) and the tables as typed Rust arrays. The copyright line and license notice also
+head the file.
+
+```
+Copyright (c) 2014, Intel Corporation
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice,
+    * this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above copyright notice,
+    * this list of conditions and the following disclaimer in the documentation
+    * and/or other materials provided with the distribution.
+
+    * Neither the name of Intel Corporation nor the names of its contributors
+    * may be used to endorse or promote products derived from this software
+    * without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ## PCG3D hash
@@ -423,3 +478,12 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FO
 OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## Sigstore attestation verification
+
+`sunrise-attestation` uses [`sigstore-verify` 0.17](https://crates.io/crates/sigstore-verify/0.17.0)
+(Apache-2.0) for offline verification, with [AWS-LC](https://github.com/aws/aws-lc) for cryptography.
+It bundles [Sigstore's public-good TUF target](https://github.com/sigstore/root-signing/blob/25b222a48cda4aa88e1af85605bdd193f5619a60/targets/trusted_root.json)
+unchanged, under [Apache-2.0](crates/sunrise-attestation/LICENSE-APACHE-SIGSTORE). Its offline test
+fixture is a public [Ruff release attestation](crates/sunrise-attestation/tests/fixtures/README.md)
+from the GitHub attestation API, not the release asset itself.

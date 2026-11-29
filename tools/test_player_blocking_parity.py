@@ -6,13 +6,12 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-try:
-    from . import lab, test_rust_parity as base
-    from .integration_env import run_game
-except ImportError:
-    import lab
-    import test_rust_parity as base
-    from integration_env import run_game
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, test_rust_parity as base
+from tools.integration_env import run_game
 
 
 def corpus():
@@ -24,7 +23,10 @@ def corpus():
                 stack({'!minecraft:max_damage': {}}),
                 stack({'!minecraft:damage': {}}),
                 stack({'minecraft:unbreakable': {}, 'minecraft:enchantments': {'minecraft:unbreaking': 3}}),
-                stack({'!minecraft:damage': {}, 'minecraft:enchantments': {'minecraft:unbreaking': 3}})]
+                stack({'!minecraft:damage': {}, 'minecraft:enchantments': {'minecraft:unbreaking': 3}}),
+                stack({'minecraft:blocks_attacks': {
+                    'item_damage': {'threshold': 0, 'base': 1, 'factor': 0}}}),
+                ]
     for item in variants:
         for damage in [0, 2, 8]:
             for pierce, behind, creative in [(False, False, False), (True, False, False),

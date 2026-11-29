@@ -17,12 +17,10 @@ import re
 import subprocess
 import sys
 
-TOOLS = Path(__file__).resolve().parents[1]
-sys.path.append(str(TOOLS))
-import merge_base  # noqa: E402
-import modding_concept_pages as pages  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from tools import merge_base, modding_concept_pages as pages
 
-ROOT = TOOLS.parent
 BOOK_SRC = "docs/modding/src"
 SUMMARY = f"{BOOK_SRC}/SUMMARY.md"
 NOTES = "crates/sunrise-mod-vocab/src/hooks/notes.rs"
@@ -129,9 +127,8 @@ def line_count(text):
 
 
 def at(root, rev, path):
-    """`path`'s text at `rev`, or None where it does not exist."""
-    shown = subprocess.run(["git", "show", f"{rev}:{path}"], cwd=root, capture_output=True, encoding="utf-8")
-    return shown.stdout if shown.returncode == 0 else None
+    """`path`'s text at `rev`, or None where it does not exist; a baseline that can't be read stops the check."""
+    return merge_base.text_at(rev, path, root)
 
 
 def problems(root, merge_base):

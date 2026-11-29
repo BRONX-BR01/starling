@@ -47,6 +47,9 @@ struct Slot {
     key: PropKey,
     stride: u32,
     values: Vec<PropValue>,
+    /// The value index of each state of the block, `state.0 - base`: the
+    /// division and modulo `index_in` would otherwise do per read.
+    indices: Vec<u8>,
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +67,7 @@ pub struct StateTable {
     keys: HashMap<String, PropKey>,
     key_names: Vec<String>,
     by_name: HashMap<Box<str>, BlockId>,
+    growing_plant_pairs: Vec<(BlockId, BlockId)>,
 }
 
 pub fn direction_from_name(name: &str) -> Option<Direction> {
@@ -103,6 +107,7 @@ impl StateTable {
             keys: HashMap::new(),
             key_names: Vec::new(),
             by_name: HashMap::new(),
+            growing_plant_pairs: Vec::new(),
         };
         let mut index = 0;
         while index < registry.len() {
@@ -141,6 +146,7 @@ impl StateTable {
                     key,
                     stride,
                     values,
+                    indices: Vec::new(),
                 });
             }
             if stride != 1 {
@@ -166,7 +172,7 @@ impl StateTable {
             let default = registry
                 .default_state(&first.name)
                 .ok_or_else(|| invalid("block without default state"))?;
-            let info = BlockInfo {
+            let mut info = BlockInfo {
                 name: first.name.as_str().into(),
                 base: BlockStateId(index as u32),
                 count,
@@ -175,10 +181,15 @@ impl StateTable {
             };
             for offset in 0..count {
                 let state = registry.state(BlockStateId(index as u32 + offset)).unwrap();
-                for slot in &info.slots {
-                    let value =
-                        &slot.values[((offset / slot.stride) % slot.values.len() as u32) as usize];
-                    if *value.text != *state.properties[&table.key_names[slot.key.0 as usize]] {
+                for slot in &mut info.slots {
+                    let value_index = (offset / slot.stride) % slot.values.len() as u32;
+                    let Ok(value_index) = u8::try_from(value_index) else {
+                        return Err(invalid("too many values for one property"));
+                    };
+                    slot.indices.push(value_index);
+                    if *slot.values[value_index as usize].text
+                        != *state.properties[&table.key_names[slot.key.0 as usize]]
+                    {
                         return Err(invalid(
                             "registry state order differs from vanilla's state definition",
                         ));
@@ -191,6 +202,22 @@ impl StateTable {
             }
             table.blocks.push(info);
             index = end;
+        }
+        table.growing_plant_pairs = Vec::with_capacity(table.blocks.len());
+        for (index, info) in table.blocks.iter().enumerate() {
+            let block = BlockId(u16::try_from(index).expect("block count fits BlockId"));
+            let head = info
+                .name
+                .strip_suffix("_plant")
+                .and_then(|name| table.by_name.get(name).copied())
+                .unwrap_or(block);
+            let body_name = format!("{}_plant", table.blocks[head.0 as usize].name);
+            let body = table
+                .by_name
+                .get(body_name.as_str())
+                .copied()
+                .unwrap_or(block);
+            table.growing_plant_pairs.push((head, body));
         }
         Ok(table)
     }
@@ -230,6 +257,10 @@ impl StateTable {
     pub fn block_by_name(&self, name: &str) -> Option<BlockId> {
         self.by_name.get(name).copied()
     }
+    /// The growing-plant head and body for a block, or the block twice when it has no sibling.
+    pub fn growing_plant_pair(&self, block: BlockId) -> (BlockId, BlockId) {
+        self.growing_plant_pairs[block.0 as usize]
+    }
     pub fn default_state(&self, block: BlockId) -> BlockStateId {
         self.info(block).default
     }
@@ -247,11 +278,12 @@ impl StateTable {
     }
     fn index_in(&self, state: BlockStateId, slot: &Slot) -> u32 {
         let base = self.info(self.block(state)).base.0;
-        ((state.0 - base) / slot.stride) % slot.values.len() as u32
+        u32::from(slot.indices[(state.0 - base) as usize])
     }
     pub fn value(&self, state: BlockStateId, key: PropKey) -> Option<&PropValue> {
-        let slot = self.slot(state, key)?;
-        Some(&slot.values[self.index_in(state, slot) as usize])
+        let info = self.info(self.block(state));
+        let slot = info.slots.iter().find(|slot| slot.key == key)?;
+        Some(&slot.values[slot.indices[(state.0 - info.base.0) as usize] as usize])
     }
     pub fn text(&self, state: BlockStateId, key: PropKey) -> &str {
         self.value(state, key).map_or("", |v| &v.text)

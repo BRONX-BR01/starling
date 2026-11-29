@@ -12,8 +12,11 @@ pub use sunrise_world::custom_data;
 pub mod custom_model_data;
 #[path = "item_data/ingredient_components.rs"]
 pub mod ingredient_components;
+mod persistence;
+use crate::banner_layer::BannerLayer;
 use crate::items::{ItemInfo, ItemStack};
-use sunrise_core::nbt::{JavaString, Tag};
+use persistence::encode_persistent_components;
+use sunrise_core::nbt::{Compound, JavaString, Tag};
 
 /// One item attribute modifier, as `ItemAttributeModifiers.Entry` holds it.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,7 +47,7 @@ impl ModifierRow {
 /// list (`type`, `id`, `amount`, `operation`, `slot` defaulting to `any`).
 /// An entry missing a field is skipped.
 pub fn modifier_rows(tag: &Tag) -> Vec<ModifierRow> {
-    use sunrise_client_core::nbt_value::{float, text};
+    use sunrise_game_data::nbt_value::{float, text};
     let Tag::List(entries) = tag else {
         return Vec::new();
     };
@@ -97,6 +100,14 @@ pub struct StackData {
     /// Saved consumable and its typed runtime value, replaced together.
     consumable: Option<Arc<ConsumableComponent>>,
     death_protection: Option<Arc<Vec<crate::items::ConsumeEffect>>>,
+    death_protection_refused: bool,
+    // The template stays in `other`. Only effects already read from Wire travel with it.
+    use_remainder_effects: Option<Arc<[Admitted]>>,
+    sulfur_cube_effects: Option<Arc<[Admitted]>>,
+    /// Validated nutrition; the original component is preserved in `other`.
+    villager_food: Option<i32>,
+    /// The fuel patch, decoded alongside its preserved component in `other`.
+    cooking_fuel: Option<cooking_fuel::Patch>,
     /// `minecraft:potion_contents.potion`.
     pub potion: Option<Arc<str>>,
     /// The rest of `minecraft:potion_contents` (`custom_color`, `custom_effects`,
@@ -115,10 +126,12 @@ pub struct StackData {
     pub map_id: Option<i32>,
     /// `minecraft:writable_book_content` pages.
     pub writable_pages: Vec<String>,
+    /// Each page's `Filterable.filtered`: empty when no page has one, else one per page.
+    pub writable_filtered: Vec<Option<String>>,
     /// `minecraft:written_book_content`.
     pub written: Option<WrittenBook>,
     /// `minecraft:banner_patterns` (banners and shields).
-    pub banner_patterns: Vec<crate::banner_layer::BannerLayer>,
+    banner_patterns: Vec<BannerLayer>,
     /// `minecraft:base_color` (a shield's dye).
     pub base_color: Option<Arc<str>>,
     /// The raid captain's banner: `minecraft:banner_patterns` with the
@@ -134,6 +147,9 @@ pub struct StackData {
     pub pot_decorations: Option<Box<[Option<ItemStack>; 4]>>,
     /// `minecraft:bundle_contents`.
     pub bundle_contents: Vec<ItemStack>,
+    /// The resolved weight of `bundle_contents`, dropped whenever the data is handed out for
+    /// editing.
+    pub(crate) bundle_weight: crate::bundle::WeightCache,
     /// `BundleContents.selectedItem`: runtime only, never saved or sent.
     pub bundle_selected: BundleSelected,
     /// `minecraft:suspicious_stew_effects`: (effect id, duration).
@@ -146,9 +162,16 @@ pub struct StackData {
     /// What the server sent for this stack, for sending it back unchanged.
     pub wire: Wire,
 }
-impl PartialEq for StackData {
-    fn eq(&self, other: &Self) -> bool {
-        // Exhaustive: adding a component must also choose its equality here.
+impl StackData {
+    /// `PartialEq` with `overlay_enchantments` (when non-empty) and
+    /// `overlay_trim` (when `Some`) substituted for `self`'s fields without
+    /// cloning. Exhaustive: adding a component must also choose its equality here.
+    fn eq_with_overlay(
+        &self,
+        other: &Self,
+        overlay_enchantments: &[(Arc<str>, u32)],
+        overlay_trim: Option<&Trim>,
+    ) -> bool {
         // The two ItemEnchantments fields use map equality; all other fields
         // retain their existing equality, including ordered list components.
         let Self {
@@ -162,6 +185,11 @@ impl PartialEq for StackData {
             kinetic_weapon,
             consumable,
             death_protection,
+            death_protection_refused: _,
+            use_remainder_effects: _,
+            sulfur_cube_effects: _,
+            villager_food,
+            cooking_fuel: _, // derived from preserved components
             potion,
             potion_extra,
             trim,
@@ -170,6 +198,7 @@ impl PartialEq for StackData {
             fireworks,
             map_id,
             writable_pages,
+            writable_filtered,
             written,
             banner_patterns,
             base_color,
@@ -180,14 +209,21 @@ impl PartialEq for StackData {
             pot_decorations,
             bundle_contents,
             bundle_selected,
+            bundle_weight: _,
             stew_effects,
             map_post_processing,
             other: preserved,
             wire,
         } = self;
+        let effective_enchantments = if overlay_enchantments.is_empty() {
+            enchantments.as_slice()
+        } else {
+            overlay_enchantments
+        };
+        let effective_trim = overlay_trim.or(trim.as_ref());
         damage_set == &other.damage_set
             && banner_patterns_set == &other.banner_patterns_set
-            && enchantments_equal(enchantments, &other.enchantments)
+            && enchantments_equal(effective_enchantments, &other.enchantments)
             && enchantments_equal(stored_enchantments, &other.stored_enchantments)
             && repair_cost == &other.repair_cost
             && explicit_zero_damage == &other.explicit_zero_damage
@@ -195,14 +231,16 @@ impl PartialEq for StackData {
             && kinetic_weapon == &other.kinetic_weapon
             && consumable == &other.consumable
             && death_protection == &other.death_protection
+            && villager_food == &other.villager_food
             && potion == &other.potion
             && potion_extra == &other.potion_extra
-            && trim == &other.trim
+            && effective_trim == other.trim.as_ref()
             && container == &other.container
             && charged == &other.charged
             && fireworks == &other.fireworks
             && map_id == &other.map_id
             && writable_pages == &other.writable_pages
+            && writable_filtered == &other.writable_filtered
             && written == &other.written
             && banner_patterns == &other.banner_patterns
             && base_color == &other.base_color
@@ -219,6 +257,11 @@ impl PartialEq for StackData {
             && wire == &other.wire
     }
 }
+impl PartialEq for StackData {
+    fn eq(&self, other: &Self) -> bool {
+        self.eq_with_overlay(other, &[], None)
+    }
+}
 impl std::hash::Hash for StackData {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         // Exhaustive like `eq`: whatever `eq` ignores or compares loosely is hashed to match.
@@ -233,6 +276,11 @@ impl std::hash::Hash for StackData {
             kinetic_weapon,
             consumable,
             death_protection,
+            death_protection_refused: _,
+            use_remainder_effects: _,
+            sulfur_cube_effects: _,
+            villager_food,
+            cooking_fuel: _, // derived from preserved components
             potion,
             potion_extra,
             trim,
@@ -241,6 +289,7 @@ impl std::hash::Hash for StackData {
             fireworks,
             map_id,
             writable_pages,
+            writable_filtered,
             written,
             banner_patterns,
             base_color,
@@ -251,6 +300,7 @@ impl std::hash::Hash for StackData {
             pot_decorations,
             bundle_contents,
             bundle_selected: _,
+            bundle_weight: _,
             stew_effects,
             map_post_processing,
             other: preserved,
@@ -273,6 +323,7 @@ impl std::hash::Hash for StackData {
         for effect in death_protection.iter().flat_map(|effects| effects.iter()) {
             std::mem::discriminant(effect).hash(state);
         }
+        villager_food.hash(state);
         potion.hash(state);
         potion_extra.hash(state);
         trim.hash(state);
@@ -281,6 +332,7 @@ impl std::hash::Hash for StackData {
         fireworks.hash(state);
         map_id.hash(state);
         writable_pages.hash(state);
+        writable_filtered.hash(state);
         written.hash(state);
         banner_patterns.hash(state);
         base_color.hash(state);
@@ -310,7 +362,7 @@ fn hash_enchantments<H: std::hash::Hasher>(levels: &Levels, state: &mut H) {
 /// ItemEnchantments is a map, but keeps its written order for display. Compare
 /// without allocating or reordering either component. The usual same-order
 /// case uses slice equality; only reordered entries need the quadratic scan.
-fn enchantments_equal(first: &Levels, second: &Levels) -> bool {
+fn enchantments_equal(first: &[(Arc<str>, u32)], second: &[(Arc<str>, u32)]) -> bool {
     first == second
         || (first.len() == second.len()
             && first.iter().all(|entry| {
@@ -319,26 +371,51 @@ fn enchantments_equal(first: &Levels, second: &Levels) -> bool {
             }))
 }
 
+use sunrise_world::component_value::{consume_effects::Admitted, source::normalized_identifier};
+
 /// A saved consumable decoded once for use animation, countdown and completion.
 #[derive(Clone, Debug, PartialEq)]
 struct ConsumableComponent {
     raw: Tag,
-    value: crate::items::ItemConsumable,
+    value: Arc<crate::items::ItemConsumable>,
+    refused: bool,
 }
 impl ConsumableComponent {
-    fn new(raw: Tag) -> Option<Arc<Self>> {
-        let mut value =
-            crate::items::parse_consumable(&sunrise_client_core::scoreboard::tag_to_json(&raw))
-                .ok()?;
-        value.seconds = raw
-            .get("consume_seconds")
-            .and_then(crate::properties::component_float)
-            .unwrap_or(1.6);
-        value.particles = raw
-            .get("has_consume_particles")
-            .and_then(component_bool)
-            .unwrap_or(true);
-        Some(Arc::new(Self { raw, value }))
+    fn new(mut raw: Tag, received: Option<&[Admitted]>) -> Option<Arc<Self>> {
+        let mut refused = false;
+        let effects = crate::items::stack_effects(
+            &mut raw,
+            "on_consume_effects",
+            received,
+            Some(&mut refused),
+        )
+        .ok()?;
+        let sound = raw.get("sound");
+        let value = crate::items::ItemConsumable {
+            seconds: raw
+                .get("consume_seconds")
+                .and_then(crate::properties::component_float)
+                .unwrap_or(1.6),
+            animation: match raw.get("animation") {
+                Some(Tag::String(name)) => {
+                    crate::use_animation::animation_name(name.0.iter().copied())
+                }
+                _ => sunrise_core::use_animation::UseAnimation::Eat,
+            },
+            sound: sound
+                .and_then(|sound| string(sound.get("sound_id").unwrap_or(sound)))
+                .unwrap_or_else(|| "minecraft:entity.generic.eat".to_owned()),
+            particles: raw
+                .get("has_consume_particles")
+                .and_then(component_bool)
+                .unwrap_or(true),
+            effects,
+        };
+        Some(Arc::new(Self {
+            raw,
+            value: Arc::new(value),
+            refused,
+        }))
     }
 }
 /// The component patch a server sent for a stack, as the creative slot packet
@@ -346,14 +423,48 @@ impl ConsumableComponent {
 /// changed since. Like vanilla's `BundleContents.selectedItem` it is left out
 /// when stacks are compared.
 #[derive(Clone, Debug, Default)]
-pub struct Wire(Option<Arc<(ItemStack, Arc<[u8]>)>>);
+pub struct Wire(Option<Arc<WireData>>);
+
+#[derive(Debug)]
+struct WireData {
+    decoded: ItemStack,
+    patch: Arc<[u8]>,
+    effect_mapping: Option<Arc<()>>,
+    admitted_effects: Arc<[Admitted]>,
+    effect_refused: bool,
+}
+
 impl Wire {
     pub fn new(decoded: ItemStack, patch: Arc<[u8]>) -> Self {
-        Self(Some(Arc::new((decoded, patch))))
+        Self::from_network(decoded, patch, None, Arc::default(), false)
     }
+
+    pub fn from_network(
+        decoded: ItemStack,
+        patch: Arc<[u8]>,
+        effect_mapping: Option<Arc<()>>,
+        admitted_effects: Arc<[Admitted]>,
+        effect_refused: bool,
+    ) -> Self {
+        Self(Some(Arc::new(WireData {
+            decoded,
+            patch,
+            effect_mapping,
+            admitted_effects,
+            effect_refused,
+        })))
+    }
+
     /// The server's patch, whether or not the stack changed since.
     pub fn patch(&self) -> Option<&[u8]> {
-        self.0.as_deref().map(|(_, patch)| &**patch)
+        self.0.as_ref().map(|wire| wire.patch.as_ref())
+    }
+
+    /// The effects projected from this exact patch, not from edits made since.
+    pub fn admitted_effects(&self) -> &[Admitted] {
+        self.0
+            .as_ref()
+            .map_or(&[], |wire| wire.admitted_effects.as_ref())
     }
 }
 impl PartialEq for Wire {
@@ -411,6 +522,109 @@ impl StackData {
     pub fn kinetic_weapon(&self) -> Option<&crate::kinetic_weapon::KineticComponent> {
         self.kinetic_weapon.as_ref()
     }
+    /// Components whose stack templates or own values can carry consume effects.
+    pub const CONSUME_EFFECT_COMPONENTS: [&str; 8] = [
+        "minecraft:consumable",
+        "minecraft:death_protection",
+        "minecraft:bundle_contents",
+        "minecraft:charged_projectiles",
+        "minecraft:container",
+        "minecraft:pot_decorations",
+        "minecraft:use_remainder",
+        "minecraft:sulfur_cube_content",
+    ];
+
+    /// Materialize an opaque stack template when it is used, not when its parent is read.
+    pub fn template_stack(&self, id: &str) -> Option<ItemStack> {
+        if self
+            .other
+            .iter()
+            .any(|(key, _)| key.strip_prefix('!') == Some(id))
+        {
+            return None;
+        }
+        let effects = match id {
+            "minecraft:use_remainder" => self.use_remainder_effects.as_ref(),
+            "minecraft:sulfur_cube_content" => self.sulfur_cube_effects.as_ref(),
+            _ => return None,
+        };
+        template_from_with(self.other(id)?, effects)
+    }
+
+    fn effect_templates(&self) -> impl Iterator<Item = (&'static str, &ItemStack)> {
+        self.bundle_contents
+            .iter()
+            .map(|s| ("minecraft:bundle_contents", s))
+            .chain(
+                self.charged
+                    .iter()
+                    .map(|s| ("minecraft:charged_projectiles", s)),
+            )
+            .chain(
+                self.container
+                    .iter()
+                    .map(|(_, s)| ("minecraft:container", s)),
+            )
+            .chain(
+                self.pot_decorations
+                    .iter()
+                    .flat_map(|sides| sides.iter().flatten())
+                    .map(|s| ("minecraft:pot_decorations", s)),
+            )
+    }
+
+    /// Whether decoding this override (including already materialized children) refused an effect.
+    pub fn refused_consume_effect_component(&self, id: &str) -> bool {
+        match id {
+            "minecraft:consumable" => self
+                .consumable
+                .as_ref()
+                .map_or_else(|| self.other(id).is_some(), |value| value.refused),
+            "minecraft:death_protection" => {
+                self.death_protection_refused
+                    || (self.death_protection.is_none() && self.other(id).is_some())
+            }
+            _ => self
+                .effect_templates()
+                .any(|(name, stack)| name == id && stack.has_refused_consume_effects()),
+        }
+    }
+
+    /// Find an effect retained at admission without reinvoking its map codec.
+    pub fn find_admitted_consume_effect(
+        &self,
+        matches: &impl Fn(&Admitted) -> bool,
+    ) -> Option<Admitted> {
+        self.consumable
+            .iter()
+            .flat_map(|c| &c.value.effects)
+            .chain(
+                self.death_protection
+                    .iter()
+                    .flat_map(|effects| effects.iter()),
+            )
+            .find_map(|effect| match effect {
+                crate::items::ConsumeEffect::Native(effect) => effect
+                    .registered
+                    .as_ref()
+                    .filter(|effect| matches(effect))
+                    .cloned(),
+                _ => None,
+            })
+            .or_else(|| {
+                self.use_remainder_effects
+                    .iter()
+                    .chain(&self.sulfur_cube_effects)
+                    .flat_map(|effects| effects.iter())
+                    .find(|effect| matches(effect))
+                    .cloned()
+            })
+            .or_else(|| {
+                self.effect_templates()
+                    .find_map(|(_, stack)| stack.data()?.find_admitted_consume_effect(matches))
+            })
+    }
+
     /// Borrow preserved components without bypassing their insertion codecs.
     pub fn preserved_components(&self) -> &[(String, Tag)] {
         &self.other
@@ -423,10 +637,33 @@ impl StackData {
         if id == "minecraft:kinetic_weapon" {
             return self.kinetic_weapon.as_ref().map(|k| k.raw());
         }
-        if id == "minecraft:consumable" {
-            return self.consumable.as_ref().map(|c| &c.raw);
+        if id == "minecraft:consumable"
+            && let Some(consumable) = &self.consumable
+        {
+            return Some(&consumable.raw);
         }
         self.other.iter().find(|(k, _)| k == id).map(|(_, v)| v)
+    }
+    /// A preserved value as serialized, including components represented by
+    /// the compact raid patch. Modeled fields such as layers have typed accessors.
+    pub fn saved_other(&self, id: &str) -> Option<&Tag> {
+        self.implicit_banner_values()
+            .find_map(|(key, value)| (*key == id).then_some(value))
+            .or_else(|| self.other(id))
+    }
+
+    fn implicit_banner_values(&self) -> impl Iterator<Item = &(&'static str, Tag)> {
+        self.ominous_banner
+            .then(ominous_banner_components)
+            .into_iter()
+            .flatten()
+    }
+
+    /// Whether the stack's own changes remove component `id` (a `!id` entry).
+    pub fn removes_component(&self, id: &str) -> bool {
+        self.other
+            .iter()
+            .any(|(key, _)| key.strip_prefix('!') == Some(id))
     }
     /// Whether the stack's own data sets component `id`, read from the live fields: the same
     /// components `components_tag` saves, plus the transient ones it leaves out
@@ -471,7 +708,7 @@ impl StackData {
     }
     /// `SetNameFunction.run`: retain a loot name as its original component.
     pub fn set_loot_name(&mut self, id: &str, text: &serde_json::Value) {
-        let tag = sunrise_client_core::scoreboard::json_to_tag(text);
+        let tag = sunrise_game_data::scoreboard::json_to_tag(text);
         self.set_other(id, Some(tag));
     }
     /// Apply an ordered loot component patch without changing its NBT type.
@@ -483,7 +720,7 @@ impl StackData {
             // banner or shield wears; the renderer and the tooltip read them
             // from `banner_patterns`, not from a tag in `other`.
             "minecraft:banner_patterns" => {
-                self.banner_patterns = crate::banner_layer::layers_from_nbt(tag.as_ref());
+                *self.banner_layers_mut() = crate::banner_layer::layers_from_nbt(tag.as_ref());
                 self.banner_patterns_set = tag.is_some() && self.banner_patterns.is_empty();
             }
             // `set_book_cover` (and `set_components`) write the book's title,
@@ -509,20 +746,20 @@ impl StackData {
                 self.set_other(id, tag);
             }
             "minecraft:custom_name" => self.set_other(id, tag),
+            "!minecraft:villager_food" => {
+                self.set_other("minecraft:villager_food", None);
+                self.set_other(
+                    id,
+                    Some(tag.unwrap_or_else(|| Tag::Compound(Default::default()))),
+                );
+            }
             _ if MODELLED.contains(&id) => {
-                let mut saved = match components_tag(0, Some(self)) {
-                    Some(Tag::Compound(c)) => c,
-                    _ => Default::default(),
-                };
-                saved.remove(&JavaString::from(id));
-                if let Some(tag) = tag {
-                    saved.insert(JavaString::from(id), tag);
+                if self.ominous_banner && is_ominous_component(id) {
+                    self.materialize_ominous_banner();
                 }
-                // A damage set before stays where it was: reading would take it.
-                let damage = self.other("minecraft:damage").cloned();
-                let (_, read) = decode_components(Some(&Tag::Compound(saved)));
-                *self = read.map_or_else(Default::default, |data| *data);
-                self.set_other("minecraft:damage", damage);
+                let decoded =
+                    tag.and_then(|tag| decode_components(Some(&Tag::compound([(id, tag)]))).1);
+                self.apply_component_changes(decoded, std::iter::once(id));
             }
             _ => self.set_other(id, tag),
         }
@@ -531,7 +768,26 @@ impl StackData {
     /// This setter deliberately remains infallible. Invalid custom data and opaque
     /// effect payloads refuse replacement without changing the previous value or cache.
     pub fn set_other(&mut self, id: &str, value: Option<Tag>) {
-        let value = if id == "minecraft:custom_data" {
+        if matches!(id, cooking_fuel::ID | cooking_fuel::REMOVED) {
+            if value.is_some() {
+                let opposite = if id == cooking_fuel::ID {
+                    cooking_fuel::REMOVED
+                } else {
+                    cooking_fuel::ID
+                };
+                self.other.retain(|(key, _)| key != opposite);
+            }
+            if value.is_some() || self.other(id).is_some() {
+                self.cooking_fuel = value.as_ref().map(|tag| {
+                    if id == cooking_fuel::ID {
+                        cooking_fuel::Patch::from_value(tag)
+                    } else {
+                        cooking_fuel::Patch::Unavailable
+                    }
+                });
+            }
+        }
+        let mut value = if id == "minecraft:custom_data" {
             match value {
                 Some(raw) => match custom_data::decode(raw) {
                     Ok(decoded) => Some(decoded),
@@ -542,29 +798,55 @@ impl StackData {
         } else {
             value
         };
+        if id == "minecraft:villager_food" {
+            self.villager_food = match &value {
+                Some(raw) => {
+                    let Some(nutrition) = raw
+                        .get("nutrition")
+                        .and_then(crate::properties::component_int)
+                        .filter(|&nutrition| nutrition > 0)
+                    else {
+                        return;
+                    };
+                    self.other
+                        .retain(|(key, _)| key != "!minecraft:villager_food");
+                    Some(nutrition)
+                }
+                None => None,
+            };
+        }
         if id == "minecraft:death_protection" {
-            let replacement = match value.as_ref() {
-                Some(raw) => match crate::items::parse_death_effects(
-                    &sunrise_client_core::scoreboard::tag_to_json(raw),
-                ) {
+            self.death_protection = match value.as_mut() {
+                Some(raw) => match crate::items::stack_effects(raw, "death_effects", None, None) {
                     Ok(effects) => Some(Arc::new(effects)),
                     Err(_) => return,
                 },
                 None => None,
             };
-            self.death_protection = replacement;
+            self.death_protection_refused = false;
         }
         if id == "minecraft:consumable" {
             let replacement = match value {
-                Some(raw) => match ConsumableComponent::new(raw) {
-                    Some(component) => Some(component),
-                    None => return,
+                Some(raw) => match ConsumableComponent::new(raw, None) {
+                    Some(component) if !component.refused => Some(component),
+                    _ => return,
                 },
                 None => None,
             };
             self.other.retain(|(k, _)| k != id);
             self.consumable = replacement;
             return;
+        }
+        match id {
+            "minecraft:use_remainder" => self.use_remainder_effects = None,
+            "minecraft:sulfur_cube_content" => self.sulfur_cube_effects = None,
+            _ => (),
+        }
+        let edits_raid_patch = (self.ominous_banner
+            || self.banner_patterns.len() == OMINOUS_LAYERS.len())
+            && is_ominous_component(id.strip_prefix('!').unwrap_or(id));
+        if edits_raid_patch {
+            self.materialize_ominous_banner();
         }
         self.other.retain(|(k, _)| k != id);
         if id == "minecraft:kinetic_weapon" {
@@ -580,6 +862,9 @@ impl StackData {
         if let Some(v) = value {
             self.other.push((id.to_owned(), v));
             self.other.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+        if edits_raid_patch {
+            self.compact_ominous_banner();
         }
     }
     /// `DebugStickState.properties().get(block)`: the property selected for
@@ -618,13 +903,47 @@ pub const OMINOUS_LAYERS: [(&str, &str); 8] = [
     ("border", "black"),
 ];
 
-/// The raid captain banner's default tooltip setting, stored by vanilla as a
-/// component but represented by `StackData::ominous_banner` in Sunrise.
-fn ominous_tooltip_display() -> Tag {
-    Tag::compound([(
-        "hidden_components",
-        Tag::List(vec![Tag::String("minecraft:banner_patterns".into())]),
-    )])
+fn ominous_banner_layers() -> &'static [BannerLayer; OMINOUS_LAYERS.len()] {
+    static LAYERS: std::sync::OnceLock<[BannerLayer; OMINOUS_LAYERS.len()]> =
+        std::sync::OnceLock::new();
+    LAYERS.get_or_init(|| {
+        OMINOUS_LAYERS
+            .map(|(pattern, color)| BannerLayer::new(&format!("minecraft:{pattern}"), color))
+    })
+}
+
+/// The independent component values represented by the compact raid-banner flag.
+fn ominous_banner_components() -> &'static [(&'static str, Tag); 4] {
+    static COMPONENTS: std::sync::OnceLock<[(&str, Tag); 4]> = std::sync::OnceLock::new();
+    COMPONENTS.get_or_init(|| {
+        [
+            (
+                "minecraft:banner_patterns",
+                crate::banner_layer::layers_to_nbt(ominous_banner_layers()),
+            ),
+            (
+                "minecraft:tooltip_display",
+                Tag::compound([(
+                    "hidden_components",
+                    Tag::List(vec![Tag::String("minecraft:banner_patterns".into())]),
+                )]),
+            ),
+            (
+                "minecraft:item_name",
+                Tag::compound([(
+                    "translate",
+                    Tag::String("block.minecraft.ominous_banner".into()),
+                )]),
+            ),
+            ("minecraft:rarity", Tag::String("uncommon".into())),
+        ]
+    })
+}
+
+fn is_ominous_component(id: &str) -> bool {
+    ominous_banner_components()
+        .iter()
+        .any(|(component, _)| *component == id)
 }
 
 /// `WrittenBookContent` with the pages as plain text.
@@ -642,6 +961,118 @@ pub struct WrittenBook {
     pub resolved: bool,
 }
 impl StackData {
+    /// Canonicalize only an exact match to the flag's independent values.
+    fn compact_ominous_banner(&mut self) {
+        if self.ominous_banner
+            || self.banner_patterns.len() != OMINOUS_LAYERS.len()
+            || self.banner_patterns.as_slice() != ominous_banner_layers()
+        {
+            return;
+        }
+        let components = ominous_banner_components();
+        if !components
+            .iter()
+            .filter(|(id, _)| *id != "minecraft:banner_patterns")
+            .all(|(id, value)| self.other(id) == Some(value))
+            || self
+                .other
+                .iter()
+                .any(|(id, _)| id.strip_prefix('!').is_some_and(is_ominous_component))
+        {
+            return;
+        }
+        self.banner_patterns = Vec::new();
+        self.banner_patterns_set = false;
+        self.other.retain(|(id, _)| !is_ominous_component(id));
+        self.ominous_banner = true;
+    }
+
+    /// The effective layers, including those stored as the compact raid patch.
+    pub fn banner_layers(&self) -> &[BannerLayer] {
+        if self.ominous_banner {
+            ominous_banner_layers()
+        } else {
+            &self.banner_patterns
+        }
+    }
+
+    /// A direct layer edit first expands the entire raid patch.
+    pub fn banner_layers_mut(&mut self) -> &mut Vec<BannerLayer> {
+        self.materialize_ominous_banner();
+        &mut self.banner_patterns
+    }
+
+    fn materialize_ominous_banner(&mut self) {
+        if self.ominous_banner {
+            let components = ominous_banner_components();
+            let tag = Tag::compound(components.iter().cloned());
+            let (_, extra) = decode_components_inner(Some(&tag), false, None);
+            self.ominous_banner = false;
+            self.apply_component_changes(extra, components.iter().map(|(key, _)| *key));
+        }
+    }
+
+    fn apply_component_changes<'a>(
+        &mut self,
+        extra: Option<Box<StackData>>,
+        changed: impl Iterator<Item = &'a str> + Clone,
+    ) {
+        let mut replacement = extra.map_or_else(StackData::default, |data| *data);
+        let changes = |id: &str| changed.clone().any(|entry| entry == id);
+        let data = self;
+        macro_rules! replace_fields {
+            ($($field:ident),+) => {{ $(data.$field = std::mem::take(&mut replacement.$field);)+ }};
+        }
+        for id in changed.clone() {
+            match id {
+                "minecraft:damage" => replace_fields!(damage_set, explicit_zero_damage),
+                "minecraft:enchantments" => replace_fields!(enchantments),
+                "minecraft:stored_enchantments" => replace_fields!(stored_enchantments),
+                "minecraft:repair_cost" => replace_fields!(repair_cost),
+                "minecraft:custom_name" => replace_fields!(custom_name),
+                "minecraft:potion_contents" => replace_fields!(potion, potion_extra),
+                "minecraft:death_protection" => {
+                    replace_fields!(death_protection, death_protection_refused)
+                }
+                cooking_fuel::ID => replace_fields!(cooking_fuel),
+                "minecraft:consumable" => replace_fields!(consumable),
+                "minecraft:use_remainder" => replace_fields!(use_remainder_effects),
+                "minecraft:sulfur_cube_content" => replace_fields!(sulfur_cube_effects),
+                "minecraft:villager_food" => replace_fields!(villager_food),
+                "minecraft:kinetic_weapon" => replace_fields!(kinetic_weapon),
+                "minecraft:map_id" => replace_fields!(map_id),
+                "minecraft:banner_patterns" => {
+                    replace_fields!(banner_patterns, banner_patterns_set)
+                }
+                "minecraft:base_color" => replace_fields!(base_color),
+                "minecraft:writable_book_content" => {
+                    replace_fields!(writable_pages, writable_filtered)
+                }
+                "minecraft:written_book_content" => replace_fields!(written),
+                "minecraft:fireworks" => replace_fields!(fireworks),
+                "minecraft:firework_explosion" => replace_fields!(firework_explosion),
+                "minecraft:dyed_color" => replace_fields!(dyed_color),
+                "minecraft:pot_decorations" => replace_fields!(pot_decorations),
+                "minecraft:bundle_contents" => {
+                    replace_fields!(bundle_contents, bundle_selected);
+                    data.bundle_weight = Default::default();
+                }
+                "minecraft:suspicious_stew_effects" => replace_fields!(stew_effects),
+                "minecraft:map_post_processing" => replace_fields!(map_post_processing),
+                "minecraft:charged_projectiles" => replace_fields!(charged),
+                "minecraft:container" => replace_fields!(container),
+                "minecraft:ominous_bottle_amplifier" => replace_fields!(ominous_amplifier),
+                "minecraft:trim" => replace_fields!(trim),
+                _ => {}
+            };
+        }
+        let edited = |key: &str| changes(key.strip_prefix('!').unwrap_or(key));
+        data.other.retain(|(key, _)| !edited(key));
+        data.other
+            .extend(replacement.other.into_iter().filter(|(key, _)| edited(key)));
+        data.other.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+
     pub fn is_empty(&self) -> bool {
         self.wire.0.is_none() && *self == Self::default()
     }
@@ -663,6 +1094,18 @@ pub fn destroyed_container(stack: &mut ItemStack) -> Vec<ItemStack> {
     // `nonEmptyItemCopyStream` walks the 256 slots in order.
     held.sort_by_key(|(slot, _)| *slot);
     held.into_iter().map(|(_, stack)| stack).collect()
+}
+
+/// [`component_bool`] for a component held as JSON, as the item table reads its defaults: a
+/// mod's declared patch reaches them from NBT, where a boolean is a byte, so a number is a
+/// boolean too (`NbtOps.getBooleanValue`: true unless its double value is zero).
+pub(crate) trait CodecBool {
+    fn codec_bool(&self) -> Option<bool>;
+}
+impl CodecBool for serde_json::Value {
+    fn codec_bool(&self) -> Option<bool> {
+        self.as_bool().or_else(|| self.as_f64().map(|d| d != 0.0))
+    }
 }
 
 /// `NbtOps.getBooleanValue`, used by boolean component codecs: every numeric tag
@@ -712,6 +1155,11 @@ pub fn food_properties(
 }
 
 impl ItemStack {
+    /// `ItemStack.isEmpty`: air and zero-count stacks are both empty.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0 || &*self.item == "minecraft:air"
+    }
+
     pub fn new(item: &str, count: u32) -> Self {
         Self {
             item: Arc::from(item),
@@ -729,6 +1177,34 @@ impl ItemStack {
     pub fn data(&self) -> Option<&StackData> {
         self.extra.as_deref()
     }
+    /// The data `ItemStack.get(id)` reads component `id` from: the stack's own when its changes
+    /// set it, none when they remove it (a `!id` entry), else the item's prototype when that has
+    /// it (`PatchedDataComponentMap.get`). Read the component's field from the returned data;
+    /// for a component kept as its raw value, [`Self::component`] does both.
+    pub fn component_data<'a>(
+        &'a self,
+        info: Option<&'a ItemInfo>,
+        id: &str,
+    ) -> Option<&'a StackData> {
+        if let Some(data) = self.data() {
+            if data.sets_component(id) {
+                return Some(data);
+            }
+            if data.removes_component(id) {
+                return None;
+            }
+        }
+        info?
+            .component_prototype
+            .data()
+            .filter(|prototype| prototype.sets_component(id))
+    }
+    /// `ItemStack.get(id)` for a component kept as its raw value ([`StackData::other`]): the
+    /// stack's own value, or the item's default unless the stack removes it
+    /// ([`Self::component_data`]).
+    pub fn component<'a>(&'a self, info: Option<&'a ItemInfo>, id: &str) -> Option<&'a Tag> {
+        self.component_data(info, id)?.other(id)
+    }
     /// Whether the stack carries component `id`: its own data sets it, or its item has it by
     /// default and the stack's changes don't remove it (a `!id` entry). Reads the live
     /// components, so nothing is encoded.
@@ -742,11 +1218,47 @@ impl ItemStack {
         if own {
             return true;
         }
-        if data.is_some_and(|d| d.other.iter().any(|(k, _)| k.strip_prefix('!') == Some(id))) {
+        if data.is_some_and(|d| d.removes_component(id)) {
             return false;
         }
         info.is_some_and(|info| info.components.iter().any(|c| c == id))
     }
+    /// `ItemInstance.getMaxStackSize`: an override, the prototype component, or 1 if absent.
+    /// Returns the raw value for range validation, or `None` for a malformed legacy patch.
+    pub fn effective_max_stack_size(&self, info: Option<&ItemInfo>) -> Option<i64> {
+        const MAX_STACK_SIZE: &str = "minecraft:max_stack_size";
+        match self.data().and_then(|data| data.other(MAX_STACK_SIZE)) {
+            Some(Tag::Int(size)) => Some(i64::from(*size)),
+            Some(_) => None,
+            None if self.carries_component(info, MAX_STACK_SIZE) => {
+                info.map(|info| i64::from(info.max_stack))
+            }
+            None => Some(1),
+        }
+    }
+    /// Effective villager food nutrition, including a stack's override or removal.
+    pub fn villager_food(&self, info: Option<&ItemInfo>) -> Option<i32> {
+        if let Some(data) = self.data() {
+            if let Some(nutrition) = data.villager_food {
+                return Some(nutrition);
+            }
+            if data.other("!minecraft:villager_food").is_some() {
+                return None;
+            }
+        }
+        info.and_then(|i| i.villager_food)
+    }
+    /// New persistent content must not admit a partial effect projection in a decoded stack.
+    pub fn has_refused_consume_effects(&self) -> bool {
+        self.data().is_some_and(|data| {
+            data.refused_consume_effect_component("minecraft:consumable")
+                || data.refused_consume_effect_component("minecraft:death_protection")
+                || data
+                    .effect_templates()
+                    .any(|(_, stack)| stack.has_refused_consume_effects())
+        })
+    }
+
     /// Death protection effects retained at patch or prototype load.
     pub fn death_protection<'a>(
         &'a self,
@@ -768,13 +1280,16 @@ impl ItemStack {
     pub fn consumable<'a>(
         &'a self,
         info: Option<&'a ItemInfo>,
-    ) -> Option<&'a crate::items::ItemConsumable> {
+    ) -> Option<&'a Arc<crate::items::ItemConsumable>> {
         if let Some(data) = self.data() {
             if data.other("!minecraft:consumable").is_some() {
                 return None;
             }
             if let Some(consumable) = &data.consumable {
                 return Some(&consumable.value);
+            }
+            if data.other("minecraft:consumable").is_some() {
+                return None;
             }
         }
         info.and_then(|item| item.consumable.as_ref())
@@ -808,21 +1323,81 @@ impl ItemStack {
     /// The patch the server sent for this stack, while the stack is still what
     /// it decoded to (its count aside); None once anything else changed.
     pub fn wire_patch(&self) -> Option<Arc<[u8]>> {
-        let (decoded, patch) = &**self.data()?.wire.0.as_ref()?;
+        let wire = self.data()?.wire.0.as_ref()?;
+        let decoded = &wire.decoded;
         let none = StackData::default();
         (decoded.item == self.item
             && decoded.damage == self.damage
             && decoded.data().unwrap_or(&none) == self.data().unwrap_or(&none))
-        .then(|| patch.clone())
+        .then(|| wire.patch.clone())
     }
-    pub fn data_mut(&mut self) -> &mut StackData {
-        self.extra.get_or_insert_with(Box::default)
-    }
-    /// Drops an all-default component box so equal stacks compare equal.
-    pub fn tidy(&mut self) {
-        if self.extra.as_ref().is_some_and(|d| d.is_empty()) {
-            self.extra = None;
+
+    /// Reuse the server's bytes only under their original consume-effect mapping
+    /// and if the live stack admitted every effect in them.
+    pub fn wire_patch_for(&self, effect_mapping: Option<&Arc<()>>) -> Option<Arc<[u8]>> {
+        let wire = self.data()?.wire.0.as_ref()?;
+        let same_mapping = match (wire.effect_mapping.as_ref(), effect_mapping) {
+            (None, None) => true,
+            (Some(original), Some(current)) => Arc::ptr_eq(original, current),
+            _ => false,
+        };
+        if wire.effect_refused || !same_mapping {
+            return None;
         }
+        self.wire_patch()
+    }
+
+    pub fn data_mut(&mut self) -> &mut StackData {
+        let data = self.extra.get_or_insert_with(Box::default);
+        data.bundle_weight = Default::default();
+        data
+    }
+    /// Apply only the named component fields from a decoded snapshot of this same item.
+    /// Unchanged fields keep their runtime data, including in nested stacks. The engine
+    /// caller supplies unique names without the removal prefix and owns item/count validation.
+    pub fn apply_component_fields_from<'a>(
+        &mut self,
+        mut snapshot: ItemStack,
+        names: impl Iterator<Item = &'a str> + Clone,
+    ) {
+        if (self.data().is_some_and(|d| d.ominous_banner)
+            || snapshot.data().is_some_and(|d| d.ominous_banner))
+            && names.clone().any(is_ominous_component)
+        {
+            // A canonical incoming snapshot may itself be compact, but the
+            // edit copies values. `tidy` compacts the result only if all agree.
+            if let Some(data) = self.extra.as_deref_mut() {
+                data.materialize_ominous_banner();
+            }
+            if let Some(data) = snapshot.extra.as_deref_mut() {
+                data.materialize_ominous_banner();
+            }
+        }
+        if names.clone().any(|id| id == "minecraft:damage") {
+            self.damage = snapshot.damage;
+        }
+        if let Some(data) = self.extra.as_deref_mut() {
+            data.apply_component_changes(snapshot.extra, names);
+        } else if let Some(extra) = snapshot.extra {
+            let mut data = StackData::default();
+            data.apply_component_changes(Some(extra), names);
+            self.extra = (!data.is_empty()).then(|| Box::new(data));
+        }
+        self.tidy();
+    }
+    /// Canonicalizes the component representation and drops an all-default box.
+    pub fn tidy(&mut self) {
+        if let Some(data) = self.extra.as_deref_mut() {
+            data.compact_ominous_banner();
+            if data.is_empty() {
+                self.extra = None;
+            }
+        }
+    }
+
+    /// The effective banner pattern layers, including the compact raid patch.
+    pub fn banner_layers(&self) -> &[BannerLayer] {
+        self.data().map_or(&[], StackData::banner_layers)
     }
     pub fn enchantments(&self) -> &[(Arc<str>, u32)] {
         self.data().map_or(&[], |d| &d.enchantments)
@@ -905,6 +1480,11 @@ impl ItemStack {
     /// `Item.isFoil` (enchantments, or a compass carrying a lodestone tracker).
     /// Stored book enchantments do not count.
     pub fn has_foil(&self, item_glint: Option<bool>) -> bool {
+        self.has_foil_with_enchantments(item_glint, !self.enchantments().is_empty())
+    }
+
+    /// Use the enchantments of a borrowed equipment stack, which can carry a gear overlay.
+    pub fn has_foil_with_enchantments(&self, item_glint: Option<bool>, enchanted: bool) -> bool {
         let own = self
             .data()
             .and_then(|data| data.other("minecraft:enchantment_glint_override"))
@@ -918,7 +1498,7 @@ impl ItemStack {
             &self.item,
             self.data()
                 .is_some_and(|data| data.other("minecraft:lodestone_tracker").is_some()),
-            !self.enchantments().is_empty(),
+            enchanted,
         );
         crate::properties::foil(override_glint, item_foil)
     }
@@ -950,13 +1530,15 @@ impl ItemStack {
     /// by `ominous_banner` instead.
     pub fn item_name(&self) -> Option<String> {
         let name = self.data()?.other("minecraft:item_name")?;
-        Some(sunrise_client_core::component::name_text(name).plain())
+        Some(sunrise_game_data::component::name_text(name).plain())
     }
     pub fn potion(&self) -> Option<&str> {
         self.data().and_then(|d| d.potion.as_deref())
     }
     /// `PotionContents.customEffects` as saved: (id, duration, amplifier). Both
-    /// default to 0 like `MobEffectInstance.CODEC`.
+    /// default to 0 like `MobEffectInstance.CODEC`. The amplifier is
+    /// `ExtraCodecs.UNSIGNED_BYTE`: a saved number narrows to a byte and reads
+    /// back unsigned (`-56b` and `-56` are 200, `256` is 0), not clamped (#6850).
     pub fn custom_potion_effects(&self) -> Vec<(String, i32, i32)> {
         let Some((_, Tag::List(list))) = self
             .data()
@@ -969,7 +1551,7 @@ impl ItemStack {
                 Some((
                     string(e.get("id")?)?,
                     e.get("duration").and_then(int).unwrap_or(0) as i32,
-                    e.get("amplifier").and_then(int).unwrap_or(0).clamp(0, 255) as i32,
+                    e.get("amplifier").and_then(unsigned_byte).unwrap_or(0),
                 ))
             })
             .collect()
@@ -999,9 +1581,88 @@ impl ItemStack {
     pub fn same_item_same_components(&self, other: &Self) -> bool {
         self.item == other.item && self.damage == other.damage && self.data() == other.data()
     }
+    /// A hash equal for stacks that are [`Self::same_item_same_components`], whatever their counts.
+    pub fn merge_kind(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (&*self.item, self.damage, self.data()).hash(&mut hasher);
+        hasher.finish()
+    }
+    /// Compare live component identity as `PatchedDataComponentMap.fromPatch` does:
+    /// ignore sets equal to the prototype and removals of absent defaults. This
+    /// reads decoded components, including transient ones the save codec drops.
+    pub fn same_item_same_components_with_prototype(
+        &self,
+        other: &Self,
+        items: &crate::items::Items,
+    ) -> bool {
+        if self.item != other.item {
+            return false;
+        }
+        if self.same_item_same_components(other) {
+            return true;
+        }
+        let prototype = items
+            .get(&self.item)
+            .filter(|_| items.component_defaults.contains_key(self.item.as_ref()));
+        let matches_patch = |stack: &Self, other: &Self| {
+            let keep = |id: &str, removed| {
+                prototype.is_none_or(|info| {
+                    keep_component_patch_entry(
+                        removed,
+                        info.components.iter().any(|key| key == id),
+                        || {
+                            ingredient_components::component_equal(
+                                id,
+                                stack,
+                                &info.component_prototype,
+                            )
+                        },
+                    )
+                })
+            };
+            let mut matches = true;
+            ingredient_components::visit_components(stack, |id| {
+                if matches && keep(id, false) {
+                    matches = other.carries_component(None, id)
+                        && ingredient_components::component_equal(id, stack, other);
+                }
+            });
+            matches
+                && stack
+                    .data()
+                    .into_iter()
+                    .flat_map(StackData::preserved_components)
+                    .filter_map(|(id, _)| id.strip_prefix('!'))
+                    .all(|id| !keep(id, true) || ingredient_components::removed(other, id))
+        };
+        matches_patch(self, other) && matches_patch(other, self)
+    }
     /// `ItemStack.matches`: the same item, count and components.
     pub fn matches(&self, other: &Self) -> bool {
         self.count == other.count && self.same_item_same_components(other)
+    }
+    /// `ItemStack.matches` with separate mob gear overlays (`enchantments` when
+    /// non-empty, `trim` when `Some`) applied to `self` without cloning.
+    pub fn matches_with_overlay(
+        &self,
+        other: &Self,
+        enchantments: &[(Arc<str>, u32)],
+        trim: Option<&Trim>,
+    ) -> bool {
+        if self.count != other.count || self.item != other.item || self.damage != other.damage {
+            return false;
+        }
+        if enchantments.is_empty() && trim.is_none() {
+            return self.data() == other.data();
+        }
+        let Some(other_data) = other.data() else {
+            return false;
+        };
+        match self.data() {
+            Some(self_data) => self_data.eq_with_overlay(other_data, enchantments, trim),
+            None => StackData::default().eq_with_overlay(other_data, enchantments, trim),
+        }
     }
     /// `getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS)`: the stack's own
     /// `attribute_modifiers` component when it has one (none at all when it
@@ -1069,6 +1730,13 @@ pub fn set_level(list: &mut Levels, id: &str, level: u32) {
 fn levels_tag(levels: &Levels) -> Tag {
     Tag::compound(levels.iter().map(|(id, l)| (&**id, Tag::Int(*l as i32))))
 }
+/// `ExtraCodecs.UNSIGNED_BYTE`: any numeric tag narrows to a byte first, then
+/// reads as unsigned (`-56b` and `-56` are 200, `256` is 0, `-1.75d` is 255). Shared with the
+/// brewing colour/tooltip path so both read a custom amplifier the same way.
+pub fn unsigned_byte(t: &Tag) -> Option<i32> {
+    sunrise_world::datafix::dynamic::as_number(t).map(|n| i32::from(n.byte_value() as u8))
+}
+
 fn int(t: &Tag) -> Option<i64> {
     match t {
         Tag::Byte(v) => Some(i64::from(*v)),
@@ -1216,7 +1884,7 @@ impl WrittenBook {
         let mut tags = Vec::with_capacity(self.page_tags.len());
         for tag in &self.page_tags {
             let resolved = resolve_page_tag(tag, &mut text);
-            let plain = sunrise_client_core::component::name_text(&resolved).plain();
+            let plain = sunrise_game_data::component::name_text(&resolved).plain();
             if plain.chars().count() > 32767 {
                 return false;
             }
@@ -1229,6 +1897,31 @@ impl WrittenBook {
     }
 }
 
+/// `WritableBookContent.CODEC`'s pages that decode, as their raw text.
+fn writable_raw(content: Option<&Tag>) -> Vec<String> {
+    writable_page_tags(content)
+        .filter_map(filterable_text)
+        .collect()
+}
+/// The filtered text of the pages [`writable_raw`] keeps: empty when none has one.
+fn writable_filtered(content: Option<&Tag>) -> Vec<Option<String>> {
+    let filtered: Vec<_> = writable_page_tags(content)
+        .filter(|t| filterable_text(t).is_some())
+        .map(|t| t.get("filtered").and_then(read_text))
+        .collect();
+    if filtered.iter().all(Option::is_none) {
+        Vec::new()
+    } else {
+        filtered
+    }
+}
+fn writable_page_tags(content: Option<&Tag>) -> impl Iterator<Item = &Tag> {
+    match content.and_then(|b| b.get("pages")) {
+        Some(Tag::List(pages)) => pages.as_slice(),
+        _ => &[],
+    }
+    .iter()
+}
 fn filterable_text(t: &Tag) -> Option<String> {
     match t.get("raw") {
         Some(raw) => read_text(raw),
@@ -1243,9 +1936,7 @@ fn read_text(t: &Tag) -> Option<String> {
         // this), so flatten the whole component instead of reading one key.
         // ComponentSerialization.CODEC also takes a list (its first element
         // styling the rest), as servers behind ViaVersion send book pages.
-        Tag::Compound(_) | Tag::List(_) => {
-            Some(sunrise_client_core::component::name_text(t).plain())
-        }
+        Tag::Compound(_) | Tag::List(_) => Some(sunrise_game_data::component::name_text(t).plain()),
         _ => None,
     }
 }
@@ -1317,7 +2008,8 @@ fn template_tag(stack: &ItemStack, components: Option<Tag>) -> Tag {
     }
     Tag::compound(entries)
 }
-fn raw_template_tag(stack: &ItemStack) -> Tag {
+/// Save the complete template patch without applying the source item's defaults.
+pub fn raw_template_tag(stack: &ItemStack) -> Tag {
     template_tag(stack, component_snapshot(stack))
 }
 /// The pot prototype's decorations: a brick on every side.
@@ -1328,30 +2020,35 @@ pub fn all_bricks(sides: &[Option<ItemStack>; 4]) -> bool {
     })
 }
 fn template_from(tag: &Tag) -> Option<ItemStack> {
-    match tag {
-        Tag::String(id) => Some(ItemStack::new(&id.to_string_lossy(), 1)),
-        _ => {
-            let id = tag.get("id").and_then(string)?;
-            // `ItemStackTemplate.CODEC`: `count` is `ExtraCodecs.intRange(1, 99)`, so a
-            // template outside it does not decode.
-            let count = tag.get("count").and_then(int).unwrap_or(1);
-            if !(1..=99).contains(&count) {
-                return None;
-            }
-            let (damage, extra) = decode_components(tag.get("components"));
-            Some(ItemStack {
-                item: Arc::from(id.as_str()),
-                count: count as u32,
-                damage,
-                extra,
-            })
-        }
+    template_from_with(tag, None)
+}
+fn template_from_with(tag: &Tag, effects: Option<&Arc<[Admitted]>>) -> Option<ItemStack> {
+    let id = match tag {
+        Tag::String(id) => id.to_string_lossy(),
+        _ => tag.get("id").and_then(string)?,
+    };
+    let id = normalized_identifier(&id).ok()?;
+    if id == "minecraft:air" {
+        return None;
     }
+    // `ItemStackTemplate.CODEC`: `count` is `ExtraCodecs.intRange(1, 99)`, so a
+    // template outside it does not decode.
+    let count = tag.get("count").and_then(int).unwrap_or(1);
+    if !(1..=99).contains(&count) {
+        return None;
+    }
+    let (damage, extra) = decode_components_inner(tag.get("components"), true, effects);
+    Some(ItemStack {
+        item: Arc::from(id.as_ref()),
+        count: count as u32,
+        damage,
+        extra,
+    })
 }
 /// The stack a `show_item` hover event holds (`HoverEvent.ShowItem`): its
 /// `{id, count?, components?}` object.
 pub fn stack_from_hover(event: &serde_json::Value) -> Option<ItemStack> {
-    template_from(&sunrise_client_core::scoreboard::json_to_tag(event))
+    template_from(&sunrise_game_data::scoreboard::json_to_tag(event))
 }
 /// Sorted-key, type-annotated text of a tag (the differential harnesses
 /// print the same form from the vanilla side).
@@ -1432,11 +2129,11 @@ pub fn parse_stack(snbt: &str) -> Result<Option<ItemStack>, String> {
 /// `MapDecorations.Entry.CODEC`: a bare type ID uses the default resource namespace.
 /// Keep preserved entry keys and numeric tags intact; this is not registry validation.
 fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
-    let mut value = tag.clone();
+    let mut value = sunrise_core::nbt::clone_tag(tag);
     if id == "minecraft:map_decorations"
         && let Tag::Compound(entries) = &mut value
     {
-        for entry in entries.values_mut() {
+        entries.for_each_mut(|_, entry| {
             if let Some(Tag::String(kind)) = entry.get_mut("type") {
                 let text = kind.to_string_lossy();
                 if !text.is_empty()
@@ -1446,29 +2143,343 @@ fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
                     *kind = id.to_string().as_str().into();
                 }
             }
-        }
+        });
     }
     value
 }
-/// An explicit component snapshot, preserving live presence even at an item's default.
-/// Persistent stacks use [`encode_components`] with the loaded catalog instead.
-pub fn component_snapshot(stack: &ItemStack) -> Option<Tag> {
-    encode_stack_components(stack, true, &raw_template_tag)
+/// The live component patch, including transient components and explicit defaults.
+/// Omit the top-level damage field when the caller already carries it as a scalar.
+pub fn live_component_patch(stack: &ItemStack, include_damage: bool) -> Option<Tag> {
+    live_component_patch_matching(stack, include_damage, |_| true)
 }
 
-/// Encode the extra patch for a snapshot whose typed scalar already carries damage.
-/// This uses the same component codec and canonicalization as persistent stacks.
-pub fn encode_extra_components(stack: &ItemStack) -> Option<Tag> {
-    encode_stack_components(stack, false, &raw_template_tag)
-}
-
-fn encode_stack_components(
+/// Select live component IDs without the `!` on removals. Nested stacks keep their full live patches.
+pub fn live_component_patch_matching(
     stack: &ItemStack,
     include_damage: bool,
-    template: &impl Fn(&ItemStack) -> Tag,
+    selector: impl Fn(&str) -> bool,
 ) -> Option<Tag> {
-    let mut components =
-        components_tag_inner(stack.damage, stack.data(), include_damage, template)?;
+    let mut components = components_tag_inner(
+        stack.damage,
+        stack.data(),
+        include_damage,
+        true,
+        &selector,
+        &|nested| template_tag(nested, live_component_patch(nested, true)),
+    )?;
+    canonicalize_component_patch(&mut components);
+    Some(components)
+}
+
+/// An explicit snapshot of persistable components, including overrides equal to the item's default.
+/// Persistent stacks use [`encode_components`] with the loaded catalog instead.
+pub fn component_snapshot(stack: &ItemStack) -> Option<Tag> {
+    encode_persistent_components(stack, true, &|_| true)
+}
+
+/// Encode the persistable extra patch for a snapshot whose typed scalar already carries damage.
+pub fn encode_extra_components(stack: &ItemStack) -> Option<Tag> {
+    encode_extra_components_matching(stack, |_| true)
+}
+
+/// Engine-only projection of the persistable extra patch, excluding the typed damage scalar.
+/// The selector sees the component ID without `!` for removals. Selected nested
+/// stacks keep their full persistable patches.
+pub fn encode_extra_components_matching(
+    stack: &ItemStack,
+    selector: impl Fn(&str) -> bool,
+) -> Option<Tag> {
+    encode_persistent_components(stack, false, &selector)
+}
+
+fn keep_component_patch_entry(
+    removed: bool,
+    present_by_default: bool,
+    equals_default: impl FnOnce() -> bool,
+) -> bool {
+    if removed {
+        present_by_default
+    } else {
+        !present_by_default || !equals_default()
+    }
+}
+
+/// `PatchedDataComponentMap`: retain sets that differ from the item's prototype and
+/// removals of components the prototype actually has. Unknown prototypes leave the patch intact.
+pub fn component_patch_filter<'a>(
+    stack: &'a ItemStack,
+    items: &'a crate::items::Items,
+) -> impl Fn(&JavaString, bool) -> bool + 'a {
+    let prototype = items
+        .component_defaults
+        .get(stack.item.as_ref())
+        .zip(items.get(&stack.item));
+    move |id, removed| {
+        let Some((keys, info)) = prototype else {
+            return true;
+        };
+        keep_component_patch_entry(removed, keys.contains_key(id), || {
+            ingredient_components::component_equal(
+                &id.to_string_lossy(),
+                stack,
+                &info.component_prototype,
+            )
+        })
+    }
+}
+
+/// The saved `DataComponentPatch.CODEC`, compared against the loaded prototype.
+/// Nested templates retain their raw patches, including redundant entries and removals.
+pub fn encode_components(stack: &ItemStack, items: &crate::items::Items) -> Option<Tag> {
+    let mut components = encode_persistent_components(stack, true, &|_| true)?;
+    if let Tag::Compound(entries) = &mut components {
+        let keep = component_patch_filter(stack, items);
+        entries.retain(|id, _| {
+            if let Some(removed) = id.0.strip_prefix(&[u16::from(b'!')]) {
+                keep(&JavaString(removed.to_vec()), true)
+            } else {
+                keep(id, false)
+            }
+        });
+        if entries.is_empty() {
+            return None;
+        }
+    }
+    Some(components)
+}
+/// Component fields from damage and extras, without item-prototype elision or the
+/// typed map post-processing directive.
+pub fn components_tag(damage: u32, data: Option<&StackData>) -> Option<Tag> {
+    components_tag_inner(damage, data, true, false, &|_| true, &raw_template_tag)
+}
+
+fn components_tag_inner(
+    damage: u32,
+    data: Option<&StackData>,
+    include_damage: bool,
+    include_map_post_processing: bool,
+    selector: &impl Fn(&str) -> bool,
+    template_tag: &impl Fn(&ItemStack) -> Tag,
+) -> Option<Tag> {
+    let mut entries: Vec<(&str, Tag)> = Vec::new();
+    // Explicit damage patches survive even at zero; a custom max damage can
+    // also make its saved zero meaningful.
+    if include_damage
+        && selector("minecraft:damage")
+        && (damage > 0
+            || data.is_some_and(|data| {
+                data.damage_set
+                    || (data.explicit_zero_damage && data.other("minecraft:max_damage").is_some())
+            }))
+    {
+        entries.push(("minecraft:damage", Tag::Int(damage as i32)));
+    }
+    if let Some(d) = data {
+        if !d.enchantments.is_empty() && selector("minecraft:enchantments") {
+            entries.push(("minecraft:enchantments", levels_tag(&d.enchantments)));
+        }
+        if !d.stored_enchantments.is_empty() && selector("minecraft:stored_enchantments") {
+            entries.push((
+                "minecraft:stored_enchantments",
+                levels_tag(&d.stored_enchantments),
+            ));
+        }
+        if d.repair_cost > 0 && selector("minecraft:repair_cost") {
+            entries.push(("minecraft:repair_cost", Tag::Int(d.repair_cost as i32)));
+        }
+        if let Some(name) = &d.custom_name
+            && selector("minecraft:custom_name")
+        {
+            entries.push(("minecraft:custom_name", name.clone()));
+        }
+        if let Some(consumable) = &d.consumable
+            && selector("minecraft:consumable")
+        {
+            entries.push(("minecraft:consumable", consumable.raw.clone()));
+        }
+        if let Some(kinetic) = &d.kinetic_weapon
+            && selector("minecraft:kinetic_weapon")
+        {
+            entries.push(("minecraft:kinetic_weapon", kinetic.raw().clone()));
+        }
+        if (d.potion.is_some() || !d.potion_extra.is_empty())
+            && selector("minecraft:potion_contents")
+        {
+            let potion = d
+                .potion
+                .as_ref()
+                .map(|p| ("potion", Tag::String((&**p).into())));
+            let extra = d.potion_extra.iter().map(|(k, v)| (k.as_str(), v.clone()));
+            entries.push((
+                "minecraft:potion_contents",
+                Tag::compound(potion.into_iter().chain(extra)),
+            ));
+        }
+        if let Some(trim) = &d.trim
+            && selector("minecraft:trim")
+        {
+            entries.push(("minecraft:trim", trim::to_nbt(trim)));
+        }
+        if let Some(id) = d.map_id
+            && selector("minecraft:map_id")
+        {
+            entries.push(("minecraft:map_id", Tag::Int(id)));
+        }
+        entries.extend(
+            d.implicit_banner_values()
+                .filter(|(id, _)| selector(id))
+                .cloned(),
+        );
+        if !d.ominous_banner
+            && (!d.banner_layers().is_empty() || d.banner_patterns_set)
+            && selector("minecraft:banner_patterns")
+        {
+            entries.push((
+                "minecraft:banner_patterns",
+                crate::banner_layer::layers_to_nbt(d.banner_layers()),
+            ));
+        }
+        if let Some(color) = &d.base_color
+            && selector("minecraft:base_color")
+        {
+            entries.push(("minecraft:base_color", Tag::String((&**color).into())));
+        }
+        // `Filterable.codec` encodes the full record: {raw: ..}, and `filtered` when a page has one.
+        if !d.writable_pages.is_empty() && selector("minecraft:writable_book_content") {
+            let pages = d
+                .writable_pages
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let filtered = d.writable_filtered.get(i).and_then(Option::as_deref);
+                    Tag::compound(
+                        std::iter::once(("raw", Tag::String(p.as_str().into())))
+                            .chain(filtered.map(|f| ("filtered", Tag::String(f.into())))),
+                    )
+                })
+                .collect();
+            entries.push((
+                "minecraft:writable_book_content",
+                Tag::compound([("pages", Tag::List(pages))]),
+            ));
+        }
+        if let Some(w) = &d.written
+            && selector("minecraft:written_book_content")
+        {
+            entries.push(("minecraft:written_book_content", written_book_tag(w)));
+        }
+        if let Some((flight, explosions)) = &d.fireworks
+            && selector("minecraft:fireworks")
+        {
+            let mut fields = Vec::new();
+            if *flight != 0 {
+                fields.push(("flight_duration", Tag::Byte(*flight as i8)));
+            }
+            if !explosions.is_empty() {
+                fields.push((
+                    "explosions",
+                    Tag::List(explosions.iter().map(explosion_tag).collect()),
+                ));
+            }
+            entries.push(("minecraft:fireworks", Tag::compound(fields)));
+        }
+        if let Some(e) = &d.firework_explosion
+            && selector("minecraft:firework_explosion")
+        {
+            entries.push(("minecraft:firework_explosion", explosion_tag(e)));
+        }
+        if let Some(color) = d.dyed_color
+            && selector("minecraft:dyed_color")
+        {
+            entries.push(("minecraft:dyed_color", Tag::Int(color)));
+        }
+        if let Some(sides) = &d.pot_decorations
+            && selector("minecraft:pot_decorations")
+        {
+            let mut sherds = Vec::new();
+            for (name, side) in ["back", "left", "right", "front"].iter().zip(sides.iter()) {
+                if let Some(stack) = side {
+                    sherds.push((*name, template_tag(stack)));
+                }
+            }
+            entries.push(("minecraft:pot_decorations", Tag::compound(sherds)));
+        }
+        if !d.bundle_contents.is_empty() && selector("minecraft:bundle_contents") {
+            entries.push((
+                "minecraft:bundle_contents",
+                Tag::List(d.bundle_contents.iter().map(template_tag).collect()),
+            ));
+        }
+        if !d.stew_effects.is_empty() && selector("minecraft:suspicious_stew_effects") {
+            entries.push((
+                "minecraft:suspicious_stew_effects",
+                Tag::List(
+                    d.stew_effects
+                        .iter()
+                        .map(|(id, duration)| {
+                            // The codec leaves out the default duration (160).
+                            let mut e = vec![("id", Tag::String((&**id).into()))];
+                            if *duration != 160 {
+                                e.push(("duration", Tag::Int(*duration)));
+                            }
+                            Tag::compound(e)
+                        })
+                        .collect(),
+                ),
+            ));
+        }
+        // MapPostProcessing.id: this is part of the live patch, not ItemStack.CODEC.
+        if include_map_post_processing
+            && let Some(directive) = d.map_post_processing
+            && selector("minecraft:map_post_processing")
+        {
+            entries.push((
+                "minecraft:map_post_processing",
+                Tag::Int(i32::from(directive)),
+            ));
+        }
+        if !d.charged.is_empty() && selector("minecraft:charged_projectiles") {
+            entries.push((
+                "minecraft:charged_projectiles",
+                Tag::List(d.charged.iter().map(template_tag).collect()),
+            ));
+        }
+        if let Some(a) = d.ominous_amplifier
+            && selector("minecraft:ominous_bottle_amplifier")
+        {
+            entries.push(("minecraft:ominous_bottle_amplifier", Tag::Int(i32::from(a))));
+        }
+        if !d.container.is_empty() && selector("minecraft:container") {
+            let slots = d
+                .container
+                .iter()
+                .map(|(slot, stack)| {
+                    Tag::compound([
+                        ("slot", Tag::Int(i32::from(*slot))),
+                        ("item", template_tag(stack)),
+                    ])
+                })
+                .collect();
+            entries.push(("minecraft:container", Tag::List(slots)));
+        }
+    }
+    let mut out: sunrise_core::nbt::Compound = entries
+        .into_iter()
+        .map(|(k, v)| (JavaString::from(k), v))
+        .collect();
+    if let Some(d) = data {
+        for (k, v) in &d.other {
+            if !selector(k.strip_prefix('!').unwrap_or(k.as_str())) {
+                continue;
+            }
+            out.entry(JavaString::from(k.as_str()))
+                .or_insert_with(|| canonical_other_component(k, v));
+        }
+    }
+    (!out.is_empty()).then_some(Tag::Compound(out))
+}
+
+fn canonicalize_component_patch(components: &mut Tag) {
     // MobEffectInstance.Details' codec always saves the resolved icon flag.
     // An omitted icon follows show_particles, whose default is true.
     if let Some(Tag::List(effects)) = components
@@ -1490,238 +2501,10 @@ fn encode_stack_components(
     {
         tracker.remove(&JavaString::from("tracked"));
     }
-    Some(components)
-}
-/// The saved `DataComponentPatch.CODEC`, compared against the loaded prototype.
-/// Nested templates retain their raw patches, including redundant entries and removals.
-pub fn encode_components(stack: &ItemStack, items: &crate::items::Items) -> Option<Tag> {
-    let mut components = encode_stack_components(stack, true, &raw_template_tag)?;
-    let Some(prototype) = items.component_defaults.get(stack.item.as_ref()) else {
-        return Some(components);
-    };
-    let Some(info) = items.get(&stack.item) else {
-        return Some(components);
-    };
-    // Equality belongs to the component codec, not its saved NBT numeric width.
-    if let Tag::Compound(entries) = &mut components {
-        entries.retain(|id, _| {
-            !prototype.contains_key(id)
-                || !ingredient_components::component_equal(
-                    &id.to_string_lossy(),
-                    stack,
-                    &info.component_prototype,
-                )
-        });
-        if entries.is_empty() {
-            return None;
-        }
-    }
-    Some(components)
-}
-/// Live component fields from damage and extras, without item-prototype elision.
-pub fn components_tag(damage: u32, data: Option<&StackData>) -> Option<Tag> {
-    components_tag_inner(damage, data, true, &raw_template_tag)
 }
 
-fn components_tag_inner(
-    damage: u32,
-    data: Option<&StackData>,
-    include_damage: bool,
-    template_tag: &impl Fn(&ItemStack) -> Tag,
-) -> Option<Tag> {
-    let mut entries: Vec<(&str, Tag)> = Vec::new();
-    // Explicit damage patches survive even at zero; a custom max damage can
-    // also make its saved zero meaningful.
-    if include_damage
-        && (damage > 0
-            || data.is_some_and(|data| {
-                data.damage_set
-                    || (data.explicit_zero_damage && data.other("minecraft:max_damage").is_some())
-            }))
-    {
-        entries.push(("minecraft:damage", Tag::Int(damage as i32)));
-    }
-    if let Some(d) = data {
-        if !d.enchantments.is_empty() {
-            entries.push(("minecraft:enchantments", levels_tag(&d.enchantments)));
-        }
-        if !d.stored_enchantments.is_empty() {
-            entries.push((
-                "minecraft:stored_enchantments",
-                levels_tag(&d.stored_enchantments),
-            ));
-        }
-        if d.repair_cost > 0 {
-            entries.push(("minecraft:repair_cost", Tag::Int(d.repair_cost as i32)));
-        }
-        if let Some(name) = &d.custom_name {
-            entries.push(("minecraft:custom_name", name.clone()));
-        }
-        if let Some(consumable) = &d.consumable {
-            entries.push(("minecraft:consumable", consumable.raw.clone()));
-        }
-        if let Some(kinetic) = &d.kinetic_weapon {
-            entries.push(("minecraft:kinetic_weapon", kinetic.raw().clone()));
-        }
-        if d.potion.is_some() || !d.potion_extra.is_empty() {
-            let potion = d
-                .potion
-                .as_ref()
-                .map(|p| ("potion", Tag::String((&**p).into())));
-            let extra = d.potion_extra.iter().map(|(k, v)| (k.as_str(), v.clone()));
-            entries.push((
-                "minecraft:potion_contents",
-                Tag::compound(potion.into_iter().chain(extra)),
-            ));
-        }
-        if let Some(trim) = &d.trim {
-            entries.push(("minecraft:trim", trim::to_nbt(trim)));
-        }
-        if let Some(id) = d.map_id {
-            entries.push(("minecraft:map_id", Tag::Int(id)));
-        }
-        if !d.banner_patterns.is_empty() || d.banner_patterns_set {
-            entries.push((
-                "minecraft:banner_patterns",
-                crate::banner_layer::layers_to_nbt(&d.banner_patterns),
-            ));
-        }
-        if let Some(color) = &d.base_color {
-            entries.push(("minecraft:base_color", Tag::String((&**color).into())));
-        }
-        // Filterable values are saved as {raw: ..}.
-        let raw = |t: Tag| Tag::compound([("raw", t)]);
-        if !d.writable_pages.is_empty() {
-            let pages = d
-                .writable_pages
-                .iter()
-                .map(|p| raw(Tag::String(p.as_str().into())))
-                .collect();
-            entries.push((
-                "minecraft:writable_book_content",
-                Tag::compound([("pages", Tag::List(pages))]),
-            ));
-        }
-        if let Some(w) = &d.written {
-            entries.push(("minecraft:written_book_content", written_book_tag(w)));
-        }
-        if let Some((flight, explosions)) = &d.fireworks {
-            let mut fields = Vec::new();
-            if *flight != 0 {
-                fields.push(("flight_duration", Tag::Byte(*flight as i8)));
-            }
-            if !explosions.is_empty() {
-                fields.push((
-                    "explosions",
-                    Tag::List(explosions.iter().map(explosion_tag).collect()),
-                ));
-            }
-            entries.push(("minecraft:fireworks", Tag::compound(fields)));
-        }
-        if let Some(e) = &d.firework_explosion {
-            entries.push(("minecraft:firework_explosion", explosion_tag(e)));
-        }
-        if let Some(color) = d.dyed_color {
-            entries.push(("minecraft:dyed_color", Tag::Int(color)));
-        }
-        if let Some(sides) = &d.pot_decorations {
-            let mut sherds = Vec::new();
-            for (name, side) in ["back", "left", "right", "front"].iter().zip(sides.iter()) {
-                if let Some(stack) = side {
-                    sherds.push((*name, template_tag(stack)));
-                }
-            }
-            entries.push(("minecraft:pot_decorations", Tag::compound(sherds)));
-        }
-        if !d.bundle_contents.is_empty() {
-            entries.push((
-                "minecraft:bundle_contents",
-                Tag::List(d.bundle_contents.iter().map(template_tag).collect()),
-            ));
-        }
-        if !d.stew_effects.is_empty() {
-            entries.push((
-                "minecraft:suspicious_stew_effects",
-                Tag::List(
-                    d.stew_effects
-                        .iter()
-                        .map(|(id, duration)| {
-                            // The codec leaves out the default duration (160).
-                            let mut e = vec![("id", Tag::String((&**id).into()))];
-                            if *duration != 160 {
-                                e.push(("duration", Tag::Int(*duration)));
-                            }
-                            Tag::compound(e)
-                        })
-                        .collect(),
-                ),
-            ));
-        }
-        // minecraft:map_post_processing is transient: ItemStack.CODEC never
-        // saves it (only the network carries it).
-        if !d.charged.is_empty() {
-            entries.push((
-                "minecraft:charged_projectiles",
-                Tag::List(d.charged.iter().map(template_tag).collect()),
-            ));
-        }
-        if d.ominous_banner {
-            let layer = |pattern: &str, color: &str| {
-                Tag::compound([
-                    (
-                        "pattern",
-                        Tag::String(format!("minecraft:{pattern}").as_str().into()),
-                    ),
-                    ("color", Tag::String(color.into())),
-                ])
-            };
-            entries.push((
-                "minecraft:banner_patterns",
-                Tag::List(OMINOUS_LAYERS.iter().map(|(p, c)| layer(p, c)).collect()),
-            ));
-            if d.other("minecraft:tooltip_display").is_none() {
-                entries.push(("minecraft:tooltip_display", ominous_tooltip_display()));
-            }
-            entries.push((
-                "minecraft:item_name",
-                Tag::compound([(
-                    "translate",
-                    Tag::String("block.minecraft.ominous_banner".into()),
-                )]),
-            ));
-            entries.push(("minecraft:rarity", Tag::String("uncommon".into())));
-        }
-        if let Some(a) = d.ominous_amplifier {
-            entries.push(("minecraft:ominous_bottle_amplifier", Tag::Int(i32::from(a))));
-        }
-        if !d.container.is_empty() {
-            let slots = d
-                .container
-                .iter()
-                .map(|(slot, stack)| {
-                    Tag::compound([
-                        ("slot", Tag::Int(i32::from(*slot))),
-                        ("item", template_tag(stack)),
-                    ])
-                })
-                .collect();
-            entries.push(("minecraft:container", Tag::List(slots)));
-        }
-    }
-    let mut out: sunrise_core::nbt::Compound = entries
-        .into_iter()
-        .map(|(k, v)| (JavaString::from(k), v))
-        .collect();
-    if let Some(d) = data {
-        for (k, v) in &d.other {
-            out.entry(JavaString::from(k.as_str()))
-                .or_insert_with(|| canonical_other_component(k, v));
-        }
-    }
-    (!out.is_empty()).then_some(Tag::Compound(out))
-}
-/// The ASCII bytes of an NBT key, in `buf`. Every component ID is ASCII; a key
-/// with any other unit cannot be one of them and needs no comparison.
+/// Borrow an ASCII component key in `buf` without allocating. Every modeled ID
+/// is ASCII and fits; other spellings are preserved in the raw patch.
 fn ascii_key<'a>(key: &JavaString, buf: &'a mut [u8; 64]) -> Option<&'a str> {
     let units = &key.0;
     if units.len() > buf.len() {
@@ -1735,19 +2518,25 @@ fn ascii_key<'a>(key: &JavaString, buf: &'a mut [u8; 64]) -> Option<&'a str> {
     }
     std::str::from_utf8(&buf[..units.len()]).ok()
 }
+
 /// The saved tags of the component IDs `decode_components` models, found in one
 /// pass over the compound. Reading them one at a time built a key and walked the
 /// tree for every ID, present or not, and most items carry one or two.
 #[derive(Default)]
 struct Seen<'a> {
     damage: Option<&'a Tag>,
+    death_protection: Option<&'a Tag>,
+    consumable: Option<&'a Tag>,
+    use_remainder: Option<&'a Tag>,
+    sulfur_cube_content: Option<&'a Tag>,
+    kinetic_weapon: Option<&'a Tag>,
+    banner_patterns: Option<&'a Tag>,
     potion_contents: Option<&'a Tag>,
     enchantments: Option<&'a Tag>,
     stored_enchantments: Option<&'a Tag>,
     repair_cost: Option<&'a Tag>,
     custom_name: Option<&'a Tag>,
     map_id: Option<&'a Tag>,
-    banner_patterns: Option<&'a Tag>,
     base_color: Option<&'a Tag>,
     writable_book_content: Option<&'a Tag>,
     written_book_content: Option<&'a Tag>,
@@ -1760,54 +2549,71 @@ struct Seen<'a> {
     map_post_processing: Option<&'a Tag>,
     charged_projectiles: Option<&'a Tag>,
     container: Option<&'a Tag>,
-    item_name: Option<&'a Tag>,
     amplifier: Option<&'a Tag>,
     trim: Option<&'a Tag>,
 }
 impl<'a> Seen<'a> {
-    fn read(c: &'a Tag) -> Self {
-        let Tag::Compound(map) = c else {
-            return Self::default();
-        };
+    fn read(map: &'a Compound) -> Self {
         let mut seen = Self::default();
         let mut buf = [0u8; 64];
         for (key, value) in map {
-            match ascii_key(key, &mut buf) {
-                Some("minecraft:damage") => seen.damage = Some(value),
-                Some("minecraft:potion_contents") => seen.potion_contents = Some(value),
-                Some("minecraft:enchantments") => seen.enchantments = Some(value),
-                Some("minecraft:stored_enchantments") => seen.stored_enchantments = Some(value),
-                Some("minecraft:repair_cost") => seen.repair_cost = Some(value),
-                Some("minecraft:custom_name") => seen.custom_name = Some(value),
-                Some("minecraft:map_id") => seen.map_id = Some(value),
-                Some("minecraft:banner_patterns") => seen.banner_patterns = Some(value),
-                Some("minecraft:base_color") => seen.base_color = Some(value),
-                Some("minecraft:writable_book_content") => seen.writable_book_content = Some(value),
-                Some("minecraft:written_book_content") => seen.written_book_content = Some(value),
-                Some("minecraft:fireworks") => seen.fireworks = Some(value),
-                Some("minecraft:firework_explosion") => seen.firework_explosion = Some(value),
-                Some("minecraft:dyed_color") => seen.dyed_color = Some(value),
-                Some("minecraft:pot_decorations") => seen.pot_decorations = Some(value),
-                Some("minecraft:bundle_contents") => seen.bundle_contents = Some(value),
-                Some("minecraft:suspicious_stew_effects") => seen.suspicious_stew = Some(value),
-                Some("minecraft:map_post_processing") => seen.map_post_processing = Some(value),
-                Some("minecraft:charged_projectiles") => seen.charged_projectiles = Some(value),
-                Some("minecraft:container") => seen.container = Some(value),
-                Some("minecraft:item_name") => seen.item_name = Some(value),
-                Some("minecraft:ominous_bottle_amplifier") => seen.amplifier = Some(value),
-                Some("minecraft:trim") => seen.trim = Some(value),
-                _ => {}
-            }
+            let field = match ascii_key(key, &mut buf) {
+                Some("minecraft:damage") => &mut seen.damage,
+                Some("minecraft:death_protection") => &mut seen.death_protection,
+                Some("minecraft:consumable") => &mut seen.consumable,
+                Some("minecraft:use_remainder") => &mut seen.use_remainder,
+                Some("minecraft:sulfur_cube_content") => &mut seen.sulfur_cube_content,
+                Some("minecraft:kinetic_weapon") => &mut seen.kinetic_weapon,
+                Some("minecraft:banner_patterns") => &mut seen.banner_patterns,
+                Some("minecraft:potion_contents") => &mut seen.potion_contents,
+                Some("minecraft:enchantments") => &mut seen.enchantments,
+                Some("minecraft:stored_enchantments") => &mut seen.stored_enchantments,
+                Some("minecraft:repair_cost") => &mut seen.repair_cost,
+                Some("minecraft:custom_name") => &mut seen.custom_name,
+                Some("minecraft:map_id") => &mut seen.map_id,
+                Some("minecraft:base_color") => &mut seen.base_color,
+                Some("minecraft:writable_book_content") => &mut seen.writable_book_content,
+                Some("minecraft:written_book_content") => &mut seen.written_book_content,
+                Some("minecraft:fireworks") => &mut seen.fireworks,
+                Some("minecraft:firework_explosion") => &mut seen.firework_explosion,
+                Some("minecraft:dyed_color") => &mut seen.dyed_color,
+                Some("minecraft:pot_decorations") => &mut seen.pot_decorations,
+                Some("minecraft:bundle_contents") => &mut seen.bundle_contents,
+                Some("minecraft:suspicious_stew_effects") => &mut seen.suspicious_stew,
+                Some("minecraft:map_post_processing") => &mut seen.map_post_processing,
+                Some("minecraft:charged_projectiles") => &mut seen.charged_projectiles,
+                Some("minecraft:container") => &mut seen.container,
+                Some("minecraft:ominous_bottle_amplifier") => &mut seen.amplifier,
+                Some("minecraft:trim") => &mut seen.trim,
+                _ => continue,
+            };
+            *field = Some(value);
         }
         seen
     }
 }
 /// Damage and extra components from a stack's `components` compound.
 pub fn decode_components(components: Option<&Tag>) -> (u32, Option<Box<StackData>>) {
-    let Some(c) = components else {
+    decode_components_inner(components, true, None)
+}
+
+/// Install the typed effects already projected from this packet's stack and its templates.
+pub fn decode_network_components(
+    components: Option<&Tag>,
+    effects: &Arc<[Admitted]>,
+) -> (u32, Option<Box<StackData>>) {
+    decode_components_inner(components, true, Some(effects))
+}
+
+fn decode_components_inner(
+    components: Option<&Tag>,
+    compact_banner: bool,
+    received_effects: Option<&Arc<[Admitted]>>,
+) -> (u32, Option<Box<StackData>>) {
+    let Some(Tag::Compound(map)) = components else {
         return (0, None);
     };
-    let seen = Seen::read(c);
+    let seen = Seen::read(map);
     // NbtOps.getNumberValue supplies a boxed number; Codec.INT truncates its value.
     let damage = sunrise_world::datafix::dynamic::as_int(seen.damage, 0).max(0) as u32;
     let potion = match seen.potion_contents {
@@ -1826,55 +2632,67 @@ pub fn decode_components(components: Option<&Tag>) -> (u32, Option<Box<StackData
             .collect(),
         _ => Vec::new(),
     };
+    let mut death_tag = seen.death_protection.cloned();
+    let mut death_protection_refused = false;
+    let death_protection = death_tag
+        .as_mut()
+        .and_then(|raw| {
+            crate::items::stack_effects(
+                raw,
+                "death_effects",
+                received_effects.map(AsRef::as_ref),
+                Some(&mut death_protection_refused),
+            )
+            .ok()
+        })
+        .map(Arc::new);
+    let retain_effects = |template: Option<&Tag>| {
+        received_effects
+            .filter(|effects| template.is_some() && !effects.is_empty())
+            .cloned()
+    };
     let mut data = StackData {
-        damage_set: damage == 0 && c.get("minecraft:damage").is_some(),
-        enchantments: read_levels(c.get("minecraft:enchantments")),
-        stored_enchantments: read_levels(c.get("minecraft:stored_enchantments")),
-        repair_cost: c
-            .get("minecraft:repair_cost")
-            .and_then(int)
-            .unwrap_or(0)
-            .max(0) as u32,
-        explicit_zero_damage: damage == 0 && c.get("minecraft:damage").is_some(),
-        custom_name: c
-            .get("minecraft:custom_name")
+        villager_food: None,
+        cooking_fuel: None,
+        damage_set: damage == 0 && seen.damage.is_some(),
+        enchantments: read_levels(seen.enchantments),
+        stored_enchantments: read_levels(seen.stored_enchantments),
+        repair_cost: seen.repair_cost.and_then(int).unwrap_or(0).max(0) as u32,
+        explicit_zero_damage: damage == 0 && seen.damage.is_some(),
+        custom_name: seen
+            .custom_name
             .filter(|tag| read_text(tag).is_some())
             .cloned()
             .map(collapsed_text),
         potion,
         potion_extra,
-        death_protection: c
-            .get("minecraft:death_protection")
-            .and_then(|raw| {
-                crate::items::parse_death_effects(&sunrise_client_core::scoreboard::tag_to_json(
-                    raw,
-                ))
-                .ok()
-            })
-            .map(Arc::new),
-        consumable: c
-            .get("minecraft:consumable")
+        death_protection,
+        death_protection_refused,
+        use_remainder_effects: retain_effects(seen.use_remainder),
+        sulfur_cube_effects: retain_effects(seen.sulfur_cube_content),
+        consumable: seen
+            .consumable
             .cloned()
-            .and_then(ConsumableComponent::new),
-        kinetic_weapon: c
-            .get("minecraft:kinetic_weapon")
+            .and_then(|raw| ConsumableComponent::new(raw, received_effects.map(AsRef::as_ref))),
+        kinetic_weapon: seen
+            .kinetic_weapon
             .cloned()
             .map(crate::kinetic_weapon::KineticComponent::new),
         map_id: seen.map_id.and_then(crate::properties::component_int),
-        banner_patterns: crate::banner_layer::layers_from_nbt(c.get("minecraft:banner_patterns")),
-        banner_patterns_set: matches!(c.get("minecraft:banner_patterns"), Some(Tag::List(l)) if l.is_empty()),
-        base_color: c
-            .get("minecraft:base_color")
+        banner_patterns: crate::banner_layer::layers_from_nbt(seen.banner_patterns),
+        banner_patterns_set: matches!(seen.banner_patterns, Some(Tag::List(l)) if l.is_empty()),
+        base_color: seen
+            .base_color
             .and_then(string)
             .map(|s| Arc::from(s.as_str())),
-        writable_pages: match seen.writable_book_content.and_then(|b| b.get("pages")) {
-            Some(Tag::List(pages)) => pages.iter().filter_map(filterable_text).collect(),
-            _ => Vec::new(),
-        },
+        writable_pages: writable_raw(seen.writable_book_content),
+        writable_filtered: writable_filtered(seen.writable_book_content),
         written: seen.written_book_content.map(written_book_from_tag),
+        // Fireworks.CODEC decodes an empty explosion list regardless of the item's prototype.
         fireworks: seen
             .fireworks
-            .map(|f| {
+            .filter(|f| matches!(f, Tag::Compound(_)))
+            .and_then(|f| {
                 let flight = f
                     .get("flight_duration")
                     .and_then(int)
@@ -1882,11 +2700,11 @@ pub fn decode_components(components: Option<&Tag>) -> (u32, Option<Box<StackData
                     .clamp(0, 255) as u8;
                 let explosions = match f.get("explosions") {
                     Some(Tag::List(list)) => list.iter().map(explosion_from).collect(),
-                    _ => Vec::new(),
+                    None => Vec::new(),
+                    Some(_) => return None,
                 };
-                (flight, explosions)
-            })
-            .filter(|(flight, explosions)| !(*flight == 1 && explosions.is_empty())),
+                Some((flight, explosions))
+            }),
         firework_explosion: seen.firework_explosion.map(explosion_from),
         dyed_color: seen
             .dyed_color
@@ -1894,12 +2712,18 @@ pub fn decode_components(components: Option<&Tag>) -> (u32, Option<Box<StackData
         pot_decorations: seen
             .pot_decorations
             .map(|p| {
-                let side = |name: &str| p.get(name).and_then(template_from);
+                let side = |name: &str| {
+                    p.get(name)
+                        .and_then(|tag| template_from_with(tag, received_effects))
+                };
                 Box::new([side("back"), side("left"), side("right"), side("front")])
             })
             .filter(|sides| !all_bricks(sides)),
         bundle_contents: match seen.bundle_contents {
-            Some(Tag::List(list)) => list.iter().filter_map(template_from).collect(),
+            Some(Tag::List(list)) => list
+                .iter()
+                .filter_map(|tag| template_from_with(tag, received_effects))
+                .collect(),
             _ => Vec::new(),
         },
         stew_effects: match seen.suspicious_stew {
@@ -1922,7 +2746,9 @@ pub fn decode_components(components: Option<&Tag>) -> (u32, Option<Box<StackData
         charged: match seen.charged_projectiles {
             Some(Tag::List(list)) => list
                 .iter()
-                .filter_map(crate::item_nbt::item_from_nbt)
+                .filter_map(|tag| {
+                    crate::item_nbt::item_from_nbt_with_effects(tag, received_effects)
+                })
                 .collect(),
             _ => Vec::new(),
         },
@@ -1932,21 +2758,13 @@ pub fn decode_components(components: Option<&Tag>) -> (u32, Option<Box<StackData
                 .filter_map(|e| {
                     Some((
                         e.get("slot").and_then(int)?.clamp(0, 255) as u8,
-                        template_from(e.get("item")?)?,
+                        template_from_with(e.get("item")?, received_effects)?,
                     ))
                 })
                 .collect(),
             _ => Vec::new(),
         },
-        ominous_banner: seen
-            .item_name
-            .and_then(|n| n.get("translate"))
-            .and_then(string)
-            .as_deref()
-            == Some("block.minecraft.ominous_banner")
-            && matches!(
-                seen.banner_patterns,
-                Some(Tag::List(layers)) if layers.len() == OMINOUS_LAYERS.len()),
+        ominous_banner: false,
         ominous_amplifier: seen
             .amplifier
             .and_then(crate::properties::component_int)
@@ -1954,42 +2772,70 @@ pub fn decode_components(components: Option<&Tag>) -> (u32, Option<Box<StackData
             .map(|v| v as u8),
         trim: seen.trim.and_then(trim::from_nbt),
         bundle_selected: BundleSelected::default(),
+        bundle_weight: Default::default(),
         other: Vec::new(),
         wire: Wire::default(),
     };
-    if let Tag::Compound(map) = c {
-        for (k, v) in map {
-            let key = k.to_string_lossy();
-            if MODELLED.contains(&key.as_str())
-                && key != "minecraft:damage"
-                && !data.sets_component(&key)
-            {
-                data.other
-                    .push((key.clone(), canonical_other_component(&key, v)));
+    // DataComponentPatch.CODEC visits NbtOps' compound entries in Java map
+    // order; the last entry for the component type is the one it stores.
+    let mut fuel = None;
+    for (key, v) in map {
+        let key = key.to_string_lossy();
+        match key.as_str() {
+            cooking_fuel::ID | "cooking_fuel" | ":cooking_fuel" => {
+                fuel = Some((cooking_fuel::ID, v));
+                continue;
             }
-            let ominous_part = data.ominous_banner
-                && (matches!(key.as_str(), "minecraft:item_name" | "minecraft:rarity")
-                    || (key == "minecraft:tooltip_display" && v == &ominous_tooltip_display()));
-            // An explicitly empty stored_enchantments still counts as present
-            // (`ItemStack.has`); the list is modelled, so keep a marker.
-            if key == "minecraft:stored_enchantments"
-                && data.stored_enchantments.is_empty()
-                && matches!(v, Tag::Compound(_))
-            {
-                data.other
-                    .push((key, Tag::compound(Vec::<(&str, Tag)>::new())));
-            } else if !MODELLED.contains(&key.as_str()) && !ominous_part {
-                // Loading has no error channel: keep malformed source values opaque,
-                // but never leave a valid flattened custom-data compound undecoded.
-                let value = if key == "minecraft:custom_data" {
-                    custom_data::decode(v.clone()).unwrap_or_else(|_| v.clone())
-                } else {
-                    canonical_other_component(&key, v)
-                };
-                data.other.push((key, value));
+            cooking_fuel::REMOVED | "!cooking_fuel" | "!:cooking_fuel" => {
+                fuel = Some((cooking_fuel::REMOVED, v));
+                continue;
             }
+            _ => {}
         }
+        if key == "minecraft:villager_food" {
+            data.set_other(&key, Some(v.clone()));
+            // Persistence has no refusal channel. Retain a malformed patch
+            // for round-trip, but do not admit it to the nutrition cache.
+            if data.villager_food.is_none() {
+                data.other.push((key, v.clone()));
+            }
+            continue;
+        }
+        if MODELLED.contains(&key.as_str())
+            && key != "minecraft:damage"
+            && !data.sets_component(&key)
+        {
+            data.other
+                .push((key.clone(), canonical_other_component(&key, v)));
+        }
+        // An explicitly empty stored_enchantments still counts as present
+        // (`ItemStack.has`); the list is modelled, so keep a marker.
+        if key == "minecraft:stored_enchantments"
+            && data.stored_enchantments.is_empty()
+            && matches!(v, Tag::Compound(_))
+        {
+            data.other
+                .push((key, Tag::compound(Vec::<(&str, Tag)>::new())));
+        } else if !MODELLED.contains(&key.as_str()) {
+            // Loading has no error channel: keep malformed source values opaque,
+            // but never leave a valid flattened custom-data compound undecoded.
+            let value = if key == "minecraft:death_protection" && data.death_protection.is_some() {
+                death_tag.take().unwrap_or_else(|| v.clone())
+            } else if key == "minecraft:custom_data" {
+                custom_data::decode(v.clone()).unwrap_or_else(|_| v.clone())
+            } else {
+                canonical_other_component(&key, v)
+            };
+            data.other.push((key, value));
+        }
+    }
+    if let Some((id, value)) = fuel {
+        data.set_other(id, Some(value.clone()));
+    } else {
         data.other.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    if compact_banner {
+        data.compact_ominous_banner();
     }
     (damage, (!data.is_empty()).then(|| Box::new(data)))
 }
@@ -2006,6 +2852,7 @@ pub fn command_components(text: &str) -> Result<Tag, String> {
     while !rest.is_empty() {
         let end = rest.find(['=', ',']).unwrap_or(rest.len());
         let key = rest[..end].trim();
+        sunrise_world::item_defaults::validate_component_name(key)?;
         rest = &rest[end..];
         if let Some(value) = rest.strip_prefix('=') {
             let (tag, used) = sunrise_core::nbt::parse_snbt(value)?;
@@ -2014,6 +2861,7 @@ pub fn command_components(text: &str) -> Result<Tag, String> {
             } else {
                 format!("minecraft:{key}")
             };
+            sunrise_world::item_defaults::validate_component_tag(&id, &tag)?;
             entries.insert(JavaString::from(id.as_str()), tag);
             rest = &value[used..];
         } else if let Some(key) = key.strip_prefix('!') {
@@ -2034,6 +2882,69 @@ pub fn command_components(text: &str) -> Result<Tag, String> {
     }
     Ok(Tag::Compound(entries))
 }
+#[cfg(test)]
+#[test]
+fn villager_food_stack_override_and_removal() {
+    let mut info = prototype_items()
+        .get("minecraft:red_banner")
+        .unwrap()
+        .clone();
+    info.villager_food = Some(4);
+    let info = Some(&info);
+    use sunrise_world::loot::{LootData, PackOverlay};
+    let root = std::env::temp_dir().join(format!("sunrise-villager-food-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("items.json"), r#"{"test:meal":{}}"#).unwrap();
+    let table = br#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"test:meal","modifier":[
+        {"type":"minecraft:set_components","components":{"minecraft:villager_food":{"nutrition":7}}},
+        {"type":"minecraft:set_components","components":{"!villager_food":{}}},
+        {"type":"minecraft:set_components","components":{"villager_food":{"nutrition":9}}}
+    ]}]}]}"#;
+    let files = [("loot_table/test:meal".into(), vec![table.to_vec()])];
+    let defaults = sunrise_world::item_defaults::read(&root).unwrap();
+    let loot = LootData::load(&root, &PackOverlay::new(&files), &defaults).unwrap();
+    let rolled = loot.roll_split("test:meal", &mut sunrise_core::random::LegacyRandom::new(7));
+    std::fs::remove_dir_all(root).unwrap();
+    let [rolled] = rolled.as_slice() else {
+        panic!("one meal should be rolled");
+    };
+
+    let mut stack = ItemStack::new(&rolled.item, rolled.count as u32);
+    let id = "minecraft:villager_food";
+    assert_eq!(stack.villager_food(info), Some(4));
+    assert_eq!(rolled.components.len(), 3);
+    for ((key, tag), expected) in rolled.components.iter().zip([Some(7), None, Some(9)]) {
+        stack.data_mut().set_loot_component(key, tag);
+        assert_eq!(stack.villager_food(info), expected, "after {key}");
+        assert_eq!(stack.carries_component(None, id), expected.is_some());
+    }
+    let saved = components_tag(0, stack.data()).unwrap();
+    assert!(saved.get("!minecraft:villager_food").is_none());
+    stack.extra = decode_components(Some(&saved)).1;
+    assert_eq!(stack.villager_food(info), Some(9));
+}
+
+#[cfg(test)]
+#[test]
+fn malformed_persistent_villager_food_is_lossless_but_not_effective() {
+    let id = "minecraft:villager_food";
+    for nutrition in [0, -1] {
+        let food = Tag::compound([("nutrition", Tag::Int(nutrition))]);
+        let mut stack = ItemStack::new("test:meal", 1);
+        stack.data_mut().set_loot_component(id, &Some(food.clone()));
+        assert!(!stack.carries_component(None, id));
+        assert_eq!(stack.villager_food(None), None);
+        let patch = Tag::compound([(id, food.clone())]);
+        stack.extra = decode_components(Some(&patch)).1;
+        assert_eq!(stack.villager_food(None), None);
+        assert_eq!(stack.data().unwrap().other(id), Some(&food));
+        assert_eq!(
+            encode_components(&stack, &crate::items::Items::empty()),
+            Some(patch)
+        );
+    }
+}
+
 #[cfg(test)]
 fn prototype_items() -> &'static crate::items::Items {
     static ITEMS: std::sync::OnceLock<crate::items::Items> = std::sync::OnceLock::new();
@@ -2090,6 +3001,34 @@ mod tests {
     }
 
     #[test]
+    fn prototype_match_uses_decoded_fireworks() {
+        let paper = |count, fields| {
+            let patch = Tag::compound([("minecraft:fireworks", Tag::compound(fields))]);
+            let (damage, extra) = decode_components(Some(&patch));
+            ItemStack {
+                damage,
+                extra,
+                ..ItemStack::new("minecraft:paper", count)
+            }
+        };
+        let implicit = paper(1, vec![("flight_duration", Tag::Byte(1))]);
+        let explicit = paper(
+            2,
+            vec![
+                ("flight_duration", Tag::Byte(1)),
+                ("explosions", Tag::List(Vec::new())),
+            ],
+        );
+        let different = paper(1, vec![("flight_duration", Tag::Byte(2))]);
+        let absent = ItemStack::new("minecraft:paper", 1);
+        let items = crate::items::Items::empty();
+        assert!(implicit.same_item_same_components_with_prototype(&explicit, &items));
+        assert!(explicit.same_item_same_components_with_prototype(&implicit, &items));
+        assert!(!implicit.same_item_same_components_with_prototype(&different, &items));
+        assert!(!implicit.same_item_same_components_with_prototype(&absent, &items));
+    }
+
+    #[test]
     fn enchantment_component_equality_ignores_entry_order_but_not_levels() {
         for item in ["minecraft:diamond_sword", "minecraft:enchanted_book"] {
             let mut first = ItemStack::new(item, 1);
@@ -2140,7 +3079,7 @@ mod tests {
                 .unwrap(),
             ),
         );
-        let layers = &stack.data().expect("a component box").banner_patterns;
+        let layers = stack.banner_layers();
         assert_eq!(
             layers,
             &[
@@ -2152,7 +3091,7 @@ mod tests {
         stack
             .data_mut()
             .set_loot_component("minecraft:banner_patterns", &None);
-        assert!(stack.data().is_none_or(|d| d.banner_patterns.is_empty()));
+        assert!(stack.banner_layers().is_empty());
     }
 
     /// `set_book_cover` (and `set_components`) hand a written book's content
@@ -2829,10 +3768,16 @@ mod tests {
             ("audit:unknown", 7, false),
         ] {
             assert!(encode_components(&ItemStack::new(id, 1), &items).is_none());
-            for (key, value) in [
-                ("minecraft:max_stack_size", Tag::Int(prototype)),
-                ("minecraft:max_stack_size", Tag::Int(3)),
-                ("!minecraft:max_stack_size", parse("{}")),
+            for (key, value, elided) in [
+                ("minecraft:max_stack_size", Tag::Int(prototype), has_default),
+                ("minecraft:max_stack_size", Tag::Int(3), false),
+                // In this catalog, only audit:missing has a loaded prototype
+                // without max_stack_size. audit:unknown has no prototype.
+                (
+                    "!minecraft:max_stack_size",
+                    parse("{}"),
+                    id == "audit:missing",
+                ),
             ] {
                 let input = Tag::compound([
                     (key, value.clone()),
@@ -2858,10 +3803,7 @@ mod tests {
                     Some(input.clone()),
                     "context-free API stays unchanged"
                 );
-                let default = key == "minecraft:max_stack_size"
-                    && value == Tag::Int(prototype)
-                    && has_default;
-                let expected = if default {
+                let expected = if elided {
                     Some(parse(r#"{"minecraft:custom_data":{keep:88}}"#))
                 } else {
                     Some(input.clone())
@@ -2877,12 +3819,16 @@ mod tests {
                 );
                 assert_eq!(stack, before, "no live stack mutation");
                 assert_eq!(components_tag(stack.damage, stack.data()), Some(input));
+
+                // When the elided entry was the only one, omit the field itself.
+                stack.data_mut().set_other("minecraft:custom_data", None);
+                let expected = (!elided).then(|| Tag::compound([(key, value)]));
+                assert_eq!(
+                    crate::item_nbt::item_to_nbt(&stack, &items).get("components"),
+                    expected.as_ref(),
+                    "{id}, {key} alone, decoded={decoded}"
+                );
             }
-            // Removing a sole default must also omit the empty components compound.
-            let mut only = ItemStack::new(id, 1);
-            only.data_mut()
-                .set_other("minecraft:max_stack_size", Some(Tag::Int(prototype)));
-            assert_eq!(encode_components(&only, &items).is_none(), has_default);
         }
         // Reload the same known item's prototype through the real catalog loader.
         std::fs::write(
@@ -3117,7 +4063,55 @@ mod tests {
             encode_components(&stack, prototype_items())
                 .unwrap()
                 .get("minecraft:custom_name"),
-            Some(&sunrise_client_core::scoreboard::json_to_tag(&styled))
+            Some(&sunrise_game_data::scoreboard::json_to_tag(&styled))
+        );
+    }
+
+    /// `ExtraCodecs.UNSIGNED_BYTE`: an amplifier narrows to a byte first, then reads
+    /// unsigned. `-56b`/`-56` are 200 (not clamped to 0); `256` is 0 (not clamped to
+    /// 255), matching vanilla 26.3 (#6850).
+    #[test]
+    fn issue_6850_potion_amplifier_decodes_an_unsigned_byte() {
+        let decode = |amplifier: Tag| {
+            let effects = Tag::compound([(
+                "custom_effects",
+                Tag::List(vec![Tag::compound([
+                    ("id", Tag::String("minecraft:speed".into())),
+                    ("duration", Tag::Int(100)),
+                    ("amplifier", amplifier),
+                ])]),
+            )]);
+            let mut stack = ItemStack::new("minecraft:potion", 1);
+            stack
+                .data_mut()
+                .set_loot_component("minecraft:potion_contents", &Some(effects));
+            stack.custom_potion_effects()
+        };
+        assert_eq!(
+            decode(Tag::Byte(-56)),
+            [("minecraft:speed".to_owned(), 100, 200)]
+        );
+        assert_eq!(
+            decode(Tag::Int(-56)),
+            [("minecraft:speed".to_owned(), 100, 200)]
+        );
+        assert_eq!(
+            decode(Tag::Int(256)),
+            [("minecraft:speed".to_owned(), 100, 0)]
+        );
+        assert_eq!(
+            decode(Tag::Int(200)),
+            [("minecraft:speed".to_owned(), 100, 200)]
+        );
+        // `Number.byteValue` of a float or double truncates to an int first:
+        // 1.75 is 1 and -1.75 is -1, which reads as 255.
+        assert_eq!(
+            decode(Tag::Float(1.75f32.to_bits())),
+            [("minecraft:speed".to_owned(), 100, 1)]
+        );
+        assert_eq!(
+            decode(Tag::Double((-1.75f64).to_bits())),
+            [("minecraft:speed".to_owned(), 100, 255)]
         );
     }
 
@@ -3130,7 +4124,7 @@ mod tests {
             &Some(sunrise_core::json_nbt::json_to_tag(&name).unwrap()),
         );
         assert_eq!(stack.custom_name().as_deref(), Some("Prize"));
-        let expected = sunrise_client_core::scoreboard::json_to_tag(&name);
+        let expected = sunrise_game_data::scoreboard::json_to_tag(&name);
         assert_eq!(
             encode_components(&stack, prototype_items())
                 .unwrap()
@@ -3231,7 +4225,7 @@ mod tests {
     fn banner_layers_and_shield_base_round_trip() {
         let mut stack = ItemStack::new("minecraft:shield", 1);
         stack.data_mut().base_color = Some(Arc::from("red"));
-        stack.data_mut().banner_patterns = vec![
+        *stack.data_mut().banner_layers_mut() = vec![
             crate::banner_layer::BannerLayer::new("minecraft:flower", "black"),
             crate::banner_layer::BannerLayer::new("minecraft:border", "white"),
         ];
@@ -3239,7 +4233,7 @@ mod tests {
         let (_, extra) = decode_components(Some(&tag));
         let extra = extra.expect("data");
         assert_eq!(extra.base_color.as_deref(), Some("red"));
-        assert_eq!(extra.banner_patterns, stack.data().unwrap().banner_patterns);
+        assert_eq!(extra.banner_layers(), stack.banner_layers());
     }
 
     #[test]
@@ -3376,20 +4370,23 @@ mod tests {
             _ => Vec::new(),
         };
         let mut data = StackData {
+            villager_food: None,
+            cooking_fuel: None,
             damage_set: damage == 0 && c.get("minecraft:damage").is_some(),
+            death_protection_refused: false,
+            use_remainder_effects: None,
+            sulfur_cube_effects: None,
             death_protection: c
                 .get("minecraft:death_protection")
-                .and_then(|raw| {
-                    crate::items::parse_death_effects(
-                        &sunrise_client_core::scoreboard::tag_to_json(raw),
-                    )
-                    .ok()
+                .cloned()
+                .and_then(|mut raw| {
+                    crate::items::stack_effects(&mut raw, "death_effects", None, None).ok()
                 })
                 .map(Arc::new),
             consumable: c
                 .get("minecraft:consumable")
                 .cloned()
-                .and_then(ConsumableComponent::new),
+                .and_then(|raw| ConsumableComponent::new(raw, None)),
             kinetic_weapon: c
                 .get("minecraft:kinetic_weapon")
                 .cloned()
@@ -3422,13 +4419,8 @@ mod tests {
                 .get("minecraft:base_color")
                 .and_then(string)
                 .map(|s| Arc::from(s.as_str())),
-            writable_pages: match c
-                .get("minecraft:writable_book_content")
-                .and_then(|b| b.get("pages"))
-            {
-                Some(Tag::List(pages)) => pages.iter().filter_map(filterable_text).collect(),
-                _ => Vec::new(),
-            },
+            writable_pages: writable_raw(c.get("minecraft:writable_book_content")),
+            writable_filtered: writable_filtered(c.get("minecraft:writable_book_content")),
             written: c
                 .get("minecraft:written_book_content")
                 .map(written_book_from_tag),
@@ -3513,6 +4505,7 @@ mod tests {
                 .map(|v| v.clamp(0, 4) as u8),
             trim: c.get("minecraft:trim").and_then(trim::from_nbt),
             bundle_selected: BundleSelected::default(),
+            bundle_weight: Default::default(),
             other: Vec::new(),
             wire: Wire::default(),
         };
@@ -3521,7 +4514,8 @@ mod tests {
                 let key = k.to_string_lossy();
                 let ominous_part = data.ominous_banner
                     && (matches!(key.as_str(), "minecraft:item_name" | "minecraft:rarity")
-                        || (key == "minecraft:tooltip_display" && v == &ominous_tooltip_display()));
+                        || (key == "minecraft:tooltip_display"
+                            && v == &ominous_banner_components()[1].1));
                 if key == "minecraft:stored_enchantments"
                     && data.stored_enchantments.is_empty()
                     && matches!(v, Tag::Compound(_))
@@ -3701,21 +4695,21 @@ mod carried_component_tests {
         let mut stack = ItemStack::new("minecraft:stick", 1);
         stack.extra = extra;
         let copied = stack.clone();
-        let (ConsumeEffect::Native { data: a, .. }, ConsumeEffect::Native { data: b, .. }) = (
+        let (ConsumeEffect::Native(a), ConsumeEffect::Native(b)) = (
             &stack.death_protection(None).unwrap()[0],
             &copied.death_protection(None).unwrap()[0],
         ) else {
             panic!("native effect")
         };
-        assert!(Arc::ptr_eq(a, b));
-        assert_eq!(a.get("amount"), Some(&Tag::Byte(42)));
+        assert!(Arc::ptr_eq(&a.data, &b.data));
+        assert_eq!(a.data.get("amount"), Some(&Tag::Int(42)));
         assert_eq!(components_tag(0, stack.data()), Some(patch));
         stack
             .data_mut()
             .set_other("minecraft:death_protection", Some(component));
         assert!(matches!(
             &stack.death_protection(None).unwrap()[0],
-            ConsumeEffect::Native { .. }
+            ConsumeEffect::Native(_)
         ));
         stack
             .data_mut()
@@ -4127,5 +5121,33 @@ mod custom_data_boundary_tests {
             assert_eq!(loaded.other(CUSTOM), Some(&bad));
             assert_eq!(components_tag(0, Some(&loaded)), Some(input));
         }
+    }
+
+    #[test]
+    fn matches_with_overlay_matches_projected_enchantments_and_trim_without_cloning() {
+        let mut base = ItemStack::new("minecraft:iron_chestplate", 1);
+        base.damage = 4;
+        let enchants = vec![
+            (Arc::from("minecraft:protection"), 2),
+            (Arc::from("minecraft:unbreaking"), 3),
+        ];
+        let trim: Trim = ("minecraft:gold".into(), "minecraft:coast".into());
+
+        let mut projected = base.clone();
+        projected.data_mut().enchantments = vec![
+            (Arc::from("minecraft:unbreaking"), 3),
+            (Arc::from("minecraft:protection"), 2),
+        ];
+        projected.data_mut().trim = Some(trim.clone());
+
+        assert!(base.matches_with_overlay(&projected, &enchants, Some(&trim)));
+        assert!(!base.matches_with_overlay(&projected, &[], Some(&trim)));
+        assert!(!base.matches_with_overlay(&projected, &enchants, None));
+        assert!(!base.matches_with_overlay(&base, &enchants, Some(&trim)));
+        assert!(base.matches_with_overlay(&base, &[], None));
+
+        let mut different_damage = projected.clone();
+        different_damage.damage = 5;
+        assert!(!base.matches_with_overlay(&different_damage, &enchants, Some(&trim)));
     }
 }

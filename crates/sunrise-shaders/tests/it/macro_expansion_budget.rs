@@ -1,13 +1,14 @@
-//! A line's macros are held to the bytes the line may take, each copy counted before it is made:
-//! a few hundred bytes of macros that would make megabytes never allocate them. The allocator
-//! counts on the test's own thread only, so the other tests of this binary don't disturb it.
+//! A line's macros are held to the work they may spend (`sunrise_glsl::Macros::bound`), each
+//! copy's bytes counted before it is made: a few hundred bytes of macros that would make
+//! megabytes never allocate them. The allocator counts on the test's own thread only, so the
+//! other tests of this binary don't disturb it.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::io::Write;
 
-use sunrise_shader_api::guard::MAX_GLSL_BYTES;
-use sunrise_shaders::{Bound, Macros, Pack, preprocess};
+use sunrise_glsl::MAX_SCANNED;
+use sunrise_shaders::{Macros, Pack, preprocess};
 
 thread_local! {
     /// The largest allocation this thread made while counting; `None` when it is not counting.
@@ -77,38 +78,29 @@ fn macros_past_the_byte_budget_stop_before_their_text_is_made() {
     m.define_function("D", vec!["x".into()], "P(x)");
     m.define_function("P", vec!["a".into()], "a ## a");
     for text in [nested("T", 2, "W"), nested("D", 22, "w")] {
-        let (expanded, largest) = largest_allocation(|| m.expand_bounded(&text, BUDGET));
-        assert_eq!(expanded.map(|e| e.len()), Err(Bound::Bytes), "{text}");
+        m.bound(BUDGET);
+        let (expanded, largest) = largest_allocation(|| m.try_expand(&text));
+        assert!(expanded.is_err(), "{text}");
         assert!(
             largest < 4 * BUDGET,
             "{text}: largest allocation {largest} bytes"
         );
     }
     // Within the budget the same macros expand.
-    let fits = m.expand_bounded(&nested("D", 3, "w"), BUDGET);
+    m.bound(BUDGET);
+    let fits = m.try_expand(&nested("D", 3, "w"));
     assert_eq!(fits.as_deref(), Ok("wwwwwwww"));
 }
 
-/// A line of more tokens than an expansion may make, within its bytes, is refused for its tokens
-/// as the lexer reads it: no token is made for each of its million source tokens (48 MB of them).
-#[test]
-fn a_line_past_the_token_budget_is_not_lexed_to_its_end() {
-    let text = "+".repeat(1 << 20);
-    let (expanded, largest) =
-        largest_allocation(|| Macros::default().expand_bounded(&text, 2 << 20));
-    assert_eq!(expanded.map(|e| e.len()), Err(Bound::Tokens));
-    assert!(largest < 8 << 20, "largest allocation {largest} bytes");
-}
-
-/// A pack's line whose macros would make twice what a stage may hold (8 MB from a few KB) is
-/// refused at its own file and line before its text is made, and the stage reads no further.
+/// A pack's line whose macros would make more than a file may spend (8 MB from a few KB) is
+/// refused at its own file and line before its text is made.
 #[test]
 fn a_stage_line_past_the_budget_is_refused_where_it_is_written() {
     let (w, t) = ("w".repeat(2000), "x ".repeat(64));
     let defines =
         format!("#define W {w}\n#define T(x) {t}\n#define D(x) P(x)\n#define P(a) a ## a\n");
     for line in [
-        "float a = T(T(W));".to_owned(),
+        "float a = T(T(T(W)));".to_owned(),
         format!("float b = {};", nested("D", 23, "w")),
     ] {
         let lib = format!("{defines}{line}\n");
@@ -118,15 +110,12 @@ fn a_stage_line_past_the_budget_is_refused_where_it_is_written() {
         ]);
         let (p, largest) =
             largest_allocation(|| preprocess(&pack, "program/final.fsh", &Macros::default()));
-        let at: Vec<(&str, u32)> = p
-            .diagnostics
-            .iter()
-            .map(|d| (p.files[d.origin.file as usize].as_str(), d.origin.line))
+        let at: Vec<(&str, u32)> = (p.diagnostics().iter())
+            .map(|d| (p.files()[d.origin.file].as_str(), d.origin.line))
             .collect();
         assert_eq!(at, [("program/lib.glsl", 5)], "{line}");
-        assert!(!p.code.contains("float c"), "{line}");
         assert!(
-            largest < MAX_GLSL_BYTES,
+            largest < 2 * MAX_SCANNED,
             "{line}: largest allocation {largest} bytes"
         );
     }

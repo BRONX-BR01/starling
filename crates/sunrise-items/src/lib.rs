@@ -10,6 +10,7 @@ pub mod blocks;
 pub mod bundle;
 pub mod content_namespaces;
 pub mod cooldowns;
+pub mod creative_catalog;
 pub mod durability;
 pub mod enchant;
 pub mod equipment;
@@ -20,15 +21,17 @@ pub mod item_data;
 pub mod item_nbt;
 pub mod items;
 pub mod kinetic_weapon;
+mod loot_candidate;
 #[cfg(test)]
 mod loot_predicate_tests;
 mod loot_tags;
 pub mod mining;
 pub mod native_enchantment_hooks;
-pub mod primary_items;
+#[cfg(test)]
+mod primary_items;
 pub mod properties;
 pub mod random_sequences;
 pub mod recipe_filters;
 pub mod recipe_sources;
 pub mod use_animation;
-pub use sunrise_client_core::Result;
+pub use sunrise_game_data::Result;
