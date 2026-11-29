@@ -158,6 +158,7 @@ where
         .transpose()
         .map_err(|error| error.to_string())?
         .unwrap_or_default();
+    let builtin = with_custom_stats(builtin);
     for (key, ids) in &builtin.registries {
         if is_dynamic_registry(key) {
             continue;
