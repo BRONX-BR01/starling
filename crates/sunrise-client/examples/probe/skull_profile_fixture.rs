@@ -13,19 +13,8 @@ use std::fs;
 use sunrise_core::nbt::parse_snbt;
 use sunrise_level::chunk::block_entity::Skull;
 use sunrise_level::profile_lookup::{NameOrId, skull_profile_nbt};
-
-/// `UUID.toString`.
-fn uuid(id: u128) -> String {
-    let hex = format!("{id:032x}");
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
-}
+// `UUID.toString`.
+use sunrise_protocol::crypto::uuid_string as uuid;
 
 fn case(line: &str) -> Option<String> {
     let case: Value = serde_json::from_str(line).ok()?;

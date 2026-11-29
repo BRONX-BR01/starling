@@ -512,7 +512,9 @@ pub fn skull_profile_nbt(profile: &sunrise_core::nbt::Tag) -> Option<SkullProfil
     if !complete && !(matches!(name, Field::Valid(_)) && id.value().is_some()) {
         return None;
     }
-    let properties = properties.map(|p| p.properties).unwrap_or_default();
+    // No partial value: the partial of `optionalFieldOf("properties", PropertyMap.EMPTY)`
+    // is `EMPTY`.
+    let properties = properties.map_or_else(Vec::new, |p| p.properties);
     // `PropertyMap.get("textures")`'s first value.
     let textures = properties
         .iter()
@@ -837,7 +839,7 @@ mod tests {
         let decoded = super::skull_profile_nbt(&profile).unwrap();
         assert_eq!(decoded.id, 0xf690_1b94_5db8_49b5_814a_7b3a_e2ea_7e55);
         let skin = crate::chunk::block_entity::SkullSkin::of(&profile).unwrap();
-        assert_eq!(skin.fallback, super::default_skin(decoded.id));
+        assert_eq!(skin.fallback, "entity/player/slim/zuri");
         // A name-only profile (a string tag) has no properties: no url, and
         // its partial id is the name's offline UUID.
         let named = sunrise_core::nbt::Tag::String("T".into());
@@ -910,8 +912,9 @@ mod tests {
 
     /// `SkullBlockEntity.loadAdditional` keeps what `ResolvableProfile.CODEC`
     /// decodes, an error's partial value included (`TagValueInput.read`). A
-    /// profile with a codec error is kept only with a valid name and id
-    /// (`EitherMapCodec` needs a partial `STORED_GAME_PROFILE`), with the
+    /// profile with an error in its name, id or properties is kept only with
+    /// a valid name and id (`EitherMapCodec` needs a partial
+    /// `STORED_GAME_PROFILE`), with the
     /// properties `ExtraCodecs.PROPERTY_MAP` keeps: the first 16 list
     /// entries that decode, or the map names whose values are lists. Without
     /// both, the skull holds no profile: no texture and no name lookup. The
@@ -1131,7 +1134,13 @@ mod tests {
                 Some(expected) => {
                     let skin = skull.skin.as_ref().unwrap();
                     assert_eq!(skin.dynamic, expected.dynamic, "{case}");
-                    assert_eq!(skin.fallback, super::default_skin(expected.id), "{case}");
+                    // DefaultPlayerSkin.get(id): floorMod(UUID.hashCode, 18).
+                    let fallback = match expected.id {
+                        id if id == named_t => "entity/player/slim/efe",
+                        id if id == id_1234 => "entity/player/slim/makena",
+                        id => panic!("no fallback pinned for {id:032x}"),
+                    };
+                    assert_eq!(skin.fallback, fallback, "{case}");
                 }
             }
         }
