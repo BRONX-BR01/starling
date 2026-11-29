@@ -47,13 +47,7 @@ impl crate::game::ServerGame<'_> {
     /// Deliver its attachment notice before lending its resident row to that tick.
     /// Returns whether the resident ticker was dispatched.
     pub fn tick_mod_block_entity(&mut self, pos: Pos) -> bool {
-        if mod_api::__private::any_mod_disabled()
-            && let Some(BlockEntity::Mod(entity)) = self.common.world.block_entities.get(&pos)
-            && mod_api::__private::block_entity_owner_disabled(entity.id())
-        {
-            return false;
-        }
-        if !self.fire_loads_keeping(pos) {
+        if self.owner_disabled_at(pos) || !self.fire_loads_keeping(pos) {
             return false;
         }
         self.tick_mod_block_entity_loaded(pos)
@@ -68,27 +62,30 @@ impl crate::game::ServerGame<'_> {
         recheck: bool,
     ) -> bool {
         if recheck {
-            if mod_api::__private::any_mod_disabled()
-                && let Some(BlockEntity::Mod(entity)) = self.common.world.block_entities.get(&pos)
-                && mod_api::__private::block_entity_owner_disabled(entity.id())
-            {
+            if self.owner_disabled_at(pos) {
                 return false;
             }
-            // The slot may have replaced the instance: its ticker's warning is read again.
+            // The slot may have run a pass of its own, whose visit here recorded a warning
+            // after the pass read this ticker's.
             bound.warned = true;
         }
-        if self.common.world.block_entities.has_pending_on_load()
-            || self.common.world.block_entities.has_pending_data_load()
-        {
-            if !self.fire_loads_keeping(pos) {
-                return false;
-            }
-            bound.warned = true;
+        if !self.fire_loads_keeping(pos) {
+            return false;
         }
         self.tick_bound_mod_block_entity_loaded(pos, bound)
     }
+    /// Whether the mod block entity at `pos` belongs to a mod that is off.
+    #[inline]
+    fn owner_disabled_at(&self, pos: Pos) -> bool {
+        mod_api::__private::any_mod_disabled()
+            && matches!(
+                self.common.world.block_entities.get(&pos),
+                Some(BlockEntity::Mod(entity))
+                    if mod_api::__private::block_entity_owner_disabled(entity.id())
+            )
+    }
     /// Delivers the pending block entity notices; false if that replaced or removed the block
-    /// entity at `pos`.
+    /// entity at `pos`. The notices record no ticker warning.
     #[inline]
     fn fire_loads_keeping(&mut self, pos: Pos) -> bool {
         if self.common.world.block_entities.has_pending_on_load()

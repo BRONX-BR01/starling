@@ -67,6 +67,21 @@ impl BlockEntityClientAccess for ClientBlockEntityAccess<'_, '_> {
     }
 }
 
+/// The client ticker a block entity in the client's ticker list runs, read once per visit.
+#[cfg(feature = "client")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClientTick {
+    Beacon,
+    Campfire,
+    PotentSulfur,
+    Spawner,
+    TrialSpawner,
+    Vault,
+    Mod,
+    /// No client ticker of its own (an animated one ticks by its block state).
+    None,
+}
+
 /// A client tick of this client's resident mod block entity (`ClientLevel.tickBlockEntities`):
 /// the scope lends read-only views of the resident copy sequentially with the mutable
 /// `ClientHost`. Never called on a server, and never again once removed or unloaded.
@@ -95,18 +110,29 @@ impl crate::game::ClientGame<'_> {
         let mut anim = self.begin_block_entity_anims();
         for &ticker in tickers.iter() {
             let key @ (x, y, z) = ticker.0;
-            // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`).
-            if !self.common.world.block_entities.is_live(ticker) {
+            // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`). One read of
+            // the slot and the block entity, as the server's pass reads them.
+            let Some((entity, _)) = self.common.world.block_entities.live_entity(ticker) else {
                 continue;
-            }
+            };
+            let tick = match entity {
+                BlockEntity::Beacon(_) => ClientTick::Beacon,
+                BlockEntity::Campfire(_) => ClientTick::Campfire,
+                BlockEntity::PotentSulfur(_) => ClientTick::PotentSulfur,
+                BlockEntity::Spawner(_) => ClientTick::Spawner,
+                BlockEntity::TrialSpawner(_) => ClientTick::TrialSpawner,
+                BlockEntity::Vault(_) => ClientTick::Vault,
+                BlockEntity::Mod(_) => ClientTick::Mod,
+                _ => ClientTick::None,
+            };
             // A mod's block entity ticks by its own type, whatever its block is named
             // (`BlockEntityTicker` of the registered type): never a vanilla animation.
-            let animated = match self.common.world.block_entities.get(&key) {
-                Some(BlockEntity::Mod(_)) => None,
-                _ => self
-                    .client
+            let animated = if tick == ClientTick::Mod {
+                None
+            } else {
+                self.client
                     .be_anims
-                    .ticker(self.common.world.block(x, y, z).0),
+                    .ticker(self.common.world.block(x, y, z).0)
             };
             // One outside the border waits (`LevelChunk.isTicking`).
             if !self.common.border.contains(f64::from(x), f64::from(z)) {
@@ -116,20 +142,20 @@ impl crate::game::ClientGame<'_> {
                 self.tick_block_entity_anim([x, y, z], kind, &mut anim);
                 continue;
             }
-            match self.common.world.block_entities.get(&key) {
-                Some(BlockEntity::Beacon(_)) => self.client_tick_beacon(key),
-                Some(BlockEntity::Campfire(_)) => self.client_tick_campfire(key),
-                Some(BlockEntity::PotentSulfur(_)) => self.client_tick_potent_sulfur(key),
-                Some(BlockEntity::Spawner(_)) => self.client_tick_spawner(key),
-                Some(BlockEntity::TrialSpawner(_)) => self.client_tick_trial_spawner(key),
+            match tick {
+                ClientTick::Beacon => self.client_tick_beacon(key),
+                ClientTick::Campfire => self.client_tick_campfire(key),
+                ClientTick::PotentSulfur => self.client_tick_potent_sulfur(key),
+                ClientTick::Spawner => self.client_tick_spawner(key),
+                ClientTick::TrialSpawner => self.client_tick_trial_spawner(key),
                 // VaultBlock.getTicker on the client: VaultBlockEntity.Client.tick.
-                Some(BlockEntity::Vault(_)) => self.client_tick_vault(key),
-                Some(BlockEntity::Mod(_)) => {
+                ClientTick::Vault => self.client_tick_vault(key),
+                ClientTick::Mod => {
                     if let Some(level) = level {
                         self.client_tick_mod_block_entity(level, key);
                     }
                 }
-                _ => {}
+                ClientTick::None => {}
             }
         }
         self.finish_block_entity_anims();

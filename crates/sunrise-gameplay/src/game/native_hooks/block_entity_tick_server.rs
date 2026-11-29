@@ -430,7 +430,7 @@ impl crate::game::ServerGame<'_> {
 /// What a mod block entity's server ticker is bound to, read once from the block entity when the
 /// pass visits it, as vanilla's `BoundTickingBlockEntity` holds its block entity and ticker.
 #[derive(Clone, Copy, Debug)]
-pub struct BoundModTick {
+pub(in crate::game) struct BoundModTick {
     /// The type's resolved server ticker route (`ModBlockEntity::tick_kind`).
     pub(in crate::game) key: mod_api::BlockEntityTypeKey,
     /// The type's numeric wire ID, for its block state's validity (`ModBlockEntity::numeric_id`).

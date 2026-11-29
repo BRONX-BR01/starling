@@ -5,7 +5,6 @@
 //! chunks that tick blocks. Sculk, brewing stands and pistons tick in their
 //! own passes.
 use crate::game::ServerGame;
-use crate::game::native_hooks::block_entity_tick::BoundModTick;
 use sunrise_core::position::BlockPos;
 #[allow(unused_imports)]
 use sunrise_game_data::Result;
@@ -379,20 +378,19 @@ impl ServerGame<'_> {
             let Some((kind, mod_type)) = TickedKind::with_type(entity) else {
                 continue;
             };
-            let mod_tick = match entity {
-                BlockEntity::Mod(m) => {
-                    if mod_api::__private::block_entity_owner_disabled(m.id()) {
-                        continue;
-                    }
-                    m.tick_kind()
-                        .zip(mod_type)
-                        .map(|(key, numeric_id)| BoundModTick {
-                            key,
-                            numeric_id,
-                            warned,
-                        })
+            let mod_tick = if let BlockEntity::Mod(m) = entity {
+                if mod_api::__private::block_entity_owner_disabled(m.id()) {
+                    continue;
                 }
-                _ => None,
+                m.tick_kind().zip(mod_type).map(|(key, numeric_id)| {
+                    crate::game::native_hooks::block_entity_tick::BoundModTick {
+                        key,
+                        numeric_id,
+                        warned,
+                    }
+                })
+            } else {
+                None
             };
             let entity_id = match named {
                 Some((named_kind, id)) if named_kind == kind => id,

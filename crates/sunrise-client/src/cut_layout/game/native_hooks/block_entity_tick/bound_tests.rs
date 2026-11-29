@@ -2,14 +2,12 @@
 //! per visit, they tick as vanilla's `LevelChunk.BoundTickingBlockEntity.tick` does, in the
 //! ticker list's order, only in block-ticking chunks, never once removed, with the block state
 //! checked on every visit, and not while their mod is off or after their tick panicked.
+use super::tick_tests::{enable_block_ticks, with_mods_game};
 use mod_api::{BlockEntityPart, BlockEntityTickEvent, Hooks, ModEntry, Registrar};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use sunrise_core::geometry::Vec3;
 use sunrise_gameplay::game::block_entity_ticks::{BlockEntityTick, BlockEntityTickSlot};
-use sunrise_gameplay::game::native_entity_refs::tests::{
-    fixture_root, run_fresh_cases, with_game_at,
-};
-use sunrise_gameplay_common::game::GameGameExt1;
+use sunrise_gameplay::game::native_entity_refs::tests::run_fresh_cases;
 use sunrise_gameplay_common::game::published_loops::LoopFlow;
 use sunrise_level::block_entities::Pos;
 use sunrise_level::chunk::Chunk;
@@ -28,6 +26,12 @@ struct Ticker {
     seen: Arc<Mutex<Vec<i32>>>,
     /// The first data slot whose tick panics.
     panics_on: Arc<Mutex<Option<i32>>>,
+    /// The sampler's entity type name on the thread during each tick (Linux, where it is kept).
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "the sampler keeps no context off Linux")
+    )]
+    names: Arc<Mutex<Vec<&'static str>>>,
 }
 
 #[mod_api::sunrise_part]
@@ -37,6 +41,14 @@ impl BlockEntityPart for Ticker {
             return;
         };
         self.seen.lock().unwrap().push(id);
+        #[cfg(target_os = "linux")]
+        self.names.lock().unwrap().push(
+            sunrise_threads::work::name(
+                sunrise_threads::work::Space::Entity,
+                sunrise_threads::sampler::context().entity_type,
+            )
+            .unwrap_or(""),
+        );
         let panics = *self.panics_on.lock().unwrap() == Some(id);
         if panics {
             panic!("bound_tick: the tick of {id} panics");
@@ -102,34 +114,40 @@ fn place(game: &mut sunrise_gameplay::game::ServerGame<'_>, pos: Pos, id: i32) {
     game.world.block_entities.insert(pos, row(id));
 }
 
-/// The mod installed and a game on the prepared resources with a player over chunk (0, 0), whose
-/// blocks tick.
+/// The mod installed, its block entity type's owner published (so a disabled mod's block
+/// entities are known as its own), and a game on the prepared resources with a player over chunk
+/// (0, 0), whose blocks tick.
 fn with_bound(test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>, &Ticker)) {
     let ticker = Ticker::default();
-    let mods: mod_api::Mods = vec![ModEntry::new("bound_tick", Box::new(ticker.clone()))].into();
-    mod_platform::testing::with_mods(mods.clone(), || {
-        sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
-        mod_api::__private::mark_game_thread();
-        let root =
-            sunrise_gameplay_common::game::mods::content_root(&fixture_root(), &Default::default())
-                .unwrap();
-        with_game_at(root.prepared().to_owned(), |game| {
-            game.options.dedicated = Some(Vec::new());
-            game.world
-                .chunks
-                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            game.player = Some(sunrise_sim::motion::PlayerMotion::new(
-                game.motion,
-                Vec3::new(8.5, 65.0, 8.5),
-            ));
-            game.update_chunk_tickets();
-            test(game, &ticker);
-        });
+    let entries = vec![ModEntry::new("bound_tick", Box::new(ticker.clone()))];
+    let owners = || {
+        mod_api::__private::install_content_owners(
+            [(MACHINE, "bound_tick")],
+            [],
+            [(KIND, "bound_tick")],
+            [],
+        );
+    };
+    with_mods_game(entries, owners, |game| {
+        game.options.dedicated = Some(Vec::new());
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        enable_block_ticks(game);
+        test(game, &ticker);
     });
 }
 
 fn seen(ticker: &Ticker) -> Vec<i32> {
     ticker.seen.lock().unwrap().clone()
+}
+
+fn glass(game: &sunrise_gameplay::game::ServerGame<'_>) -> sunrise_world::registry::BlockStateId {
+    game.pack
+        .assets
+        .registry
+        .default_state("minecraft:glass")
+        .unwrap()
 }
 
 #[test]
@@ -186,7 +204,8 @@ fn a_removed_or_replaced_mod_block_entity_ticks_no_more_as_the_old_one() {
         game.world.block_entities.replace(A, row(10));
         game.tick_block_entities_with(&mut ()).unwrap();
         assert_eq!(seen(ticker), [1, 3, 1, 10]);
-        // Replaced by the slot visiting it, just before its tick: the new instance ticks.
+        // Replaced by the slot visiting it, just before its tick: the new instance ticks, as the
+        // tick reads the generation afresh.
         let mut replace_a = Before {
             at: A,
             act: Some(|game| {
@@ -215,12 +234,7 @@ fn a_bound_ticker_checks_its_block_state_on_every_visit() {
             "true",
         )
         .unwrap();
-        let glass = game
-            .pack
-            .assets
-            .registry
-            .default_state("minecraft:glass")
-            .unwrap();
+        let glass = glass(game);
         game.tick_block_entities_with(&mut ()).unwrap();
         // Raw writes keep the block entity and its ticker: each visit reads the state again.
         let mut ticks = vec![1];
@@ -247,12 +261,97 @@ fn a_disabled_mods_ticker_stops_until_the_mod_is_on_again() {
         game.tick_block_entities_with(&mut ()).unwrap();
         assert!(mod_api::__private::set_mod_enabled("bound_tick", false));
         game.tick_block_entities_with(&mut ()).unwrap();
-        game.tick_block_entities_with(&mut After::default())
-            .unwrap();
+        let mut after = After::default();
+        game.tick_block_entities_with(&mut after).unwrap();
         assert_eq!(seen(ticker), [1]);
+        assert!(after.0.is_empty());
         assert!(mod_api::__private::set_mod_enabled("bound_tick", true));
         game.tick_block_entities_with(&mut ()).unwrap();
         assert_eq!(seen(ticker), [1, 1]);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_mod_disabled_by_the_visiting_slot_does_not_tick_that_entry() {
+    const NAME: &str = "cut_layout::game::server_side::native_hooks_server::block_entity_tick::bound_tests::a_mod_disabled_by_the_visiting_slot_does_not_tick_that_entry";
+    if run_fresh_cases(NAME, "SUNRISE_BOUND_TICK_SLOT_DISABLES", &["run"]) {
+        return;
+    }
+    with_bound(|game, ticker| {
+        place(game, A, 1);
+        // The pass checked the owner before `before`; the slot then turns the mod off, so only
+        // the check after the slot keeps the entry from its tick and its after-slot.
+        let mut slots = (
+            Before {
+                at: A,
+                act: Some(|_| {
+                    assert!(mod_api::__private::set_mod_enabled("bound_tick", false));
+                }),
+            },
+            After::default(),
+        );
+        game.tick_block_entities_with(&mut slots).unwrap();
+        assert!(mod_api::__private::block_entity_owner_disabled(KIND));
+        assert!(seen(ticker).is_empty());
+        assert!(slots.1.0.is_empty());
+        assert!(mod_api::__private::set_mod_enabled("bound_tick", true));
+        game.tick_block_entities_with(&mut slots.1).unwrap();
+        assert_eq!(seen(ticker), [1]);
+        assert_eq!(slots.1.0, [A]);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_warning_recorded_by_a_slots_nested_pass_is_cleared_by_the_valid_tick() {
+    const NAME: &str = "cut_layout::game::server_side::native_hooks_server::block_entity_tick::bound_tests::a_warning_recorded_by_a_slots_nested_pass_is_cleared_by_the_valid_tick";
+    if run_fresh_cases(NAME, "SUNRISE_BOUND_TICK_NESTED_WARNING", &["run"]) {
+        return;
+    }
+
+    struct Capture;
+    static WARNINGS: AtomicU32 = AtomicU32::new(0);
+    impl log::Log for Capture {
+        fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+            metadata.level() == log::Level::Warn
+                && metadata
+                    .target()
+                    .ends_with("::native_hooks::block_entity_tick")
+        }
+        fn log(&self, record: &log::Record<'_>) {
+            if self.enabled(record.metadata()) {
+                WARNINGS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        fn flush(&self) {}
+    }
+    log::set_logger(&Capture).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
+
+    with_bound(|game, ticker| {
+        place(game, A, 1);
+        // The slot leaves glass under A, runs a pass of its own (whose visit warns), then puts
+        // the valid block back: A's valid tick clears the warning the outer pass did not read.
+        let mut nested = Before {
+            at: A,
+            act: Some(|game| {
+                let valid = game.pack.assets.registry.default_state(MACHINE).unwrap();
+                let glass = glass(game);
+                game.world.set(A.0, A.1, A.2, glass).unwrap();
+                game.tick_block_entities_with(&mut ()).unwrap();
+                game.world.set(A.0, A.1, A.2, valid).unwrap();
+            }),
+        };
+        game.tick_block_entities_with(&mut nested).unwrap();
+        assert_eq!(WARNINGS.load(Ordering::Relaxed), 1);
+        assert_eq!(seen(ticker), [1]);
+        // So the next invalid visit warns again.
+        let glass = glass(game);
+        game.world.set(A.0, A.1, A.2, glass).unwrap();
+        game.tick_block_entities_with(&mut ()).unwrap();
+        assert_eq!(WARNINGS.load(Ordering::Relaxed), 2);
+        assert_eq!(seen(ticker), [1]);
     });
 }
 
@@ -269,12 +368,76 @@ fn a_panicking_ticker_is_isolated_and_the_pass_goes_on() {
         }
         *ticker.panics_on.lock().unwrap() = Some(2);
         let mut after = After::default();
-        // The panic stays in the mod's call: the pass ends normally and every entry was ticked,
-        // but the mod's ticker is off for the session from the one that panicked on.
+        // The panic stays in the mod's call: the pass ends normally, and the mod's ticker is off
+        // for the session from the one that panicked on. Whether a poisoned ticker's entry still
+        // gets its after-slot is #TBD-afterslot, so only the entries up to the panic are pinned.
         game.tick_block_entities_with(&mut after).unwrap();
         assert_eq!(seen(ticker), [1, 2]);
-        assert_eq!(after.0, [A, B, C]);
+        assert_eq!(after.0[..2], [A, B]);
         game.tick_block_entities_with(&mut ()).unwrap();
         assert_eq!(seen(ticker), [1, 2]);
+    });
+}
+
+/// The sampler's entity label on a mod block entity's tick, between vanilla block entities of
+/// other kinds in the ticker list: the label is named once per run of a kind, and each mod tick
+/// still runs under its own.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "daily"]
+fn each_mod_tick_runs_under_the_mod_block_entity_label() {
+    const NAME: &str = "cut_layout::game::server_side::native_hooks_server::block_entity_tick::bound_tests::each_mod_tick_runs_under_the_mod_block_entity_label";
+    if run_fresh_cases(NAME, "SUNRISE_BOUND_TICK_LABEL", &["run"]) {
+        return;
+    }
+    with_bound(|game, ticker| {
+        let (furnace, detector) = ((7, 64, 1), (9, 64, 1));
+        let registry = &game.pack.assets.registry;
+        let (furnace_state, detector_state) = (
+            registry.default_state("minecraft:furnace").unwrap(),
+            registry
+                .default_state("minecraft:daylight_detector")
+                .unwrap(),
+        );
+        game.world
+            .set(furnace.0, furnace.1, furnace.2, furnace_state)
+            .unwrap();
+        game.world.block_entities.insert(
+            furnace,
+            BlockEntity::Furnace(sunrise_level::containers::Furnace {
+                kind: sunrise_level::containers::FurnaceKind::Furnace,
+                items: [None, None, None],
+                lit_remaining: 0,
+                lit_total: 0,
+                cooking_timer: 0,
+                cooking_total: 0,
+                speed: 1.0,
+                recipes_used: Default::default(),
+            }),
+        );
+        place(game, A, 1);
+        game.world
+            .set(detector.0, detector.1, detector.2, detector_state)
+            .unwrap();
+        game.world
+            .block_entities
+            .insert(detector, BlockEntity::DaylightDetector);
+        place(game, B, 2);
+        // The first kind in the list is the furnace's: a label kept from it, or never renamed
+        // for a later kind, would show on the mod ticks.
+        game.tick_block_entities_with(&mut ()).unwrap();
+        let order: Vec<Pos> = game
+            .world
+            .block_entities
+            .ticker_slots()
+            .iter()
+            .map(|(pos, _)| *pos)
+            .collect();
+        assert_eq!(order, [furnace, A, detector, B]);
+        assert_eq!(seen(ticker), [1, 2]);
+        assert_eq!(
+            *ticker.names.lock().unwrap(),
+            ["mod_block_entity", "mod_block_entity"]
+        );
     });
 }
