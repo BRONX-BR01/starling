@@ -10,7 +10,7 @@ use sunrise_gameplay_common::game::GameGameExt3;
 pub mod display;
 #[path = "persist/loaded_pass.rs"]
 mod loaded_pass;
-pub(in crate::game) use loaded_pass::StagedEntityTree;
+pub(in crate::game) use loaded_pass::{FreshTree, StagedEntityTree};
 #[path = "persist/object_memory.rs"]
 mod object_memory;
 #[path = "persist/spawn_tree.rs"]

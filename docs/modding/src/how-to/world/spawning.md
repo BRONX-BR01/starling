@@ -295,6 +295,19 @@ Both configured ordinary spawners and chunk-generation packs lend the real candi
 loads its configured entity data before the position check. Trial spawners post placement checks, but run
 obstruction checks directly without posting a position check.
 
+A monster spawner block or spawner minecart creates any entity type its `SpawnData` names, as vanilla's
+`BaseSpawner` does: an armor stand, a boat, a minecart or primed TNT spawns with its passengers. Such a type is
+not a `Mob`, so neither `mob_spawn_position_check` nor `finalize_spawn` fires for it, as NeoForge's events are a
+`Mob`'s. Each attempt's entity joins before the next attempt counts the entities near: `entity_join_level` fires
+for it then, and a join you cancel still counts as a spawn for the spawner's effects and delay, but leaves nothing
+near for the next attempt. A spawner's entity is a fresh spawn: no `entities_load` fires for it, and a lightning
+bolt it makes fires no `lightning_strike`. Spawners do not yet make the ender dragon (#7306), and
+an entity riding a spawned entity is kept only when it is a mob, a general type or a lightning bolt
+(#7307). A fishing bobber spawner leaves no hook in the level, where vanilla keeps the ownerless hook
+until its first tick (#7448). The `entity_place` of an entity kept out of the level (a cancelled join, or
+nothing left resident) carries no source entity, where vanilla passes the entity itself.
+Trial spawners still spawn only types in the mob table.
+
 To keep a monster spawner running with no player near, or idle with one beside it, answer [`spawner_active`](https://github.com/sunrise-org/sunrise/blob/main/crates/sunrise-mod-vocab/src/hooks/spawner_active.rs).
 
 ## Stopping a spawn or leaving a mob plain

@@ -457,6 +457,12 @@ pub struct GameLevel<'g, 'a> {
     /// The mob a listened position check created and lent, which the spawn
     /// that follows takes rather than creating it again ([`Checked`]).
     checked: std::cell::RefCell<Option<Checked>>,
+    /// The tree of a type outside the mob table a spawner attempt loaded
+    /// (`SpawnerLevel::load_spawner_entity`), until its spawn takes it.
+    spawner_loaded: std::cell::RefCell<Option<super::persist::StagedEntityTree>>,
+    /// That tree once `tryAddFreshEntityWithPassengers` accepted it, for the spawner to add
+    /// before its next attempt.
+    spawner_accepted: std::cell::RefCell<Option<super::persist::StagedEntityTree>>,
     /// Single-entry cache of the last looked-up chunk: natural spawning makes
     /// dozens of block, heightmap, light, biome and structure queries in the
     /// same chunk per pass.
@@ -575,6 +581,25 @@ impl<'g> GameLevel<'g, '_> {
                 collidable: mob_collidable_for_spawn(mob),
             });
         }
+    }
+    /// The tree the attempt's `load_spawner_entity` loaded, taken by its spawn.
+    pub(in crate::game::server_side) fn take_spawner_entity(
+        &self,
+    ) -> Option<super::persist::StagedEntityTree> {
+        self.spawner_loaded.borrow_mut().take()
+    }
+    /// Keep the tree a spawner's `tryAddFreshEntityWithPassengers` accepted.
+    pub(in crate::game::server_side) fn accept_spawner_entity(
+        &self,
+        tree: super::persist::StagedEntityTree,
+    ) {
+        *self.spawner_accepted.borrow_mut() = Some(tree);
+    }
+    /// The tree this attempt accepted, for the spawner to add.
+    pub(in crate::game::server_side) fn take_accepted_spawner_entity(
+        &self,
+    ) -> Option<super::persist::StagedEntityTree> {
+        self.spawner_accepted.borrow_mut().take()
     }
     pub(in crate::game::server_side) fn admit_pending_tree(
         &self,
@@ -1265,6 +1290,88 @@ impl sunrise_sim::mobs::spawner::SpawnerLevel for GameLevel<'_, '_> {
             .count();
         mobs + pending
     }
+    /// `EntityType.loadEntityRecursive` of a type outside the mob table: the tree as `/summon`
+    /// stages it, kept for the attempt's spawn.
+    fn load_spawner_entity(
+        &self,
+        entity: &sunrise_core::nbt::Compound,
+        id: &str,
+        at: [f64; 3],
+    ) -> bool {
+        let tree = self.game.load_spawner_entity_tree(entity, id, at);
+        let loaded = tree.is_some();
+        *self.spawner_loaded.borrow_mut() = tree;
+        loaded
+    }
+    /// `getEntities(EntityTypeTest.forExactClass(..), box, EntitySelector.NO_SPECTATORS)`: the
+    /// level's entities as `level_candidates` lists them, of `id`'s class
+    /// ([`spawner_class`](sunrise_sim::mobs::spawner::spawner_class)), whose `getBoundingBox`
+    /// meets `bounds` ([`ServerGame::spawner_count_box`](crate::game::ServerGame)). Mobs and
+    /// players are skipped first: no type outside the mob table shares their classes.
+    fn count_spawner_entities(&self, id: &str, bounds: Aabb) -> usize {
+        use sunrise_gameplay_common::game::commands_common::Target;
+        use sunrise_sim::mobs::spawner::spawner_class;
+        let class = spawner_class(id);
+        let game = self.game;
+        game.level_candidates(false)
+            .into_iter()
+            .filter(|t| !matches!(t, Target::Mob(_) | Target::Player | Target::Guest(_)))
+            .filter(|&t| {
+                let kind = game.target_type(t);
+                spawner_class(&kind) == class
+                    && game
+                        .spawner_count_box(t, &kind)
+                        .is_some_and(|b| b.intersects(bounds))
+            })
+            .count()
+    }
+}
+impl crate::game::ServerGame<'_> {
+    /// `Entity.getBoundingBox` of `target`, of type `kind`, for a spawner's nearby count: the box
+    /// selectors use, else for the kinds they keep none for, the box vanilla gives them: an
+    /// area-effect cloud's `radius * 2` by 0.5, an interaction's own width and height, and every
+    /// other kind its type's dimensions (evoker fangs 0.5 by 0.8, an ominous item spawner 0.25,
+    /// a marker or a display none) at its position.
+    pub(in crate::game::server_side) fn spawner_count_box(
+        &self,
+        target: sunrise_gameplay_common::game::commands_common::Target,
+        kind: &str,
+    ) -> Option<Aabb> {
+        use sunrise_gameplay_common::game::commands_common::Target;
+        if let Some(bounds) = self.selector_target_bounds(target) {
+            return Some(bounds);
+        }
+        let at = self.target_position(target)?;
+        let declared = || {
+            self.common
+                .res
+                .rest()
+                .spawner_types
+                .get(kind)
+                .map_or((0.0, 0.0), |facts| facts.entity_dimensions())
+        };
+        let (width, height) = match target {
+            Target::Cloud(id) => {
+                let cloud = self.common.breath_clouds.iter().find(|c| c.id == id)?;
+                (f64::from(cloud.radius) * 2.0, 0.5)
+            }
+            Target::Other(id) => {
+                let other = self.server.others.0.iter().find(|o| o.id == id)?;
+                match other.interaction.as_ref() {
+                    Some(i) => (f64::from(i.width), f64::from(i.height)),
+                    None => declared(),
+                }
+            }
+            _ => declared(),
+        };
+        Some(spawn_selection::spawn_box(
+            at[0],
+            at[1],
+            at[2],
+            width as f32,
+            height as f32,
+        ))
+    }
 }
 fn remap_spawn_links(mob: &mut Mob, links: &HashMap<u32, u32>) {
     if let Some(mount) = mob.extra.mount.as_mut()
@@ -1427,6 +1534,8 @@ impl<'a> crate::game::ServerGame<'a> {
             spawner: None,
             spawner_active: None,
             checked: Default::default(),
+            spawner_loaded: Default::default(),
+            spawner_accepted: Default::default(),
             last_chunk: Default::default(),
         }
     }
