@@ -56,6 +56,10 @@ pub(in crate::game) mod bundles;
 #[path = "interface/camera_hud.rs"]
 pub(in crate::game) mod camera_hud;
 #[cfg(feature = "client")]
+#[cfg(test)]
+#[path = "native_hooks/camera_read_tests.rs"]
+mod camera_read_tests;
+#[cfg(feature = "client")]
 #[path = "network/cauldron_prediction_client.rs"]
 pub(in crate::game) mod cauldron_prediction_client;
 #[cfg(feature = "client")]
