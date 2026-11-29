@@ -558,10 +558,7 @@ fn mod_screen_open_replaces_vanilla_screens_overlays_and_mod_screens() {
             }))
             .unwrap();
             game.client.remote.as_mut().unwrap().level_load.finish();
-            let root = std::path::PathBuf::from(
-                std::env::var_os("SUNRISE_TEST_RESOURCES")
-                    .expect("set SUNRISE_TEST_RESOURCES to prepared resources"),
-            );
+            let root = crate::prepared_test_root::prepared_root(&[&["registries.json"]]);
             let report = sunrise_protocol::registry::Builtin::find(&root)
                 .expect("the prepared resources carry registries.json");
             let builtin = sunrise_protocol::registry::Builtin::load(&report).unwrap();
@@ -835,10 +832,7 @@ fn sent_packets(
 /// The server opens a chest menu in window `container`; its container screen shows.
 fn open_chest(game: &mut sunrise_client_gameplay::game::ClientGame<'_>, container: i32) {
     use sunrise_protocol::packets::play::{self, Clientbound as C};
-    let root = std::path::PathBuf::from(
-        std::env::var_os("SUNRISE_TEST_RESOURCES")
-            .expect("set SUNRISE_TEST_RESOURCES to prepared resources"),
-    );
+    let root = crate::prepared_test_root::prepared_root(&[&["registries.json"]]);
     let report = sunrise_protocol::registry::Builtin::find(&root)
         .expect("the prepared resources carry registries.json");
     let builtin = sunrise_protocol::registry::Builtin::load(&report).unwrap();

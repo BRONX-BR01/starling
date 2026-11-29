@@ -7044,13 +7044,7 @@ pub(super) mod tests {
     fn a_ticking_column_waits_for_full_neighbours_past_the_ticket_map() {
         use std::sync::Arc;
         use std::time::{Duration, Instant};
-        let root = std::env::var_os("SUNRISE_TEST_RESOURCES")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../.local/sunrise-client")
-                    .join(sunrise_core::VANILLA_VERSION)
-            });
+        let root = crate::prepared_test_root::prepared_root(&[]);
         let source = sunrise_assets::resource_source::ResourceRoot::directory(root.clone());
         let assets = Arc::new(sunrise_level::assets::Assets::load(&root).unwrap());
         let facts = sunrise_items::blocks::BlockFacts::load(&root, assets.registry).unwrap();
