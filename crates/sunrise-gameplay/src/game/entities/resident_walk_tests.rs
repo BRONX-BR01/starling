@@ -1504,6 +1504,7 @@ fn make_item(id: u32, pos: Vec3) -> ItemEntity {
         no_gravity: false,
         health: 5,
         fire_ticks: 0,
+        synced_fire: false,
         id,
         stack: ItemStack::new("minecraft:stone", 1),
         thrower: None,
