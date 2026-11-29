@@ -2406,9 +2406,9 @@ fn parked_guest_views_match_full_turns_across_level_tick() {
                                 .entities
                                 .armor_stands
                                 .iter()
-                                .map(|stand| stand.id),
+                                .map(|stand| stand.core.id),
                         )
-                        .chain(game.common.entities.boats.iter().map(|boat| boat.id))
+                        .chain(game.common.entities.boats.iter().map(|boat| boat.core.id))
                     {
                         game.common.persist.uuids.insert(id, [0, 0, 0, id as i32]);
                     }
