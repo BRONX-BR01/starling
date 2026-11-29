@@ -22,7 +22,7 @@ impl ClientGame<'_> {
                 glam::DVec3::splat(2.0 * HALF),
                 self.view_scale(),
             );
-        let live = self.common.tridents[run]
+        let live = self.common.entities.tridents[run]
             .iter()
             .filter(|t| {
                 !self.hides_as_camera(t.id)
@@ -86,7 +86,7 @@ impl ClientGame<'_> {
                 t.position.y.floor() as i32,
                 t.position.z.floor() as i32,
             );
-            if t.fire_ticks > 0 {
+            if t.fire_ticks > 0 || self.tracked_entity_on_fire(t.id) {
                 // The flames face the camera, turned round in the front view.
                 let fire_yaw = if self.client.camera_type
                     == sunrise_level::camera_math::CameraType::ThirdPersonFront

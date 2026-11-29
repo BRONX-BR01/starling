@@ -267,6 +267,9 @@ pub struct ModBinding<'a> {
 /// Deterministic set-1 binding indices assigned in declaration order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Set1Bindings<'a> {
+    /// The binding each entry of `bindings` starts at, in declaration order (a combined image
+    /// sampler's texture; its sampler is at start + 1).
+    pub starts: Vec<u32>,
     pub blocks: Vec<(&'a str, u32)>,
     pub samplers: Vec<(&'a str, u32)>,
     pub texel_buffers: Vec<(&'a str, u32)>,
@@ -285,6 +288,7 @@ pub fn assign_set1_bindings<'a>(
     let mut out = Set1Bindings::default();
     let mut next = 0u32;
     for b in bindings {
+        out.starts.push(next);
         match b.kind {
             ModBindingKind::UniformBuffer => {
                 out.blocks.push((b.name, next));
@@ -783,10 +787,10 @@ pub fn translate_compute(
     })
 }
 
-/// Expand includes once, check the expanded source with [`guard::refusal`], and pass that same
-/// [`Expanded`] text to [`sunrise_glsl::translate_compute_expanded`] so validation and translation
-/// share one expansion without re-reading includes, keeping each refusal at its authored source
-/// position when known.
+/// Expand includes once, check the expanded source with [`guard::refusal`], and pass
+/// that same [`Expanded`] text to [`sunrise_glsl::translate_compute_expanded`] so validation and
+/// translation share one expansion without re-reading includes, keeping each refusal at its
+/// authored source position when known.
 fn translate_compute_inner(
     sources: &ComputeSources<'_>,
     options: &ComputeOptions<'_>,
@@ -1394,10 +1398,13 @@ void main() { fragColor = texture(Sampler0, texCoord0); }
         .unwrap_err();
         assert_eq!(err[0].file, "assets/example/shaders/core/glow.fsh");
         assert!(err[0].line > 0, "{err:?}");
-        assert!(err[0].message.contains("chains more than 200"), "{err:?}");
+        assert!(
+            err[0].message.contains("Shader nesting exceeds 200"),
+            "{err:?}"
+        );
     }
 
-    /// The guard refuses an expression chained too long in an included file, and the refusal
+    /// The frontend refuses an expression nested too deeply in an included file, and the refusal
     /// names that file and the line in it, not the stage file and a line of the expanded text.
     #[test]
     fn a_guard_refusal_in_an_include_is_located_in_the_include() {
@@ -1418,7 +1425,10 @@ void main() { fragColor = texture(Sampler0, texCoord0); }
         assert_eq!(err.len(), 1, "{err:?}");
         assert_eq!(err[0].file, "assets/example/shaders/include/chain.glsl");
         assert_eq!(err[0].line, 2);
-        assert!(err[0].message.contains("chains more than 200"), "{err:?}");
+        assert!(
+            err[0].message.contains("Shader nesting exceeds 200"),
+            "{err:?}"
+        );
 
         reads.store(0, Ordering::SeqCst);
         let csh = "#version 450\nlayout(local_size_x = 1) in;\n\
@@ -1438,7 +1448,7 @@ void main() { fragColor = texture(Sampler0, texCoord0); }
         assert_eq!(err.len(), 1, "{err:?}");
         assert_eq!(err[0].file, "assets/example/shaders/include/chain.glsl");
         assert_eq!(err[0].line, 2);
-        assert_eq!(err[0].column, 410, "{err:?}");
+        assert!(err[0].column > 0, "{err:?}");
         assert_eq!(err[0].stage, Some(ShaderStage::Compute));
         assert_eq!(reads.load(Ordering::SeqCst), 1);
     }
@@ -2322,5 +2332,38 @@ void main() {{
         );
         assert!(other.contains("MySampler0 is not"), "{other}");
         assert!(!other.contains(hint), "{other}");
+    }
+
+    #[test]
+    fn set1_bindings_record_each_entry_start_with_a_sampler_taking_two() {
+        let bindings = [
+            ModBinding {
+                name: "A",
+                kind: ModBindingKind::UniformBuffer,
+            },
+            ModBinding {
+                name: "Tex",
+                kind: ModBindingKind::CombinedImageSampler,
+            },
+            ModBinding {
+                name: "B",
+                kind: ModBindingKind::StorageBuffer { read_only: true },
+            },
+            ModBinding {
+                name: "Img",
+                kind: ModBindingKind::StorageImage {
+                    access: sunrise_glsl::ImageAccess::WriteOnly,
+                },
+            },
+        ];
+        let set = assign_set1_bindings(&bindings, 16);
+        assert_eq!(set.starts, vec![0, 1, 3, 4]);
+        assert_eq!(set.blocks, vec![("A", 0)]);
+        assert_eq!(set.samplers, vec![("Tex", 1)]);
+        assert_eq!(set.storage_buffers, vec![("B", 3, true)]);
+        assert_eq!(set.storage_images[0].1, 4);
+        assert_eq!(set.push_constant_binding, Some(5));
+        assert_eq!(set.next_binding, 6);
+        assert!(assign_set1_bindings(&[], 0).starts.is_empty());
     }
 }

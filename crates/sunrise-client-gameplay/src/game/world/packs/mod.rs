@@ -620,7 +620,6 @@ impl crate::game::ClientGame<'_> {
                 build_renderer(
                     window,
                     self.common.options.offscreen,
-                    &pack,
                     &client_pack,
                     &gui,
                     self.client.renderer.0.as_deref().map_or(
@@ -1121,6 +1120,9 @@ use crate::game::client_side::resource_tables_client::PackResourcesClientExt as 
 
 #[cfg(all(feature = "client", any(test, feature = "test-support")))]
 pub mod cloud_pack_fixture;
+
+#[cfg(all(test, feature = "client"))]
+mod pack_generation_rebuild_tests;
 
 #[cfg(all(test, feature = "client"))]
 mod retained_mod_gpu_tests;

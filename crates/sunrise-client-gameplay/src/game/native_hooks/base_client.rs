@@ -86,6 +86,30 @@ impl crate::game::ClientGame<'_> {
     /// guest-acting contexts). A gamepad can close it (B, Start) but not click on
     /// it: its clicks don't reach the mouse hooks.
     pub fn mod_screen_open(&mut self, mod_id: &str) -> bool {
+        self.open_mod_screen_inner(mod_id, false)
+    }
+    fn current_parent_screen(&self) -> Option<crate::game::client_side::ParentScreen> {
+        use crate::game::client_side::ParentScreen;
+        match self.client.screen {
+            Screen::Options => Some(ParentScreen::Options),
+            Screen::Mod => self.mod_screen().map(|id| ParentScreen::Mod(id.to_owned())),
+            _ => None,
+        }
+    }
+    fn current_screen_view_for_mod_open(&self) -> mod_api::ScreenView<'_> {
+        if self.screen_over_playing() {
+            self.observed_screen_view()
+                .unwrap_or_else(|| self.screen_change_view(self.client.screen))
+        } else if self.client.screen == Screen::Playing
+            && let Some(title) = self.client.title.0.as_ref()
+        {
+            let none = self.screen_change_view(Screen::Playing);
+            screen_view_with_id(&none, title.mode.id())
+        } else {
+            self.screen_change_view(self.client.screen)
+        }
+    }
+    fn open_mod_screen_inner(&mut self, mod_id: &str, as_child: bool) -> bool {
         let unavailable = self.client.renderer.0.is_none()
             || (self.common.player.is_none() && self.client.title.0.is_none())
             || self.remote_loading();
@@ -97,40 +121,243 @@ impl crate::game::ClientGame<'_> {
         if let Some(open) = mod_screen_opens(self.client.screen, unavailable, owner, mod_id) {
             return open;
         }
+        let parent = if as_child {
+            self.current_parent_screen()
+        } else {
+            None
+        };
         if self.screen_hooks_heard() {
             let decision = {
-                let current = if self.screen_over_playing() {
-                    self.observed_screen_view()
-                        .unwrap_or_else(|| self.screen_change_view(self.client.screen))
-                } else if self.client.screen == Screen::Playing
-                    && let Some(title) = self.client.title.0.as_ref()
-                {
-                    let none = self.screen_change_view(Screen::Playing);
-                    screen_view_with_id(&none, title.mode.id())
-                } else {
-                    self.screen_change_view(self.client.screen)
-                };
+                let current = self.current_screen_view_for_mod_open();
                 let new = screen_view_for_mod(&self.screen_change_view(Screen::Mod), mod_id);
                 self.decide_screen_for_mod_open(&current, &new, current.id != "playing")
             };
             match decision {
                 ScreenDecision::Keep => return false,
                 ScreenDecision::Vanilla(target) => {
-                    self.close_replaced_screen_for_mod();
+                    if parent.is_none() {
+                        self.close_replaced_screen_for_mod();
+                    }
                     self.open_screen_target(target);
                     return false;
                 }
                 ScreenDecision::ModScreen(other_mod) => {
-                    self.close_replaced_screen_for_mod();
-                    self.apply_screen(Screen::Mod, Some(other_mod));
+                    if let Some(parent) = parent {
+                        self.apply_screen_keeping_parents(Screen::Mod, Some(other_mod));
+                        self.client.screen_parent_stack.push(parent);
+                    } else {
+                        self.close_replaced_screen_for_mod();
+                        self.apply_screen(Screen::Mod, Some(other_mod));
+                    }
                     return self.mod_screen() == Some(mod_id);
                 }
                 ScreenDecision::Open => {}
             }
         }
-        self.close_replaced_screen_for_mod();
-        self.apply_screen(Screen::Mod, Some(mod_id));
+        if let Some(parent) = parent {
+            self.apply_screen_keeping_parents(Screen::Mod, Some(mod_id));
+            self.client.screen_parent_stack.push(parent);
+        } else {
+            self.close_replaced_screen_for_mod();
+            self.apply_screen(Screen::Mod, Some(mod_id));
+        }
         self.mod_screen() == Some(mod_id)
+    }
+    /// Opens mod `mod_id`'s own screen over the open menu's container screen, keeping the menu:
+    /// vanilla's `Minecraft.setScreen(new Screen(..))` with `player.containerMenu` untouched,
+    /// as AE2's `AEBaseScreen.switchToScreen` opens its sub-screens. The menu goes on syncing;
+    /// Escape, `close_screen` or `mod_screen_close` return to the same container screen
+    /// (`setScreen(parent)`), with the same menu, slots and carried stack and nothing sent. A
+    /// server close of the menu, or any other screen replacing it, ends it as it ends the
+    /// container screen.
+    ///
+    /// The container screen is covered, not closed, as NeoForge's `pushScreenLayer` covers one:
+    /// it gets no `screen_closing` and its `removed()` does not run, so its screen state (the
+    /// recipe book page, a search) stays. `screen_opening` fires for the sub-screen. Its mounted
+    /// widgets and the gamepad's focus are the covered screen's own and go; on return they are
+    /// built again by `screen_init_post`, as after a resize, with no focus carried over from
+    /// the sub-screen. Opened from another such screen, it replaces that one (one level).
+    /// False, with nothing changed, where `mod_screen_open` refuses, with no menu the server
+    /// opened shown (the player's own inventory, creative, the world), with an overlay over the
+    /// container screen, or when `screen_opening` cancels it. A `Vanilla` answer returns false
+    /// too, but that screen opens in place of the container screen and the menu closes with it,
+    /// as for `mod_screen_open`; the container screen then hears `screen_closing`.
+    pub fn mod_screen_open_over_menu(&mut self, mod_id: &str) -> bool {
+        if self.client.renderer.0.is_none() || self.common.player.is_none() || self.remote_loading()
+        {
+            return false;
+        }
+        self.open_mod_screen_over_menu(mod_id)
+    }
+    /// `mod_screen_open_over_menu` once a window is up: the menu kept and the transition.
+    pub fn open_mod_screen_over_menu(&mut self, mod_id: &str) -> bool {
+        let over_sub_screen = self.mod_screen_menu().is_some();
+        let kept = if over_sub_screen {
+            self.mod_screen_menu()
+        } else if self.client.screen == Screen::Inventory && !self.screen_over_playing() {
+            self.open_menu_key()
+        } else {
+            None
+        };
+        let Some(kept) = kept else {
+            return false;
+        };
+        if over_sub_screen && self.mod_screen() == Some(mod_id) {
+            return true;
+        }
+        let mut owner = mod_id;
+        if self.screen_hooks_heard() {
+            let decision = {
+                let current = self.screen_change_view(self.client.screen);
+                let new = screen_view_for_mod(&self.screen_change_view(Screen::Mod), mod_id);
+                // The covered container screen stays: only a sub-screen replaced closes.
+                self.decide_screen(&current, &new, over_sub_screen, false)
+            };
+            match decision {
+                ScreenDecision::Keep => return false,
+                ScreenDecision::Vanilla(target) => {
+                    // The vanilla screen replaces the container screen, as it replaces the one
+                    // `mod_screen_open` replaces: the screen being left hears `screen_closing`
+                    // (a sub-screen's was fired with the decision) and the menu closes with it.
+                    if !over_sub_screen {
+                        let current = self.screen_change_view(self.client.screen);
+                        self.native_screen_closing(&current);
+                    }
+                    self.close_replaced_screen_for_mod();
+                    self.open_screen_target(target);
+                    return false;
+                }
+                ScreenDecision::ModScreen(other_mod) => owner = other_mod,
+                ScreenDecision::Open => {}
+            }
+        }
+        // The sub-screen's focus is its own: nothing the covered container screen had focused
+        // (a gamepad's, a mounted widget's) stays focused under it.
+        self.clear_screen_focus();
+        self.client.native_mod_screen_menu = Some(kept);
+        self.apply_screen(Screen::Mod, Some(owner));
+        self.mod_screen() == Some(mod_id)
+    }
+    /// The menu a mod's own screen keeps open under it (`mod_screen_open_over_menu`), as its
+    /// window id and generation: only while that screen shows and the menu is still open.
+    pub fn mod_screen_menu(&self) -> Option<(i32, u64)> {
+        let kept = self
+            .client
+            .native_mod_screen_menu
+            .filter(|_| self.client.screen == Screen::Mod)?;
+        (self.open_menu_key() == Some(kept)).then_some(kept)
+    }
+    /// The menu the server opened, as its window id and the client's generation of it.
+    pub fn open_menu_key(&self) -> Option<(i32, u64)> {
+        let menu = &self.client.remote.as_ref()?.menu;
+        Some((menu.as_ref()?.0, menu.generation))
+    }
+    /// Opens mod `mod_id`'s screen as a child of the currently open screen, preserving the actual
+    /// parent so Done/Escape returns to it. Refusal or cancellation leaves the caller intact.
+    pub fn mod_screen_open_child(&mut self, mod_id: &str) -> bool {
+        self.open_mod_screen_inner(mod_id, true)
+    }
+    /// Current parent-screen stack depth (tests only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_parent_stack_len(&self) -> usize {
+        self.client.screen_parent_stack.len()
+    }
+    /// Whether deferred mod settings save is pending (tests only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_mod_settings_dirty(&self) -> bool {
+        self.client.mod_settings_dirty
+    }
+    /// Opens vanilla screen `target` as a child of the currently open screen. Only targets with
+    /// child-screen return semantics (`VideoSettings`, `HdrCalibration`) are accepted; others
+    /// return `false` and leave the caller intact. Refusal or `screen_opening` cancellation
+    /// leaves the caller intact.
+    pub fn open_vanilla_screen_child(&mut self, target: mod_api::ScreenTarget) -> bool {
+        use crate::game::client_side::ParentScreen;
+        use mod_api::ScreenTarget;
+
+        if self.client.renderer.0.is_none() || self.remote_loading() {
+            return false;
+        }
+        let target_id = match target {
+            ScreenTarget::HdrCalibration => {
+                if !self.client.chat_ui.options.hdr_output_active() {
+                    return false;
+                }
+                "hdr_calibration"
+            }
+            ScreenTarget::VideoSettings => "video_settings",
+            _ => return false,
+        };
+        let parent = self.current_parent_screen();
+        if self.screen_hooks_heard() {
+            let decision = {
+                let current = self.current_screen_view_for_mod_open();
+                let to = screen_view_with_id(&current, target_id);
+                self.decide_screen(&current, &to, current.id != "playing", false)
+            };
+            match decision {
+                ScreenDecision::Keep => return false,
+                ScreenDecision::ModScreen(mod_id) => {
+                    if let Some(parent) = parent {
+                        self.apply_screen_keeping_parents(Screen::Mod, Some(mod_id));
+                        self.client.screen_parent_stack.push(parent);
+                    } else {
+                        self.close_replaced_screen_for_mod();
+                        self.apply_screen(Screen::Mod, Some(mod_id));
+                    }
+                    return false;
+                }
+                ScreenDecision::Vanilla(replacement) => {
+                    self.open_screen_target(replacement);
+                    return replacement == target
+                        && (target != ScreenTarget::HdrCalibration
+                            || self.client.chat_ui.options.page()
+                                == sunrise_client::options_ui::Page::HdrCalibration);
+                }
+                ScreenDecision::Open => {}
+            }
+        }
+        match target {
+            ScreenTarget::HdrCalibration => {
+                if !self
+                    .client
+                    .chat_ui
+                    .options
+                    .open_hdr_calibration(&self.client.settings)
+                {
+                    return false;
+                }
+                if matches!(parent, Some(ParentScreen::Mod(_))) {
+                    self.client.chat_ui.options.gated = true;
+                }
+                if let Some(parent) = parent {
+                    self.apply_screen_keeping_parents(Screen::Options, None);
+                    self.client.screen_parent_stack.push(parent);
+                } else {
+                    self.apply_screen(Screen::Options, None);
+                }
+                true
+            }
+            ScreenTarget::VideoSettings => {
+                let in_world = self.common.player.is_some();
+                self.client
+                    .chat_ui
+                    .options
+                    .open_at(in_world, sunrise_client::options_ui::Page::Video);
+                self.client
+                    .chat_ui
+                    .options
+                    .capture_video_atlas(&self.client.settings);
+                if let Some(parent) = parent {
+                    self.apply_screen_keeping_parents(Screen::Options, None);
+                    self.client.screen_parent_stack.push(parent);
+                } else {
+                    self.apply_screen(Screen::Options, None);
+                }
+                true
+            }
+            _ => false,
+        }
     }
     /// Change the colours of `biome` (`minecraft:plains`) on this client: the
     /// grass, foliage (leaves, vines), dry foliage (leaf litter) and water
@@ -302,7 +529,9 @@ impl crate::game::ClientGame<'_> {
         }
         let start = batch.vertices.len();
         self.draw_item_model(batch, &ItemStack::new(item, 1), at[0], at[1], 0);
-        batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        if size != 16.0 {
+            batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        }
         true
     }
     /// The small bar `GuiGraphicsExtractor.itemDecorations` draws under an
@@ -350,7 +579,9 @@ impl crate::game::ClientGame<'_> {
         stack.extra = Some(Box::new(data));
         let start = batch.vertices.len();
         self.draw_item_model(batch, &stack, at[0], at[1], 0);
-        batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        if size != 16.0 {
+            batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        }
         true
     }
     /// Draw a stack and its slot decorations, except the count, at `at`,
@@ -374,7 +605,9 @@ impl crate::game::ClientGame<'_> {
         let start = batch.vertices.len();
         self.draw_item_model(batch, stack, at[0], at[1], 0);
         self.draw_item_decorations(batch, stack, at[0], at[1], Some(""));
-        batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        if size != 16.0 {
+            batch.scale_since(start, at[0], at[1], size / 16.0, size / 16.0);
+        }
         true
     }
     /// Icons a mod puts on map `map` each time it is drawn: held, in an
@@ -730,15 +963,16 @@ impl crate::game::ClientGame<'_> {
     /// `&self`, so it reads and draws only. The Win and Options screens call
     /// it on their own path, after their drawing.
     ///
-    /// It does not fire for the screens drawn over gameplay after it (a
-    /// server dialog, the server pack, link and code-of-conduct prompts, a
-    /// book, a sign editor): those keep `Screen::Playing`, which it skips (the
-    /// server pack prompt hides an open screen too, and that screen does not
-    /// fire under it), and draw over what it drew, while vanilla's
-    /// `ScreenEvent.Render.Post` fires for them. The title's own screens
-    /// (`title`, `world_select`, `world_create`, `multiplayer`…) fire it too,
-    /// their `screen.id` from the title state machine and the whole window
-    /// their `rect`, and no dialog or prompt over them.
+    /// The screens drawn over gameplay (a server dialog, the server pack,
+    /// command, link and code-of-conduct prompts, a book, a sign editor) fire
+    /// it once a frame after the topmost overlay draws and before context menus
+    /// and toasts, with their `ScreenView.id` (`dialog`, `server_pack_prompt`,
+    /// `command_prompt`, `link_prompt`, `code_of_conduct`, `book_view`,
+    /// `book_edit`, `sign_editor`) and the whole window as `rect` (suppressing
+    /// `screen_render_post` on any screen covered underneath). The title's own
+    /// screens (`title`, `world_select`, `world_create`, `multiplayer`…) fire
+    /// it too, their `screen.id` from the title state machine and the whole
+    /// window their `rect`, when no dialog or prompt covers them.
     pub fn native_screen_render_post(&self, draw: &mut HudBatch, screen: &ScreenView<'_>) {
         self.fire_screen_render_post(draw, screen);
     }
