@@ -3266,6 +3266,7 @@ mod brain_tick_count_tests {
     #[test]
     #[ignore = "daily"]
     fn an_animal_brain_ticks_once_per_ai_step() {
+        // Prepared data through the tests' one boundary, which fails (never skips) on a missing input.
         let root = crate::prepared_test_root::prepared_root(&[&[
             "entity-types.json",
             "movement-properties.nbt",
