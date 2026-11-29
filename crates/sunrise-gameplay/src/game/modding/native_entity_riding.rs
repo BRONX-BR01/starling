@@ -1136,7 +1136,7 @@ pub mod tests {
         )]
         .into();
         mod_platform::testing::with_mods(mods, || {
-            super::super::native_entity_refs::tests::with_game(|game| {
+            super::super::native_entity_refs::tests::with_resident_game(|game| {
                 game.options.dedicated = Some(Vec::new());
                 for id in [40, 41, 42] {
                     let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
@@ -1161,7 +1161,7 @@ pub mod tests {
         )]
         .into();
         mod_platform::testing::with_mods(mods, || {
-            super::super::native_entity_refs::tests::with_game(|game| {
+            super::super::native_entity_refs::tests::with_resident_game(|game| {
                 game.options.dedicated = Some(Vec::new());
                 game.ui.registries.permission = 4;
                 for (id, name) in [
@@ -1224,7 +1224,7 @@ pub mod tests {
     #[test]
     #[ignore = "daily"]
     fn camel_admits_multiple_mob_passengers_but_not_a_fourth() {
-        super::super::native_entity_refs::tests::with_game(|game| {
+        super::super::native_entity_refs::tests::with_resident_game(|game| {
             for (id, name) in [
                 (70, "minecraft:camel"),
                 (71, "minecraft:camel_husk"),
@@ -1306,7 +1306,7 @@ pub mod tests {
             minecarts::{CartKind, Minecart},
         };
         use sunrise_sim::motion::PlayerMotion;
-        super::super::native_entity_refs::tests::with_game(|game| {
+        super::super::native_entity_refs::tests::with_resident_game(|game| {
             game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO));
             game.yaw = 10.0;
             game.boats
@@ -1334,7 +1334,7 @@ pub mod tests {
     #[ignore = "daily"]
     fn a_living_vehicle_shows_its_health_and_a_boat_does_not() {
         use super::super::boats_common::Boat;
-        super::super::native_entity_refs::tests::with_game(|game| {
+        super::super::native_entity_refs::tests::with_resident_game(|game| {
             let kind = game.res.mob_types().get("minecraft:horse").unwrap().clone();
             game.mobs.push(Mob::new(70, kind, Vec3::ZERO, 0.0));
             game.boats
@@ -1349,7 +1349,7 @@ pub mod tests {
     #[test]
     #[ignore = "daily"]
     fn handles_reject_held_out_and_stale_entities() {
-        super::super::native_entity_refs::tests::with_game(|game| {
+        super::super::native_entity_refs::tests::with_resident_game(|game| {
             for id in [50, 51] {
                 let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
                 game.mobs.push(Mob::new(id, kind, Vec3::ZERO, 0.0));
@@ -1890,7 +1890,7 @@ pub mod tests {
             mobs::{MobEvent, leash::Holder},
             motion::PlayerMotion,
         };
-        super::super::native_entity_refs::tests::with_game(|game| {
+        super::super::native_entity_refs::tests::with_resident_game(|game| {
             let at = Vec3::new(0.5, 64.0, 0.5);
             let cow = add_mob(game, 160, "minecraft:cow", at);
             let holder = add_mob(game, 161, "minecraft:sheep", at);
@@ -2258,7 +2258,7 @@ pub mod tests {
     #[test]
     #[ignore = "daily"]
     fn mount_rejects_cycles_and_respects_cooldown_unless_forced() {
-        super::super::native_entity_refs::tests::with_game(|game| {
+        super::super::native_entity_refs::tests::with_resident_game(|game| {
             for id in [30, 31, 32] {
                 let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
                 game.mobs.push(Mob::new(id, kind, Vec3::ZERO, 0.0));
