@@ -417,6 +417,7 @@ impl ItemRenderState {
     pub fn set_held_tint(&mut self, rgb: u32) {
         self.held_tint = Some(rgb | 0xFF00_0000);
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn empty(display: DisplayContext) -> Self {
         Self {
             display,

@@ -1133,25 +1133,6 @@ impl<'v> BlockEntityDraw<'v> {
             }
         }));
     }
-
-    #[cfg(test)]
-    fn push_instances(
-        &mut self,
-        origin: DVec3,
-        camera: DVec3,
-        out: &mut Vec<sunrise_client::gfx::PreparedModelDraw>,
-    ) {
-        Self::push_instances_slice(
-            &self.records,
-            0,
-            self.vertices.len(),
-            self.view.animation_time,
-            origin,
-            camera,
-            out,
-        );
-        self.records.clear();
-    }
     /// The vertices drawn in a level-less frame, with those it was made with first.
     pub fn into_vertices(self) -> Vec<Vertex> {
         self.into_vertices_with_light(None)
@@ -1656,6 +1637,55 @@ pub(in crate::game) struct KeptGeometry {
     swept: i64,
 }
 
+struct KeptPayload<'a> {
+    bounds: [f32; 6],
+    vertices: &'a [Vertex],
+    spins: Vec<(usize, Option<Spin>)>,
+    lit: Vec<LitElement>,
+    crumbled: Vec<(usize, usize)>,
+    items: Vec<KeptItem>,
+    records: Vec<PreparedRecord>,
+}
+
+struct KeptTarget<'a> {
+    pos: [i32; 3],
+    key: KeptKey,
+    revision: ModRevision,
+    origin: Vec3,
+    level: &'a LevelLight<'a>,
+    crack: Option<(u8, Option<[f32; 2]>)>,
+    overlay: &'a mut Vec<Vertex>,
+}
+
+struct DeferredReplay<H, M> {
+    on_hit: H,
+    on_miss_items: M,
+}
+
+impl<H, M> DeferredReplay<H, M> {
+    fn new<'v>(on_hit: H, on_miss_items: M) -> Self
+    where
+        H: FnOnce(&mut BlockEntityDraw<'v>, usize, &[KeptItem], &[PreparedRecord]),
+        M: FnOnce(&mut BlockEntityDraw<'v>, &[KeptItem]) -> bool,
+    {
+        Self {
+            on_hit,
+            on_miss_items,
+        }
+    }
+}
+
+#[cfg(test)]
+fn noop_replay() -> DeferredReplay<
+    fn(&mut BlockEntityDraw<'_>, usize, &[KeptItem], &[PreparedRecord]),
+    fn(&mut BlockEntityDraw<'_>, &[KeptItem]) -> bool,
+> {
+    DeferredReplay {
+        on_hit: |_, _, _, _| {},
+        on_miss_items: |_, _| true,
+    }
+}
+
 impl KeptGeometry {
     /// Drops what was not drawn for `KEPT_FOR` ticks, once every `KEPT_FOR`.
     fn sweep(&mut self, now: i64) {
@@ -1681,33 +1711,26 @@ impl KeptGeometry {
         entry.used = now;
         Some(entry)
     }
-    #[allow(clippy::too_many_arguments)]
     fn keep(
         &mut self,
         pos: [i32; 3],
         key: KeptKey,
         revision: ModRevision,
-        bounds: [f32; 6],
-        vertices: &[Vertex],
-        spins: Vec<(usize, Option<Spin>)>,
-        lit: Vec<LitElement>,
-        crumbled: Vec<(usize, usize)>,
-        items: Vec<KeptItem>,
-        records: Vec<PreparedRecord>,
         now: i64,
+        data: KeptPayload<'_>,
     ) -> &mut KeptEntry {
         use std::collections::hash_map::Entry;
         let mut entry = KeptEntry {
             key,
             revision,
-            bounds,
+            bounds: data.bounds,
             used: now,
             vertices: Vec::new(),
-            spins,
-            lit,
-            crumbled,
-            items,
-            records,
+            spins: data.spins,
+            lit: data.lit,
+            crumbled: data.crumbled,
+            items: data.items,
+            records: data.records,
         };
         let entry = match self.entries.entry(pos) {
             Entry::Vacant(slot) => slot.insert(entry),
@@ -1718,65 +1741,27 @@ impl KeptGeometry {
             }
         };
         entry.vertices.clear();
-        entry.vertices.extend_from_slice(vertices);
+        entry.vertices.extend_from_slice(data.vertices);
         entry
     }
 
     /// Place the kept draw if its inputs still match; only a miss asks for bounds and submits.
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     fn render<'v>(
         &mut self,
-        pos: [i32; 3],
-        key: KeptKey,
-        revision: ModRevision,
+        target: KeptTarget<'_>,
         draw: &mut BlockEntityDraw<'v>,
-        origin: Vec3,
-        level: &LevelLight<'_>,
-        crack: Option<(u8, Option<[f32; 2]>)>,
-        overlay: &mut Vec<Vertex>,
         bounds: impl FnOnce() -> [f32; 6],
         visible: impl FnOnce([f32; 6], usize) -> bool,
         submit: impl FnOnce(&mut BlockEntityDraw<'v>),
-    ) {
-        self.render_with_deferred(
-            pos,
-            key,
-            revision,
-            draw,
-            origin,
-            level,
-            crack,
-            overlay,
-            bounds,
-            visible,
-            submit,
-            |_, _, _, _| {},
-            |_, _| true,
-        );
-    }
-
-    /// [`Self::render`] with callbacks for deferred GPU-skinned items and prepared model records.
-    #[allow(clippy::too_many_arguments)]
-    fn render_with_deferred<'v>(
-        &mut self,
-        pos: [i32; 3],
-        key: KeptKey,
-        revision: ModRevision,
-        draw: &mut BlockEntityDraw<'v>,
-        origin: Vec3,
-        level: &LevelLight<'_>,
-        crack: Option<(u8, Option<[f32; 2]>)>,
-        overlay: &mut Vec<Vertex>,
-        bounds: impl FnOnce() -> [f32; 6],
-        visible: impl FnOnce([f32; 6], usize) -> bool,
-        submit: impl FnOnce(&mut BlockEntityDraw<'v>),
-        replay_hit: impl FnOnce(&mut BlockEntityDraw<'v>, usize, &[KeptItem], &[PreparedRecord]),
-        replay_miss_items: impl FnOnce(&mut BlockEntityDraw<'v>, &[KeptItem]) -> bool,
+        replay: DeferredReplay<
+            impl FnOnce(&mut BlockEntityDraw<'v>, usize, &[KeptItem], &[PreparedRecord]),
+            impl FnOnce(&mut BlockEntityDraw<'v>, &[KeptItem]) -> bool,
+        >,
     ) {
         let start = draw.vertices.len();
-        let sprite = crack.and_then(|(_, sprite)| sprite);
-        if let Some(entry) = self.get(pos, key, revision, draw.view.game_time) {
+        let sprite = target.crack.and_then(|(_, sprite)| sprite);
+        if let Some(entry) = self.get(target.pos, target.key, target.revision, draw.view.game_time)
+        {
             if visible(entry.bounds, start) {
                 if !entry.vertices.is_empty() {
                     let take = entry
@@ -1788,7 +1773,7 @@ impl KeptGeometry {
                     if entry.spins.is_empty() {
                         draw.vertices
                             .extend(entry.vertices[..take].iter().map(|v| Vertex {
-                                pos: (Vec3::from_array(v.pos) + origin).to_array(),
+                                pos: (Vec3::from_array(v.pos) + target.origin).to_array(),
                                 ..*v
                             }));
                         draw.quad_scope().retain_valid_since(start);
@@ -1798,10 +1783,10 @@ impl KeptGeometry {
                             &mut draw.vertices[start..],
                             &entry.spins,
                             draw.view.animation_time,
-                            origin,
+                            target.origin,
                             (!entry.lit.is_empty()).then_some(PlacementLight {
                                 elements: &entry.lit,
-                                level,
+                                level: target.level,
                                 pass: LightPass::Retained,
                             }),
                         );
@@ -1811,14 +1796,14 @@ impl KeptGeometry {
                         crack_overlay(
                             &draw.vertices[start..],
                             &entry.crumbled,
-                            origin,
+                            target.origin,
                             sprite,
-                            overlay,
+                            target.overlay,
                         );
                     }
                 }
                 if !entry.items.is_empty() || !entry.records.is_empty() {
-                    replay_hit(draw, start, &entry.items, &entry.records);
+                    (replay.on_hit)(draw, start, &entry.items, &entry.records);
                 }
             }
             return;
@@ -1827,26 +1812,27 @@ impl KeptGeometry {
         if !visible(bounds, start) {
             return;
         }
-        draw.block = pos;
+        draw.block = target.pos;
         draw.pose = Mat4::IDENTITY;
         draw.parent_poses.clear();
-        draw.light = key.light;
+        draw.light = target.key.light;
         draw.kept = false;
         draw.spins.clear();
         draw.level_lit = false;
         draw.unlit = false;
         draw.crumbling = false;
-        draw.crumbling_stage = crack.map(|(stage, _)| stage);
+        draw.crumbling_stage = target.crack.map(|(stage, _)| stage);
         draw.crumbled.clear();
         draw.lit.clear();
         draw.records.clear();
         draw.items.clear();
         submit(draw);
+        let vertices_end = draw.vertices.len();
         // Offsets in the shared scratch draw become local to this block's vertices.
         for (at, _) in &mut draw.spins {
             *at -= start;
         }
-        compact_spins(&mut draw.spins, draw.vertices.len() - start);
+        compact_spins(&mut draw.spins, vertices_end - start);
         for e in &mut draw.lit {
             e.start -= start;
             e.end -= start;
@@ -1858,31 +1844,37 @@ impl KeptGeometry {
         for r in &mut draw.records {
             r.at -= start;
         }
+        let cpu_complete = draw.quad_scope().has_room();
         let items = std::mem::take(&mut draw.items);
+        // Replay deferred items after capturing `vertices_end`: if any item falls back to CPU
+        // submission, its already-placed vertices land at `draw.vertices[vertices_end..]` and
+        // are neither stored in `entry.vertices` nor re-placed by `place_geometry`.
         let items_complete = if items.is_empty() {
             true
         } else {
-            replay_miss_items(draw, &items)
+            (replay.on_miss_items)(draw, &items)
         };
         // The scope drops quads only once it is full, so a draw that leaves room dropped none:
         // only a complete extraction is retained. A full one may have been cut short, and a
         // later frame with more room must extract it again.
-        let complete = draw.quad_scope().has_room() && items_complete;
-        let vertices = &mut draw.vertices[start..];
+        let complete = cpu_complete && items_complete;
+        let vertices = &mut draw.vertices[start..vertices_end];
         let (spins, lit, crumbled, cached) = if draw.kept && complete {
             // Keep the intrinsic floors, not the sampled light written into the frame.
             let entry = self.keep(
-                pos,
-                key,
-                revision,
-                bounds,
-                vertices,
-                std::mem::take(&mut draw.spins),
-                std::mem::take(&mut draw.lit),
-                std::mem::take(&mut draw.crumbled),
-                items,
-                std::mem::take(&mut draw.records),
+                target.pos,
+                target.key,
+                target.revision,
                 draw.view.game_time,
+                KeptPayload {
+                    bounds,
+                    vertices,
+                    spins: std::mem::take(&mut draw.spins),
+                    lit: std::mem::take(&mut draw.lit),
+                    crumbled: std::mem::take(&mut draw.crumbled),
+                    items,
+                    records: std::mem::take(&mut draw.records),
+                },
             );
             (
                 &entry.spins,
@@ -1891,7 +1883,7 @@ impl KeptGeometry {
                 Some(entry.vertices.as_mut_slice()),
             )
         } else {
-            self.forget(pos);
+            self.forget(target.pos);
             (&draw.spins, &draw.lit, &draw.crumbled, None)
         };
         if !vertices.is_empty() {
@@ -1899,15 +1891,15 @@ impl KeptGeometry {
                 vertices,
                 spins,
                 draw.view.animation_time,
-                origin,
+                target.origin,
                 (!lit.is_empty()).then_some(PlacementLight {
                     elements: lit,
-                    level,
+                    level: target.level,
                     pass: LightPass::Fresh(cached),
                 }),
             );
             if let Some(sprite) = sprite {
-                crack_overlay(vertices, crumbled, origin, sprite, overlay);
+                crack_overlay(vertices, crumbled, target.origin, sprite, target.overlay);
             }
         }
     }
@@ -2211,21 +2203,24 @@ impl crate::game::ClientGame<'_> {
                 };
                 let id = BlockStateId(state);
                 let block = || &*self.common.res.facts().get(id).name;
-                kept.render_with_deferred(
-                    pos,
-                    key,
-                    entity.revision(),
-                    &mut draw,
-                    origin,
-                    &LevelLight {
-                        origin: corner,
-                        light_at: &light_at,
+                let level = LevelLight {
+                    origin: corner,
+                    light_at: &light_at,
+                };
+                kept.render(
+                    KeptTarget {
+                        pos,
+                        key,
+                        revision: entity.revision(),
+                        origin,
+                        level: &level,
+                        crack: (!cracks.is_empty())
+                            .then(|| cracks.get(&pos))
+                            .flatten()
+                            .map(|&stage| (stage, self.crack_origin(u32::from(stage)))),
+                        overlay: &mut overlay,
                     },
-                    (!cracks.is_empty())
-                        .then(|| cracks.get(&pos))
-                        .flatten()
-                        .map(|&stage| (stage, self.crack_origin(u32::from(stage)))),
-                    &mut overlay,
+                    &mut draw,
                     || {
                         let mut bounds = DEFAULT_BOUNDS;
                         self.api_block_entity_render_bounding_box(
@@ -2254,15 +2249,19 @@ impl crate::game::ClientGame<'_> {
                         self.api_block_entity_submit(pos, block(), id, entity, draw);
                         self.finish_prepared_draw(draw, corner, camera);
                     },
-                    |draw, start, items, records| {
-                        if !items.is_empty() {
-                            self.replay_kept_items(draw, origin, items);
-                        }
-                        if !records.is_empty() {
-                            self.replay_kept_records(draw, start, origin, corner, camera, records);
-                        }
-                    },
-                    |draw, items| self.replay_kept_items(draw, origin, items),
+                    DeferredReplay::new(
+                        |draw, start, items, records| {
+                            if !items.is_empty() {
+                                self.replay_kept_items(draw, origin, items);
+                            }
+                            if !records.is_empty() {
+                                self.replay_kept_records(
+                                    draw, start, origin, corner, camera, records,
+                                );
+                            }
+                        },
+                        |draw, items| self.replay_kept_items(draw, origin, items),
+                    ),
                 );
             }
             *out = draw.vertices;
@@ -3117,19 +3116,6 @@ impl crate::game::ClientGame<'_> {
         self.client.entity_models.layers.get(layer).cloned()
     }
 
-    /// Draws `stack` under `draw`'s pose as an item is drawn in the world
-    /// (`ItemModelResolver.updateForTopItem` and `ItemStackRenderState.submit`), centred on the
-    /// pose's origin, in its model's `display` transform: `Fixed` as a
-    /// campfire's or an item frame's, `Ground` as a dropped item's. `seed`
-    /// picks among random models (a campfire passes its slot plus its
-    /// position's hash). `owner_yaw` makes the block entity the item's
-    /// owner (`ItemOwner`), at the block's centre and turned that many
-    /// degrees (`getVisualRotationYInDegrees`), as a shelf is: a compass on
-    /// it points to its target from there. None draws it with no owner, as
-    /// a campfire does. False for an empty stack or one with no model. The
-    /// client's copy of a block entity has no item slots (`entity.items` is
-    /// empty there): send the stacks you draw in
-    /// `native_block_entity_update_tag` and read them from `entity.nbt`.
     /// Submit a resolved item under `draw`'s active pose: defers eligible items to GPU skinning
     /// (`entity_skin`) when `allow_skinned && draw.skinned_items`, otherwise emits CPU vertices.
     pub(in crate::game) fn submit_draw_item(
@@ -3186,6 +3172,19 @@ impl crate::game::ClientGame<'_> {
         true
     }
 
+    /// Draws `stack` under `draw`'s pose as an item is drawn in the world
+    /// (`ItemModelResolver.updateForTopItem` and `ItemStackRenderState.submit`), centred on the
+    /// pose's origin, in its model's `display` transform: `Fixed` as a
+    /// campfire's or an item frame's, `Ground` as a dropped item's. `seed`
+    /// picks among random models (a campfire passes its slot plus its
+    /// position's hash). `owner_yaw` makes the block entity the item's
+    /// owner (`ItemOwner`), at the block's centre and turned that many
+    /// degrees (`getVisualRotationYInDegrees`), as a shelf is: a compass on
+    /// it points to its target from there. None draws it with no owner, as
+    /// a campfire does. False for an empty stack or one with no model. The
+    /// client's copy of a block entity has no item slots (`entity.items` is
+    /// empty there): send the stacks you draw in
+    /// `native_block_entity_update_tag` and read them from `entity.nbt`.
     pub(in crate::game) fn native_draw_item(
         &self,
         draw: &mut BlockEntityDraw,
@@ -3636,7 +3635,16 @@ pub mod tests {
         let origin = DVec3::new(8_000_000.5, 70.0, -4_000_000.25);
         let camera = DVec3::new(8_000_000.0, 70.2, -4_000_000.0);
         let mut instances = Vec::new();
-        gpu.push_instances(origin, camera, &mut instances);
+        BlockEntityDraw::push_instances_slice(
+            &gpu.records,
+            0,
+            gpu.vertices.len(),
+            gpu.view.animation_time,
+            origin,
+            camera,
+            &mut instances,
+        );
+        gpu.records.clear();
         assert_eq!(instances.len(), 1);
         assert_eq!(instances[0].cpu_vertices, span as u32);
         assert_eq!(gpu.vertices.len(), 8, "a prepared copy is not in the span");
@@ -5333,14 +5341,16 @@ pub mod tests {
         };
         for (pos, unlit) in [([0, 64, 0], true), ([1, 64, 0], false)] {
             kept.render(
-                pos,
-                key,
-                machine(),
+                KeptTarget {
+                    pos,
+                    key,
+                    revision: machine(),
+                    origin: Vec3::ZERO,
+                    level: &level,
+                    crack: None,
+                    overlay: &mut Vec::new(),
+                },
                 &mut draw,
-                Vec3::ZERO,
-                &level,
-                None,
-                &mut Vec::new(),
                 || DEFAULT_BOUNDS,
                 |_, _| true,
                 |draw| {
@@ -5349,6 +5359,7 @@ pub mod tests {
                     }
                     draw.quad(LIGHT_QUAD, [[0.0; 2]; 4], sprite(), 0xFFFFFF);
                 },
+                noop_replay(),
             );
         }
         let lights = draw.vertices.iter().map(|v| v.light).collect::<Vec<_>>();
@@ -5685,14 +5696,16 @@ pub mod tests {
             draw.view.animation_time = f64::from(tick);
             draw.vertices.clear();
             kept.render(
-                pos,
-                KEY,
-                revision,
+                KeptTarget {
+                    pos,
+                    key: KEY,
+                    revision,
+                    origin: Vec3::new(4.0, -2.0, 3.0),
+                    level: &level,
+                    crack: None,
+                    overlay: &mut Vec::new(),
+                },
                 &mut draw,
-                Vec3::new(4.0, -2.0, 3.0),
-                &level,
-                None,
-                &mut Vec::new(),
                 || {
                     bounds_calls.set(bounds_calls.get() + 1);
                     DEFAULT_BOUNDS
@@ -5714,6 +5727,7 @@ pub mod tests {
                     draw.quad(LIGHT_QUAD, [[0.0; 2]; 4], sprite(), 0xFFFFFF);
                     draw.keep();
                 },
+                noop_replay(),
             );
             assert_eq!(
                 draw.vertices.iter().map(|v| v.light).collect::<Vec<_>>(),
@@ -5785,25 +5799,28 @@ pub mod tests {
         for (anchor_x, cell, expected) in [(10, None, 0x3070), (-1, Some(i32::MAX), 0x2040)] {
             let pos = [anchor_x, 64, 20];
             let mut draw = draw();
+            let level = LevelLight {
+                origin: DVec3::from_array(pos.map(f64::from)),
+                light_at: &|[x, y, z]| {
+                    assert_eq!(Some(x), cell);
+                    assert_eq!([y, z], [64, 20]);
+                    0x42
+                },
+            };
             KeptGeometry::default().render(
-                pos,
-                KeptKey {
-                    light: 0x3070,
-                    ..KEY
-                },
-                machine(),
-                &mut draw,
-                Vec3::ZERO,
-                &LevelLight {
-                    origin: DVec3::from_array(pos.map(f64::from)),
-                    light_at: &|[x, y, z]| {
-                        assert_eq!(Some(x), cell);
-                        assert_eq!([y, z], [64, 20]);
-                        0x42
+                KeptTarget {
+                    pos,
+                    key: KeptKey {
+                        light: 0x3070,
+                        ..KEY
                     },
+                    revision: machine(),
+                    origin: Vec3::ZERO,
+                    level: &level,
+                    crack: None,
+                    overlay: &mut Vec::new(),
                 },
-                None,
-                &mut Vec::new(),
+                &mut draw,
                 || DEFAULT_BOUNDS,
                 |_, _| true,
                 |draw| {
@@ -5811,6 +5828,7 @@ pub mod tests {
                     draw.translate([2_147_483_648.0, 0.0, 0.0]);
                     draw.quad(LIGHT_QUAD, [[0.0; 2]; 4], sprite(), 0xFFFFFF);
                 },
+                noop_replay(),
             );
             assert_eq!(draw.vertices.len(), 4);
             assert!(draw.vertices.iter().all(|v| v.light == expected));
@@ -5834,14 +5852,16 @@ pub mod tests {
             pos,
             KEY,
             drawn,
-            DEFAULT_BOUNDS,
-            &[vertex(0.5)],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
             0,
+            KeptPayload {
+                bounds: DEFAULT_BOUNDS,
+                vertices: &[vertex(0.5)],
+                spins: Vec::new(),
+                lit: Vec::new(),
+                crumbled: Vec::new(),
+                items: Vec::new(),
+                records: Vec::new(),
+            },
         );
         let entry = kept.get(pos, KEY, entity.revision(), 1).expect("kept");
         assert_eq!(entry.vertices.len(), 1);
@@ -5880,14 +5900,16 @@ pub mod tests {
             pos,
             KEY,
             entity.revision(),
-            DEFAULT_BOUNDS,
-            &[vertex(0.25)],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
             2,
+            KeptPayload {
+                bounds: DEFAULT_BOUNDS,
+                vertices: &[vertex(0.25)],
+                spins: Vec::new(),
+                lit: Vec::new(),
+                crumbled: Vec::new(),
+                items: Vec::new(),
+                records: Vec::new(),
+            },
         );
         assert!(kept.get(pos, KEY, drawn, 2).is_none());
         let entry = kept
@@ -5917,14 +5939,16 @@ pub mod tests {
             );
             let mut draw = draw().with_quad_budget(capacity, 0);
             kept.render(
-                pos,
-                KEY,
-                revision,
+                KeptTarget {
+                    pos,
+                    key: KEY,
+                    revision,
+                    origin: Vec3::ZERO,
+                    level: &level,
+                    crack: None,
+                    overlay: &mut Vec::new(),
+                },
                 &mut draw,
-                Vec3::ZERO,
-                &level,
-                None,
-                &mut Vec::new(),
                 || DEFAULT_BOUNDS,
                 |_, _| true,
                 |draw| {
@@ -5934,6 +5958,7 @@ pub mod tests {
                     }
                     draw.keep();
                 },
+                noop_replay(),
             );
             draw.vertices.len() / 4
         };
@@ -5954,27 +5979,31 @@ pub mod tests {
             seen,
             KEY,
             m,
-            DEFAULT_BOUNDS,
-            &[vertex(0.0)],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
             0,
+            KeptPayload {
+                bounds: DEFAULT_BOUNDS,
+                vertices: &[vertex(0.0)],
+                spins: Vec::new(),
+                lit: Vec::new(),
+                crumbled: Vec::new(),
+                items: Vec::new(),
+                records: Vec::new(),
+            },
         );
         kept.keep(
             gone,
             KEY,
             m,
-            DEFAULT_BOUNDS,
-            &[vertex(0.0)],
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
             0,
+            KeptPayload {
+                bounds: DEFAULT_BOUNDS,
+                vertices: &[vertex(0.0)],
+                spins: Vec::new(),
+                lit: Vec::new(),
+                crumbled: Vec::new(),
+                items: Vec::new(),
+                records: Vec::new(),
+            },
         );
         kept.get(gone, KEY, m, 50);
         // A sweep at 100 keeps both: each was drawn in the last 100 ticks.
@@ -6036,18 +6065,21 @@ pub mod tests {
             let corner = DVec3::from_array(pos.map(f64::from));
             let origin = (corner - cam).as_vec3();
             let in_eye = eye_visible(pos, cam, &frustum);
+            let level = LevelLight {
+                origin: corner,
+                light_at: &|_| 0xF0,
+            };
             kept.render(
-                pos,
-                KEY,
-                revision,
-                draw,
-                origin,
-                &LevelLight {
-                    origin: corner,
-                    light_at: &|_| 0xF0,
+                KeptTarget {
+                    pos,
+                    key: KEY,
+                    revision,
+                    origin,
+                    level: &level,
+                    crack: None,
+                    overlay: &mut Vec::new(),
                 },
-                None,
-                &mut Vec::new(),
+                draw,
                 || bounds,
                 |b, _| mod_block_entity_visible(Some(&frustum), origin, b, in_eye, false),
                 |draw| {
@@ -6055,6 +6087,7 @@ pub mod tests {
                     draw.keep();
                     draw.quad(LIGHT_QUAD, [[0.0; 2]; 4], sprite(), 0xFFFFFF);
                 },
+                noop_replay(),
             );
             draw.vertices.len()
         };
@@ -6145,18 +6178,21 @@ pub mod tests {
                 mod_api::WorldRenderView::new(&DEFAULT_DRAW_CAMERA, None, 0.0, 0, tick, false, &[]);
             draw.vertices.clear();
             let mut overlay = Vec::new();
+            let level = LevelLight {
+                origin: DVec3::from_array(pos.map(f64::from)),
+                light_at: &|_| 0xF0,
+            };
             kept.render(
-                pos,
-                KEY,
-                revision,
-                &mut draw,
-                Vec3::ZERO,
-                &LevelLight {
-                    origin: DVec3::from_array(pos.map(f64::from)),
-                    light_at: &|_| 0xF0,
+                KeptTarget {
+                    pos,
+                    key: KEY,
+                    revision,
+                    origin: Vec3::ZERO,
+                    level: &level,
+                    crack,
+                    overlay: &mut overlay,
                 },
-                crack,
-                &mut overlay,
+                &mut draw,
                 || DEFAULT_BOUNDS,
                 |_, _| true,
                 |draw| {
@@ -6171,6 +6207,7 @@ pub mod tests {
                     draw.still();
                     draw.quad(LIGHT_QUAD, UNIT_UV, sprite(), 0xFFFFFF);
                 },
+                noop_replay(),
             );
             (draw.vertices.clone(), overlay)
         };
@@ -6259,14 +6296,16 @@ pub mod tests {
         let mut overlay = Vec::new();
         for (pos, crumbling) in [([0, 64, 0], true), ([1, 64, 0], false)] {
             kept.render(
-                pos,
-                KEY,
-                machine(),
+                KeptTarget {
+                    pos,
+                    key: KEY,
+                    revision: machine(),
+                    origin: Vec3::ZERO,
+                    level: &level,
+                    crack: Some((1, Some([0.0, 0.0]))),
+                    overlay: &mut overlay,
+                },
                 &mut draw,
-                Vec3::ZERO,
-                &level,
-                Some((1, Some([0.0, 0.0]))),
-                &mut overlay,
                 || DEFAULT_BOUNDS,
                 |_, _| true,
                 |draw| {
@@ -6275,6 +6314,7 @@ pub mod tests {
                     }
                     draw.quad(LIGHT_QUAD, UNIT_UV, sprite(), 0xFFFFFF);
                 },
+                noop_replay(),
             );
         }
         assert_eq!(draw.vertices.len(), 8);
@@ -6672,26 +6712,22 @@ pub mod tests {
         let revision = machine();
         let submits = std::cell::Cell::new(0);
         let local_pose = Mat4::from_translation(Vec3::new(0.25, 0.5, 0.0));
-        let spin = Spin {
-            axis: Vec3::Y,
-            pivot: Vec3::splat(0.5),
-            degrees_per_tick: 90.0,
-            phase: 0.0,
-        };
 
         let mut frame = |time: f64| -> Vec<sunrise_client::gfx::PreparedModelDraw> {
             let staged = std::cell::RefCell::new(Vec::new());
             let mut d = draw().animated(time);
             d.prepared = true;
-            kept.render_with_deferred(
-                pos,
-                KEY,
-                revision,
+            kept.render(
+                KeptTarget {
+                    pos,
+                    key: KEY,
+                    revision,
+                    origin,
+                    level: &level,
+                    crack: None,
+                    overlay: &mut Vec::new(),
+                },
                 &mut d,
-                origin,
-                &level,
-                None,
-                &mut Vec::new(),
                 || DEFAULT_BOUNDS,
                 |_, _| true,
                 |d| {
@@ -6711,18 +6747,20 @@ pub mod tests {
                         &mut staged.borrow_mut(),
                     );
                 },
-                |d, start, _, records| {
-                    BlockEntityDraw::push_instances_slice(
-                        records,
-                        start,
-                        d.vertices.len().saturating_sub(start),
-                        d.view.animation_time,
-                        corner,
-                        camera,
-                        &mut staged.borrow_mut(),
-                    );
-                },
-                |_, _| true,
+                DeferredReplay::new(
+                    |d, start, _, records| {
+                        BlockEntityDraw::push_instances_slice(
+                            records,
+                            start,
+                            d.vertices.len().saturating_sub(start),
+                            d.view.animation_time,
+                            corner,
+                            camera,
+                            &mut staged.borrow_mut(),
+                        );
+                    },
+                    |_, _| true,
+                ),
             );
             assert!(d.vertices.is_empty(), "no CPU vertices emitted");
             staged.into_inner()
@@ -6738,9 +6776,22 @@ pub mod tests {
         assert_eq!(frame0.len(), 1);
         assert_eq!(frame1.len(), 1);
 
-        let expected0 = sunrise_client::gfx::camera_matrix(local_pose, corner, camera);
-        let expected1 =
-            sunrise_client::gfx::camera_matrix(spin.turn(1.0) * local_pose, corner, camera);
+        // At t = 0: local translation (0.25, 0.5, 0.0) + camera-relative origin (0, 0, 5).
+        let expected0 = Mat4::from_cols_array_2d(&[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.25, 0.5, 5.0, 1.0],
+        ]);
+        // At t = 1 (+90 deg CCW about +Y through pivot (0.5, 0.5, 0.5)):
+        // (0.25, 0.5, 0.0) -> (-0.25, 0, -0.5) relative to pivot -> (-0.5, 0, +0.25) -> (0.0, 0.5, 0.75)
+        // plus origin (0, 0, 5) = (0.0, 0.5, 5.75); basis +X -> -Z, +Y -> +Y, +Z -> +X.
+        let expected1 = Mat4::from_cols_array_2d(&[
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.5, 5.75, 1.0],
+        ]);
         assert!(frame0[0].instance.matrix().abs_diff_eq(expected0, 1e-5));
         assert!(frame1[0].instance.matrix().abs_diff_eq(expected1, 1e-5));
     }
@@ -6758,27 +6809,23 @@ pub mod tests {
         let revision = machine();
         let submits = std::cell::Cell::new(0);
         let local_pose = Mat4::from_translation(Vec3::new(0.25, 0.5, 0.25));
-        let spin = Spin {
-            axis: Vec3::Y,
-            pivot: Vec3::splat(0.5),
-            degrees_per_tick: 90.0,
-            phase: 0.0,
-        };
         let item = sunrise_client::item_render::ItemRenderState::empty(DisplayContext::Ground);
 
         let mut run_frame = |time: f64| -> Vec<Mat4> {
             let poses = std::cell::RefCell::new(Vec::new());
             let mut d = draw().animated(time);
             d.skinned_items = true;
-            kept.render_with_deferred(
-                pos,
-                KEY,
-                revision,
+            kept.render(
+                KeptTarget {
+                    pos,
+                    key: KEY,
+                    revision,
+                    origin,
+                    level: &level,
+                    crack: None,
+                    overlay: &mut Vec::new(),
+                },
                 &mut d,
-                origin,
-                &level,
-                None,
-                &mut Vec::new(),
                 || DEFAULT_BOUNDS,
                 |_, _| true,
                 |d| {
@@ -6796,25 +6843,27 @@ pub mod tests {
                     d.still();
                     d.keep();
                 },
-                |d, _, items, _| {
-                    let mut out = poses.borrow_mut();
-                    for kept_item in items {
-                        let local = kept_item.spin.map_or(kept_item.pose, |s| {
-                            s.turn(d.view.animation_time) * kept_item.pose
-                        });
-                        out.push(Mat4::from_translation(origin) * local);
-                    }
-                },
-                |d, items| {
-                    let mut out = poses.borrow_mut();
-                    for kept_item in items {
-                        let local = kept_item.spin.map_or(kept_item.pose, |s| {
-                            s.turn(d.view.animation_time) * kept_item.pose
-                        });
-                        out.push(Mat4::from_translation(origin) * local);
-                    }
-                    true
-                },
+                DeferredReplay::new(
+                    |d, _, items, _| {
+                        let mut out = poses.borrow_mut();
+                        for kept_item in items {
+                            let local = kept_item.spin.map_or(kept_item.pose, |s| {
+                                s.turn(d.view.animation_time) * kept_item.pose
+                            });
+                            out.push(Mat4::from_translation(origin) * local);
+                        }
+                    },
+                    |d, items| {
+                        let mut out = poses.borrow_mut();
+                        for kept_item in items {
+                            let local = kept_item.spin.map_or(kept_item.pose, |s| {
+                                s.turn(d.view.animation_time) * kept_item.pose
+                            });
+                            out.push(Mat4::from_translation(origin) * local);
+                        }
+                        true
+                    },
+                ),
             );
             assert!(d.vertices.is_empty(), "deferred item emits no CPU vertices");
             poses.into_inner()
@@ -6829,11 +6878,115 @@ pub mod tests {
         assert_eq!(entry.items.len(), 1);
         assert_eq!(frame0.len(), 1);
         assert_eq!(frame1.len(), 1);
-        assert!(frame0[0].abs_diff_eq(Mat4::from_translation(origin) * local_pose, 1e-5));
-        assert!(frame1[0].abs_diff_eq(
-            Mat4::from_translation(origin) * spin.turn(1.0) * local_pose,
-            1e-5
-        ));
+        // At t = 0: local translation (0.25, 0.5, 0.25) + origin (0, 0, 5).
+        let expected0 = Mat4::from_cols_array_2d(&[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.25, 0.5, 5.25, 1.0],
+        ]);
+        // At t = 1 (+90 deg CCW about +Y through pivot (0.5, 0.5, 0.5)):
+        // (0.25, 0.5, 0.25) -> (-0.25, 0, -0.25) -> (-0.25, 0, +0.25) -> (0.25, 0.5, 0.75)
+        // plus origin (0, 0, 5) = (0.25, 0.5, 5.75); basis +X -> -Z, +Y -> +Y, +Z -> +X.
+        let expected1 = Mat4::from_cols_array_2d(&[
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.25, 0.5, 5.75, 1.0],
+        ]);
+        assert!(frame0[0].abs_diff_eq(expected0, 1e-5));
+        assert!(frame1[0].abs_diff_eq(expected1, 1e-5));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn kept_spun_item_fallback_on_miss_draws_once_without_double_origin() {
+        let pos = [10, 64, 20];
+        let origin = Vec3::new(3.0, 4.0, 5.0);
+        let level = LevelLight {
+            origin: DVec3::new(10.0, 64.0, 20.0),
+            light_at: &|_| 0,
+        };
+        let mut kept = KeptGeometry::default();
+        let revision = machine();
+        let submits = std::cell::Cell::new(0);
+        let local_pose = Mat4::from_translation(Vec3::new(0.25, 0.5, 0.25));
+        let item = sunrise_client::item_render::ItemRenderState::empty(DisplayContext::Ground);
+
+        // Simulates `replay_kept_items` when `skin_item_lit` returns false and falls back to
+        // appending world-space vertices into `draw.vertices`.
+        let emit_fallback = |d: &mut BlockEntityDraw<'_>, items: &[KeptItem]| {
+            for kept_item in items {
+                let local = kept_item.spin.map_or(kept_item.pose, |s| {
+                    s.turn(d.view.animation_time) * kept_item.pose
+                });
+                let p = (Mat4::from_translation(origin) * local).transform_point3(Vec3::ZERO);
+                for _ in 0..4 {
+                    d.vertices.push(Vertex {
+                        pos: p.to_array(),
+                        ..bytemuck::Zeroable::zeroed()
+                    });
+                }
+            }
+        };
+
+        let mut run_frame = |time: f64| -> Vec<[f32; 3]> {
+            let mut d = draw().animated(time);
+            d.skinned_items = true;
+            kept.render(
+                KeptTarget {
+                    pos,
+                    key: KEY,
+                    revision,
+                    origin,
+                    level: &level,
+                    crack: None,
+                    overlay: &mut Vec::new(),
+                },
+                &mut d,
+                || DEFAULT_BOUNDS,
+                |_, _| true,
+                |d| {
+                    submits.set(submits.get() + 1);
+                    d.pose = local_pose;
+                    d.spin([0.0, 1.0, 0.0], [0.5; 3], 90.0, 0.0);
+                    d.items.push(KeptItem {
+                        state: item.clone(),
+                        pose: d.pose(),
+                        light: d.light,
+                        unlit: d.unlit,
+                        spin: d.active_spin(),
+                        quads: 1,
+                    });
+                    d.still();
+                    d.keep();
+                },
+                DeferredReplay::new(
+                    |d, _, items, _| emit_fallback(d, items),
+                    |d, items| {
+                        emit_fallback(d, items);
+                        true
+                    },
+                ),
+            );
+            d.vertices.iter().map(|v| v.pos).collect()
+        };
+
+        let frame0 = run_frame(0.0);
+        let frame1 = run_frame(1.0);
+        assert_eq!(submits.get(), 1, "kept fallback item does not resubmit");
+        let entry = kept.entries.get(&pos).expect("kept entry exists");
+        assert!(
+            entry.vertices.is_empty(),
+            "miss-path CPU fallback vertices are not captured into entry.vertices"
+        );
+        assert_eq!(entry.items.len(), 1);
+        assert_eq!(frame0.len(), 4, "frame 0 draws the fallback item once");
+        assert_eq!(frame1.len(), 4, "frame 1 draws the fallback item once");
+        // Frame 0: local (0.25, 0.5, 0.25) + origin (3, 4, 5) = (3.25, 4.5, 5.25).
+        assert!(Vec3::from_array(frame0[0]).abs_diff_eq(Vec3::new(3.25, 4.5, 5.25), 1e-5));
+        // Frame 1: rotated around (0.5, 0.5, 0.5) by +90 deg CCW -> (0.25, 0.5, 0.75) + origin = (3.25, 4.5, 5.75).
+        assert!(Vec3::from_array(frame1[0]).abs_diff_eq(Vec3::new(3.25, 4.5, 5.75), 1e-5));
     }
 }
 
