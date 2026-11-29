@@ -382,16 +382,18 @@ impl crate::game::ClientGame<'_> {
             let local = who.as_ref().is_some_and(|who| who.local);
             let id = render_id(mob.id, local, self.own_entity_id());
             return self.registered_layer_geometry_with_state(
-                mob,
-                id,
-                &layers,
-                model,
-                stock_ctx,
-                partial,
-                render_origin,
-                explicit_view,
-                light,
-                extracted,
+                super::native_entity_layers::RegisteredLayerDraw {
+                    mob,
+                    id,
+                    layers: &layers,
+                    model,
+                    stock_ctx,
+                    partial,
+                    render_origin,
+                    explicit_view,
+                    light,
+                    extracted,
+                },
                 out,
             );
         }

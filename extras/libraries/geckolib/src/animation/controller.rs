@@ -52,6 +52,11 @@ impl<'a> AnimationTest<'a> {
     pub fn get_data<D: Send + Sync + 'static>(&self, ticket: DataTicket<D>) -> Option<&D> {
         self.render_state.get_data(ticket)
     }
+
+    /// Access the animatable instance attached to this frame's [`GeoRenderState`].
+    pub fn animatable<A: Send + Sync + 'static>(&self) -> Option<&A> {
+        self.render_state.animatable::<A>()
+    }
 }
 
 /// Callback deciding which animation should play on an [`AnimationController`].

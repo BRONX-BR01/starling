@@ -228,8 +228,8 @@ impl BuiltinFunction {
                     val
                 }
             }
-            // CosFunction: Mth.cos((float)v * Mth.DEG_TO_RAD)
-            Self::Cos => java_math::cos(f64::from((a(0) as f32) * DEG_TO_RAD_F32)),
+            // CosFunction: Mth.cos((float)v * Mth.DEG_TO_RAD) (vanilla 65536-entry sine table)
+            Self::Cos => f64::from(mth_cos(f64::from((a(0) as f32) * DEG_TO_RAD_F32))),
             // DieRollFunction: rolls = (int)Math.floor(a0), optional 4th arg seed
             Self::DieRoll => {
                 let rolls = java_to_int(a(0).floor());
@@ -477,4 +477,17 @@ fn next_u64() -> u64 {
 
 fn next_unit_f64() -> f64 {
     ((next_u64() >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
+}
+
+/// Vanilla `Mth.cos` (65,536-entry float sine table built with `java_math::sin`).
+fn mth_cos(angle: f64) -> f32 {
+    const SCALE: f64 = 10430.378350470453;
+    static SINE: std::sync::OnceLock<Box<[f32]>> = std::sync::OnceLock::new();
+    let table = SINE.get_or_init(|| {
+        (0..65536)
+            .map(|i| java_math::sin(f64::from(i) / SCALE) as f32)
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    });
+    table[((angle * SCALE + 16384.0) as i64 & 65535) as usize]
 }

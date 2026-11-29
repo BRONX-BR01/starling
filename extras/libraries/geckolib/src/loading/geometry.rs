@@ -88,27 +88,22 @@ fn bake_geometry_definition(def: &Value) -> Result<BakedGeoModel, GeometryLoadEr
     }
 
     let mut all_locators = HashMap::new();
-    let mut baked_slots: Vec<Option<GeoBone>> = (0..parsed_bones.len()).map(|_| None).collect();
-    for &idx in order.iter().rev() {
-        let children: Vec<GeoBone> = children_indices[idx]
-            .iter()
-            .map(|&child_idx| baked_slots[child_idx].take().unwrap())
-            .collect();
-        baked_slots[idx] = Some(bake_single_bone(
-            &parsed_bones[idx],
-            children,
+    let mut bones = Vec::with_capacity(parsed_bones.len());
+    let mut bone_indices = HashMap::with_capacity(parsed_bones.len());
+    for (idx, raw) in parsed_bones.iter().enumerate() {
+        bone_indices.insert(raw.name.clone(), idx);
+        bones.push(bake_single_bone(
+            raw,
+            std::mem::take(&mut children_indices[idx]),
             &props,
             &mut all_locators,
         ));
     }
 
-    let top_level_bones = top_indices
-        .into_iter()
-        .map(|idx| baked_slots[idx].take().unwrap())
-        .collect();
-
     Ok(BakedGeoModel {
-        top_level_bones,
+        bones,
+        top_level_bones: top_indices,
+        bone_indices: std::sync::Arc::new(bone_indices),
         locators: all_locators,
         properties: props,
     })
@@ -334,7 +329,7 @@ fn parse_uv(val: Option<&Value>) -> Result<RawUv, GeometryLoadError> {
 
 fn bake_single_bone(
     raw: &RawBone,
-    children: Vec<GeoBone>,
+    children: Vec<usize>,
     props: &ModelProperties,
     all_locators: &mut HashMap<String, GeoLocator>,
 ) -> GeoBone {
@@ -355,7 +350,7 @@ fn bake_single_bone(
     }
 
     GeoBone {
-        name: raw.name.clone(),
+        name: std::sync::Arc::from(raw.name.as_str()),
         pivot: Vec3::new(-raw.pivot.x, raw.pivot.y, raw.pivot.z),
         base_rotation: Vec3::new(
             (-raw.rotation.x).to_radians(),
@@ -700,5 +695,41 @@ mod tests {
         assert!((head.base_rotation.y - (-20.0_f32).to_radians()).abs() < 1e-6);
         assert!((head.base_rotation.z - 30.0_f32.to_radians()).abs() < 1e-6);
         assert!(root.cubes[0].quads.iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn deep_100k_bone_chain_loads_clones_compares_and_drops_without_stack_overflow() {
+        use std::fmt::Write;
+        let n = 100_000usize;
+        let mut json = String::with_capacity(n * 48);
+        json.push_str(
+            r#"{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.deep"},"bones":["#,
+        );
+        for i in 0..n {
+            if i > 0 {
+                json.push(',');
+            }
+            if i == 0 {
+                let _ = write!(json, r#"{{"name":"b0","pivot":[0,0,0]}}"#);
+            } else {
+                let _ = write!(
+                    json,
+                    r#"{{"name":"b{i}","parent":"b{}","pivot":[0,0,0]}}"#,
+                    i - 1
+                );
+            }
+        }
+        json.push_str("]}]}");
+
+        let model = parse_geometry_json(&json).expect("100k bone chain must load");
+        assert_eq!(model.bones.len(), n);
+        assert_eq!(model.top_level_bones, vec![0]);
+        assert!(model.get_bone("b99999").is_some());
+        let cloned = model.clone();
+        assert_eq!(model, cloned);
+        let snaps = crate::animation::BoneSnapshots::from_model(&model);
+        assert!(snaps.get("b99999").is_some());
+        drop(cloned);
+        drop(model);
     }
 }

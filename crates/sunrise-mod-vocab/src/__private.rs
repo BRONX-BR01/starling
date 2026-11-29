@@ -1001,10 +1001,20 @@ pub mod game {
     }
 }
 
-/// Install the frozen per-stack instance identity component IDs so `mod_api::ItemStack::split`
-/// strips them on a partial split.
+/// Install the frozen per-stack instance identity component IDs (single source of truth shared
+/// with `sunrise-items` and `mod_api::ItemStack::split`).
 pub fn install_instance_identity_components(ids: Vec<String>) {
     crate::item::item_stack::install_instance_identity_components(ids);
+}
+
+/// Whether any custom component is registered with `per_stack_instance_identity`.
+pub fn has_instance_identity_components() -> bool {
+    crate::item::item_stack::has_instance_identity_components()
+}
+
+/// Whether `id` (or a `!id` removal entry) is registered with `per_stack_instance_identity`.
+pub fn is_instance_identity_component(id: &str) -> bool {
+    crate::item::item_stack::is_instance_identity_component(id)
 }
 
 /// Construct a fluid state from load-resolved data supplied by the engine boundary.

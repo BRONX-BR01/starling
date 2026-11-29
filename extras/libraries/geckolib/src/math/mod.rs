@@ -133,63 +133,70 @@ impl MathValue {
         }
     }
 
-    /// Evaluate this expression iteratively in the given `MolangContext`.
+    /// Evaluate this expression iteratively in the given `MolangContext` (zero heap allocation
+    /// after the thread's scratch stack has grown to the expression's peak depth).
     pub fn eval(&self, ctx: &mut MolangContext<'_>) -> f64 {
         let ops = match self {
             Self::Constant(v) => return *v,
             Self::Program(ops) => ops,
         };
-        let mut stack: Vec<f64> = Vec::with_capacity(8);
-        let mut pc = 0usize;
-        while pc < ops.len() {
-            match &ops[pc] {
-                Op::PushConst(v) => stack.push(*v),
-                Op::PushVar(name) => stack.push(ctx.get(name)),
-                Op::Neg => {
-                    if let Some(top) = stack.last_mut() {
-                        *top = -*top;
+        std::thread_local! {
+            static EVAL_STACK: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        EVAL_STACK.with(|cell| {
+            let mut stack = cell.borrow_mut();
+            stack.clear();
+            let mut pc = 0usize;
+            while pc < ops.len() {
+                match &ops[pc] {
+                    Op::PushConst(v) => stack.push(*v),
+                    Op::PushVar(name) => stack.push(ctx.get(name)),
+                    Op::Neg => {
+                        if let Some(top) = stack.last_mut() {
+                            *top = -*top;
+                        }
                     }
-                }
-                Op::Not => {
-                    if let Some(top) = stack.last_mut() {
-                        *top = if *top == 0.0 { 1.0 } else { 0.0 };
+                    Op::Not => {
+                        if let Some(top) = stack.last_mut() {
+                            *top = if *top == 0.0 { 1.0 } else { 0.0 };
+                        }
                     }
-                }
-                Op::Bin(op) => {
-                    let b = stack.pop().unwrap_or(0.0);
-                    let a = stack.pop().unwrap_or(0.0);
-                    stack.push(op.compute(a, b));
-                }
-                Op::Call { func, argc } => {
-                    let n = usize::from(*argc);
-                    let start = stack.len().saturating_sub(n);
-                    let result = func.eval_values(&stack[start..]);
-                    stack.truncate(start);
-                    stack.push(result);
-                }
-                Op::Store(name) => {
-                    let v = stack.pop().unwrap_or(0.0);
-                    ctx.set(name, v);
-                    stack.push(0.0);
-                }
-                Op::Pop => {
-                    stack.pop();
-                }
-                Op::JumpIfZero(target) => {
-                    let cond = stack.pop().unwrap_or(0.0);
-                    if cond == 0.0 {
+                    Op::Bin(op) => {
+                        let b = stack.pop().unwrap_or(0.0);
+                        let a = stack.pop().unwrap_or(0.0);
+                        stack.push(op.compute(a, b));
+                    }
+                    Op::Call { func, argc } => {
+                        let n = usize::from(*argc);
+                        let start = stack.len().saturating_sub(n);
+                        let result = func.eval_values(&stack[start..]);
+                        stack.truncate(start);
+                        stack.push(result);
+                    }
+                    Op::Store(name) => {
+                        let v = stack.pop().unwrap_or(0.0);
+                        ctx.set(name, v);
+                        stack.push(0.0);
+                    }
+                    Op::Pop => {
+                        stack.pop();
+                    }
+                    Op::JumpIfZero(target) => {
+                        let cond = stack.pop().unwrap_or(0.0);
+                        if cond == 0.0 {
+                            pc = *target;
+                            continue;
+                        }
+                    }
+                    Op::Jump(target) => {
                         pc = *target;
                         continue;
                     }
                 }
-                Op::Jump(target) => {
-                    pc = *target;
-                    continue;
-                }
+                pc += 1;
             }
-            pc += 1;
-        }
-        stack.pop().unwrap_or(0.0)
+            stack.pop().unwrap_or(0.0)
+        })
     }
 
     /// Collect all normalized variable/query names referenced by this expression.
@@ -468,10 +475,13 @@ fn emit_parse_op(pop: ParseOp, ops: &mut Vec<Op>) -> Result<(), MolangError> {
             let target = ops.len();
             ops[jmp_idx] = Op::Jump(target);
         }
-        ParseOp::TernaryCond { .. } => {
-            return Err(MolangError(
-                "Incomplete ternary expression: missing ':'".into(),
-            ));
+        ParseOp::TernaryCond { jz_idx } => {
+            // GeckoLib accepts `a ? b` without `:` as shorthand for `a ? b : 0`.
+            let jmp_idx = ops.len();
+            ops.push(Op::Jump(0));
+            ops[jz_idx] = Op::JumpIfZero(ops.len());
+            ops.push(Op::PushConst(0.0));
+            ops[jmp_idx] = Op::Jump(ops.len());
         }
         ParseOp::LParen | ParseOp::FuncCall { .. } => {
             return Err(MolangError("Unclosed parenthesis in expression".into()));
@@ -912,6 +922,10 @@ mod tests {
             -5.0
         );
         assert_eq!(eval("0 ? 1 : 1 ? 2 : 3", &[]), 2.0);
+        // Shorthand ternary without `:` evaluates as `a ? b : 0`.
+        assert_eq!(eval("q.x ? 5", &[("query.x", 1.0)]), 5.0);
+        assert_eq!(eval("q.x ? 5", &[("query.x", 0.0)]), 0.0);
+        assert_eq!(eval("(q.x ? 5) + 1", &[("query.x", 0.0)]), 1.0);
         assert_eq!(
             eval(
                 "t.a = q.anim_time * 2; return t.a + 3;",
