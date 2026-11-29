@@ -995,6 +995,10 @@ mod input {
         (2, MouseButton::Right),
         (4, MouseButton::Middle),
     ];
+    /// `KeyEvent.KEYCODE_BACK`.
+    const KEYCODE_BACK: i32 = 4;
+    /// `MotionEvent.BUTTON_SECONDARY`: the right button's bit in `BUTTONS`.
+    const RIGHT_BUTTON: u32 = 2;
     /// The most mouse events kept for a game that is not reading them (a save on quit).
     const MOUSE_QUEUE: usize = 512;
 
@@ -1050,6 +1054,25 @@ mod input {
             let mut pads = PADS.lock().unwrap_or_else(|e| e.into_inner());
             pads.key(key.device_id(), button, down);
             return Some(InputStatus::Handled);
+        }
+        // Some phones (a Realme 3's Android 10, #994) send a mouse's right button as the Back key,
+        // which opened the pause menu instead of placing a block: as SDL does, a Back key that
+        // comes from a mouse is its right button. The button's state keeps one press each way, so
+        // a phone that also reports it in the motion's buttons doesn't press it twice.
+        if code == KEYCODE_BACK && source & SOURCE_MOUSE != 0 {
+            let mut mouse = MOUSE.lock().unwrap_or_else(|e| e.into_inner());
+            if mouse.taken {
+                let held = mouse.buttons & RIGHT_BUTTON != 0;
+                if down != held {
+                    mouse.buttons ^= RIGHT_BUTTON;
+                    if mouse.events.len() < MOUSE_QUEUE {
+                        mouse
+                            .events
+                            .push(MouseEvent::Button(MouseButton::Right, down));
+                    }
+                }
+                return Some(InputStatus::Handled);
+            }
         }
         // winit turns it into a key event as on a computer; this only notes the keyboard in use.
         if down && input_mode::android_keyboard(source, key.device_id(), key.scan_code(), code) {
