@@ -248,8 +248,8 @@ impl ServerGame<'_> {
             .get(self.common.world.block(p[0], p[1], p[2]))
             .name
             .clone();
-        let base = name
-            .trim_start_matches("minecraft:")
+        let base = sunrise_level::containers::stock_factory(&name)
+            .map_or("", |name| name.trim_start_matches("minecraft:"))
             .trim_start_matches("waxed_");
         let kind = if !base.ends_with("copper_chest") {
             "chest"

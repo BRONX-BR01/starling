@@ -96,7 +96,8 @@ pub fn chest_hinge_sound(block: &str, open: bool) -> &'static str {
     let base = block
         .trim_start_matches("minecraft:")
         .trim_start_matches("waxed_");
-    match (base.ends_with("copper_chest"), base.split('_').next(), open) {
+    let copper = block.starts_with("minecraft:") && base.ends_with("copper_chest");
+    match (copper, base.split('_').next(), open) {
         (false, _, true) => "minecraft:block.chest.open",
         (false, _, false) => "minecraft:block.chest.close",
         (true, Some("weathered"), true) => "minecraft:block.copper_chest_weathered.open",
@@ -106,9 +107,6 @@ pub fn chest_hinge_sound(block: &str, open: bool) -> &'static str {
         (true, _, true) => "minecraft:block.copper_chest.open",
         (true, _, false) => "minecraft:block.copper_chest.close",
     }
-}
-fn is_chest_block(name: &str) -> bool {
-    matches!(name, "minecraft:chest" | "minecraft:trapped_chest") || name.ends_with("copper_chest")
 }
 /// `CopperGolemAi.TRANSPORT_ITEM_SOURCE_BLOCK` / `_DESTINATION_BLOCK`.
 fn wanted(w: &MobWorld, m: &Mob, name: &str) -> bool {
@@ -446,7 +444,7 @@ impl Transport {
         let unchanged = matches!(
             w.world.block_entities.get(&(t.pos[0], t.pos[1], t.pos[2])),
             Some(BlockEntity::Chest(_))
-        ) && is_chest_block(&name_at(w, t.pos));
+        ) && crate::containers::is_chest_block(&name_at(w, t.pos));
         if !(wanted(w, m, &t.name) && unchanged) || blocked(w, t.pos) {
             return false;
         }
@@ -833,4 +831,29 @@ fn sees_a_side(w: &MobWorld, p: [i32; 3], eye: [f64; 3]) -> bool {
         );
         w.clip_block_at(from, to) == Some(p)
     })
+}
+
+#[cfg(test)]
+mod namespace_tests {
+    use super::*;
+
+    #[test]
+    fn a_mod_block_ending_in_copper_chest_gets_the_plain_chest_sounds() {
+        assert_eq!(
+            chest_hinge_sound("mymod:copper_chest", true),
+            "minecraft:block.chest.open"
+        );
+        assert_eq!(
+            chest_hinge_sound("mymod:oxidized_copper_chest", false),
+            "minecraft:block.chest.close"
+        );
+        assert_eq!(
+            chest_hinge_sound("minecraft:oxidized_copper_chest", false),
+            "minecraft:block.copper_chest_oxidized.close"
+        );
+        assert_eq!(
+            chest_hinge_sound("minecraft:waxed_copper_chest", true),
+            "minecraft:block.copper_chest.open"
+        );
+    }
 }
