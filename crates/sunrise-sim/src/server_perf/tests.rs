@@ -1361,9 +1361,11 @@ fn integrated_capture_separates_waited_and_unmeasured_cpu_time() {
     );
 }
 
-/// #7287: a capture that asks for stack samples where no sampler can start (this platform has no
-/// sampler backend, or the test thread is not one the sampler takes) records why in the file,
-/// instead of leaving the side silently without samples. One that asks for none says nothing.
+/// #7287: a capture that asks for stack samples on a platform with no sampler backend (every one
+/// but Linux) records why in the file, instead of leaving the side silently without samples. One
+/// that asks for none says nothing. Not on Linux: there a test thread is one the sampler takes, so
+/// the capture would start a real process-wide sampler instead of reaching the warning.
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn samples_no_sampler_can_take_are_named_in_the_capture() {
     use sunrise_perf_format::v1::WarningCode;
