@@ -526,16 +526,16 @@ fn server_close_runs_sign_and_inventory_removal_without_echo() {
     );
 }
 
-/// #6603: the death screen replacing a stock chest (`Gui.setScreen` runs the chest screen's
-/// `removed()`, which sends nothing), with chat over the chest or not. Vanilla sends no
-/// `ServerboundContainerClose`, and the chest's menu is gone once `handleRespawn` makes the new
-/// `LocalPlayer` (its `containerMenu` is its own inventory): the respawned player's inventory key
-/// opens the inventory, not the dead player's chest.
+/// #6603: the death screen replacing a stock chest, with chat over the chest or not.
+/// `handlePlayerCombatKill` opens it, and `Gui.setScreen` runs the chest screen's `removed()`,
+/// which sends nothing, so death sends no `ServerboundContainerClose`. `handleRespawn` then calls
+/// `oldPlayer.closeContainer()` for the chest still open: one close for its window, and the new
+/// player has no chest.
 #[test]
 #[ignore = "daily"]
-fn death_over_a_stock_chest_sends_no_close_and_the_menu_is_gone_at_respawn() {
+fn death_over_a_stock_chest_sends_no_close_and_respawn_closes_it() {
     isolated(
-        "cut_layout::game::client_side::remote_client::tests::client_close_tests::death_over_a_stock_chest_sends_no_close_and_the_menu_is_gone_at_respawn",
+        "cut_layout::game::client_side::remote_client::tests::client_close_tests::death_over_a_stock_chest_sends_no_close_and_respawn_closes_it",
         || {
             with_client_game(|game| {
                 let mut reader = logged_in(game);
@@ -550,10 +550,9 @@ fn death_over_a_stock_chest_sends_no_close_and_the_menu_is_gone_at_respawn() {
                     }
                     deliver(
                         game,
-                        C::SetHealth(play::SetHealth {
-                            health: 0.0,
-                            food: 20,
-                            saturation: 5.0,
+                        C::PlayerCombatKill(play::PlayerCombatKill {
+                            id: 7,
+                            message: Tag::String("died".into()),
                         }),
                     );
                     assert_eq!(
@@ -602,11 +601,17 @@ fn death_over_a_stock_chest_sends_no_close_and_the_menu_is_gone_at_respawn() {
                         "the new player has no chest, chat over it: {chat_over_it}"
                     );
                     assert_ne!(game.client.screen, Screen::Inventory);
-                    assert!(
-                        !sent(&mut reader)
-                            .iter()
-                            .any(|packet| matches!(packet, S::ContainerClose(_))),
-                        "respawn sends no close, chat over it: {chat_over_it}"
+                    let closes: Vec<_> = sent(&mut reader)
+                        .into_iter()
+                        .filter_map(|packet| match packet {
+                            S::ContainerClose(close) => Some(close.container),
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(
+                        closes,
+                        [12],
+                        "respawn closes the chest once, chat over it: {chat_over_it}"
                     );
                 }
             });

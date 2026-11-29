@@ -571,6 +571,17 @@ impl crate::game::ClientGame<'_> {
     }
     /// `C::Respawn`: its arms of `apply_packet`, guard and order kept.
     pub(in crate::game::client_side) fn apply_respawn_packet(&mut self, p: play::Respawn) {
+        // handleRespawn: `oldPlayer.closeContainer()` when a container is open, before the new
+        // player: the `ServerboundContainerClose` for its window, then the client-side close
+        // (#6603).
+        if self
+            .client
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.menu.as_ref().is_some_and(|m| m.0 != 0))
+        {
+            self.close_container_client();
+        }
         self.reset_client_item_use();
         // The new LocalPlayer copies reduced debug info through its setter.
         self.client.debug_entries.0.invalidate();
@@ -762,9 +773,9 @@ impl crate::game::ClientGame<'_> {
             && self.common.player.is_some()
         {
             self.close_dialogs();
-            // A stock container screen under it closes nothing here, as vanilla's
-            // `AbstractContainerScreen.removed()` sends nothing: its menu goes with the
-            // player that `handleRespawn` replaces (#6603).
+            // Death closes nothing: a stock container screen under it goes as vanilla's
+            // `AbstractContainerScreen.removed()` does, sending nothing, and its menu stays
+            // open until `handleRespawn` closes it (#6603).
             self.set_screen(Screen::Dead);
             self.client.chat_ui.death_time = 0;
             self.client.chat_ui.death_confirm = None;
