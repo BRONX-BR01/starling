@@ -396,6 +396,10 @@ pub struct Guest {
     /// What the player's file says of the body (`Entity.load`: the fire
     /// and air ticks and the fall distance), for the first body it gets.
     pub loaded_body: Option<SavedBody>,
+    /// The player's own random as loading its saved data left it, when that load drew from it
+    /// before the player had a body (`Player.readAdditionalSaveData`'s `XpSeed` draw): its first
+    /// body takes this stream instead of seeding a fresh one.
+    pub loaded_random: Option<sunrise_core::random::EntityRandom>,
     /// The attribute list the player's last body hands to its next one
     /// (`ServerPlayer.restoreFrom`, `PlayerMotion::carried_attributes`),
     /// until that body exists: the scale a player has set stays through a
@@ -941,6 +945,7 @@ impl Guest {
             tracker: Tracker::default(),
             motion: None,
             loaded_body: None,
+            loaded_random: None,
             carried_attributes: None,
             carried_tick_count: None,
             carried_body_yaw: None,

@@ -77,21 +77,10 @@ impl ServerGame<'_> {
             menu.grind_hook = kind == Kind::Grindstone;
             menu.item_smithed_hook = kind == Kind::Smithing && hooked;
             if kind == Kind::Enchanting {
-                // Player.enchantmentSeed, made when first needed.
-                let needs_seed = game
-                    .server
-                    .lan
-                    .as_ref()
-                    .and_then(|host| host.hub.guests.iter().find(|g| g.conn == conn))
-                    .is_some_and(|g| g.xp_seed == 0);
-                let drawn = needs_seed.then(|| game.common.world.random.next_int());
+                // EnchantmentMenu copies Player.getEnchantmentSeed(), made when the player's
+                // data loaded (or 0 for a new player), never drawn here (#6705).
                 if let Some(host) = game.server.lan.as_mut() {
-                    let _ = host.hub.update_guest(conn, |g| {
-                        if let Some(drawn) = drawn {
-                            g.xp_seed = drawn;
-                        }
-                        menu.data[3] = g.xp_seed;
-                    });
+                    let _ = host.hub.update_guest(conn, |g| menu.data[3] = g.xp_seed);
                 }
             }
             if kind == Kind::Beacon {
@@ -723,6 +712,13 @@ impl ServerGame<'_> {
         // Player.onEnchantmentPerformed, and EnchantmentMenu's awardStat(ENCHANT_ITEM).
         let entered = self.as_guest(conn, |game| {
             game.enchantment_performed(need);
+            // Player.onEnchantmentPerformed draws the next seed from the player's own random
+            // right after charging the levels, before the enchant reaches any listener.
+            if let Some(seed) = game.common.player.as_mut().map(|m| m.random.next_int())
+                && let Some(host) = game.server.lan.as_mut()
+            {
+                host.hub.guests.update(gi, |guest| guest.xp_seed = seed);
+            }
             game.award_custom_stat("enchant_item", 1);
             if let Some(given) = &given {
                 game.native_player_enchant_item(uuid, entity_id, &enchanted, given);
@@ -735,13 +731,6 @@ impl ServerGame<'_> {
         // and the offers as they were (#6716).
         if entered.is_none() {
             return;
-        }
-        let new_seed = self.common.world.random.next_int();
-        if let Some(host) = self.server.lan.as_mut() {
-            {
-                let value = new_seed;
-                host.hub.guests.update(gi, |guest| guest.xp_seed = value);
-            }
         }
         let env = self.menu_env();
         let lapis = gs.menu.slot(1).cloned().filter(|_| !creative).map(|mut l| {

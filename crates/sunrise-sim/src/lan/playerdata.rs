@@ -297,6 +297,29 @@ fn apply_loaded(guest: &mut Guest, level: &Level) {
     if let Some(data) = saved_attachments(level) {
         guest.attachments.read_saved_over(data.clone());
     }
+    draw_loaded_enchantment_seed(guest);
+}
+
+/// `Player.readAdditionalSaveData`: a saved `XpSeed` that is missing or 0 is drawn as the data
+/// loads, from the player's own random, before anything can read the loaded player (#6705). A
+/// player with no saved data is never read and keeps 0. Without a body yet, the draw comes from
+/// the stream the first body will own, which [`Guest::loaded_random`] hands to it.
+fn draw_loaded_enchantment_seed(guest: &mut Guest) {
+    use sunrise_core::random::{EntityRandom, RandomSource as _};
+    if guest.xp_seed != 0 {
+        return;
+    }
+    if let Some(body) = guest.motion.as_mut() {
+        guest.xp_seed = body.random.next_int();
+        return;
+    }
+    let [x, y, z] = guest.position;
+    let at = sunrise_core::geometry::Vec3::new(x, y, z);
+    let mut random = guest.loaded_random.take().unwrap_or_else(|| {
+        EntityRandom::own(crate::mobs::entity_random(guest.entity_id as u32, at))
+    });
+    guest.xp_seed = random.next_int();
+    guest.loaded_random = Some(random);
 }
 
 /// Apply an imported player record, replacing the held player's attachment contents.
