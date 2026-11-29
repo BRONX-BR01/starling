@@ -176,7 +176,7 @@ struct Pending {
 }
 
 /// Shared only by the owners of one game instance and its parked dimensions.
-/// Cloning shares the sink, never an entity or a reference back to the game.
+/// A view-only read of a parked guest does not publish a residency transition.
 #[derive(Clone, Debug, Default)]
 pub struct Journal(Arc<Pending>);
 impl Journal {

@@ -12,14 +12,28 @@ pub(in crate::game) use sunrise_gameplay::lan::mob_players::{
 use sunrise_gameplay_common::lan::mob_players::GuestViews;
 use sunrise_protocol::packets::play::{self, Clientbound as C};
 use sunrise_sim::{
-    mobs::{MobEvent, Who},
+    mobs::{MobEvent, PlayerView, Who},
     projectiles::{Hit, Projectile},
 };
 
 impl ServerGame<'_> {
-    /// How mobs see each guest in play (`player_view` with the guest swapped
-    /// in).
+    /// How mobs see each guest in play with the guest swapped in.
+    #[inline(always)]
     pub fn lan_guest_views(&mut self) -> GuestViews {
+        self.collect_guest_views(false)
+    }
+
+    #[inline(always)]
+    pub(in crate::game) fn resume_guest_views(&mut self) -> GuestViews {
+        #[cfg(test)]
+        if FORCE_GUEST_VIEW_LOAN.get() {
+            return self.lan_guest_views();
+        }
+        self.collect_guest_views(true)
+    }
+
+    #[inline(always)]
+    fn collect_guest_views(&mut self, parked: bool) -> GuestViews {
         let Some(host) = self.server.lan.as_ref() else {
             return Vec::new();
         };
@@ -35,11 +49,198 @@ impl ServerGame<'_> {
             .collect();
         let mut views = Vec::with_capacity(conns.len());
         for (conn, uuid, moved) in conns {
+            if parked && let Some(view) = self.parked_guest_view(conn, uuid, moved) {
+                views.push((conn, view));
+                continue;
+            }
+            #[cfg(test)]
+            GUEST_VIEW_LOANS.set(GUEST_VIEW_LOANS.get() + 1);
             if let Some(Some(v)) = self.as_guest(conn, |g| g.player_view()) {
                 views.push((conn, guest_view(v, uuid, moved)));
             }
         }
         views
+    }
+
+    #[inline(always)]
+    fn parked_guest_view(&self, conn: u32, uuid: u128, moved: [f64; 3]) -> Option<PlayerView> {
+        use sunrise_core::geometry::border::BorderStatus;
+        use sunrise_gameplay_common::game::view_vector;
+        use sunrise_sim::{
+            first_person_sim::Hand,
+            join_seq::residency::{Kind, Source},
+        };
+
+        let host = self.server.lan.as_ref()?;
+        let g = host.hub.guest(conn)?;
+        let p = g.motion.as_deref()?;
+        let play = host.play.get(&conn)?;
+        let combat = self.server.guest_combat.0.get(&conn)?;
+        let member = g.residency.identity()?;
+        let owner = g.residency.location()?.owner;
+        let border = p.border.as_ref()?;
+        let level_border = self.common.border.geometry();
+        if g.uuid != uuid
+            || member.id.get() != g.entity_id as u32
+            || member.source != Source::Guest(conn)
+            || owner.kind != Kind::Player
+            || owner.dimension != self.common.dim.key()
+            || !g.participates_online()
+            || !host.hub.here(g)
+            || !g.placed
+            || !g.loaded
+            || g.dead
+            || g.released
+            || g.respawning
+            || g.handover.is_some()
+            || !matches!(g.game_mode, 0..=3)
+            || g.previous_game_mode.is_some_and(|id| !matches!(id, 0..=3))
+            || g.attachments.registration().is_some()
+            || self.server.lan_acting.is_some()
+            || !self.server.lan_guest_swaps.is_empty()
+            || !self.server.lan_displaced_players.0.is_empty()
+            || super::lan_actions_server::BUILDING_CACHE.with_borrow(Option::is_some)
+            || !self.server.interrupted_turns.is_empty()
+            || self.server.ender_open.is_some()
+            || self.common.hook.is_some()
+            || play.hook.is_some()
+            || (self.common.adv.remote_tree.is_none() && self.common.adv.tree.list.is_empty())
+            || play.craft_grid.len() != 9
+            || play.craft_grid.iter().any(Option::is_some)
+            || !play.stats.events.is_empty()
+            || g.respawn_elsewhere.is_some()
+            || g.sleeping != g.bed.is_some()
+            || (g.vehicle.is_none() && g.vehicle_good.is_some())
+            || self.server.rotation_forced
+            || !self.server.teleport_notes.is_empty()
+            || self.server.menu_publications.contains_key(&conn)
+            || self.server.lan_ender_menus.iter().any(|(c, _)| *c == conn)
+            || sunrise_sim::block_contact::has_pending()
+            || g.armor.iter().any(Option::is_some)
+            || !p.events.is_empty()
+            || p.health.indicated_dir.is_some()
+            || p.teleported
+            || p.teleported_delta != [false; 3]
+            || p.health.health().to_bits() != g.health.to_bits()
+            || p.health.food.food != g.food
+            || p.health.food.saturation.to_bits() != g.saturation.to_bits()
+            || p.position.components().map(f64::to_bits) != g.position.map(f64::to_bits)
+            || p.entity_id != g.entity_id
+            || p.ground.on_ground != g.on_ground
+            || p.yaw.to_bits() != g.yaw.to_bits()
+            || p.pitch.to_bits() != g.pitch.to_bits()
+            || p.sprinting
+            || p.spectator != g.spectator()
+            || p.local_spectator != g.spectator()
+            || p.may_fly != g.abilities.may_fly
+            || p.flying != g.abilities.flying
+            || p.flying_speed.to_bits() != g.abilities.flying_speed.to_bits()
+            || p.fall_flying != g.fall_flying
+            || p.invulnerable != g.abilities.invulnerable
+            || p.client_loaded != g.client_loaded()
+            || p.is_passenger != g.vehicle.is_some()
+            || !p.collision_exclusions.is_empty()
+            || !g.collision_exclusions.is_empty()
+            || border.status() != BorderStatus::Stationary
+            || level_border.status() != BorderStatus::Stationary
+            || border.center().map(f64::to_bits) != level_border.center().map(f64::to_bits)
+            || border.absolute_max() != level_border.absolute_max()
+            || border.size().to_bits() != level_border.size().to_bits()
+        {
+            return None;
+        }
+        let selected = g.inventory.get(g.selected).and_then(Option::as_ref);
+        if p.main_hand.as_deref() != selected.filter(|s| s.count > 0).map(|s| s.item.as_ref())
+            || [
+                "minecraft:entity_interaction_range",
+                "minecraft:block_interaction_range",
+            ]
+            .iter()
+            .any(|name| {
+                p.attributes
+                    .key(name)
+                    .as_ref()
+                    .and_then(|key| p.attributes.lookup(Some(key)))
+                    .is_some_and(|handle| {
+                        !p.attributes.instance(&handle).is_ok_and(|a| !a.is_dirty())
+                    })
+            })
+            || !self
+                .common
+                .resident_entities
+                .table
+                .try_borrow()
+                .ok()?
+                .is_settled(owner, member)
+            || self
+                .common
+                .resident_entities
+                .local_player
+                .identity()
+                .is_some()
+        {
+            return None;
+        }
+
+        let position = p.position;
+        let width = f64::from(p.dimensions.width) / 2.0;
+        let bounds = Aabb::new(
+            Vec3::new(position.x - width, position.y, position.z - width),
+            Vec3::new(
+                position.x + width,
+                position.y + f64::from(p.dimensions.height),
+                position.z + width,
+            ),
+        );
+        Some(PlayerView {
+            position,
+            bounds,
+            eye: [
+                position.x,
+                position.y + f64::from(p.dimensions.eye_height),
+                position.z,
+            ],
+            alive: !p.health.dead_or_dying(),
+            invulnerable: p.invulnerable
+                || p.health.permanently_invulnerable
+                || p.health.invulnerable_time > 0,
+            creative: g.creative() || g.spectator(),
+            sneaking: g.sneaking,
+            swimming: p.swimming,
+            look: view_vector(g.yaw, g.pitch),
+            main_hand: match self.common.hand {
+                Hand::Main => selected,
+                Hand::Off => g.offhand.as_ref(),
+            }
+            .map(|s| s.item.clone()),
+            off_hand: g.offhand.as_ref().map(|s| s.item.clone()),
+            head: None,
+            chest: None,
+            legs: None,
+            feet: None,
+            armor_cover: 0.0,
+            invisible: g.effects.get("invisibility").is_some(),
+            spectator: g.spectator(),
+            gold_armor: false,
+            hurt_by: combat.last_hurt_by.as_ref().and_then(|((id, _), at)| {
+                (self.common.world.game_time - at <= 100).then_some((Who::Mob(*id), *at))
+            }),
+            last_hurt: p.health.last_hurt_mob,
+            velocity: Vec3::new(moved[0], moved[1], moved[2]),
+            yaw: g.yaw,
+            sprinting: g.sprinting,
+            riding: g.vehicle.is_some(),
+            hero: false,
+            effects: g.effects.list.iter().map(|e| e.id).collect(),
+            uuid: sunrise_sim::lan::playerdata::uuid_ints(uuid),
+            allies: Default::default(),
+            remote: true,
+            sleeping: g.bed.is_some(),
+            sleep_timer: g.sleep_timer,
+            passenger: g.vehicle.is_some(),
+            riding_vehicle: g.vehicle,
+            vehicle: g.vehicle.and_then(|id| self.mob_player_vehicle(id)),
+        })
     }
 
     /// The guest `conn`'s real identity — the uuid its lent view carries and
@@ -295,6 +496,18 @@ impl ServerGame<'_> {
 }
 
 use sunrise_gameplay_common::game::creatures::ModGameExt1 as _;
+
+#[cfg(test)]
+#[inline(always)]
+pub(in crate::game) fn set_pending_guest_view_rotation(game: &mut ServerGame<'_>) {
+    game.server.rotation_forced = true;
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::game) static FORCE_GUEST_VIEW_LOAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(in crate::game) static GUEST_VIEW_LOANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[cfg(test)]
 mod tests {

@@ -985,7 +985,254 @@ fn clean_mob_cuts_match_legacy_refreshes() {
                     .assert_same(&legacy.0)
             });
         });
+        mod_platform::testing::with_mods(Arc::from([]), || with_level(check_parked_guest_view));
     });
+}
+
+#[inline(always)]
+fn check_parked_guest_view(game: &mut ServerGame<'_>) {
+    use crate::game::server_side::lan_mobs::GUEST_VIEW_LOANS;
+
+    prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 4));
+    let receivers = install_bench_guests(game, 1);
+    let first = game.lan_guest_views();
+    receivers[0].try_iter().for_each(drop);
+    let before = guest_table_state(game);
+    let n = GUEST_VIEW_LOANS.get();
+    let parked = game.resume_guest_views();
+    assert_eq!(GUEST_VIEW_LOANS.get(), n, "settled guest");
+    assert_eq!(format!("{parked:?}"), format!("{first:?}"));
+    assert_eq!(guest_table_state(game), before);
+    let legacy = game.lan_guest_views();
+    assert_eq!(format!("{parked:?}"), format!("{legacy:?}"));
+    assert_eq!(guest_table_state(game), before);
+    assert_eq!(
+        receivers[0].try_iter().count(),
+        0,
+        "quiet collection packets"
+    );
+
+    use crate::game::server_side::lan_actions_server::building_cache;
+    building_cache(game.server.lan.as_ref());
+    let n = GUEST_VIEW_LOANS.get();
+    assert_eq!(game.resume_guest_views().len(), 1);
+    assert_eq!(GUEST_VIEW_LOANS.get(), n + 1);
+    building_cache(None);
+
+    game.bind_player_attachments(1, true);
+    let host = game.server.lan.as_ref().unwrap();
+    assert!(host.hub.guests[0].attachments.registration().is_some());
+    let n = GUEST_VIEW_LOANS.get();
+    assert_eq!(game.resume_guest_views().len(), 1);
+    assert_eq!(GUEST_VIEW_LOANS.get(), n + 1);
+    game.server
+        .lan
+        .as_mut()
+        .unwrap()
+        .hub
+        .guests
+        .attachments_mut(1)
+        .unwrap()
+        .retire();
+
+    for edit in [
+        (|g: &mut sunrise_sim::lan::guest::Guest| {
+            g.motion.as_mut().unwrap().teleported_delta[0] = true;
+        }) as fn(&mut sunrise_sim::lan::guest::Guest),
+        |g| g.motion.as_mut().unwrap().health.indicated_dir = Some(5.0),
+        |g| g.motion.as_mut().unwrap().border = None,
+        |g| g.motion.as_mut().unwrap().ground.on_ground = !g.on_ground,
+        |g| g.motion.as_mut().unwrap().main_hand = Some(Arc::from("minecraft:stick")),
+        |g| g.motion.as_mut().unwrap().client_loaded = !g.client_loaded(),
+        |g| g.motion.as_mut().unwrap().position.x += 0.25,
+        |g| g.motion.as_mut().unwrap().entity_id = 0,
+        |g| g.motion.as_mut().unwrap().yaw = g.yaw + 1.0,
+        |g| g.motion.as_mut().unwrap().pitch = g.pitch + 1.0,
+        |g| g.motion.as_mut().unwrap().sprinting = true,
+        |g| g.motion.as_mut().unwrap().spectator = !g.spectator(),
+        |g| g.motion.as_mut().unwrap().local_spectator = !g.spectator(),
+        |g| g.motion.as_mut().unwrap().may_fly = !g.abilities.may_fly,
+        |g| g.motion.as_mut().unwrap().flying = !g.abilities.flying,
+        |g| g.motion.as_mut().unwrap().flying_speed = g.abilities.flying_speed * 2.0,
+        |g| g.motion.as_mut().unwrap().fall_flying = !g.fall_flying,
+        |g| g.motion.as_mut().unwrap().invulnerable = !g.abilities.invulnerable,
+        |g| g.motion.as_mut().unwrap().is_passenger = true,
+        |g| g.motion.as_mut().unwrap().health.food.food = g.food - 1,
+        |g| g.motion.as_mut().unwrap().health.food.saturation = g.saturation + 0.25,
+        |g| g.health -= 1.0,
+        |g| g.sleeping = g.bed.is_none(),
+        |g| g.vehicle_good = Some(g.position),
+        |g| g.previous_game_mode = Some(-42),
+    ] {
+        game.server.lan.as_mut().unwrap().hub.guests.update(0, edit);
+        let n = GUEST_VIEW_LOANS.get();
+        assert_eq!(game.resume_guest_views().len(), 1);
+        assert_eq!(GUEST_VIEW_LOANS.get(), n + 1);
+        assert_eq!(guest_table_state(game), before);
+    }
+    for edit in [
+        crate::game::server_side::lan_mobs::set_pending_guest_view_rotation
+            as fn(&mut ServerGame<'_>),
+        |g| {
+            g.server.menu_publications.insert(1, Default::default());
+        },
+        |g| {
+            g.server
+                .lan
+                .as_mut()
+                .unwrap()
+                .play
+                .get_mut(&1)
+                .unwrap()
+                .craft_grid[0] = Some(ItemStack::new("minecraft:stick", 1));
+        },
+        |g| {
+            g.server
+                .teleport_notes
+                .push(crate::game::server_side::server_travel::TeleportNote {
+                    conn: 1,
+                    uuid: 123,
+                    name: String::from("guest1"),
+                    from: [0.0; 3],
+                    to: [1.0; 3],
+                    dimension: g.dim.id().to_owned(),
+                });
+        },
+        |g| {
+            g.server
+                .lan
+                .as_mut()
+                .unwrap()
+                .play
+                .get_mut(&1)
+                .unwrap()
+                .stats
+                .events
+                .push((
+                    String::from("minecraft:custom"),
+                    String::from("minecraft:jump"),
+                    sunrise_gameplay_common::stats::StatScoreOp::Add(1),
+                ));
+        },
+        |g| {
+            let at = sunrise_core::position::BlockPos::new(0, 0, 0);
+            sunrise_sim::block_contact::landed(
+                g.common.world.block(0, 0, 0),
+                at,
+                vec![sunrise_world::level::LandingWrite::SetBlock(
+                    g.common.world.block(0, 0, 0),
+                )],
+            );
+        },
+    ] {
+        edit(game);
+        let n = GUEST_VIEW_LOANS.get();
+        assert_eq!(game.resume_guest_views().len(), 1);
+        assert!(GUEST_VIEW_LOANS.get() > n);
+        assert_eq!(guest_table_state(game), before);
+    }
+    game.server.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+        g.sneaking = true;
+        g.sprinting = true;
+        g.previous_position[0] -= 3.0;
+        g.position[2] += 1.0;
+        g.yaw += 30.0;
+        g.pitch -= 14.0;
+        g.inventory[g.selected] = Some(ItemStack::new("minecraft:stick", 1));
+        g.offhand = Some(ItemStack::new("minecraft:torch", 1));
+        g.effects.add(sunrise_level::effects::EffectInstance::new(
+            "invisibility",
+            100,
+            0,
+        ));
+        g.effects.add(sunrise_level::effects::EffectInstance::new(
+            "hero_of_the_village",
+            100,
+            0,
+        ));
+        g.bed = Some([4, 100, 70]);
+        g.sleeping = true;
+        g.sleep_timer = 26;
+        let motion = g.motion.as_mut().unwrap();
+        motion.swimming = true;
+        motion.position = Vec3::new(g.position[0], g.position[1], g.position[2]);
+        motion.yaw = g.yaw;
+        motion.pitch = g.pitch;
+        motion.main_hand = Some(Arc::from("minecraft:stick"));
+        motion.health.invulnerable_time = 11;
+        motion.health.last_hurt_mob = Some((1234, 15));
+    });
+    game.server.guest_combat.0.get_mut(&1).unwrap().last_hurt_by = Some((
+        (1235, sunrise_game_data::text::Text::literal("zombie")),
+        game.common.world.game_time,
+    ));
+    let n = GUEST_VIEW_LOANS.get();
+    let parked = game.resume_guest_views();
+    assert_eq!(GUEST_VIEW_LOANS.get(), n);
+    assert_eq!(
+        format!("{parked:?}"),
+        format!("{:?}", game.lan_guest_views())
+    );
+    assert!(parked[0].1.sneaking && parked[0].1.swimming);
+    assert_eq!(parked[0].1.velocity.x, 3.0);
+    assert!(parked[0].1.invisible && parked[0].1.invulnerable && !parked[0].1.hero);
+    assert_eq!(parked[0].1.last_hurt, Some((1234, 15)));
+    game.server.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+        g.armor[0] = Some(ItemStack::new("minecraft:golden_helmet", 1));
+    });
+    let n = GUEST_VIEW_LOANS.get();
+    assert!(game.resume_guest_views()[0].1.gold_armor);
+    assert_eq!(GUEST_VIEW_LOANS.get(), n + 1);
+    game.server
+        .lan
+        .as_mut()
+        .unwrap()
+        .hub
+        .guests
+        .update(0, |g| g.armor[0] = None);
+
+    use sunrise_sim::join_seq::residency::{Change, Event};
+    let guest = &game.server.lan.as_ref().unwrap().hub.guests[0];
+    let identity = guest.residency.identity().unwrap();
+    let mut table = game.common.resident_entities.table.borrow_mut();
+    table.producer().push(Event {
+        owner: before.0.owner,
+        change: Change::Remove(identity),
+    });
+    table.drain();
+    assert!(!table.is_settled(before.0.owner, identity));
+    drop(table);
+    let n = GUEST_VIEW_LOANS.get();
+    assert_eq!(game.resume_guest_views().len(), 1);
+    assert_eq!(GUEST_VIEW_LOANS.get(), n + 1);
+    let repaired = guest_table_state(game);
+    assert_eq!((repaired.0, repaired.1), (before.0, before.1));
+    assert!(repaired.2 > before.2, "put-back re-admits a missing row");
+}
+
+#[inline(always)]
+fn guest_table_state(
+    game: &ServerGame<'_>,
+) -> (
+    sunrise_sim::join_seq::residency::table::Location,
+    Option<[i32; 4]>,
+    Option<sunrise_sim::join_seq::JoinSeq>,
+    Option<sunrise_sim::join_seq::JoinSeq>,
+) {
+    let guest = &game.server.lan.as_ref().unwrap().hub.guests[0];
+    let id = guest.entity_id as u32;
+    let location = guest.residency.location().unwrap();
+    let mut table = game.common.resident_entities.table.borrow_mut();
+    let uuid = table.resident_uuid(id);
+    let admission = table.admission_order()(id);
+    let section = table.section_entry_order()(id);
+    assert!(table.is_settled(location.owner, guest.residency.identity().unwrap()));
+    use sunrise_sim::join_seq::residency::table::EntityLookup;
+    assert!(matches!(
+        table.entity_lookup(&location.owner.dimension, id, |at| game.locate_server_resident_owner(at)),
+        EntityLookup::Found { location: found, .. } if found == location
+    ));
+    (location, uuid, admission, section)
 }
 
 #[test]
@@ -1334,6 +1581,8 @@ fn measure_mob_cuts(
         assert!(game.entity_ticking_area()(62, 62));
         direct_bench_bodies(game, mobs, stands, cuts);
         let _receivers = (guests != 0).then(|| install_bench_guests(game, guests));
+        game.common.resident_entities.table.borrow_mut().drain();
+        use crate::game::server_side::lan_mobs::{FORCE_GUEST_VIEW_LOAN, GUEST_VIEW_LOANS};
         refresh_counts(legacy, || {
             for _ in 0..WARMUP {
                 game.tick_world(true).unwrap();
@@ -1341,6 +1590,7 @@ fn measure_mob_cuts(
         });
 
         let before = BORROWED_MOB_YIELDS.get();
+        let before_loans = GUEST_VIEW_LOANS.get();
         let mut elapsed = 0.0;
         let counts = refresh_counts(legacy, || {
             let start = Instant::now();
@@ -1358,6 +1608,19 @@ fn measure_mob_cuts(
                 .all(|stand| stand.tick_count == (WARMUP + TICKS) as i32)
         );
         assert_eq!(BORROWED_MOB_YIELDS.get() - before, cuts * TICKS);
+        let loans = GUEST_VIEW_LOANS.get() - before_loans;
+        let expected_loans = guests as usize
+            * TICKS
+            * if FORCE_GUEST_VIEW_LOAN.get() {
+                cuts + 1
+            } else {
+                1
+            };
+        assert_eq!(
+            loans, expected_loans,
+            "K={cuts} expected settled guest views"
+        );
+        println!("K={cuts} guests={guests} loans/tick={}", loans / TICKS);
         if guests != 0 {
             assert_eq!(game.lan_guest_views().len(), guests as usize);
         }
@@ -1403,15 +1666,18 @@ fn measure_mob_projection_cuts() {
     run_with_game_stack(move || {
         mod_platform::testing::with_mods(Arc::from([]), || {
             if mode == "guests" {
-                for guests in [0, 10] {
-                    let first = measure_mob_cuts(1000, 500, 1, false, guests).0;
-                    let mixed = measure_mob_cuts(1000, 500, 500, false, guests).0;
-                    let zero = measure_mob_cuts(1000, 500, 0, false, guests).0;
+                use crate::game::server_side::lan_mobs::FORCE_GUEST_VIEW_LOAN;
+                for legacy_views in [true, false] {
+                    FORCE_GUEST_VIEW_LOAN.set(legacy_views);
+                    let first = measure_mob_cuts(1000, 500, 1, false, 10).0;
+                    let mixed = measure_mob_cuts(1000, 500, 500, false, 10).0;
+                    let zero = measure_mob_cuts(1000, 500, 0, false, 10).0;
                     println!(
-                        "guests={guests} zero us/tick={zero:.2} slope us/cut={:.2}",
+                        "guests=10 legacy_views={legacy_views} zero us/tick={zero:.2} slope us/cut={:.2}",
                         (mixed - first) / 499.0,
                     );
                 }
+                FORCE_GUEST_VIEW_LOAN.set(false);
                 return;
             }
             measure_mob_no_cut_controls();

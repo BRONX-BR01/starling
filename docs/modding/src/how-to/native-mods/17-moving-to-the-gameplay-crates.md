@@ -319,3 +319,7 @@ Run these commands from your mod directory in order; every one must pass with no
 4. `cargo sunrise-mod build` — compiles the mod package and verifies all mixins, bridges, and support modules against the target build (update any `fingerprint` reported with `E_FINGERPRINT` after verifying the target function body).
 
 See also [Repinning native targets for gameplay crates](16-repinning-side-module-targets.md) and [Mixins: `[[native.mixin]]`](../../concepts/native-route/2-mixins.md).
+
+### Parked guest views in later builds
+
+The mob pass can sample a settled parked guest without starting a guest turn. The migration table marks the view collectors and acting-context getters whose replacement slots were removed for this path. Guest-turn, lookup, contact-drain, menu and teleport replacement points still run for real loans. Mods can use entity tick hooks for live reads, living target hooks for target decisions, and item parts for piglin-neutral armor.

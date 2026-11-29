@@ -1729,7 +1729,7 @@ impl crate::game::ServerGame<'_> {
                 dispatch_panic = callback_panic;
                 break;
             }
-            let refreshed_guests = self.lan_guest_views();
+            let refreshed_guests = self.resume_guest_views();
             refresh_guest_slot_index(&mut guest_slots, &guests, &refreshed_guests);
             guests = refreshed_guests;
             guest_ids.clear();

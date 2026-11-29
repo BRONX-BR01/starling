@@ -256,6 +256,7 @@ impl ServerGame<'_> {
     /// `#minecraft:piglin_safe_armor`, once the parts of its item answered
     /// (`ItemPart::makes_piglins_neutral`). An item with no part for it costs one
     /// table lookup.
+    #[inline(always)]
     pub(in crate::game::server_side) fn wearing_gold(&self) -> bool {
         let tag = self
             .common

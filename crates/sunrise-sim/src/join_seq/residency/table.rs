@@ -93,6 +93,16 @@ impl EntityTable {
             lifted: FxHashMap::default(),
         }
     }
+    pub fn is_settled(&self, owner: Owner, identity: Identity) -> bool {
+        self.rows.get(&identity.id).is_some_and(|row| {
+            row.location.owner == owner
+                && row.location.join == identity.join
+                && row.location.source == identity.source
+                && row.details == identity.details
+        }) && !self.extracted.contains_key(&identity.id)
+            && !self.lifted.contains_key(&owner)
+    }
+
     /// Check the current owner and id once, returning its already located value.
     /// The callback must only inspect the supplied owner, not scan other kinds
     /// or dimensions. A missing or mismatched source retires the stale cache row.

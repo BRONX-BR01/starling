@@ -5024,6 +5024,7 @@ impl crate::game::ServerGame<'_> {
         let id = u32::try_from(self.common.player.as_ref()?.entity_id).ok()?;
         Some((uuid, id))
     }
+    #[inline(always)]
     pub fn player_view(&self) -> Option<PlayerView> {
         if self.server.lan_acting_fake {
             return None;
@@ -5092,28 +5093,36 @@ impl crate::game::ServerGame<'_> {
             sleep_timer: self.common.sleep_timer,
             passenger: self.common.riding.is_some(),
             riding_vehicle: self.common.riding,
-            vehicle: self.common.riding.and_then(|id| {
-                if let Some(b) = self.common.entities.boats.iter().find(|b| b.id == id) {
-                    // A boat's box: 1.375 wide and 0.5625 high around its position.
-                    let w = 0.6875;
-                    return Some(sunrise_sim::mobs::Vehicle {
-                        nautilus: false,
-                        bounds: Aabb::new(
-                            Vec3::new(b.position.x - w, b.position.y, b.position.z - w),
-                            Vec3::new(b.position.x + w, b.position.y + 0.5625, b.position.z + w),
-                        ),
-                        velocity: b.velocity,
-                    });
-                }
-                let m = self.common.entities.mobs.iter().find(|m| m.id == id)?;
-                matches!(m.species(), Species::Nautilus | Species::ZombieNautilus).then(|| {
-                    sunrise_sim::mobs::Vehicle {
-                        nautilus: true,
-                        bounds: m.bounds(),
-                        velocity: m.velocity,
-                    }
-                })
-            }),
+            vehicle: self
+                .common
+                .riding
+                .and_then(|id| self.mob_player_vehicle(id)),
+        })
+    }
+    #[inline(always)]
+    pub(in crate::game) fn mob_player_vehicle(
+        &self,
+        id: u32,
+    ) -> Option<sunrise_sim::mobs::Vehicle> {
+        if let Some(b) = self.common.entities.boats.iter().find(|b| b.id == id) {
+            // A boat's box: 1.375 wide and 0.5625 high around its position.
+            let w = 0.6875;
+            return Some(sunrise_sim::mobs::Vehicle {
+                nautilus: false,
+                bounds: Aabb::new(
+                    Vec3::new(b.position.x - w, b.position.y, b.position.z - w),
+                    Vec3::new(b.position.x + w, b.position.y + 0.5625, b.position.z + w),
+                ),
+                velocity: b.velocity,
+            });
+        }
+        let m = self.common.entities.mobs.iter().find(|m| m.id == id)?;
+        matches!(m.species(), Species::Nautilus | Species::ZombieNautilus).then(|| {
+            sunrise_sim::mobs::Vehicle {
+                nautilus: true,
+                bounds: m.bounds(),
+                velocity: m.velocity,
+            }
         })
     }
     pub(in crate::game) fn projectile_hit_landed(
