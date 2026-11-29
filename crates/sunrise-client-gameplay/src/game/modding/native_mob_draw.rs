@@ -90,22 +90,6 @@ pub(in crate::game) fn mob_render<'a>(m: &'a Mob, id: u32, partial: f32) -> MobR
     }
 }
 
-/// Whether `mob` uses a vanilla `HumanoidRenderState` (`HumanoidMobRenderer` subclasses and
-/// players), so its worn armour slots are projected onto [`EntityRenderState`]. Non-humanoids
-/// (cows, horses, creepers, etc.) leave worn equipment empty even if their raw slots hold items.
-pub(in crate::game) fn is_humanoid_mob(mob: &Mob) -> bool {
-    matches!(
-        mob.kind.anim,
-        sunrise_sim::mobs::anim::Anim::Zombie
-            | sunrise_sim::mobs::anim::Anim::Drowned
-            | sunrise_sim::mobs::anim::Anim::ZombieVillager
-            | sunrise_sim::mobs::anim::Anim::Skeleton
-            | sunrise_sim::mobs::anim::Anim::Piglin
-            | sunrise_sim::mobs::anim::Anim::ZombifiedPiglin
-            | sunrise_sim::mobs::anim::Anim::Humanoid { .. }
-    )
-}
-
 /// Project the four humanoid armour equipment slots (`[head, chest, legs, feet]`) into typed
 /// `mod_api::ItemStack`s for [`EntityRenderState`], allocating nothing when all slots are empty.
 ///
@@ -160,7 +144,7 @@ pub fn entity_render_state(m: &Mob, id: u32, partial: f32, camera: DVec3) -> Ent
             .then(|| villager::bed_orientation(m))
             .flatten(),
     };
-    let equipment = if is_humanoid_mob(m) {
+    let equipment = if anim::extracts_humanoid(m) {
         use sunrise_core::equipment_slot::EquipmentSlot;
         let slots = [
             EquipmentSlot::Head,

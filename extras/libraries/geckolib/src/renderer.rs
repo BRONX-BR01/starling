@@ -424,20 +424,22 @@ pub struct GeoEntityRenderer {
     animation_set_id: Option<String>,
     default_animation: Option<String>,
     controller_factory: Option<ControllerFactory>,
-    instances: AnimatableInstanceCache,
+    instances: Arc<AnimatableInstanceCache>,
     tint_rgb: u32,
 }
 
 impl GeoEntityRenderer {
     /// Create a GeckoLib entity renderer referencing a model in [`crate::GeckoLibCache`].
     pub fn new(model_id: impl Into<String>, texture_sprite: impl Into<String>) -> Self {
+        let instances = Arc::new(AnimatableInstanceCache::new());
+        crate::runtime().register_instance_cache(&instances);
         Self {
             model_id: model_id.into(),
             texture_sprite: texture_sprite.into(),
             animation_set_id: None,
             default_animation: None,
             controller_factory: None,
-            instances: AnimatableInstanceCache::new(),
+            instances,
             tint_rgb: 0x00FF_FFFF,
         }
     }
@@ -502,7 +504,7 @@ impl GeoEntityRenderer {
                 |mgr| {
                     crate::runtime()
                         .triggers()
-                        .drain_entity(entity.id, mgr, age);
+                        .drain_entity_matching(entity.id, mgr, age);
                 },
             );
         }
@@ -656,19 +658,21 @@ pub struct GeoBlockRenderer {
     animation_set_id: Option<String>,
     default_animation: Option<String>,
     controller_factory: Option<ControllerFactory>,
-    instances: AnimatableInstanceCache,
+    instances: Arc<AnimatableInstanceCache>,
     tint_rgb: u32,
 }
 
 impl GeoBlockRenderer {
     pub fn new(model_id: impl Into<String>, texture_sprite: impl Into<String>) -> Self {
+        let instances = Arc::new(AnimatableInstanceCache::new());
+        crate::runtime().register_instance_cache(&instances);
         Self {
             model_id: model_id.into(),
             texture_sprite: texture_sprite.into(),
             animation_set_id: None,
             default_animation: None,
             controller_factory: None,
-            instances: AnimatableInstanceCache::new(),
+            instances,
             tint_rgb: 0x00FF_FFFF,
         }
     }
@@ -773,7 +777,7 @@ pub struct GeoItemRenderer {
     default_animation: Option<String>,
     syncable_id: Option<String>,
     controller_factory: Option<ControllerFactory>,
-    instances: AnimatableInstanceCache,
+    instances: Arc<AnimatableInstanceCache>,
 }
 
 impl GeoItemRenderer {
@@ -786,6 +790,8 @@ impl GeoItemRenderer {
         bake_ctx: &dyn SpecialModelBakeContext,
     ) -> Result<Self, String> {
         let baked = BakedSpecialGeoModel::bake(&model, texture_sprite, bake_ctx)?;
+        let instances = Arc::new(AnimatableInstanceCache::new());
+        crate::runtime().register_instance_cache(&instances);
         Ok(Self {
             model,
             baked,
@@ -793,7 +799,7 @@ impl GeoItemRenderer {
             default_animation,
             syncable_id: None,
             controller_factory: None,
-            instances: AnimatableInstanceCache::new(),
+            instances,
         })
     }
 
@@ -889,12 +895,13 @@ impl mod_api::SpecialModelRenderer for GeoItemRenderer {
 
 /// Decoded subset of vanilla's `minecraft:equippable` component used by
 /// `HumanoidArmorLayer.shouldRender(equippable, slot)` and GeckoLib's `StackForRender.find`.
-struct EquippableData {
-    slot: String,
-    asset_id: Option<String>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EquippableData {
+    pub(crate) slot: String,
+    pub(crate) asset_id: Option<String>,
 }
 
-struct EquippableComponent;
+pub(crate) struct EquippableComponent;
 
 impl mod_api::Component for EquippableComponent {
     type Value = EquippableData;
@@ -934,11 +941,29 @@ impl mod_api::Component for EquippableComponent {
     }
 }
 
+/// Resolve the effective `minecraft:equippable` component for `stack`: explicit removal
+/// (`!minecraft:equippable`) yields `None`, explicit patch override wins, otherwise falls back
+/// to the item's default component cached on `default_components_bound`.
+fn effective_equippable(stack: &mod_api::ItemStack) -> Option<EquippableData> {
+    use mod_api::Component;
+    if let Some(components) = stack.components() {
+        let patch = components.as_nbt();
+        if patch.contains_key(&mod_api::JavaString::from("!minecraft:equippable")) {
+            return None;
+        }
+        if let Some(tag) = patch.get(&mod_api::JavaString::from("minecraft:equippable")) {
+            return EquippableComponent.decode(tag);
+        }
+    }
+    crate::runtime().default_equippable(stack.item())
+}
+
 /// Vanilla `HumanoidArmorLayer.shouldRender(equippable, slot)` gate mirrored by GeckoLib's
-/// `GeoArmorRenderer.StackForRender.find`: requires `minecraft:equippable` with a matching
-/// equipment slot name (`head`/`chest`/`legs`/`feet`) and a non-empty `asset_id`.
+/// `GeoArmorRenderer.StackForRender.find`: requires effective `minecraft:equippable` (item
+/// default plus patch) with a matching equipment slot name (`head`/`chest`/`legs`/`feet`) and
+/// a non-empty `asset_id`.
 fn slot_matches_equippable(stack: &mod_api::ItemStack, slot: ArmorLayerSlot) -> bool {
-    let Some(eq) = stack.get(&EquippableComponent) else {
+    let Some(eq) = effective_equippable(stack) else {
         return false;
     };
     let expected = match slot {
@@ -993,6 +1018,7 @@ impl GeoArmorLayer {
     ) -> Self {
         let instances = Arc::new(AnimatableInstanceCache::new());
         crate::runtime().register_instance_cache(&instances);
+        crate::runtime().register_armor_item(item);
         Self {
             slot,
             item,
@@ -1370,7 +1396,7 @@ mod tests {
                         .triggerable_anim("cast", RawAnimation::begin().then_play("cast")),
                 ]
             })),
-            instances: AnimatableInstanceCache::new(),
+            instances: Arc::new(AnimatableInstanceCache::new()),
         };
 
         // Trigger only stack #101, not stack #202.
@@ -1591,6 +1617,67 @@ mod tests {
             .unwrap();
         assert_eq!(draw3.quads, 0);
         assert!(stock3.drawn.is_empty());
+
+        // 5. Real vanilla armour stack whose `minecraft:equippable` lives ONLY in item defaults
+        //    (not patched by hand onto the ItemStack): once defaults are bound, the plain stack
+        //    draws GeckoLib armour, and an explicit `!minecraft:equippable` removal suppresses it.
+        let vanilla_chest = mod_api::__private::parts_installation::item_key(99);
+        let vanilla_layer = GeoArmorLayer::new(
+            ArmorLayerSlot::Chest,
+            vanilla_chest,
+            "mymod:armor/dragon_armor",
+            "mymod:armor/dragon_armor",
+        );
+        crate::runtime().refresh_armor_defaults_with(|item| {
+            (item == vanilla_chest).then(|| {
+                use mod_api::Component;
+                EquippableComponent.encode(EquippableData {
+                    slot: "chest".to_owned(),
+                    asset_id: Some("minecraft:iron".to_owned()),
+                })
+            })
+        });
+        let plain_vanilla_stack = mod_api::ItemStack::of(vanilla_chest);
+        assert!(plain_vanilla_stack.components().is_none());
+        let mut draw_vanilla = CountingDraw::default();
+        let mut stock_vanilla = CountingStock::hiding_all(ArmorLayerSlot::Chest);
+        vanilla_layer
+            .submit(
+                &make_state(Some(plain_vanilla_stack)),
+                None,
+                &mut draw_vanilla,
+                &mut stock_vanilla,
+            )
+            .unwrap();
+        assert!(
+            draw_vanilla.quads > 0,
+            "plain armour stack with default minecraft:equippable must draw GeckoLib armour"
+        );
+        assert!(stock_vanilla.drawn.is_empty());
+
+        // Explicitly removing `minecraft:equippable` (`!minecraft:equippable`) overrides the default.
+        let mut stripped_stack = mod_api::ItemStack::of(vanilla_chest);
+        let mut removal_patch = mod_api::Compound::new();
+        removal_patch.insert(
+            mod_api::JavaString::from("!minecraft:equippable"),
+            mod_api::Tag::Compound(mod_api::Compound::new()),
+        );
+        stripped_stack.apply_components(&removal_patch).unwrap();
+        let mut draw_stripped = CountingDraw::default();
+        let mut stock_stripped = CountingStock::hiding_all(ArmorLayerSlot::Chest);
+        vanilla_layer
+            .submit(
+                &make_state(Some(stripped_stack)),
+                None,
+                &mut draw_stripped,
+                &mut stock_stripped,
+            )
+            .unwrap();
+        assert_eq!(
+            draw_stripped.quads, 0,
+            "!minecraft:equippable removal must suppress GeckoLib armour even with item default"
+        );
+        assert_eq!(stock_stripped.drawn.len(), 3);
     }
 
     #[test]
@@ -1643,7 +1730,14 @@ mod tests {
             r#"{
               "format_version": "1.8.0",
               "animations": {
-                "pulse": { "animation_length": 1.0, "bones": { "armorBody": { "position": [0, 16, 0] } } }
+                "pulse": { "animation_length": 1.0, "bones": { "armorBody": { "position": [0, 16, 0] } } },
+                "glow": {
+                  "animation_length": 1.0,
+                  "bones": {
+                    "armorHead": { "position": [0, 16, 0] },
+                    "armorBody": { "position": [0, 16, 0] }
+                  }
+                }
               }
             }"#,
         )
@@ -1655,6 +1749,12 @@ mod tests {
             .cache()
             .insert_animations("mymod:armor/multi_anims", Arc::new(anims));
 
+        let entity_renderer = GeoEntityRenderer::new("mymod:armor/multi", "mymod:armor/multi")
+            .with_controllers("mymod:armor/multi_anims", || {
+                vec![AnimationController::new("body_ctrl", 0, |_| {
+                    PlayState::Stop
+                })]
+            });
         let head_layer = GeoArmorLayer::new(
             ArmorLayerSlot::Head,
             head_item,
@@ -1662,9 +1762,10 @@ mod tests {
             "mymod:armor/multi",
         )
         .with_controllers("mymod:armor/multi_anims", || {
-            vec![AnimationController::new("head_ctrl", 0, |_| {
-                PlayState::Stop
-            })]
+            vec![
+                AnimationController::new("head_ctrl", 0, |_| PlayState::Stop)
+                    .triggerable_anim("glow", RawAnimation::begin().then_play("glow")),
+            ]
         });
         let chest_layer = GeoArmorLayer::new(
             ArmorLayerSlot::Chest,
@@ -1675,7 +1776,8 @@ mod tests {
         .with_controllers("mymod:armor/multi_anims", || {
             vec![
                 AnimationController::new("chest_ctrl", 0, |_| PlayState::Stop)
-                    .triggerable_anim("pulse", RawAnimation::begin().then_play("pulse")),
+                    .triggerable_anim("pulse", RawAnimation::begin().then_play("pulse"))
+                    .triggerable_anim("glow", RawAnimation::begin().then_play("glow")),
             ]
         });
 
@@ -1691,31 +1793,36 @@ mod tests {
             .unwrap();
             s
         };
-        let state: mod_api::EntityRenderState = mod_api::__private::built::EntityRenderState {
-            id: 777,
-            partial: 0.0,
-            age: 10.0,
-            yaw: 0.0,
-            pitch: 0.0,
-            position: [0.0; 3],
-            size: [0.6, 1.8],
-            eye_height: 1.62,
-            distance_to_camera_sq: 1.0,
-            living: None,
-            tnt_fuse: None,
-            orb_value: None,
-            painting: None,
-            item_frame: None,
-            attachments: None,
-            equipment: Some(Box::new([
-                Some(make_piece(head_item, "head")),
-                Some(make_piece(chest_item, "chest")),
-                None,
-                None,
-            ])),
-        }
-        .into();
+        let make_state_at = |age: f32| -> mod_api::EntityRenderState {
+            mod_api::__private::built::EntityRenderState {
+                id: 777,
+                partial: 0.0,
+                age,
+                yaw: 0.0,
+                pitch: 0.0,
+                position: [0.0; 3],
+                size: [0.6, 1.8],
+                eye_height: 1.62,
+                distance_to_camera_sq: 1.0,
+                living: None,
+                tnt_fuse: None,
+                orb_value: None,
+                painting: None,
+                item_frame: None,
+                attachments: None,
+                equipment: Some(Box::new([
+                    Some(make_piece(head_item, "head")),
+                    Some(make_piece(chest_item, "chest")),
+                    None,
+                    None,
+                ])),
+            }
+            .into()
+        };
+        let state = make_state_at(10.0);
 
+        // 1a. Named trigger for "chest_ctrl" passes through GeoEntityRenderer and head_layer
+        //     untouched and drives chest_layer.
         crate::runtime().triggers().push_entity(
             777,
             crate::network::PendingAnimCommand::Trigger {
@@ -1723,8 +1830,10 @@ mod tests {
                 anim_name: "pulse".into(),
             },
         );
+        let mut entity_draw = RecordingDraw::default();
         let mut head_draw = RecordingDraw::default();
         let mut chest_draw = RecordingDraw::default();
+        mod_api::EntityRenderer::submit(&entity_renderer, &state, &mut entity_draw).unwrap();
         head_layer
             .submit(&state, None, &mut head_draw, &mut NoopStock)
             .unwrap();
@@ -1733,16 +1842,68 @@ mod tests {
             .unwrap();
         assert!(
             chest_draw.max_y >= 0.99,
-            "trigger addressed to chest_ctrl must drive armorBody translation (+16/16 = 1.0) after head_layer runs, got {}",
+            "trigger addressed to chest_ctrl must drive armorBody translation (+16/16 = 1.0) after entity_renderer + head_layer run, got {}",
             chest_draw.max_y
         );
 
-        // 2. Client level unload clears registered armour instance caches.
-        assert_eq!(head_layer.instances.len(), 1);
-        crate::runtime().clear_instance_caches();
+        // 1b. Unnamed broadcast (`controller_name: None`) reaches EVERY layer that owns a matching
+        //     triggerable animation on the same tick, and unowned named commands are dropped on
+        //     the next tick instead of queuing forever.
+        let state_b = make_state_at(12.0);
+        crate::runtime().triggers().push_entity(
+            777,
+            crate::network::PendingAnimCommand::Trigger {
+                controller_name: None,
+                anim_name: "glow".into(),
+            },
+        );
+        crate::runtime().triggers().push_entity(
+            777,
+            crate::network::PendingAnimCommand::Trigger {
+                controller_name: Some("nonexistent_ctrl".into()),
+                anim_name: "pulse".into(),
+            },
+        );
+        let mut head_b = RecordingDraw::default();
+        let mut chest_b = RecordingDraw::default();
+        head_layer
+            .submit(&state_b, None, &mut head_b, &mut NoopStock)
+            .unwrap();
+        chest_layer
+            .submit(&state_b, None, &mut chest_b, &mut NoopStock)
+            .unwrap();
         assert!(
-            head_layer.instances.is_empty(),
-            "client_level_unload must clear registered armour instance caches"
+            head_b.max_y >= 0.99 && chest_b.max_y >= 0.99,
+            "unnamed broadcast must reach both head_layer ({}) and chest_layer ({})",
+            head_b.max_y,
+            chest_b.max_y
+        );
+        let state_next = make_state_at(13.0);
+        head_layer
+            .submit(
+                &state_next,
+                None,
+                &mut RecordingDraw::default(),
+                &mut NoopStock,
+            )
+            .unwrap();
+        assert_eq!(
+            crate::runtime().triggers().pending_entity_count(777),
+            0,
+            "expired broadcast and unowned named commands must be dropped on the next tick"
+        );
+
+        // 2. Client level unload clears registered caches on a scoped runtime (without touching
+        //    the process-global runtime used by parallel tests).
+        let scoped_rt = crate::GeckoLibRuntime::new();
+        let scoped_cache = Arc::new(AnimatableInstanceCache::new());
+        scoped_rt.register_instance_cache(&scoped_cache);
+        scoped_cache.manager_for(777, |_| {});
+        assert_eq!(scoped_cache.len(), 1);
+        scoped_rt.clear_instance_caches();
+        assert!(
+            scoped_cache.is_empty(),
+            "client_level_unload must clear registered instance caches"
         );
 
         // 3. A panicking controller factory must not poison AnimatableInstanceCache.
