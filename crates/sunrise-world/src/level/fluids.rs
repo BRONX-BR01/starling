@@ -1546,9 +1546,9 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn the_pruned_slope_search_matches_the_unpruned_one() {
-        use super::super::tests::{World, fixture};
-        let f = fixture().expect("prepared resources");
-        let mut w = World::new(f);
+        use super::super::tests::{World, isolated_fixture};
+        let f = isolated_fixture();
+        let mut w = World::new(&f);
         let oil = mod_fluid("slope_search", 5);
         let mut distances = std::collections::BTreeSet::new();
         for seed in 0..400u64 {
