@@ -223,7 +223,7 @@ empty bucket fills to that item from any fluid handler, with the bucket's fill s
 back into one. An item no item has, or the game's bucket of another fluid such as `minecraft:water_bucket`, is no
 bucket of it. A fluid tag under `tags/fluid/`, in any namespace, may name a `world` fluid and its flowing form;
 the tag then loads, but a mod fluid has no bit in vanilla's fluid masks, so even in `minecraft:water` it matches no
-world generation predicate and changes no entity movement (#7383). A fluid file may also state NeoForge's
+world generation predicate and changes no entity movement. A fluid file may also state NeoForge's
 `FluidType` numbers, which other mods read through `FluidTypeProperties`: `temperature` and `density` (any signed
 32-bit integer, defaults 300 and 1000), `viscosity` (0 or more, default 1000) and `light_level` (0 to 15, default 0,
 whether or not the fluid has a block). A file without `world` declares no
