@@ -122,8 +122,8 @@ The shared interpolation defaults also compile with `glsl-in` alone, without nee
 SPIR-V or WGSL frontend to enable them.
 The HLSL backend's texture-sampling offset cast preserves the offset's scalar or vector width,
 including `int` for 1D and `int3` for 3D textures instead of always using `int2`.
-The GLSL frontend also bounds live parser recursion, array-dimension chains and HIR expression
-tree height (longest operand dependency path, checked before recursive lowering) to
+The GLSL frontend also bounds live parser recursion, the nesting depth of array and struct types
+(arrays of arrays, and structs whose members are earlier structs), and HIR expression tree height (longest operand dependency path, checked before recursive lowering) to
 `MAX_RECURSION_DEPTH` (200, matching the vendored WGSL parser's stack-safety precedent), returning
 a source-located `ErrorKind::RecursionLimitExceeded` instead of overflowing the stack.
 
