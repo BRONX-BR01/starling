@@ -428,11 +428,16 @@ fn a_loot_function_lists_the_loot_datas_item_tags() {
         },
     );
     let id = |text: &str| mod_api::Identifier::parse(text).unwrap();
-    assert_eq!(
-        *seen.lock().unwrap(),
-        [(
-            Some(vec![id("lists:sticks")]),
-            Some(vec![id("lists:empty"), id("lists:sticks")])
-        )]
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "the function ran once");
+    // The engine's own convention tags (`c:`) list beside the pack's, so assert the pack's.
+    let (stick_tags, names) = (seen[0].0.as_ref().unwrap(), seen[0].1.as_ref().unwrap());
+    assert!(stick_tags.contains(&id("lists:sticks")), "{stick_tags:?}");
+    assert!(!stick_tags.contains(&id("lists:empty")), "{stick_tags:?}");
+    assert!(names.contains(&id("lists:sticks")), "{names:?}");
+    assert!(names.contains(&id("lists:empty")), "{names:?}");
+    assert!(
+        names.iter().all(|name| !name.to_string().contains("Bad")),
+        "a file name that is not an identifier is skipped: {names:?}"
     );
 }
