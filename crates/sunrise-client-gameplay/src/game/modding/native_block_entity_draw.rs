@@ -644,6 +644,10 @@ pub struct BlockEntityDraw<'v> {
     /// in the vertex stream those paths and their spans already cover.
     prepared: bool,
     records: Vec<PreparedRecord>,
+    /// World block entities pose eligible items on the GPU (`entity_skin`) through
+    /// their draw transform instead of copying and rotating item vertices on the CPU.
+    skinned_items: bool,
+    items: Vec<KeptItem>,
     /// Device-derived vertex and index capacity for the combined entity batch.
     quad_capacity: sunrise_client::gfx::EntityQuadCapacity,
     /// Complete quads already reserved by other draw sources in the same combined batch.
@@ -749,6 +753,9 @@ impl PlacementLight<'_> {
 
 struct PreparedRecord {
     at: usize,
+    /// `BlockEntityDraw::spins.len()` when this record was deferred: if baked back into CPU
+    /// vertices, only later spin transitions shift by the baked vertex count.
+    spins_len: usize,
     slot: u32,
     generation: u64,
     pose: Mat4,
@@ -756,6 +763,43 @@ struct PreparedRecord {
     light: u32,
     /// Drawn under `crumbling`: its baked vertices join `crumbled`.
     crumbling: bool,
+    spin: Option<Spin>,
+}
+
+/// One GPU-skinned item deferred from `native_draw_item` / `native_draw_prepared_item` and
+/// replayed through `entity_skin` with its current pose (including any active `spin`).
+struct KeptItem {
+    state: sunrise_client::item_render::ItemRenderState,
+    pose: Mat4,
+    light: u32,
+    unlit: bool,
+    spin: Option<Spin>,
+    quads: usize,
+}
+
+/// Remove zero-length and redundant spin transitions after deferred draws have been separated
+/// from `vertices`, so a block entity whose spun parts are all GPU-posed keeps `spins` empty.
+fn compact_spins(spins: &mut Vec<(usize, Option<Spin>)>, vertices_len: usize) {
+    if spins.is_empty() {
+        return;
+    }
+    let mut out = Vec::with_capacity(spins.len());
+    let mut active: Option<Spin> = None;
+    let mut i = 0;
+    while i < spins.len() {
+        let at = spins[i].0.min(vertices_len);
+        let mut next = spins[i].1;
+        while i + 1 < spins.len() && spins[i + 1].0.min(vertices_len) == at {
+            i += 1;
+            next = spins[i].1;
+        }
+        if at < vertices_len && next != active {
+            out.push((at, next));
+            active = next;
+        }
+        i += 1;
+    }
+    *spins = out;
 }
 
 /// Instance tint in the same bytes the CPU vertex colour uses.
@@ -922,6 +966,8 @@ impl<'v> BlockEntityDraw<'v> {
             lit: Vec::new(),
             prepared: false,
             records: Vec::new(),
+            skinned_items: false,
+            items: Vec::new(),
             quad_capacity: sunrise_client::gfx::EntityQuadCapacity::default_device(),
             reserved_quads: 0,
             nested: false,
@@ -966,18 +1012,22 @@ impl<'v> BlockEntityDraw<'v> {
         self.view.animation_time = time;
         self
     }
-    fn spinning(&self) -> bool {
-        self.spins.last().is_some_and(|(_, spin)| spin.is_some())
+    fn active_spin(&self) -> Option<Spin> {
+        self.spins.last().and_then(|(_, spin)| *spin)
     }
 
-    /// Record a prepared copy at the current vertex, unless this draw is CPU-only or spinning,
-    /// or the cracked block's overlay needs the model's vertices.
+    fn spinning(&self) -> bool {
+        self.active_spin().is_some()
+    }
+
+    /// Record a prepared copy at the current vertex, unless this draw is CPU-only,
+    /// level-lit, unlit, or the cracked block's overlay needs the model's vertices.
     fn defer_model(&mut self, slot: u32, generation: u64, tint: u32) -> bool {
         self.defer_model_at(slot, generation, self.pose(), tint, self.light)
     }
 
     /// Record a prepared copy with an explicit pose and light, unless this draw is CPU-only,
-    /// spinning, level-lit or unlit.
+    /// level-lit, unlit, or cracked.
     pub(in crate::game) fn defer_model_at(
         &mut self,
         slot: u32,
@@ -987,7 +1037,6 @@ impl<'v> BlockEntityDraw<'v> {
         light: u32,
     ) -> bool {
         if !self.prepared
-            || self.spinning()
             || self.level_lit
             || self.unlit
             || (self.crumbling && self.crumbling_stage.is_some())
@@ -996,12 +1045,14 @@ impl<'v> BlockEntityDraw<'v> {
         }
         self.records.push(PreparedRecord {
             at: self.vertices.len(),
+            spins_len: self.spins.len(),
             slot,
             generation,
             pose,
             tint,
             light,
             crumbling: self.crumbling,
+            spin: self.active_spin(),
         });
         true
     }
@@ -1028,7 +1079,8 @@ impl<'v> BlockEntityDraw<'v> {
                 record.tint,
             );
             let count = extra.len();
-            for (at, _) in &mut self.spins {
+            let shift_from = record.spins_len.min(self.spins.len());
+            for (at, _) in &mut self.spins[shift_from..] {
                 if *at >= record.at {
                     *at += count;
                 }
@@ -1058,32 +1110,47 @@ impl<'v> BlockEntityDraw<'v> {
         }
     }
 
+    fn push_instances_slice(
+        records: &[PreparedRecord],
+        base_vertex: usize,
+        max_local_vertex: usize,
+        time: f64,
+        origin: DVec3,
+        camera: DVec3,
+        out: &mut Vec<sunrise_client::gfx::PreparedModelDraw>,
+    ) {
+        out.extend(records.iter().map(|record| {
+            let pose = record
+                .spin
+                .map_or(record.pose, |s| s.turn(time) * record.pose);
+            let mut instance = prepared_instance(pose, origin, camera, record.tint, record.light);
+            instance.tint[3] = (record.tint >> 24) as f32 / 255.0;
+            sunrise_client::gfx::PreparedModelDraw {
+                cpu_vertices: (base_vertex + record.at.min(max_local_vertex)) as u32,
+                generation: record.generation,
+                slot: record.slot,
+                instance,
+            }
+        }));
+    }
+
+    #[cfg(test)]
     fn push_instances(
         &mut self,
         origin: DVec3,
         camera: DVec3,
         out: &mut Vec<sunrise_client::gfx::PreparedModelDraw>,
     ) {
-        out.extend(
-            self.records
-                .drain(..)
-                .map(|record| sunrise_client::gfx::PreparedModelDraw {
-                    cpu_vertices: record.at as u32,
-                    generation: record.generation,
-                    slot: record.slot,
-                    instance: {
-                        let mut instance = prepared_instance(
-                            record.pose,
-                            origin,
-                            camera,
-                            record.tint,
-                            record.light,
-                        );
-                        instance.tint[3] = (record.tint >> 24) as f32 / 255.0;
-                        instance
-                    },
-                }),
+        Self::push_instances_slice(
+            &self.records,
+            0,
+            self.vertices.len(),
+            self.view.animation_time,
+            origin,
+            camera,
+            out,
         );
+        self.records.clear();
     }
     /// The vertices drawn in a level-less frame, with those it was made with first.
     pub fn into_vertices(self) -> Vec<Vertex> {
@@ -1572,6 +1639,11 @@ struct KeptEntry {
     lit: Vec<LitElement>,
     /// The vertex ranges drawn under `BlockEntityDraw::crumbling`, from the start of `vertices`.
     crumbled: Vec<(usize, usize)>,
+    /// GPU-skinned items replayed through `entity_skin` with their current draw transform.
+    items: Vec<KeptItem>,
+    /// Prepared standalone model instances replayed through `prepared_model_draws` with their
+    /// current draw transform (`at` is local to `vertices`).
+    records: Vec<PreparedRecord>,
 }
 
 /// Geometry mods kept (`BlockEntityDraw::keep`), by position. As
@@ -1609,6 +1681,7 @@ impl KeptGeometry {
         entry.used = now;
         Some(entry)
     }
+    #[allow(clippy::too_many_arguments)]
     fn keep(
         &mut self,
         pos: [i32; 3],
@@ -1619,6 +1692,8 @@ impl KeptGeometry {
         spins: Vec<(usize, Option<Spin>)>,
         lit: Vec<LitElement>,
         crumbled: Vec<(usize, usize)>,
+        items: Vec<KeptItem>,
+        records: Vec<PreparedRecord>,
         now: i64,
     ) -> &mut KeptEntry {
         use std::collections::hash_map::Entry;
@@ -1631,6 +1706,8 @@ impl KeptGeometry {
             spins,
             lit,
             crumbled,
+            items,
+            records,
         };
         let entry = match self.entries.entry(pos) {
             Entry::Vacant(slot) => slot.insert(entry),
@@ -1646,6 +1723,8 @@ impl KeptGeometry {
     }
 
     /// Place the kept draw if its inputs still match; only a miss asks for bounds and submits.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     fn render<'v>(
         &mut self,
         pos: [i32; 3],
@@ -1660,46 +1739,86 @@ impl KeptGeometry {
         visible: impl FnOnce([f32; 6], usize) -> bool,
         submit: impl FnOnce(&mut BlockEntityDraw<'v>),
     ) {
+        self.render_with_deferred(
+            pos,
+            key,
+            revision,
+            draw,
+            origin,
+            level,
+            crack,
+            overlay,
+            bounds,
+            visible,
+            submit,
+            |_, _, _, _| {},
+            |_, _| true,
+        );
+    }
+
+    /// [`Self::render`] with callbacks for deferred GPU-skinned items and prepared model records.
+    #[allow(clippy::too_many_arguments)]
+    fn render_with_deferred<'v>(
+        &mut self,
+        pos: [i32; 3],
+        key: KeptKey,
+        revision: ModRevision,
+        draw: &mut BlockEntityDraw<'v>,
+        origin: Vec3,
+        level: &LevelLight<'_>,
+        crack: Option<(u8, Option<[f32; 2]>)>,
+        overlay: &mut Vec<Vertex>,
+        bounds: impl FnOnce() -> [f32; 6],
+        visible: impl FnOnce([f32; 6], usize) -> bool,
+        submit: impl FnOnce(&mut BlockEntityDraw<'v>),
+        replay_hit: impl FnOnce(&mut BlockEntityDraw<'v>, usize, &[KeptItem], &[PreparedRecord]),
+        replay_miss_items: impl FnOnce(&mut BlockEntityDraw<'v>, &[KeptItem]) -> bool,
+    ) {
         let start = draw.vertices.len();
         let sprite = crack.and_then(|(_, sprite)| sprite);
         if let Some(entry) = self.get(pos, key, revision, draw.view.game_time) {
             if visible(entry.bounds, start) {
-                let take = entry
-                    .vertices
-                    .len()
-                    .min(draw.quad_scope().remaining_quads().saturating_mul(4))
-                    / 4
-                    * 4;
-                if entry.spins.is_empty() {
-                    draw.vertices
-                        .extend(entry.vertices[..take].iter().map(|v| Vertex {
-                            pos: (Vec3::from_array(v.pos) + origin).to_array(),
-                            ..*v
-                        }));
-                    draw.quad_scope().retain_valid_since(start);
-                } else {
-                    draw.vertices.extend_from_slice(&entry.vertices[..take]);
-                    place_geometry(
-                        &mut draw.vertices[start..],
-                        &entry.spins,
-                        draw.view.animation_time,
-                        origin,
-                        (!entry.lit.is_empty()).then_some(PlacementLight {
-                            elements: &entry.lit,
-                            level,
-                            pass: LightPass::Retained,
-                        }),
-                    );
-                    draw.quad_scope().retain_valid_since(start);
+                if !entry.vertices.is_empty() {
+                    let take = entry
+                        .vertices
+                        .len()
+                        .min(draw.quad_scope().remaining_quads().saturating_mul(4))
+                        / 4
+                        * 4;
+                    if entry.spins.is_empty() {
+                        draw.vertices
+                            .extend(entry.vertices[..take].iter().map(|v| Vertex {
+                                pos: (Vec3::from_array(v.pos) + origin).to_array(),
+                                ..*v
+                            }));
+                        draw.quad_scope().retain_valid_since(start);
+                    } else {
+                        draw.vertices.extend_from_slice(&entry.vertices[..take]);
+                        place_geometry(
+                            &mut draw.vertices[start..],
+                            &entry.spins,
+                            draw.view.animation_time,
+                            origin,
+                            (!entry.lit.is_empty()).then_some(PlacementLight {
+                                elements: &entry.lit,
+                                level,
+                                pass: LightPass::Retained,
+                            }),
+                        );
+                        draw.quad_scope().retain_valid_since(start);
+                    }
+                    if let Some(sprite) = sprite {
+                        crack_overlay(
+                            &draw.vertices[start..],
+                            &entry.crumbled,
+                            origin,
+                            sprite,
+                            overlay,
+                        );
+                    }
                 }
-                if let Some(sprite) = sprite {
-                    crack_overlay(
-                        &draw.vertices[start..],
-                        &entry.crumbled,
-                        origin,
-                        sprite,
-                        overlay,
-                    );
+                if !entry.items.is_empty() || !entry.records.is_empty() {
+                    replay_hit(draw, start, &entry.items, &entry.records);
                 }
             }
             return;
@@ -1721,11 +1840,13 @@ impl KeptGeometry {
         draw.crumbled.clear();
         draw.lit.clear();
         draw.records.clear();
+        draw.items.clear();
         submit(draw);
         // Offsets in the shared scratch draw become local to this block's vertices.
         for (at, _) in &mut draw.spins {
             *at -= start;
         }
+        compact_spins(&mut draw.spins, draw.vertices.len() - start);
         for e in &mut draw.lit {
             e.start -= start;
             e.end -= start;
@@ -1734,10 +1855,19 @@ impl KeptGeometry {
             *from -= start;
             *to -= start;
         }
+        for r in &mut draw.records {
+            r.at -= start;
+        }
+        let items = std::mem::take(&mut draw.items);
+        let items_complete = if items.is_empty() {
+            true
+        } else {
+            replay_miss_items(draw, &items)
+        };
         // The scope drops quads only once it is full, so a draw that leaves room dropped none:
         // only a complete extraction is retained. A full one may have been cut short, and a
         // later frame with more room must extract it again.
-        let complete = draw.quad_scope().has_room();
+        let complete = draw.quad_scope().has_room() && items_complete;
         let vertices = &mut draw.vertices[start..];
         let (spins, lit, crumbled, cached) = if draw.kept && complete {
             // Keep the intrinsic floors, not the sampled light written into the frame.
@@ -1750,6 +1880,8 @@ impl KeptGeometry {
                 std::mem::take(&mut draw.spins),
                 std::mem::take(&mut draw.lit),
                 std::mem::take(&mut draw.crumbled),
+                items,
+                std::mem::take(&mut draw.records),
                 draw.view.game_time,
             );
             (
@@ -1762,19 +1894,21 @@ impl KeptGeometry {
             self.forget(pos);
             (&draw.spins, &draw.lit, &draw.crumbled, None)
         };
-        place_geometry(
-            vertices,
-            spins,
-            draw.view.animation_time,
-            origin,
-            (!lit.is_empty()).then_some(PlacementLight {
-                elements: lit,
-                level,
-                pass: LightPass::Fresh(cached),
-            }),
-        );
-        if let Some(sprite) = sprite {
-            crack_overlay(vertices, crumbled, origin, sprite, overlay);
+        if !vertices.is_empty() {
+            place_geometry(
+                vertices,
+                spins,
+                draw.view.animation_time,
+                origin,
+                (!lit.is_empty()).then_some(PlacementLight {
+                    elements: lit,
+                    level,
+                    pass: LightPass::Fresh(cached),
+                }),
+            );
+            if let Some(sprite) = sprite {
+                crack_overlay(vertices, crumbled, origin, sprite, overlay);
+            }
         }
     }
 
@@ -2037,6 +2171,8 @@ impl crate::game::ClientGame<'_> {
                     self.client.standalone_geometry.generation(),
                 ),
                 records: Vec::new(),
+                skinned_items: explicit_view.is_none() && self.skinning(),
+                items: Vec::new(),
                 quad_capacity: self.entity_quad_capacity(),
                 reserved_quads: self.entity_batch_reserved_quads(),
                 nested: false,
@@ -2075,7 +2211,7 @@ impl crate::game::ClientGame<'_> {
                 };
                 let id = BlockStateId(state);
                 let block = || &*self.common.res.facts().get(id).name;
-                kept.render(
+                kept.render_with_deferred(
                     pos,
                     key,
                     entity.revision(),
@@ -2118,6 +2254,15 @@ impl crate::game::ClientGame<'_> {
                         self.api_block_entity_submit(pos, block(), id, entity, draw);
                         self.finish_prepared_draw(draw, corner, camera);
                     },
+                    |draw, start, items, records| {
+                        if !items.is_empty() {
+                            self.replay_kept_items(draw, origin, items);
+                        }
+                        if !records.is_empty() {
+                            self.replay_kept_records(draw, start, origin, corner, camera, records);
+                        }
+                    },
+                    |draw, items| self.replay_kept_items(draw, origin, items),
                 );
             }
             *out = draw.vertices;
@@ -2144,15 +2289,12 @@ impl crate::game::ClientGame<'_> {
         room
     }
 
-    /// Keep, spin, or no renderer bakes every copy into the vertex span.
-    /// Otherwise copies that fit the instance buffer are staged, and the rest are
-    /// baked at their own cut so they stay after the instanced prefix.
+    /// Stage prepared copies that fit the instance buffer with their current draw transform
+    /// (including any active `spin`), baking any overflow or renderer-less copies into CPU
+    /// vertices. When `draw.kept` is set, the staged records stay in `draw.records` for
+    /// `KeptGeometry` to retain and replay on subsequent frames.
     fn finish_prepared_draw(&self, draw: &mut BlockEntityDraw, origin: DVec3, camera: DVec3) {
         if draw.records.is_empty() {
-            return;
-        }
-        if draw.kept || !draw.spins.is_empty() {
-            draw.bake_recorded(&self.client.standalone_geometry.slots);
             return;
         }
         let already = self.client.prepared_model_draws.borrow().len() as u64;
@@ -2166,14 +2308,153 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         let overflow = (room < draw.records.len()).then(|| draw.records.split_off(room));
-        draw.push_instances(
+        BlockEntityDraw::push_instances_slice(
+            &draw.records,
+            0,
+            draw.vertices.len(),
+            draw.view.animation_time,
             origin,
             camera,
             &mut self.client.prepared_model_draws.borrow_mut(),
         );
         if let Some(overflow) = overflow {
+            let retained = if draw.kept {
+                std::mem::take(&mut draw.records)
+            } else {
+                draw.records.clear();
+                Vec::new()
+            };
             draw.records = overflow;
             draw.bake_recorded(&self.client.standalone_geometry.slots);
+            draw.records = retained;
+        } else if !draw.kept {
+            draw.records.clear();
+        }
+    }
+
+    /// Replay deferred items through `entity_skin` with their current draw transform
+    /// (camera-relative `origin` composed with any active `spin`), falling back to the CPU
+    /// path if skinning is inactive on this frame. Returns `true` when every item fit the
+    /// combined entity quad budget.
+    fn replay_kept_items(
+        &self,
+        draw: &mut BlockEntityDraw<'_>,
+        origin: Vec3,
+        items: &[KeptItem],
+    ) -> bool {
+        let time = draw.view.animation_time;
+        let full = sunrise_client::mobs::render::FULL_BRIGHT;
+        if draw.skinned_items {
+            let mut models = self.client.skin_models.0.borrow_mut();
+            let mut frame = self.client.skin_frame.borrow_mut();
+            let mut skin = sunrise_client::mobs::skin::Skin::new(&mut models, &mut frame);
+            for item in items {
+                if item.quads > draw.quad_scope().remaining_quads() {
+                    return false;
+                }
+                let local = item.spin.map_or(item.pose, |s| s.turn(time) * item.pose);
+                let pose = Mat4::from_translation(origin) * local;
+                let light = if item.unlit { full } else { item.light };
+                let lights = (!item.unlit).then_some(draw.lights);
+                let before = skin.frame.vertices;
+                if self.skin_item_lit(&item.state, pose, light, lights, &mut skin) {
+                    draw.reserved_quads = draw
+                        .reserved_quads
+                        .saturating_add(((skin.frame.vertices - before) / 4) as usize);
+                } else {
+                    let start = draw.vertices.len();
+                    if item.unlit {
+                        self.submit_item_unlit(&item.state, pose, full, &mut draw.vertices);
+                    } else {
+                        self.submit_item_world(&item.state, pose, item.light, &mut draw.vertices);
+                    }
+                    draw.quad_scope().retain_valid_since(start);
+                }
+            }
+            return true;
+        }
+        for item in items {
+            let local = item.spin.map_or(item.pose, |s| s.turn(time) * item.pose);
+            let pose = Mat4::from_translation(origin) * local;
+            let start = draw.vertices.len();
+            if item.unlit {
+                self.submit_item_unlit(&item.state, pose, full, &mut draw.vertices);
+            } else {
+                self.submit_item_world(&item.state, pose, item.light, &mut draw.vertices);
+            }
+            draw.quad_scope().retain_valid_since(start);
+            if !draw.quad_scope().has_room() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Replay kept prepared standalone model records into `prepared_model_draws` with their
+    /// current draw transform (including any active `spin`), baking any overflow into CPU
+    /// vertices.
+    fn replay_kept_records(
+        &self,
+        draw: &mut BlockEntityDraw<'_>,
+        start: usize,
+        origin: Vec3,
+        corner: DVec3,
+        camera: DVec3,
+        records: &[PreparedRecord],
+    ) {
+        let time = draw.view.animation_time;
+        let max_local = draw.vertices.len().saturating_sub(start);
+        let staged = if draw.prepared {
+            let already = self.client.prepared_model_draws.borrow().len() as u64;
+            let room = self.prepared_copy_room(already, records.len()).unwrap_or(0);
+            if room > 0 {
+                let count = room.min(records.len());
+                BlockEntityDraw::push_instances_slice(
+                    &records[..count],
+                    start,
+                    max_local,
+                    time,
+                    corner,
+                    camera,
+                    &mut self.client.prepared_model_draws.borrow_mut(),
+                );
+                count
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        if staged < records.len() {
+            let slots = &self.client.standalone_geometry.slots;
+            for record in &records[staged..] {
+                let Some(faces) = slots.get(record.slot as usize).and_then(Option::as_deref) else {
+                    continue;
+                };
+                let pose = Mat4::from_translation(origin)
+                    * record
+                        .spin
+                        .map_or(record.pose, |s| s.turn(time) * record.pose);
+                let vstart = draw.vertices.len();
+                let room = draw.quad_scope().remaining_quads();
+                crate::game::client_side::minecarts_client::emit_model_faces(
+                    faces
+                        .iter()
+                        .take(room)
+                        .copied()
+                        .map(|face| (face, record.light)),
+                    pose,
+                    true,
+                    |index| (index >= 0).then_some(record.tint & 0xFF_FFFF),
+                    &mut draw.vertices,
+                );
+                crate::game::client_side::minecarts_client::scale_tint_alpha(
+                    &mut draw.vertices[vstart..],
+                    &faces[..faces.len().min(room)],
+                    record.tint,
+                );
+                draw.quad_scope().retain_valid_since(vstart);
+            }
         }
     }
 }
@@ -2849,13 +3130,45 @@ impl crate::game::ClientGame<'_> {
     /// client's copy of a block entity has no item slots (`entity.items` is
     /// empty there): send the stacks you draw in
     /// `native_block_entity_update_tag` and read them from `entity.nbt`.
-    pub(in crate::game) fn native_draw_item(
+    /// Submit a resolved item under `draw`'s active pose: defers eligible items to GPU skinning
+    /// (`entity_skin`) when `allow_skinned && draw.skinned_items`, otherwise emits CPU vertices.
+    pub(in crate::game) fn submit_draw_item(
+        &self,
+        draw: &mut BlockEntityDraw<'_>,
+        item: &sunrise_client::item_render::ItemRenderState,
+        allow_skinned: bool,
+    ) {
+        if allow_skinned
+            && draw.skinned_items
+            && let Some(vertices) = self.skinned_item_vertex_count(item)
+        {
+            draw.items.push(KeptItem {
+                state: item.clone(),
+                pose: draw.pose(),
+                light: draw.light,
+                unlit: draw.unlit,
+                spin: draw.active_spin(),
+                quads: (vertices / 4) as usize,
+            });
+            return;
+        }
+        let pose = draw.pose();
+        if draw.unlit {
+            let full = sunrise_client::mobs::render::FULL_BRIGHT;
+            self.submit_item_unlit(item, pose, full, &mut draw.vertices);
+        } else {
+            self.submit_item_world(item, pose, draw.light, &mut draw.vertices);
+        }
+    }
+
+    fn native_draw_item_inner(
         &self,
         draw: &mut BlockEntityDraw,
         stack: &ItemStack,
         display: DisplayContext,
         owner_yaw: Option<f32>,
         seed: i32,
+        allow_skinned: bool,
     ) -> bool {
         // ShelfBlockEntity.position(): Vec3.atCenterOf(getBlockPos()).
         let owner = owner_yaw.map(|yaw| {
@@ -2869,14 +3182,19 @@ impl crate::game::ClientGame<'_> {
         if item.is_empty() {
             return false;
         }
-        let pose = draw.pose();
-        if draw.unlit {
-            let full = sunrise_client::mobs::render::FULL_BRIGHT;
-            self.submit_item_unlit(&item, pose, full, &mut draw.vertices);
-        } else {
-            self.submit_item_world(&item, pose, draw.light, &mut draw.vertices);
-        }
+        self.submit_draw_item(draw, &item, allow_skinned);
         true
+    }
+
+    pub(in crate::game) fn native_draw_item(
+        &self,
+        draw: &mut BlockEntityDraw,
+        stack: &ItemStack,
+        display: DisplayContext,
+        owner_yaw: Option<f32>,
+        seed: i32,
+    ) -> bool {
+        self.native_draw_item_inner(draw, stack, display, owner_yaw, seed, true)
     }
 
     /// [`Self::native_draw_item`] with every vertex it draws multiplied by the straight-alpha
@@ -2900,7 +3218,7 @@ impl crate::game::ClientGame<'_> {
             return false;
         }
         let start = draw.vertices.len();
-        if !self.native_draw_item(draw, stack, display, owner_yaw, seed) {
+        if !self.native_draw_item_inner(draw, stack, display, owner_yaw, seed, argb == u32::MAX) {
             return false;
         }
         if argb == u32::MAX {
@@ -3954,6 +4272,17 @@ pub mod tests {
             let origin = DVec3::new(8_000_000.5, 70.0, -4_000_000.25);
             let camera = DVec3::new(8_000_000.0, 70.2, -4_000_000.0);
             let tint = 0x40FF_3040;
+            let mut cpu_draw = draw();
+            cpu_draw.prepared = false;
+            cpu_draw.light = 0xF0F0;
+            cpu_draw.pose = local;
+            {
+                let mut ctx = GameBlockEntityDrawContext {
+                    game,
+                    surface: &mut cpu_draw,
+                };
+                ctx.model(model, tint).unwrap();
+            }
             let mut spun = draw();
             spun.prepared = true;
             spun.light = 0xF0F0;
@@ -3966,6 +4295,13 @@ pub mod tests {
                 };
                 ctx.model(model, tint).unwrap();
             }
+            game.client.prepared_model_draws.borrow_mut().clear();
+            game.finish_prepared_draw(&mut spun, origin, camera);
+            let spun_instance = game.client.prepared_model_draws.borrow()[0].instance;
+            assert!(
+                spun.vertices.is_empty(),
+                "a spun prepared model stages an instance instead of baking CPU vertices"
+            );
             let mut kept = draw();
             kept.prepared = true;
             kept.light = 0xF0F0;
@@ -3978,14 +4314,22 @@ pub mod tests {
                 ctx.model(model, tint).unwrap();
                 ctx.keep();
             }
+            game.client.prepared_model_draws.borrow_mut().clear();
             game.finish_prepared_draw(&mut kept, origin, camera);
-            assert_eq!(spun.vertices.len(), kept.vertices.len());
-            for (spun, kept) in spun.vertices.iter().zip(kept.vertices.iter()) {
-                assert_eq!(spun.color, kept.color, "spin and keep tint alpha differ");
-            }
+            let kept_instance = game.client.prepared_model_draws.borrow()[0].instance;
+            assert!(
+                kept.vertices.is_empty(),
+                "a kept prepared model stages an instance instead of baking CPU vertices"
+            );
+            assert_eq!(kept.records.len(), 1, "kept draw retains its record");
+            assert_eq!(
+                bytemuck::bytes_of(&spun_instance),
+                bytemuck::bytes_of(&kept_instance),
+                "zero-angle spin and keep produce the same instance"
+            );
             let slot = mod_api::__private::game::Fields::fields(&model).slot;
             let faces = game.client.standalone_geometry.faces(slot).unwrap();
-            let (quads, _) = kept.vertices.as_chunks::<4>();
+            let (quads, _) = cpu_draw.vertices.as_chunks::<4>();
             assert!(
                 quads
                     .iter()
@@ -4001,7 +4345,7 @@ pub mod tests {
                 "a tinted face takes the tint alpha"
             );
             let shift = (origin - camera).as_vec3();
-            for vertex in &mut kept.vertices {
+            for vertex in &mut cpu_draw.vertices {
                 vertex.pos = (Vec3::from(vertex.pos) + shift).to_array();
             }
             let mut deferred = draw();
@@ -4052,13 +4396,13 @@ pub mod tests {
                 Vec3::new(-0.55, -0.85, 0.5),
             );
             let cpu = entity_pixel_test::render(
-                &kept.vertices,
+                &cpu_draw.vertices,
                 [atlas.width, atlas.height],
                 &pixels,
                 view,
                 true,
             )
-            .expect("keep pixels");
+            .expect("cpu pixels");
             let gpu = |instance: &sunrise_client::gfx::PreparedModelInstance| {
                 entity_pixel_test::render_instance(PreparedInstanceDraw {
                     vertices: &vertices,
@@ -5495,6 +5839,8 @@ pub mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
+            Vec::new(),
             0,
         );
         let entry = kept.get(pos, KEY, entity.revision(), 1).expect("kept");
@@ -5536,6 +5882,8 @@ pub mod tests {
             entity.revision(),
             DEFAULT_BOUNDS,
             &[vertex(0.25)],
+            Vec::new(),
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -5611,6 +5959,8 @@ pub mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
+            Vec::new(),
             0,
         );
         kept.keep(
@@ -5619,6 +5969,8 @@ pub mod tests {
             m,
             DEFAULT_BOUNDS,
             &[vertex(0.0)],
+            Vec::new(),
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -6274,6 +6626,214 @@ pub mod tests {
             .unwrap();
             assert!(!draw.vertices.is_empty());
         });
+    }
+    #[cfg(test)]
+    #[test]
+    fn compact_spins_prunes_empty_and_redundant_segments() {
+        let s1 = Spin {
+            axis: Vec3::Y,
+            pivot: Vec3::splat(0.5),
+            degrees_per_tick: 10.0,
+            phase: 0.0,
+        };
+        let s2 = Spin {
+            axis: Vec3::X,
+            pivot: Vec3::splat(0.5),
+            degrees_per_tick: 20.0,
+            phase: 5.0,
+        };
+        // All spin transitions at the end of a deferred-only draw collapse to empty.
+        let mut empty = vec![(0, Some(s1)), (0, None), (0, Some(s2)), (0, None)];
+        compact_spins(&mut empty, 0);
+        assert!(empty.is_empty());
+
+        let mut trailing = vec![(24, Some(s1)), (24, None)];
+        compact_spins(&mut trailing, 24);
+        assert!(trailing.is_empty());
+
+        // Zero-length interior transitions are dropped; real spans are preserved.
+        let mut mixed = vec![(4, Some(s1)), (4, None), (8, Some(s2)), (16, None)];
+        compact_spins(&mut mixed, 24);
+        assert_eq!(mixed, vec![(8, Some(s2)), (16, None)]);
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn kept_spun_prepared_model_replays_transform_without_cpu_vertices() {
+        let pos = [10, 64, 20];
+        let corner = DVec3::new(10.0, 64.0, 20.0);
+        let camera = DVec3::new(10.0, 64.0, 15.0);
+        let origin = (corner - camera).as_vec3();
+        let level = LevelLight {
+            origin: corner,
+            light_at: &|_| 0,
+        };
+        let mut kept = KeptGeometry::default();
+        let revision = machine();
+        let submits = std::cell::Cell::new(0);
+        let local_pose = Mat4::from_translation(Vec3::new(0.25, 0.5, 0.0));
+        let spin = Spin {
+            axis: Vec3::Y,
+            pivot: Vec3::splat(0.5),
+            degrees_per_tick: 90.0,
+            phase: 0.0,
+        };
+
+        let mut frame = |time: f64| -> Vec<sunrise_client::gfx::PreparedModelDraw> {
+            let staged = std::cell::RefCell::new(Vec::new());
+            let mut d = draw().animated(time);
+            d.prepared = true;
+            kept.render_with_deferred(
+                pos,
+                KEY,
+                revision,
+                &mut d,
+                origin,
+                &level,
+                None,
+                &mut Vec::new(),
+                || DEFAULT_BOUNDS,
+                |_, _| true,
+                |d| {
+                    submits.set(submits.get() + 1);
+                    d.pose = local_pose;
+                    d.spin([0.0, 1.0, 0.0], [0.5; 3], 90.0, 0.0);
+                    assert!(d.defer_model(0, 7, 0xFFFF_FFFF));
+                    d.still();
+                    d.keep();
+                    BlockEntityDraw::push_instances_slice(
+                        &d.records,
+                        0,
+                        d.vertices.len(),
+                        d.view.animation_time,
+                        corner,
+                        camera,
+                        &mut staged.borrow_mut(),
+                    );
+                },
+                |d, start, _, records| {
+                    BlockEntityDraw::push_instances_slice(
+                        records,
+                        start,
+                        d.vertices.len().saturating_sub(start),
+                        d.view.animation_time,
+                        corner,
+                        camera,
+                        &mut staged.borrow_mut(),
+                    );
+                },
+                |_, _| true,
+            );
+            assert!(d.vertices.is_empty(), "no CPU vertices emitted");
+            staged.into_inner()
+        };
+
+        let frame0 = frame(0.0);
+        let frame1 = frame(1.0);
+        assert_eq!(submits.get(), 1, "kept spun model does not resubmit");
+        let entry = kept.entries.get(&pos).expect("kept entry exists");
+        assert!(entry.vertices.is_empty());
+        assert!(entry.spins.is_empty());
+        assert_eq!(entry.records.len(), 1);
+        assert_eq!(frame0.len(), 1);
+        assert_eq!(frame1.len(), 1);
+
+        let expected0 = sunrise_client::gfx::camera_matrix(local_pose, corner, camera);
+        let expected1 =
+            sunrise_client::gfx::camera_matrix(spin.turn(1.0) * local_pose, corner, camera);
+        assert!(frame0[0].instance.matrix().abs_diff_eq(expected0, 1e-5));
+        assert!(frame1[0].instance.matrix().abs_diff_eq(expected1, 1e-5));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn kept_spun_item_replays_transform_without_cpu_vertices() {
+        let pos = [10, 64, 20];
+        let origin = Vec3::new(0.0, 0.0, 5.0);
+        let level = LevelLight {
+            origin: DVec3::new(10.0, 64.0, 20.0),
+            light_at: &|_| 0,
+        };
+        let mut kept = KeptGeometry::default();
+        let revision = machine();
+        let submits = std::cell::Cell::new(0);
+        let local_pose = Mat4::from_translation(Vec3::new(0.25, 0.5, 0.25));
+        let spin = Spin {
+            axis: Vec3::Y,
+            pivot: Vec3::splat(0.5),
+            degrees_per_tick: 90.0,
+            phase: 0.0,
+        };
+        let item = sunrise_client::item_render::ItemRenderState::empty(DisplayContext::Ground);
+
+        let mut run_frame = |time: f64| -> Vec<Mat4> {
+            let poses = std::cell::RefCell::new(Vec::new());
+            let mut d = draw().animated(time);
+            d.skinned_items = true;
+            kept.render_with_deferred(
+                pos,
+                KEY,
+                revision,
+                &mut d,
+                origin,
+                &level,
+                None,
+                &mut Vec::new(),
+                || DEFAULT_BOUNDS,
+                |_, _| true,
+                |d| {
+                    submits.set(submits.get() + 1);
+                    d.pose = local_pose;
+                    d.spin([0.0, 1.0, 0.0], [0.5; 3], 90.0, 0.0);
+                    d.items.push(KeptItem {
+                        state: item.clone(),
+                        pose: d.pose(),
+                        light: d.light,
+                        unlit: d.unlit,
+                        spin: d.active_spin(),
+                        quads: 1,
+                    });
+                    d.still();
+                    d.keep();
+                },
+                |d, _, items, _| {
+                    let mut out = poses.borrow_mut();
+                    for kept_item in items {
+                        let local = kept_item.spin.map_or(kept_item.pose, |s| {
+                            s.turn(d.view.animation_time) * kept_item.pose
+                        });
+                        out.push(Mat4::from_translation(origin) * local);
+                    }
+                },
+                |d, items| {
+                    let mut out = poses.borrow_mut();
+                    for kept_item in items {
+                        let local = kept_item.spin.map_or(kept_item.pose, |s| {
+                            s.turn(d.view.animation_time) * kept_item.pose
+                        });
+                        out.push(Mat4::from_translation(origin) * local);
+                    }
+                    true
+                },
+            );
+            assert!(d.vertices.is_empty(), "deferred item emits no CPU vertices");
+            poses.into_inner()
+        };
+
+        let frame0 = run_frame(0.0);
+        let frame1 = run_frame(1.0);
+        assert_eq!(submits.get(), 1, "kept spun item does not resubmit");
+        let entry = kept.entries.get(&pos).expect("kept entry exists");
+        assert!(entry.vertices.is_empty());
+        assert!(entry.spins.is_empty());
+        assert_eq!(entry.items.len(), 1);
+        assert_eq!(frame0.len(), 1);
+        assert_eq!(frame1.len(), 1);
+        assert!(frame0[0].abs_diff_eq(Mat4::from_translation(origin) * local_pose, 1e-5));
+        assert!(frame1[0].abs_diff_eq(
+            Mat4::from_translation(origin) * spin.turn(1.0) * local_pose,
+            1e-5
+        ));
     }
 }
 
