@@ -1632,7 +1632,7 @@ impl crate::game::ServerGame<'_> {
             mob.head_yaw = turned_yaw;
             mob.head_pitch = pitch;
             mob.previous_head_pitch = pitch;
-            transfers.remove(&mob.id);
+            transfers.remove(&mob.core.id);
             self.admit_transferred_object(OffLevel::Mob(mob));
         }
         drop(root_membership);

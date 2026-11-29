@@ -63,7 +63,7 @@ impl DetachedNaturalCandidate {
         join: JoinSeq,
         known_uuid: Option<[i32; 4]>,
     ) -> Self {
-        let record = std::num::NonZeroU32::new(mob.id).map(|id| {
+        let record = std::num::NonZeroU32::new(mob.core.id).map(|id| {
             MembershipRecord::retained(
                 exceptional_location(level.key(), Kind::Mob, join),
                 id,
@@ -1915,8 +1915,8 @@ impl<'a> crate::game::ServerGame<'a> {
         }
         let mut mob = self.common.entities.mobs.remove(index);
         mob.extra.spawn_tags = self.tags_of(Target::Mob(id));
-        let join = mob.join;
-        mob.join = JoinSeq::UNJOINED;
+        let join = mob.core.join;
+        mob.core.join = JoinSeq::UNJOINED;
         self.server.natural_admission =
             Some(NaturalAdmission::Detached(DetachedNaturalCandidate::new(
                 mob,
@@ -1972,7 +1972,7 @@ impl<'a> crate::game::ServerGame<'a> {
             for (body, uuid) in std::iter::once((mob, uuid)).chain(passengers) {
                 let body_id = body.core.id;
                 if body_id == id && veto_admission {
-                    let join = body.join;
+                    let join = body.core.join;
                     self.server.natural_admission =
                         Some(NaturalAdmission::Detached(DetachedNaturalCandidate::new(
                             body,
@@ -2044,7 +2044,7 @@ impl<'a> crate::game::ServerGame<'a> {
                     .and_then(|owner| owner.natural_spawn_mob(*id, *join))
                     .map(|(mob, _)| (mob, Some(*id))),
                 NaturalAdmission::Detached(candidate) => {
-                    Some((candidate.mob.as_ref(), Some(candidate.id)))
+                    Some((candidate.mob.as_ref(), Some(candidate.core.id)))
                 }
             };
             if let Some((mob, mob_id)) = view {

@@ -1567,7 +1567,7 @@ impl crate::game::ServerGame<'_> {
             if let Some(mut mob) = p.extract_mob_passenger_for_transfer(id) {
                 let record = std::num::NonZeroU32::new(id).map(|id| {
                     MembershipRecord::transferred(
-                        exceptional_location(from.key(), Kind::Mob, mob.join),
+                        exceptional_location(from.key(), Kind::Mob, mob.core.join),
                         id,
                         IdentityDetails {
                             known_uuid: self.common.persist.uuids.get(&id.get()).copied(),
@@ -1584,7 +1584,7 @@ impl crate::game::ServerGame<'_> {
                     id,
                     ExceptionalMembership::publish(p.persist.membership_journal(), record),
                 ));
-                mob.join = JoinSeq::UNJOINED;
+                mob.core.join = JoinSeq::UNJOINED;
                 moved.push(mob);
             }
         }

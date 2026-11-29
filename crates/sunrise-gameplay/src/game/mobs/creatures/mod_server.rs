@@ -5288,12 +5288,12 @@ impl crate::game::ServerGame<'_> {
                 velocity: b.core.velocity,
             });
         }
-        let m = self.common.entities.mobs.iter().find(|m| m.id == id)?;
+        let m = self.common.entities.mobs.iter().find(|m| m.core.id == id)?;
         matches!(m.species(), Species::Nautilus | Species::ZombieNautilus).then(|| {
             sunrise_sim::mobs::Vehicle {
                 nautilus: true,
                 bounds: m.bounds(),
-                velocity: m.velocity,
+                velocity: m.core.velocity,
             }
         })
     }

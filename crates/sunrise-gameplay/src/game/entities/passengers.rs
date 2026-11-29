@@ -43,7 +43,7 @@ impl ServerGame<'_> {
                     .entities
                     .mobs
                     .iter()
-                    .find(|mob| mob.id == id)
+                    .find(|mob| mob.core.id == id)
                     .or_else(|| {
                         let OffLevel::Mob(mob) = self.common.persist.off_level.get(&id)? else {
                             return None;

@@ -210,7 +210,7 @@ struct ProjectionBaseline {
 impl ProjectionBaseline {
     #[inline(always)]
     fn row_matches(&self, physical: usize, mob: &Mob) -> bool {
-        self.rows.get(physical).copied() == Some((mob.id, mob.join, mob.species()))
+        self.rows.get(physical).copied() == Some((mob.core.id, mob.core.join, mob.species()))
     }
 
     #[inline(always)]
@@ -223,10 +223,10 @@ impl ProjectionBaseline {
     ) -> Option<Self> {
         if snapshot.len() != index.len()
             || mobs.iter().any(|mob| {
-                index.get(&mob.id).is_none_or(|&slot| {
+                index.get(&mob.core.id).is_none_or(|&slot| {
                     snapshot
                         .get(slot as usize)
-                        .is_none_or(|row| row.id != mob.id)
+                        .is_none_or(|row| row.id != mob.core.id)
                         || keep.get(slot as usize) == Some(&false)
                 })
             })
@@ -234,7 +234,10 @@ impl ProjectionBaseline {
             return None;
         }
         Some(Self {
-            rows: mobs.iter().map(|m| (m.id, m.join, m.species())).collect(),
+            rows: mobs
+                .iter()
+                .map(|m| (m.core.id, m.core.join, m.species()))
+                .collect(),
             items: Arc::clone(items),
             widths: SnapshotWidths::new(snapshot.iter().map(|seen| seen.bounds))?,
         })
@@ -247,7 +250,10 @@ fn distinct_mob_rows(mobs: &[Mob]) -> bool {
     let mut ids = FxHashSet::with_capacity_and_hasher(mobs.len(), Default::default());
     let mut joins = FxHashSet::with_capacity_and_hasher(mobs.len(), Default::default());
     mobs.iter().all(|mob| {
-        mob.id != 0 && mob.join.is_joined() && ids.insert(mob.id) && joins.insert(mob.join)
+        mob.core.id != 0
+            && mob.core.join.is_joined()
+            && ids.insert(mob.core.id)
+            && joins.insert(mob.core.join)
     })
 }
 
@@ -279,7 +285,7 @@ fn projection_repairs(
         if !baseline.row_matches(physical, mob) {
             return None;
         }
-        let slot = *index.get(&mob.id)? as usize;
+        let slot = *index.get(&mob.core.id)? as usize;
         let projected = mob.seen(uuid, &baseline.items);
         if !SnapshotWidths::accepts(projected.bounds) {
             return None;
@@ -602,12 +608,12 @@ impl crate::game::ServerGame<'_> {
                     // Checks already ran before Pre or a pause in the tick.
                     let resuming = resume.is_some();
                     let checked = resuming || told_at == Some(cursor);
-                    if blocked.contains(&m.id)
+                    if blocked.contains(&m.core.id)
                         || resuming
                             && resume
                                 .as_ref()
                                 .map(|frame| (frame.token.id, frame.token.join))
-                                != Some((m.id, m.join))
+                                != Some((m.core.id, m.core.join))
                     {
                         cursor += 1;
                         resume = None;
@@ -1189,8 +1195,8 @@ impl crate::game::ServerGame<'_> {
                                 token: TurnToken {
                                     dimension,
                                     kind: Kind::Mob,
-                                    id: mobs[i].id,
-                                    join: mobs[i].join,
+                                    id: mobs[i].core.id,
+                                    join: mobs[i].core.join,
                                 },
                                 parent: None,
                                 seats: (),
@@ -1349,7 +1355,7 @@ impl crate::game::ServerGame<'_> {
                             observer.projected(i);
                         }
                     }
-                    let id = m.id;
+                    let id = m.core.id;
                     brain_from = from;
                     let before_brain = mobs.stamp();
                     sting = sunrise_sim::mobs::apply_brain_events_until_hurt(
@@ -1460,7 +1466,7 @@ impl crate::game::ServerGame<'_> {
                 #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
                 assert!(mobs.iter().all(|m| {
                     index
-                        .get(&m.id)
+                        .get(&m.core.id)
                         .and_then(|&slot| keep.get(slot as usize))
                         .copied()
                         .unwrap_or(true)
@@ -1595,7 +1601,7 @@ impl crate::game::ServerGame<'_> {
                                 (&mut frame.continuation, frame.token.id, frame.token.join)
                             }) && let Some(i) =
                                 game.common.mob_index.find(&game.common.entities.mobs, id)
-                                && game.common.entities.mobs[i].join == join
+                                && game.common.entities.mobs[i].core.join == join
                                 && !game.common.entities.mobs[i].removed
                             {
                                 match paused {
@@ -1846,7 +1852,7 @@ impl crate::game::ServerGame<'_> {
                     positions.resize(snapshot.len(), None);
                     for (i, m) in mobs.iter().enumerate() {
                         let current = seen(m, uuid, world_items!(self));
-                        match index.entry(m.id) {
+                        match index.entry(m.core.id) {
                             Entry::Occupied(entry) => {
                                 let slot = *entry.get() as usize;
                                 snapshot[slot] = current;
