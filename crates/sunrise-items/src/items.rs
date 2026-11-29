@@ -1346,6 +1346,21 @@ impl Items {
         ingredient_defaults::load_component_damage_registry(root, overlay, &mut items)?;
         Ok(items)
     }
+
+    /// Item prototypes and codecs for mob finalization and stack saves.
+    pub fn catalog_for_mob_saves(
+        root: &Path,
+        overlay: &PackOverlay,
+        defaults: &ItemDefaults,
+    ) -> Result<Self> {
+        let mut items = Self::catalog_items(root, overlay, defaults, |items| {
+            items.load_resource_registries(root, overlay, defaults)
+        })?;
+        items.component_defaults = ingredient_defaults::component_defaults(defaults)?;
+        ingredient_defaults::load_component_damage_registry(root, overlay, &mut items)?;
+        Ok(items)
+    }
+
     /// Build the item catalog for recipe sync against the world's loaded damage
     /// registry. The world loads loot separately; loading it here would reopen
     /// damage definitions instead of respecting the frozen registry on reload.

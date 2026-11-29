@@ -62,7 +62,12 @@ fn load(root: &std::path::Path, defaults: &ItemDefaults) -> Option<Data> {
         .unwrap_or_default(),
         variants: crate::mobs::variants::VariantTables::load_prepared(root),
         enchantments: Enchantments::load(root, defaults).ok()?,
-        items: Items::catalog(root, &sunrise_world::loot::PackOverlay::NONE, defaults).ok()?,
+        items: Items::catalog_for_mob_saves(
+            root,
+            &sunrise_world::loot::PackOverlay::NONE,
+            defaults,
+        )
+        .ok()?,
         camel_husk,
     })
 }
@@ -531,6 +536,89 @@ mod tests {
     use sunrise_world::native_load_context::DataLoadOrigin;
 
     const FINALIZER_INPUTS: &[&str] = &["entity-types.json", "items.json"];
+
+    #[test]
+    #[ignore = "daily"]
+    fn mob_save_catalog_keeps_structure_mob_nbt_byte_identical() {
+        use crate::{
+            items::ItemStack,
+            merchant::{ItemCost, MerchantOffer, Trader},
+        };
+        use sunrise_core::nbt::{Limits, NamedTag, write_named};
+
+        let root = crate::prepared_test_root::prepared_root(&[FINALIZER_INPUTS]);
+        let item_data =
+            crate::test_resources::item_data(&root, DataLoadOrigin::ServerDataLoad).unwrap();
+        let defaults = item_data.defaults();
+        let legacy =
+            Items::catalog(&root, &sunrise_world::loot::PackOverlay::NONE, defaults).unwrap();
+        let data = load(&root, defaults).unwrap();
+        let mut trader = Mob::new(
+            1,
+            data.types["minecraft:wandering_trader"].clone(),
+            Vec3::ZERO,
+            0.0,
+        );
+        trader
+            .extra
+            .inventory
+            .push(ItemStack::new("minecraft:bread", 3));
+        let mut tool = ItemStack::new("minecraft:diamond_pickaxe", 1);
+        tool.damage = 12;
+        trader.extra.trade = Some(Box::new(Trader {
+            offers: vec![MerchantOffer {
+                base_cost_a: ItemCost {
+                    stack: ItemStack::new("minecraft:emerald", 7),
+                },
+                cost_b: None,
+                result: tool.clone(),
+                uses: 0,
+                max_uses: 4,
+                reward_exp: true,
+                special_price_diff: 0,
+                demand: 0,
+                price_multiplier: 0.0,
+                xp: 3,
+            }],
+            ..Trader::default()
+        }));
+        let mut passenger = Mob::new(2, data.types["minecraft:zombie"].clone(), Vec3::ZERO, 0.0);
+        passenger.extra.mount = Some(trader.id);
+        passenger
+            .extra
+            .equipment
+            .set(sunrise_items::equipment::MAINHAND, Some(tool));
+        let mobs = [(trader, None), (passenger, None)];
+        let write = |items| {
+            let tag = Tag::Compound(tree(&mobs, 0, "minecraft:overworld", items, &data.variants));
+            assert!(
+                matches!(tag.get("Offers").and_then(|offers| offers.get("Recipes")), Some(Tag::List(recipes)) if recipes.len() == 1)
+            );
+            assert!(
+                matches!(tag.get("Inventory"), Some(Tag::List(inventory)) if inventory.len() == 1)
+            );
+            let Some(Tag::List(passengers)) = tag.get("Passengers") else {
+                panic!("missing passenger");
+            };
+            assert_eq!(passengers.len(), 1);
+            let damage = passengers[0]
+                .get("equipment")
+                .and_then(|equipment| equipment.get("mainhand"))
+                .and_then(|stack| stack.get("components"))
+                .and_then(|components| components.get("minecraft:damage"));
+            assert_eq!(damage, Some(&Tag::Int(12)));
+            write_named(
+                &NamedTag {
+                    name: "".into(),
+                    tag,
+                },
+                Limits::templates(),
+            )
+            .unwrap()
+        };
+
+        assert_eq!(write(&data.items), write(&legacy));
+    }
 
     #[test]
     #[ignore = "daily"]
