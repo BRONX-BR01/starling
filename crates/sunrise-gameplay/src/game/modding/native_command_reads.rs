@@ -3,8 +3,8 @@
 //! loaded advancement.
 use crate::game::ServerGame;
 use mod_api::{
-    AdvancementDisplay, AdvancementFrame, AdvancementInfo, CommandArgument, CommandInvocation,
-    GameProfile, Identifier, PlayerRef,
+    AdvancementDisplay, AdvancementFrame, AdvancementInfo, AdvancementRewards, CommandArgument,
+    CommandInvocation, GameProfile, Identifier, PlayerRef,
 };
 use sunrise_gameplay_common::game::api_values::TryIntoApi;
 use sunrise_sim::advancements::{Advancement, Frame, Tree};
@@ -56,18 +56,25 @@ impl ServerGame<'_> {
     /// `ServerAdvancementManager.get(id)` over the loaded tree, read once on first use and
     /// replaced by `/reload`.
     pub(in crate::game) fn advancement(&mut self, id: &Identifier) -> Option<AdvancementInfo> {
-        advancement_in(&self.advancement_tree(), id)
+        let tree = self.advancement_tree();
+        let advancement = &tree.list[*tree.by_id.get(&id.to_string())?];
+        let loot = self.reward_loot_tables(&advancement.rewards);
+        advancement_info(advancement, &loot)
     }
 }
 
-/// The advancement `id` in `tree`; None when the tree has no such advancement.
+/// The advancement `id` in `tree`, with its reward loot as written (a tag left unresolved);
+/// None when the tree has no such advancement.
+#[cfg(test)]
 fn advancement_in(tree: &Tree, id: &Identifier) -> Option<AdvancementInfo> {
-    advancement_info(&tree.list[*tree.by_id.get(&id.to_string())?])
+    let advancement = &tree.list[*tree.by_id.get(&id.to_string())?];
+    advancement_info(advancement, &advancement.rewards.loot)
 }
 
-/// A loaded advancement as the API's snapshot. None when its id, parent, texts or icon don't
-/// cross, which a tree built from valid files never holds.
-fn advancement_info(advancement: &Advancement) -> Option<AdvancementInfo> {
+/// A loaded advancement as the API's snapshot, with `loot` the reward tables its grant rolls.
+/// None when its id, parent, texts, icon or rewards don't cross, which a tree built from valid
+/// files never holds.
+fn advancement_info(advancement: &Advancement, loot: &[String]) -> Option<AdvancementInfo> {
     let display = match &advancement.display {
         Some(d) => Some(AdvancementDisplay::new(
             sunrise_game_data::scoreboard::comp_text(&d.title)
@@ -92,17 +99,37 @@ fn advancement_info(advancement: &Advancement) -> Option<AdvancementInfo> {
         Some(parent) => Some(Identifier::parse(parent).ok()?),
         None => None,
     };
-    Some(AdvancementInfo::new(
-        Identifier::parse(&advancement.id).ok()?,
-        parent,
-        display,
-        advancement
-            .criteria
+    let ids = |names: &[String]| -> Option<Vec<Identifier>> {
+        names
             .iter()
-            .map(|c| c.name.clone())
-            .collect(),
-        advancement.requirements.clone(),
-    ))
+            .map(|name| Identifier::parse(name).ok())
+            .collect()
+    };
+    let rewards = &advancement.rewards;
+    let function = match &rewards.function {
+        Some(function) => Some(Identifier::parse(function).ok()?),
+        None => None,
+    };
+    let rewards = AdvancementRewards::new(
+        rewards.experience,
+        ids(loot)?,
+        ids(&rewards.recipes)?,
+        function,
+    );
+    Some(
+        AdvancementInfo::new(
+            Identifier::parse(&advancement.id).ok()?,
+            parent,
+            display,
+            advancement
+                .criteria
+                .iter()
+                .map(|c| c.name.clone())
+                .collect(),
+            advancement.requirements.clone(),
+        )
+        .with_rewards(rewards),
+    )
 }
 
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
@@ -117,7 +144,7 @@ mod tests {
     fn a_loaded_advancement_crosses_with_its_parent_frame_icon_and_criteria() {
         sunrise_gameplay_common::game::api_values::install_parts(&[]).unwrap();
         mod_api::__private::resolve_items(["minecraft:wooden_pickaxe"]).unwrap();
-        let info = advancement_info(&mine_stone()).unwrap();
+        let info = advancement_info(&mine_stone(), &[]).unwrap();
         assert_eq!(
             info.id,
             Identifier::parse("minecraft:story/mine_stone").unwrap()
@@ -151,6 +178,38 @@ mod tests {
                 .any(|key| key.to_string_lossy() == "minecraft:enchantment_glint_override"),
             "{components:?}"
         );
+    }
+
+    /// #7323: an advancement's rewards cross as `Advancement.rewards()` holds them: experience,
+    /// the recipes it names, the function, and the loot tables the grant rolls (a `#tag` entry
+    /// resolved by the caller, here to two tables in order). A definition with no rewards reads
+    /// as the default.
+    #[test]
+    fn an_advancements_rewards_cross_with_its_definition() {
+        sunrise_gameplay_common::game::api_values::install_parts(&[]).unwrap();
+        mod_api::__private::resolve_items(["minecraft:wooden_pickaxe"]).unwrap();
+        let mut advancement = mine_stone();
+        advancement.rewards.experience = 7;
+        advancement.rewards.recipes = vec!["minecraft:bread".into()];
+        advancement.rewards.function = Some("mymod:reward".into());
+        advancement.rewards.loot = vec!["#mymod:prizes".into()];
+        let resolved = [
+            "mymod:gold".to_owned(),
+            "minecraft:chests/simple_dungeon".to_owned(),
+        ];
+        let id = |name: &str| Identifier::parse(name).unwrap();
+        let info = advancement_info(&advancement, &resolved).unwrap();
+        assert_eq!(
+            info.rewards,
+            AdvancementRewards::new(
+                7,
+                vec![id("mymod:gold"), id("minecraft:chests/simple_dungeon")],
+                vec![id("minecraft:bread")],
+                Some(id("mymod:reward")),
+            )
+        );
+        let plain = advancement_info(&mine_stone(), &[]).unwrap();
+        assert_eq!(plain.rewards, AdvancementRewards::default());
     }
 
     #[test]
