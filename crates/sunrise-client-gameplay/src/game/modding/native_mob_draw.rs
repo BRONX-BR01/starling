@@ -264,12 +264,17 @@ impl crate::game::ClientGame<'_> {
         let entity = match extracted {
             Some(state) => state,
             None => {
-                owned =
-                    self.extract_living_render_state(mob, mob.id, partial, view_camera, in_level);
+                owned = self.extract_living_render_state(
+                    mob,
+                    mob.core.id,
+                    partial,
+                    view_camera,
+                    in_level,
+                );
                 &owned
             }
         };
-        let feet = mob.previous.lerp(mob.position, f64::from(partial));
+        let feet = mob.previous.lerp(mob.core.position, f64::from(partial));
         let feet = DVec3::new(feet.x, feet.y, feet.z);
         let block = [feet.x, feet.y, feet.z].map(|c| c.floor() as i32);
         self.mod_entity_renderer_geometry_prepared(
@@ -356,7 +361,7 @@ impl crate::game::ClientGame<'_> {
     ) -> Option<std::ops::Range<usize>> {
         if let Some(layers) = layers {
             let local = who.as_ref().is_some_and(|who| who.local);
-            let id = render_id(mob.id, local, self.own_entity_id());
+            let id = render_id(mob.core.id, local, self.own_entity_id());
             return self.registered_layer_geometry_with_state(
                 mob,
                 id,

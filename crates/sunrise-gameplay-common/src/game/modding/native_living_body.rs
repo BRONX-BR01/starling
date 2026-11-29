@@ -242,7 +242,7 @@ pub struct BodyReads<'a> {
 impl mod_api::__private::LivingReads for BodyReads<'_> {
     fn living_entity(&self, _: LivingParty) -> Option<mod_api::EntityRef> {
         let id = match self.body {
-            LivingBody::Mob(m) => m.id,
+            LivingBody::Mob(m) => m.core.id,
             LivingBody::Player(p) => crate::game::entity_ids::entity_id_bits(p.id),
             LivingBody::Stand(s) | LivingBody::Dragon(s) => s.id,
         };

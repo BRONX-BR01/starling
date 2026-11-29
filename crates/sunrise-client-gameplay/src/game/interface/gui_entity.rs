@@ -385,7 +385,7 @@ impl ClientGame<'_> {
         let extracted = (super::native_entity_renderers::living_renderer(mob).is_some()
             || added.is_some()
             || super::native_render_state_modifiers::has_living_render_state_modifiers(mob))
-        .then(|| self.extract_living_render_state(mob, mob.id, partial, view_camera, false));
+        .then(|| self.extract_living_render_state(mob, mob.core.id, partial, view_camera, false));
         // A mod's renderer for the type draws in place of the model only: the mods' layers
         // still follow, as in the world.
         let modded = self.mod_living_renderer_geometry_with_state(

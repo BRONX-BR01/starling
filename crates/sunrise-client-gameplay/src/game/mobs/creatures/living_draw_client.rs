@@ -216,7 +216,7 @@ impl crate::game::ClientGame<'_> {
         let extracted = (super::super::native_entity_renderers::living_renderer(mob).is_some()
             || added.is_some()
             || super::super::native_render_state_modifiers::has_living_render_state_modifiers(mob))
-        .then(|| self.extract_living_render_state(mob, mob.id, alpha as f32, camera, true));
+        .then(|| self.extract_living_render_state(mob, mob.core.id, alpha as f32, camera, true));
         // A mod's renderer for the type (`register_entity_renderers`) draws in place of its
         // model and vanilla layers; the mods' layers and post hooks still follow.
         let modded = self.mod_living_renderer_geometry_with_state(
@@ -659,12 +659,12 @@ mod tests {
             let base_vertical = height * 3.0 + 0.5;
             assert_eq!(
                 lo.y,
-                mob.position.y - (base_vertical + illusioner::VERTICAL_WOBBLE),
+                mob.core.position.y - (base_vertical + illusioner::VERTICAL_WOBBLE),
                 "scale={scale}: downward bound must only add vertical wobble, not upward scatter"
             );
             assert_eq!(
                 hi.y,
-                mob.position.y
+                mob.core.position.y
                     + (base_vertical
                         + illusioner::MAX_VERTICAL_SCATTER
                         + illusioner::VERTICAL_WOBBLE),
@@ -678,8 +678,8 @@ mod tests {
                     f64::from(vertex.pos[1]) + camera.y,
                     f64::from(vertex.pos[2]) + camera.z,
                 ];
-                max_dx = max_dx.max((world[0] - mob.position.x).abs());
-                max_dy = max_dy.max(world[1] - mob.position.y);
+                max_dx = max_dx.max((world[0] - mob.core.position.x).abs());
+                max_dy = max_dy.max(world[1] - mob.core.position.y);
                 assert!(
                     world[0] >= lo.x
                         && world[0] <= hi.x

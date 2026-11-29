@@ -606,11 +606,11 @@ impl crate::game::ServerGame<'_> {
                         if !kept {
                             crate::game::record_departure!(
                                 self.common.dim,
-                                m.id,
+                                m.core.id,
                                 crate::game::native_hooks::mob_kind(m),
                                 Some("discarded")
                             );
-                            died.remove(&m.id);
+                            died.remove(&m.core.id);
                             snapshot[slot].alive = false;
                             snapshot[slot].removed = true;
                         }
@@ -835,7 +835,7 @@ impl crate::game::ServerGame<'_> {
                                 m.age,
                             )
                         });
-                    ticked.insert(m.id);
+                    ticked.insert(m.core.id);
                     // `sunrise-report`'s cost by mob type (tick_profile.rs).
                     let sampled = if resuming {
                         sunrise_threads::work::set_entity(sunrise_threads::work::entity_id(
@@ -1154,7 +1154,7 @@ impl crate::game::ServerGame<'_> {
                         if !was_removed {
                             crate::game::record_departure!(
                                 self.common.dim,
-                                m.id,
+                                m.core.id,
                                 crate::game::native_hooks::mob_kind(m),
                                 if !m.alive() {
                                     Some("killed")
@@ -1163,7 +1163,7 @@ impl crate::game::ServerGame<'_> {
                                 }
                             );
                         }
-                        died.remove(&m.id);
+                        died.remove(&m.core.id);
                     }
                     keep[slot] = kept;
                     gone_rows |= !kept;

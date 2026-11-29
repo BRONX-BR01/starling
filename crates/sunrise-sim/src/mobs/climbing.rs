@@ -68,7 +68,7 @@ impl Mob {
         let mut ladder = tag_bits & BlockTagFlags::CLIMBABLE != 0;
         crate::motion::native_is_ladder(
             loop_context,
-            self.id,
+            self.core.id,
             BlockPos::new(x, y, z),
             state,
             &mut ladder,

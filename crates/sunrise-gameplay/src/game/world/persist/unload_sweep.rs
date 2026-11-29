@@ -247,11 +247,11 @@ impl crate::game::ServerGame<'_> {
             if !keep {
                 crate::game::record_departure!(
                     dim,
-                    m.id,
+                    m.core.id,
                     crate::game::native_hooks::mob_kind(m),
                     Some("unloaded_to_chunk")
                 );
-                removed.push(m.id);
+                removed.push(m.core.id);
             }
             keep
         });

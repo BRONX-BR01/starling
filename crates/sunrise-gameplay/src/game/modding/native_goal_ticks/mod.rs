@@ -763,7 +763,7 @@ impl mobs::part_goals::GoalHost for ServerGame<'_> {
                     Some(id) => id,
                     None => {
                         let host = self.server.lan.as_ref()?;
-                        let conn = host.mob_players.get(&mob.id)?;
+                        let conn = host.mob_players.get(&mob.core.id)?;
                         sunrise_gameplay_common::game::entity_ids::entity_id_bits(
                             host.hub.guest(*conn)?.entity_id,
                         )
