@@ -2,10 +2,10 @@ use super::entity::{Entity as _, EntityHandle, with_entity, with_entity_mut};
 use mod_api::{EntityReadError, EntityRef, MoveCause, MoveWriteError};
 use sunrise_core::geometry::Vec3;
 use sunrise_gameplay_common::game::commands_common::Target;
-use sunrise_gameplay_common::game::entity_sections::EntitySectionsGameExt1 as _;
 use sunrise_gameplay_common::game::entity::{
     DragonPartRef, EntityProjection as _, with_common_entity_projection,
 };
+use sunrise_gameplay_common::game::entity_sections::EntitySectionsGameExt1 as _;
 use sunrise_gameplay_common::game::native_entity_motion_values::corners;
 use sunrise_gameplay_common::game::piston_push::{
     MoveWho, PistonPushGameExt1 as _, pushed_movement,
