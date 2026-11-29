@@ -74,6 +74,10 @@ struct Cached {
     /// load or edit; deferring mask construction until the second unchanged
     /// tick avoids scanning all 4,096 blocks on actively mutating sections.
     warm: SectionMask,
+    /// Ticking sections whose [`RandomTickMask`] is already populated in
+    /// `masks`, allowing `tick_chunk_view` to skip the section loop when all
+    /// ticking sections are ready.
+    built: SectionMask,
 }
 /// Vanilla keeps a count of randomly ticking blocks and fluids per section,
 /// updated by every `setBlockState`, and ticks the sections where it is above
@@ -145,6 +149,7 @@ impl RandomTickSections {
         let y = cached.sections.from(from_y)?;
         let index = ((y - cached.sections.base) >> 4) as usize;
         let mask = cached.masks[index].get_or_insert_with(|| {
+            cached.built.insert(index);
             Rc::new(Self::candidate_mask(&chunk.sections[index], &mut candidate))
         });
         Some((y, mask.clone()))
@@ -169,23 +174,26 @@ impl RandomTickSections {
         let cached = self.refresh(key, chunk, &mut |id| {
             facts.get(BlockStateId(id)).random_ticks
         });
-        let base = cached.sections.base;
-        let first = ((from_y - base) >> 4).max(0) as usize;
-        let mut mask = cached.sections.mask;
-        while let Some(i) = mask.first_from(first) {
-            mask.remove(i);
-            let min_y = base + i as i32 * 16;
-            if min_y >= max_y {
-                break;
-            }
-            if cached.masks[i].is_none() {
-                if cached.warm.contains(i) {
-                    cached.masks[i] = Some(Rc::new(Self::candidate_mask(
-                        &chunk.sections[i],
-                        &mut candidate,
-                    )));
-                } else {
-                    cached.warm.insert(i);
+        if cached.built != cached.sections.mask {
+            let base = cached.sections.base;
+            let first = ((from_y - base) >> 4).max(0) as usize;
+            let mut mask = cached.sections.mask;
+            while let Some(i) = mask.first_from(first) {
+                mask.remove(i);
+                let min_y = base + i as i32 * 16;
+                if min_y >= max_y {
+                    break;
+                }
+                if cached.masks[i].is_none() {
+                    if cached.warm.contains(i) {
+                        cached.masks[i] = Some(Rc::new(Self::candidate_mask(
+                            &chunk.sections[i],
+                            &mut candidate,
+                        )));
+                        cached.built.insert(i);
+                    } else {
+                        cached.warm.insert(i);
+                    }
                 }
             }
         }
@@ -232,6 +240,7 @@ impl RandomTickSections {
         for ((key, i, _), mask) in todo.into_iter().zip(masks) {
             if let Some(cached) = self.existing(&key) {
                 cached.masks[i] = Some(Rc::new(mask));
+                cached.built.insert(i);
             }
         }
     }
@@ -287,6 +296,7 @@ impl RandomTickSections {
                 cached.read = chunk.sections.iter().map(|_| Weak::new()).collect();
                 cached.masks = vec![None; chunk.sections.len()];
                 cached.warm = SectionMask::EMPTY;
+                cached.built = SectionMask::EMPTY;
                 cached.sections = Sections {
                     mask: SectionMask::EMPTY,
                     base: chunk.min_y(),
@@ -300,6 +310,7 @@ impl RandomTickSections {
                 // which keeps the states no block uses any more.
                 cached.masks[i] = None;
                 cached.warm.remove(i);
+                cached.built.remove(i);
                 if section.blocks.has(&mut *random) {
                     cached.sections.mask.insert(i);
                 } else {
