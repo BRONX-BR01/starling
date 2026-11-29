@@ -123,12 +123,7 @@ pub fn run_fresh_cases_with_env(
         return false;
     }
     let name = child_test_name(name);
-    #[cfg(test)]
-    let resources = crate::prepared_test_root::prepared_root(&[]);
-    #[cfg(all(not(test), feature = "test-support"))]
-    let resources = crate::prepared_test_root::configured::prepared_root()
-        .expect("SUNRISE_TEST_RESOURCES is configured for fresh test cases");
-    let resources = resources
+    let resources = crate::prepared_test_root::prepared_root(&[])
         .canonicalize()
         .expect("prepared test resources are available");
     let scratch_owner = tempfile::tempdir().unwrap();
