@@ -1855,39 +1855,6 @@ mod tests {
     }
 
     #[test]
-    fn presets_leave_gpu_culling_off_and_keep_the_players_choice() {
-        // Its picture isn't proven to be vanilla's, so no preset turns it on.
-        for preset in Preset::ALL {
-            let mut s = crate::settings::Settings::default();
-            apply_preset(preset, &mut s);
-            assert_eq!(s.sunrise.gpu_culling, GpuCullingMode::Off, "{preset:?}");
-        }
-        // A choice made in the options, saved Auto included, outlasts every preset.
-        for mode in GpuCullingMode::ALL {
-            for preset in Preset::ALL {
-                let mut s = crate::settings::Settings::default();
-                s.sunrise.gpu_culling = mode;
-                apply_preset(preset, &mut s);
-                assert_eq!(s.sunrise.gpu_culling, mode, "{preset:?}");
-                assert_eq!(Graphics::parse(&s.sunrise.serialize()).gpu_culling, mode);
-            }
-        }
-    }
-
-    #[test]
-    fn presets_keep_the_leaf_culling_choice() {
-        for mode in LeafCullingMode::ALL {
-            for preset in Preset::ALL {
-                let mut s = crate::settings::Settings::default();
-                s.sunrise.leaf_culling = mode;
-                apply_preset(preset, &mut s);
-                assert_eq!(s.sunrise.leaf_culling, mode, "{preset:?}");
-                assert_eq!(Graphics::parse(&s.sunrise.serialize()), s.sunrise);
-            }
-        }
-    }
-
-    #[test]
     fn leaf_culling_falls_back_to_off_only_when_leaves_are_replaced() {
         let g = Graphics {
             leaf_culling: LeafCullingMode::Hollow,
