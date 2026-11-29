@@ -120,11 +120,9 @@ pub fn run_fresh_cases_with_env(
         return false;
     }
     let name = child_test_name(name);
-    let resources = std::path::PathBuf::from(std::env::var_os("SUNRISE_TEST_RESOURCES").expect(
-        "SUNRISE_TEST_RESOURCES must name the prepared resources (.local/sunrise-client/<version>)",
-    ))
-    .canonicalize()
-    .expect("SUNRISE_TEST_RESOURCES names a folder that does not exist");
+    let resources = crate::prepared_test_root::prepared_root(&[])
+        .canonicalize()
+        .expect("prepared test resources are available");
     let scratch_owner = tempfile::tempdir().unwrap();
     let target = scratch_owner.path();
     let run = |case: &str| {
