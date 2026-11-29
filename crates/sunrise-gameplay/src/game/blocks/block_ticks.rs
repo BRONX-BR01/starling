@@ -314,16 +314,23 @@ impl crate::game::ServerGame<'_> {
     /// table's slot order, which follows that table's whole history.
     pub fn random_tick_chunks(&self, out: &mut Vec<(i32, i32)>) {
         let levels = self.server.chunk_ticking.tickets.levels();
-        let bounds = levels.random_tick_bounds();
         out.clear();
-        out.extend(self.common.world.chunks.keys().copied().filter(|&(x, z)| {
-            if let Some((min_x, min_z, max_x, max_z)) = bounds
-                && (x < min_x || x > max_x || z < min_z || z > max_z)
-            {
-                return false;
-            }
-            levels.random_ticking(x, z) && ticking_chunk(&self.common.world, x, z)
-        }));
+        if let Some(keys) = levels.random_tick_keys() {
+            out.extend(
+                keys.iter()
+                    .copied()
+                    .filter(|&(x, z)| ticking_chunk(&self.common.world, x, z)),
+            );
+            return;
+        }
+        out.extend(
+            self.common
+                .world
+                .chunks
+                .keys()
+                .copied()
+                .filter(|&(x, z)| ticking_chunk(&self.common.world, x, z)),
+        );
         out.sort_unstable();
     }
     /// Track which chunks are ticking (Ticks needs chunk load/unload).
