@@ -10,7 +10,7 @@ use jni::{
     objects::{JObject, JString},
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -347,10 +347,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            if std::fs::rename(&staged, &dest).is_err() {
-                std::fs::copy(&staged, &dest)?;
-                let _ = std::fs::remove_file(&staged);
-            }
+            move_into(&staged, &dest)?;
             notice(
                 format!("Imported '{final_name}' into current folder."),
                 true,
@@ -459,7 +456,7 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
                 false,
             );
         } else {
-            std::fs::rename(&staged, &target)?;
+            move_into(&staged, &target)?;
             imported(
                 format!(
                     "Imported {} into {}. Enable it in game settings.",
@@ -475,6 +472,24 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
         let _ = std::fs::remove_file(staged);
     }
     result
+}
+/// Move a file staged in the app's cache to `target` in the game folder. The two are often on
+/// different filesystems (the cache in the app's own storage, the folder in shared storage), where
+/// a rename fails with "Cross-device link" (EXDEV, #979): then it is copied beside `target` and
+/// renamed over it there, so a half-copied file is never in the folder, and the staged one goes.
+fn move_into(staged: &Path, target: &Path) -> std::io::Result<()> {
+    if std::fs::rename(staged, target).is_ok() {
+        return Ok(());
+    }
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let part = target.with_file_name(format!(".{name}.part"));
+    let copied = std::fs::copy(staged, &part).and_then(|_| std::fs::rename(&part, target));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&part);
+    } else {
+        let _ = std::fs::remove_file(staged);
+    }
+    copied
 }
 pub fn resolve(choice: Choice) {
     let c = STATE
@@ -534,7 +549,7 @@ pub fn resolve(choice: Choice) {
                 }
             }
         }
-        std::fs::rename(&c.staged, &c.target)?;
+        move_into(&c.staged, &c.target)?;
         Ok(())
     })();
     match result {
