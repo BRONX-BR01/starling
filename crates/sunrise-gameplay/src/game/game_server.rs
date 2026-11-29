@@ -2486,7 +2486,10 @@ impl crate::game::ServerGame<'_> {
         );
         let other_entities = entity::entity_lists_of!(self.common, without_carts);
         let loot_clocks = self.common.loot_clock_ticks();
+        let tags_ready =
+            sunrise_gameplay_common::game::tables::WorldTablesExt::native_tag_items(self).is_some();
         let items = server_world_items!(self);
+        let tag_items = tags_ready.then_some(items);
         let mut level = GameLevel {
             cake_probe: false,
             cake_requested: std::cell::Cell::new(false),
@@ -2527,7 +2530,8 @@ impl crate::game::ServerGame<'_> {
                         &self.common.res,
                     ),
                     items,
-                ),
+                )
+                .with_tag_items(tag_items),
             collision: self.common.collision,
             events: &mut self.common.level_events,
             dimension,
