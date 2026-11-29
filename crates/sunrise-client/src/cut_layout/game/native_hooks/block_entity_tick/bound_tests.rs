@@ -3,7 +3,7 @@
 //! ticker list's order, only in block-ticking chunks, never once removed, with the block state
 //! checked on every visit, and not while their mod is off or after their tick panicked.
 use super::tick_tests::{enable_block_ticks, with_mods_game};
-use mod_api::{BlockEntityPart, BlockEntityTickEvent, Hooks, ModEntry, Registrar};
+use mod_api::{BlockEntityPart, BlockEntityTickEvent, BlockPart, Hooks, ModEntry, Registrar};
 use std::sync::{Arc, Mutex};
 use sunrise_gameplay::game::block_entity_ticks::{BlockEntityTick, BlockEntityTickSlot};
 use sunrise_gameplay::game::native_entity_refs::tests::run_fresh_cases;
@@ -30,6 +30,7 @@ struct Ticker {
     names: Arc<Mutex<Vec<&'static str>>>,
 }
 
+impl BlockPart for Ticker {}
 #[mod_api::sunrise_part]
 impl BlockEntityPart for Ticker {
     fn block_entity_tick(&self, event: &mut BlockEntityTickEvent<'_>) {
