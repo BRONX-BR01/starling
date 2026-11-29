@@ -248,6 +248,37 @@ impl Items {
             }
         })
     }
+    /// `LivingEntity.dropFromEntityInteractLootTable`: the `entity_interact` table `id`
+    /// with `TARGET_ENTITY` (the clicked entity), optional `INTERACTING_ENTITY` and
+    /// `TOOL`; draws from the table's random sequence when it names one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn entity_interact_loot(
+        &self,
+        id: &str,
+        target: crate::items::EntityTarget<'_>,
+        interacting: Option<crate::items::EntityTarget<'_>>,
+        held: Option<&ItemStack>,
+        random: &mut impl RandomSource,
+        sequences: &mut crate::random_sequences::RandomSequences,
+        seed: i64,
+    ) -> Vec<ItemStack> {
+        let Some(table) = self.loot.get(id) else {
+            return vec![];
+        };
+        sunrise_world::loot::query::with_query(sunrise_world::loot::query::current_query(), || {
+            match table.get("random_sequence").and_then(Value::as_str) {
+                Some(sequence) => self.entity_interact_roll(
+                    id,
+                    table,
+                    target,
+                    interacting,
+                    held,
+                    sequences.get(sequence, seed),
+                ),
+                None => self.entity_interact_roll(id, table, target, interacting, held, random),
+            }
+        })
+    }
 }
 
 #[cfg(test)]
