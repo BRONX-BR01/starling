@@ -774,31 +774,25 @@ fn link(target: &Path, at: &Path) -> std::io::Result<()> {
 }
 #[cfg(not(unix))]
 fn link(target: &Path, at: &Path) -> std::io::Result<()> {
-    #[cfg(windows)]
-    let junction: Option<&Junction<'_>> = Some(&sunrise_threads::junction::make);
-    #[cfg(not(windows))]
-    let junction = None;
-    link_with(target, at, junction)
+    link_with(target, at, true)
 }
-/// Makes a directory stand for another one in a single name.
+/// A directory of the overlay where symlinks need a privilege: with `junction`, an NTFS junction to the base's
+/// (`sunrise_threads::junction::make`), one name as the symlink is elsewhere. Where no junction can be made (a share,
+/// a path too long for a reparse point, a filesystem without reparse points), the directory is real and holds a link
+/// to each of the base's entries, as it always was on Windows, and nothing below it asks for a junction again. A
+/// file is a hard link, or a copy where no hard link can be made.
 #[cfg(not(unix))]
-type Junction<'a> = dyn Fn(&Path, &Path) -> std::io::Result<()> + 'a;
-/// A directory of the overlay where symlinks need a privilege: an NTFS junction to the base's, one name as the
-/// symlink is elsewhere, so a new root costs a few dozen names. Where no junction can be made (a share, a filesystem
-/// without reparse points) the directory is real and holds a link to each of the base's files, as it always was on
-/// Windows: that costs ~1.5 ms a file on NTFS, ~44 s for the 26.3 base's ~28,000 (#7144). After one refusal the rest
-/// of that directory is linked file by file without asking again.
-#[cfg(not(unix))]
-fn link_with(target: &Path, at: &Path, junction: Option<&Junction<'_>>) -> std::io::Result<()> {
+fn link_with(target: &Path, at: &Path, junction: bool) -> std::io::Result<()> {
     if target.is_dir() {
-        if let Some(junction) = junction
-            && junction(target, at).is_ok()
-        {
+        #[cfg(windows)]
+        if junction && sunrise_threads::junction::make(target, at).is_ok() {
             return Ok(());
         }
+        #[cfg(not(windows))]
+        let _ = junction;
         fs::create_dir_all(at)?;
         for entry in fs::read_dir(target)?.flatten() {
-            link_with(&entry.path(), &at.join(entry.file_name()), None)?;
+            link_with(&entry.path(), &at.join(entry.file_name()), false)?;
         }
         Ok(())
     } else {
