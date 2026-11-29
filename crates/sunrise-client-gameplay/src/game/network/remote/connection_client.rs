@@ -358,7 +358,7 @@ impl crate::game::ClientGame<'_> {
     }
 
     pub fn set_registries(&mut self, registries: Arc<Dynamic>) -> Result<()> {
-        let builtin = self.client.remote.as_ref().map(|r| &r.builtin);
+        let builtin = self.client.remote.as_ref().map(|r| r.builtin.as_ref());
         let enchantments = self.bind_remote_enchantments(&registries, builtin)?;
         let world_biomes = if self.client.integrated.is_none() {
             Some(

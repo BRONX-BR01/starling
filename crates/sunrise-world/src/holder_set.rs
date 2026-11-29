@@ -353,17 +353,58 @@ fn resolve_custom_kind<L: HolderLookup<E> + ?Sized, E: From<String>>(
     kinds: &HolderSetKinds,
 ) -> Result<Vec<L::Id>, E> {
     let registry = canonical_registry_id(lookup);
+    // Erase through `&dyn HolderLookup<String, Id = String>` once so nested custom kinds
+    // do not instantiate recursive generic layers.
+    let adapter = ErasedKeyAdapter {
+        inner: lookup,
+        registry: registry.clone(),
+        _err: std::marker::PhantomData,
+    };
+    let resolved_ids =
+        resolve_custom_kind_ids(registered, object, registry, &adapter, kinds).map_err(E::from)?;
+    materialize_resolved_ids(registered, resolved_ids, lookup)
+}
+
+fn resolve_custom_kind_ids(
+    registered: &RegisteredHolderSetKind,
+    object: &Map<String, Value>,
+    registry: Identifier,
+    lookup: &dyn HolderLookup<String, Id = String>,
+    kinds: &HolderSetKinds,
+) -> Result<Vec<Identifier>, String> {
     let data = json_object_to_datapack_map(object);
-    // Use a string-erased bridge so `HolderLookup<E>` does not require `E: Display`.
     let bridge = ErasedBridgeLookup {
         registry,
         lookup,
         kinds,
-        _err: std::marker::PhantomData,
     };
-    let resolved_ids = registered
+    registered
         .resolve_data(&data, &bridge)
-        .map_err(|error| format!("{} holder set {}: {error}", lookup.what(), registered.id))?;
+        .map_err(|error| format!("{} holder set {}: {error}", lookup.what(), registered.id))
+}
+
+fn resolve_wire_kind_ids(
+    registered: &RegisteredHolderSetKind,
+    wire: &[u8],
+    registry: Identifier,
+    lookup: &dyn HolderLookup<String, Id = String>,
+    kinds: &HolderSetKinds,
+) -> Result<Vec<Identifier>, String> {
+    let bridge = ErasedBridgeLookup {
+        registry,
+        lookup,
+        kinds,
+    };
+    registered
+        .decode_wire_and_resolve(wire, &bridge)
+        .map_err(|error| format!("{} holder set {}: {error}", lookup.what(), registered.id))
+}
+
+fn materialize_resolved_ids<L: HolderLookup<E> + ?Sized, E: From<String>>(
+    registered: &RegisteredHolderSetKind,
+    resolved_ids: Vec<Identifier>,
+    lookup: &L,
+) -> Result<Vec<L::Id>, E> {
     let mut seen_keys = BTreeSet::new();
     let mut out = Vec::new();
     for id in resolved_ids {
@@ -383,16 +424,13 @@ fn resolve_custom_kind<L: HolderLookup<E> + ?Sized, E: From<String>>(
     Ok(unique(out))
 }
 
-struct ErasedBridgeLookup<'a, L: HolderLookup<E> + ?Sized, E> {
+struct ErasedBridgeLookup<'a> {
     registry: Identifier,
-    lookup: &'a L,
+    lookup: &'a dyn HolderLookup<String, Id = String>,
     kinds: &'a HolderSetKinds,
-    _err: std::marker::PhantomData<fn() -> E>,
 }
 
-impl<L: HolderLookup<E> + ?Sized, E: From<String>> HolderSetLookup
-    for ErasedBridgeLookup<'_, L, E>
-{
+impl HolderSetLookup for ErasedBridgeLookup<'_> {
     fn registry(&self) -> &Identifier {
         &self.registry
     }
@@ -453,12 +491,7 @@ impl<L: HolderLookup<E> + ?Sized, E: From<String>> HolderSetLookup
 
     fn resolve_nested(&self, value: &DatapackValue) -> Result<Vec<Identifier>, HolderSetError> {
         let json = datapack_value_to_json(value)?;
-        let adapter = ErasedKeyAdapter {
-            inner: self.lookup,
-            registry: self.registry.clone(),
-            _err: std::marker::PhantomData,
-        };
-        let keys = decode_iterative(&json, &adapter, self.kinds, false, None)
+        let keys = decode_iterative(&json, self.lookup, self.kinds, false, None)
             .map_err(HolderSetError::new)?;
         keys.into_iter()
             .map(|key| {
@@ -542,32 +575,14 @@ pub fn resolve_wire_kind<L: HolderLookup<E> + ?Sized, E: From<String>>(
     kinds: &HolderSetKinds,
 ) -> Result<Vec<L::Id>, E> {
     let registry = canonical_registry_id(lookup);
-    let bridge = ErasedBridgeLookup {
-        registry,
-        lookup,
-        kinds,
+    let adapter = ErasedKeyAdapter {
+        inner: lookup,
+        registry: registry.clone(),
         _err: std::marker::PhantomData,
     };
-    let resolved_ids = registered
-        .decode_wire_and_resolve(wire, &bridge)
-        .map_err(|error| format!("{} holder set {}: {error}", lookup.what(), registered.id))?;
-    let mut seen_keys = BTreeSet::new();
-    let mut out = Vec::new();
-    for id in resolved_ids {
-        if !seen_keys.insert(id.clone()) {
-            continue;
-        }
-        if !lookup.contains_key(id.as_str()) {
-            return Err(format!(
-                "{} holder set {}: unknown entry {id}",
-                lookup.what(),
-                registered.id
-            )
-            .into());
-        }
-        out.extend(lookup.entry(id.as_str())?);
-    }
-    Ok(unique(out))
+    let resolved_ids =
+        resolve_wire_kind_ids(registered, wire, registry, &adapter, kinds).map_err(E::from)?;
+    materialize_resolved_ids(registered, resolved_ids, lookup)
 }
 
 /// `ids` in order, each first occurrence kept.
@@ -907,5 +922,23 @@ mod tests {
             reversed,
             vec!["minecraft:desert", "minecraft:ocean", "minecraft:plains"]
         );
+
+        // Nesting a custom kind inside a custom kind's `resolve_nested` works without
+        // generic recursion.
+        let nested = resolve_with_kinds(
+            &json!({
+                "type": "hs_provider:tag_without",
+                "tag": "#minecraft:is_ocean",
+                "without": {
+                    "type": "hs_provider:tag_without",
+                    "tag": "#minecraft:is_ocean",
+                    "without": []
+                }
+            }),
+            &Biomes,
+            &kinds,
+        )
+        .unwrap();
+        assert!(nested.is_empty());
     }
 }
