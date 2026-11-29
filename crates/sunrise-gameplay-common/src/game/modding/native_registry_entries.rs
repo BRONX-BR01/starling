@@ -125,10 +125,14 @@ pub trait NativeRegistryReads<'g>: crate::game::SideGame<'g> {
 
     fn custom_registry(
         registry: &str,
-    ) -> Option<&'static std::sync::Arc<dyn mod_api::__private::RegistryDirectory>> {
+    ) -> Option<std::sync::Arc<dyn mod_api::__private::RegistryDirectory>> {
+        if registry == mod_api::HOLDER_SET_TYPES_REGISTRY {
+            return Some(mod_api::__private::holder_set_type_directory());
+        }
         mod_api::__private::custom_registry_directories()
             .iter()
             .find(|dir| dir.id() == registry)
+            .cloned()
     }
 
     fn registry_has_entry(&self, registry: &str, id: &str) -> bool {
