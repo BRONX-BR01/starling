@@ -63,7 +63,7 @@ impl DetachedNaturalCandidate {
         join: JoinSeq,
         known_uuid: Option<[i32; 4]>,
     ) -> Self {
-        let record = std::num::NonZeroU32::new(mob.id).map(|id| {
+        let record = std::num::NonZeroU32::new(mob.core.id).map(|id| {
             MembershipRecord::retained(
                 exceptional_location(level.key(), Kind::Mob, join),
                 id,
@@ -673,7 +673,11 @@ impl<'g> GameLevel<'g, '_> {
         let CheckedBody::Fresh(mob) = self.checked.take()?.body else {
             return None;
         };
-        let at = [mob.position.x, mob.position.y, mob.position.z];
+        let at = [
+            mob.core.position.x,
+            mob.core.position.y,
+            mob.core.position.z,
+        ];
         (mob.kind.id == entity && at == position && mob.yaw == yaw).then_some(mob)
     }
 
@@ -727,7 +731,11 @@ impl<'g> GameLevel<'g, '_> {
             let constructed = level.constructor_uuids.unwrap();
             passengers.extend(created.into_iter().map(|body| {
                 // Finalization can discard a proposal or admit it as a vehicle.
-                let uuid = constructed.iter().find(|(id, _)| *id == body.id).unwrap().1;
+                let uuid = constructed
+                    .iter()
+                    .find(|(id, _)| *id == body.core.id)
+                    .unwrap()
+                    .1;
                 (body, uuid)
             }));
         }
@@ -1032,7 +1040,11 @@ impl NaturalLevel for GameLevel<'_, '_> {
             },
         };
         let level = self.level_ref();
-        let at = [mob.position.x, mob.position.y, mob.position.z];
+        let at = [
+            mob.core.position.x,
+            mob.core.position.y,
+            mob.core.position.z,
+        ];
         let borrowed = self.game.borrowed_unspawned_mob(entity, at, Some(mob));
         self.game
             .native_mob_spawn_position_check(mod_api::__private::MobSpawnPositionCheckCall {
@@ -1569,7 +1581,7 @@ impl<'a> crate::game::ServerGame<'a> {
                 .entities
                 .mobs
                 .iter_mut()
-                .find(|m| m.id == *chicken)
+                .find(|m| m.core.id == *chicken)
             {
                 c.extra.jockey = true;
                 c.extra.rider = Some(rider);
@@ -1585,8 +1597,8 @@ impl<'a> crate::game::ServerGame<'a> {
     ) {
         for body in bodies {
             advance_entity_id_counter(&mut self.server.next_entity);
-            links.insert(body.id, self.server.next_entity);
-            body.id = self.server.next_entity;
+            links.insert(body.core.id, self.server.next_entity);
+            body.core.id = self.server.next_entity;
         }
     }
     /// Adds the mobs a spawn pass created: ids and the links that need them
@@ -1608,7 +1620,7 @@ impl<'a> crate::game::ServerGame<'a> {
             m.persistent = persistent;
         }
         self.resolve_spawn_ids([&mut pending, &mut created], &rides);
-        let ids = pending.iter().map(|m| m.id).collect();
+        let ids = pending.iter().map(|m| m.core.id).collect();
         for mob in pending {
             self.common.entities.mobs.push(mob);
             self.admit_new_mobs(self.common.entities.mobs.len() - 1);
@@ -1862,9 +1874,9 @@ impl<'a> crate::game::ServerGame<'a> {
                     entity: &m.kind.id,
                     category: Category::from_name(&m.kind.category),
                     block: [
-                        m.position.x.floor() as i32,
-                        m.position.y.floor() as i32,
-                        m.position.z.floor() as i32,
+                        m.core.position.x.floor() as i32,
+                        m.core.position.y.floor() as i32,
+                        m.core.position.z.floor() as i32,
                     ],
                     is_mob: true,
                     persistent: m.persistent
@@ -2017,8 +2029,8 @@ impl<'a> crate::game::ServerGame<'a> {
         }
         let mut mob = self.common.entities.mobs.remove(index);
         mob.extra.spawn_tags = self.tags_of(Target::Mob(id));
-        let join = mob.join;
-        mob.join = JoinSeq::UNJOINED;
+        let join = mob.core.join;
+        mob.core.join = JoinSeq::UNJOINED;
         self.server.natural_admission =
             Some(NaturalAdmission::Detached(DetachedNaturalCandidate::new(
                 mob,
@@ -2050,10 +2062,10 @@ impl<'a> crate::game::ServerGame<'a> {
             veto_admission,
         } = spawn;
         mob.persistent = false;
-        let provisional = mob.id;
+        let provisional = mob.core.id;
         ids.clear();
         if passengers.is_empty() {
-            mob.id = commit_next_entity_id(&mut self.server.next_entity);
+            mob.core.id = commit_next_entity_id(&mut self.server.next_entity);
         } else {
             self.assign_spawn_ids(
                 std::iter::once(&mut mob).chain(passengers.iter_mut().map(|(body, _)| body)),
@@ -2064,7 +2076,7 @@ impl<'a> crate::game::ServerGame<'a> {
                 remap_spawn_links(body, ids);
             }
         }
-        let id = mob.id;
+        let id = mob.core.id;
         // A real Host callback reads and writes the level stream between selection draws.
         std::mem::swap(&mut self.common.world.random, random);
         let saved = self.server.natural_admission.take();
@@ -2072,9 +2084,9 @@ impl<'a> crate::game::ServerGame<'a> {
             // ServerLevelAccessor.addFreshEntityWithPassengers inserts one body at a time.
             // Until its turn, a passenger is only owned by this iterator.
             for (body, uuid) in std::iter::once((mob, uuid)).chain(passengers) {
-                let body_id = body.id;
+                let body_id = body.core.id;
                 if body_id == id && veto_admission {
-                    let join = body.join;
+                    let join = body.core.join;
                     self.server.natural_admission =
                         Some(NaturalAdmission::Detached(DetachedNaturalCandidate::new(
                             body,
@@ -2088,7 +2100,7 @@ impl<'a> crate::game::ServerGame<'a> {
                 let index = self.common.entities.mobs.len();
                 self.common.persist.uuids.insert(body_id, uuid);
                 self.common.entities.mobs.push(body);
-                let join = self.common.entities.mobs[index].join;
+                let join = self.common.entities.mobs[index].core.join;
                 if body_id == id {
                     self.server.natural_admission = Some(NaturalAdmission::Placed {
                         level: self.common.dim,
@@ -2108,7 +2120,7 @@ impl<'a> crate::game::ServerGame<'a> {
                             .entities
                             .mobs
                             .iter_mut()
-                            .find(|m| m.id == chicken)
+                            .find(|m| m.core.id == chicken)
                     {
                         chicken.extra.jockey = true;
                         chicken.extra.rider = Some(body_id);
@@ -2146,11 +2158,15 @@ impl<'a> crate::game::ServerGame<'a> {
                     .and_then(|owner| owner.natural_spawn_mob(*id, *join))
                     .map(|(mob, _)| (mob, Some(*id))),
                 NaturalAdmission::Detached(candidate) => {
-                    Some((candidate.mob.as_ref(), Some(candidate.id)))
+                    Some((candidate.mob.as_ref(), Some(candidate.core.id)))
                 }
             };
             if let Some((mob, mob_id)) = view {
-                let at = [mob.position.x, mob.position.y, mob.position.z];
+                let at = [
+                    mob.core.position.x,
+                    mob.core.position.y,
+                    mob.core.position.z,
+                ];
                 let kind = mob.kind.id.clone();
                 let vanilla = spawn_selection::max_cluster_size(mob.species());
                 cluster.after_spawn(
@@ -2362,9 +2378,9 @@ mod tests {
     #[cfg(test)]
     fn snap(m: &Mob) -> Snap {
         (
-            m.id,
+            m.core.id,
             m.kind.id.clone(),
-            [m.position.x, m.position.y, m.position.z],
+            [m.core.position.x, m.core.position.y, m.core.position.z],
             m.yaw,
             m.persistent,
             m.random.clone().next_int(),
@@ -3246,7 +3262,7 @@ mod tests {
                     game.world.random.next_int(),
                 );
                 for m in game.entities.mobs.drain(mobs..) {
-                    game.persist.uuids.remove(&m.id);
+                    game.persist.uuids.remove(&m.core.id);
                 }
                 game.server.next_entity = entities;
                 out
@@ -3382,7 +3398,7 @@ mod tests {
             });
             game.world.random.set_seed(7);
             let (_, heard) = with_checks(Some(SpawnCheck::Default), Vec::new, || game.tick_carts());
-            let position = game.entities.carts[0].position.components();
+            let position = game.entities.carts[0].core.position.components();
             assert_ne!(position, start, "the cart moved before its spawner ticked");
             for hook in ["position", "finalize"] {
                 let event = heard.iter().find(|h| h.hook == hook).unwrap();
@@ -3453,7 +3469,7 @@ mod tests {
                     game.world.random.next_int(),
                 );
                 for m in game.entities.mobs.drain(mobs..) {
-                    game.persist.uuids.remove(&m.id);
+                    game.persist.uuids.remove(&m.core.id);
                 }
                 game.server.next_entity = entities;
                 out
@@ -3696,7 +3712,7 @@ mod tests {
                     game.world.random.next_int(),
                 );
                 for m in game.entities.mobs.drain(mobs..) {
-                    game.persist.uuids.remove(&m.id);
+                    game.persist.uuids.remove(&m.core.id);
                 }
                 game.server.next_entity = entities;
                 out
@@ -3808,7 +3824,7 @@ mod tests {
                     game.server.rand_sequences.to_nbt(),
                 );
                 for m in game.entities.mobs.drain(mobs..) {
-                    game.persist.uuids.remove(&m.id);
+                    game.persist.uuids.remove(&m.core.id);
                 }
                 game.server.next_entity = entities;
                 out
@@ -3894,7 +3910,12 @@ mod tests {
                     "skip={skip}, veto={veto}"
                 );
                 if let Some(id) = spawned {
-                    let mob = game.entities.mobs.iter().find(|mob| mob.id == id).unwrap();
+                    let mob = game
+                        .entities
+                        .mobs
+                        .iter()
+                        .find(|mob| mob.core.id == id)
+                        .unwrap();
                     assert!(!mob.extra.attributes.as_ref().is_some_and(|a| {
                         a.modifiers
                             .iter()
@@ -4013,7 +4034,7 @@ mod tests {
                         .entities
                         .mobs
                         .iter()
-                        .find(|m| m.id == id)
+                        .find(|m| m.core.id == id)
                         .unwrap()
                         .clone();
                     mob.ai.no_action_time = 601;
@@ -4022,7 +4043,11 @@ mod tests {
                         game.native_lifecycle.epoch().unwrap(),
                         id,
                     ));
-                    let pos = [mob.position.x, mob.position.y, mob.position.z];
+                    let pos = [
+                        mob.core.position.x,
+                        mob.core.position.y,
+                        mob.core.position.z,
+                    ];
                     sunrise_gameplay_common::game::native_hooks::NativeHookHost { host: game }
                         .native_mob_despawn(
                             "minecraft:overworld",
@@ -4033,7 +4058,7 @@ mod tests {
                         );
                     let mut world = game.mob_world_base(&[]);
                     world.difficulty.effective = if peaceful { 0.0 } else { 2.0 };
-                    let mut player = mob.position;
+                    let mut player = mob.core.position;
                     player.x += 40.0;
                     world.nearest_player = Some(player);
                     let kept = sunrise_sim::mobs::ai::despawn_check(&mut mob, &world);
@@ -4085,14 +4110,14 @@ mod tests {
                 .entities
                 .mobs
                 .iter()
-                .find(|m| m.id == id)
+                .find(|m| m.core.id == id)
                 .unwrap()
                 .clone();
             mob.ai.no_action_time = 601;
             let mut untouched = mob.random.clone();
             let mut world = game.mob_world_base(&[]);
             world.difficulty.effective = 2.0;
-            let mut player = mob.position;
+            let mut player = mob.core.position;
             player.x += 40.0;
             world.nearest_player = Some(player);
             sunrise_sim::mobs::ai::despawn_check(&mut mob, &world);
@@ -4271,7 +4296,12 @@ mod tests {
                         (!veto).then_some(*rider)
                     );
                     if !veto {
-                        let mob = game.entities.mobs.iter().find(|m| m.id == *rider).unwrap();
+                        let mob = game
+                            .entities
+                            .mobs
+                            .iter()
+                            .find(|m| m.core.id == *rider)
+                            .unwrap();
                         assert_eq!(mob.extra.mount, Some(*horse));
                     }
                 });
@@ -4417,7 +4447,7 @@ mod tests {
                     game.entities
                         .mobs
                         .iter()
-                        .all(|m| !(first..=first + 2).contains(&m.id))
+                        .all(|m| !(first..=first + 2).contains(&m.core.id))
                 );
                 assert!(game.server.natural_admission.is_none());
                 return;
@@ -4435,15 +4465,16 @@ mod tests {
             let id = JOINED_CANDIDATE.load(std::sync::atomic::Ordering::Relaxed);
             assert_ne!(id, 0);
             assert_eq!(
-                game.entities.mobs.iter().any(|m| m.id == id),
+                game.entities.mobs.iter().any(|m| m.core.id == id),
                 case == "valid"
             );
             if case == "move" {
                 let moved = game.server.levels.0.parked_mobs(Dim::Nether).unwrap();
                 assert!(moved.iter().any(|m| {
                     m.species() == Species::SulfurCube
-                        && m.id != id
-                        && [m.position.x, m.position.y, m.position.z] == JOINED_POSITION
+                        && m.core.id != id
+                        && [m.core.position.x, m.core.position.y, m.core.position.z]
+                            == JOINED_POSITION
                 }));
             }
             assert_eq!(
@@ -4573,7 +4604,11 @@ mod tests {
                         .filter(|mob| mob.kind.id == SILVERFISH)
                         .map(|mob| {
                             (
-                                [mob.position.x, mob.position.y, mob.position.z],
+                                [
+                                    mob.core.position.x,
+                                    mob.core.position.y,
+                                    mob.core.position.z,
+                                ],
                                 mob.yaw.to_bits(),
                                 mob.random.state(),
                             )
