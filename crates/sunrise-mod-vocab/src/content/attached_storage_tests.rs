@@ -451,23 +451,31 @@ fn in_memory_insert_defers_codec_errors_to_save_time() {
 }
 
 #[test]
-fn an_oversized_handler_is_clamped_to_what_the_stock_codec_saves() {
+fn stock_codec_reports_slot_past_i32_max_at_save_time() {
     let fluids = install_fluids();
     resolve(&[], &["minecraft:water"]);
     let mut host = FakeHost::new();
     let water = fluid("minecraft:water");
-    let tanks = AttachedFluids::new(&fluids, CHUNK, usize::MAX, u32::MAX, |_| true);
-    assert_eq!(tanks.size(&mut host), i32::MAX as usize + 1);
-    assert_eq!(tanks.capacity(&mut host, 0, Some(&water)), i32::MAX as u32);
-    let last = i32::MAX as usize;
+    let tanks = AttachedFluids::new(&fluids, CHUNK, usize::MAX, 1000, |_| true);
+    let first_unencodable = i32::MAX as usize + 1;
+    let range = first_unencodable..usize::MAX;
+    let size = range.len();
+    let view = resource_util::RangedResourceHandler::of(&mut host, Box::new(tanks), range).unwrap();
+    assert_eq!(view.size(&mut host), size);
+    assert_eq!(view.capacity(&mut host, 0, Some(&water)), 1000);
     assert_eq!(
-        host.transaction(|host, tx| tanks.insert_at(host, tx, last, &water, u32::MAX)),
-        Ok(i32::MAX as u32)
+        host.transaction(|host, tx| view.insert(host, tx, &water, 1)),
+        Ok(1)
     );
-    assert!(
-        host.attachments
-            .try_to_nbt(sunrise_mod_runtime::attachments::CodecContext::empty())
-            .is_ok()
+    let err = host
+        .attachments
+        .try_to_nbt(sunrise_mod_runtime::attachments::CodecContext::empty())
+        .unwrap_err();
+    assert_eq!(
+        err.error,
+        AttachmentError::StackEncoding {
+            index: first_unencodable
+        }
     );
 }
 
