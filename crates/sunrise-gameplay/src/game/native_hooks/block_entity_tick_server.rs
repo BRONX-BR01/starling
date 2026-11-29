@@ -351,28 +351,46 @@ impl crate::game::ServerGame<'_> {
     /// `LevelChunk.BoundTickingBlockEntity.tick` for a resident mod block entity.
     /// Returns whether the ticker was dispatched, so skipped rows have no after-slot.
     pub(crate) fn tick_mod_block_entity_loaded(&mut self, pos: Pos) -> bool {
+        let Some(BlockEntity::Mod(entity)) = self.common.world.block_entities.get(&pos) else {
+            return false;
+        };
+        let Some(key) = entity.tick_kind() else {
+            return false;
+        };
+        // A typed ticker is only bound to a registered type with a numeric id.
+        let numeric_id = entity.numeric_id().expect("registered ticker type");
+        self.tick_bound_mod_block_entity_loaded(
+            pos,
+            BoundModTick {
+                key,
+                numeric_id,
+                warned: true,
+            },
+        )
+    }
+    /// [`Self::tick_mod_block_entity_loaded`] for the mod block entity at `pos`, whose ticker is
+    /// `bound` (read from that block entity since anything else ran): vanilla's
+    /// `BoundTickingBlockEntity.tick` after `isRemoved`, its block state's validity check, then the
+    /// ticker.
+    pub(in crate::game) fn tick_bound_mod_block_entity_loaded(
+        &mut self,
+        pos: Pos,
+        bound: BoundModTick,
+    ) -> bool {
         use sunrise_level::block_entities::Ticking;
 
         if !self.common.world.block_entities.has_states() {
             self.bind_server_ticking_states();
         }
-        let Some(BlockEntity::Mod(entity)) = self.common.world.block_entities.get(&pos) else {
-            return false;
-        };
-        let Some(kind) = entity.tick_kind() else {
-            return false;
-        };
         let Some(generation) = self.common.world.block_entities.generation(&pos) else {
             return false;
         };
         let live_state = self.common.world.block(pos.0, pos.1, pos.2);
-        // A typed ticker is only bound to a registered type with a numeric id.
-        let numeric = entity.numeric_id().expect("registered ticker type");
         match self
             .common
             .world
             .block_entities
-            .mod_ticking(live_state.0, numeric)
+            .mod_ticking(live_state.0, bound.numeric_id)
         {
             Ticking::Yes => {}
             Ticking::Idle => return false,
@@ -396,13 +414,29 @@ impl crate::game::ServerGame<'_> {
             mod_api::__private::game::block_entity_ref(level, [pos.0, pos.1, pos.2], generation);
         let mut access =
             ResidentBlockEntityAccess::new(self, Some(subject), Loan::Tick(Some(live_state)));
-        native_block_entity_tick(kind, BlockEntityScope::new(&mut access));
-        self.common
-            .world
-            .block_entities
-            .clear_ticker_warning(pos, generation);
+        native_block_entity_tick(bound.key, BlockEntityScope::new(&mut access));
+        // Only the block entity's own visits warn, so a ticker that held no warning before the
+        // tick holds none now.
+        if bound.warned {
+            self.common
+                .world
+                .block_entities
+                .clear_ticker_warning(pos, generation);
+        }
         true
     }
+}
+
+/// What a mod block entity's server ticker is bound to, read once from the block entity when the
+/// pass visits it, as vanilla's `BoundTickingBlockEntity` holds its block entity and ticker.
+#[derive(Clone, Copy, Debug)]
+pub struct BoundModTick {
+    /// The type's resolved server ticker route (`ModBlockEntity::tick_kind`).
+    pub(in crate::game) key: mod_api::BlockEntityTypeKey,
+    /// The type's numeric wire ID, for its block state's validity (`ModBlockEntity::numeric_id`).
+    pub(in crate::game) numeric_id: u32,
+    /// Whether its ticker may hold an invalid-state warning for a valid tick to clear.
+    pub(in crate::game) warned: bool,
 }
 
 impl<'g, 'w> ResidentBlockEntityAccess<'g, 'w> {

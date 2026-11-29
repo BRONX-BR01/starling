@@ -1,3 +1,4 @@
+use super::block_entity_tick::BoundModTick;
 pub(crate) use super::block_entity_tick::ResidentBlockEntityAccess;
 use super::*;
 use mod_api::{BlockEntityScope, BlockEntitySideScope};
@@ -52,6 +53,44 @@ impl crate::game::ServerGame<'_> {
         {
             return false;
         }
+        if !self.fire_loads_keeping(pos) {
+            return false;
+        }
+        self.tick_mod_block_entity_loaded(pos)
+    }
+    /// [`Self::tick_mod_block_entity`] for the block entity `block_entities.tick` just read, with
+    /// what its ticker is bound to. The pass checked its owner just before; `recheck` (a mod's
+    /// slot ran since) checks it again, as the unbound path does.
+    pub(in crate::game) fn tick_bound_mod_block_entity(
+        &mut self,
+        pos: Pos,
+        mut bound: BoundModTick,
+        recheck: bool,
+    ) -> bool {
+        if recheck {
+            if mod_api::__private::any_mod_disabled()
+                && let Some(BlockEntity::Mod(entity)) = self.common.world.block_entities.get(&pos)
+                && mod_api::__private::block_entity_owner_disabled(entity.id())
+            {
+                return false;
+            }
+            // The slot may have replaced the instance: its ticker's warning is read again.
+            bound.warned = true;
+        }
+        if self.common.world.block_entities.has_pending_on_load()
+            || self.common.world.block_entities.has_pending_data_load()
+        {
+            if !self.fire_loads_keeping(pos) {
+                return false;
+            }
+            bound.warned = true;
+        }
+        self.tick_bound_mod_block_entity_loaded(pos, bound)
+    }
+    /// Delivers the pending block entity notices; false if that replaced or removed the block
+    /// entity at `pos`.
+    #[inline]
+    fn fire_loads_keeping(&mut self, pos: Pos) -> bool {
         if self.common.world.block_entities.has_pending_on_load()
             || self.common.world.block_entities.has_pending_data_load()
         {
@@ -61,7 +100,7 @@ impl crate::game::ServerGame<'_> {
                 return false;
             }
         }
-        self.tick_mod_block_entity_loaded(pos)
+        true
     }
 }
 

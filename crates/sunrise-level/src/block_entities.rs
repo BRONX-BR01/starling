@@ -1342,6 +1342,15 @@ impl BlockEntities {
             .is_some_and(|ticker| ticker.slot == slot)
             && self.map.contains_key(&pos)
     }
+    /// [`Self::is_live`] and [`Self::get`] in one visit of each map: the block entity a slot from
+    /// `tickers` ticks while the slot is live, and whether its ticker holds an invalid-state
+    /// warning ([`Self::record_invalid_mod_tick`]) for [`Self::clear_ticker_warning`] to clear.
+    #[inline]
+    pub fn live_entity(&self, (pos, slot): (Pos, u32)) -> Option<(&BlockEntity, bool)> {
+        let ticker = self.live.get(&pos).filter(|ticker| ticker.slot == slot)?;
+        let entity = self.map.get(&pos)?;
+        Some((entity, ticker.warned_generation.is_some()))
+    }
     /// Record an invalid visit of the bound mod ticker. Returns the type name on
     /// the first such visit so the caller can log the incompatible block state.
     pub fn record_invalid_mod_tick(&mut self, pos: Pos, generation: u64) -> Option<&str> {
@@ -1788,6 +1797,51 @@ mod tests {
         b.take(&(0, 0, 0));
         assert_eq!(order(&mut b, &s), [(2, 0, 0)]);
         assert_eq!(order(&mut b, &s), [(2, 0, 0)]);
+    }
+
+    /// `live_entity` answers what `is_live` and `get` answer together, and carries the ticker's
+    /// invalid-state warning until a valid tick clears it.
+    #[test]
+    fn a_live_entity_is_a_live_slot_with_its_block_entity_and_warning() {
+        let mut b = level();
+        let (first, second) = ((0, 0, 0), (1, 0, 0));
+        let s: HashMap<Pos, u32> = [(first, 1), (second, 1)].into_iter().collect();
+        b.insert(first, hopper());
+        b.insert(second, hopper());
+        let slots = b.tickers(|p| s.get(&p).copied().unwrap_or(0));
+        let agrees = |b: &BlockEntities, slot: (Pos, u32)| {
+            let together = b.is_live(slot).then(|| b.get(&slot.0)).flatten();
+            match (b.live_entity(slot), together) {
+                (Some((entity, _)), Some(got)) => std::ptr::eq(entity, got),
+                (None, None) => true,
+                _ => false,
+            }
+        };
+        assert!(slots.iter().all(|&slot| agrees(&b, slot)));
+        let generation = b.generation(&first).unwrap();
+        assert_eq!(
+            b.live_entity(slots[0]).map(|(_, warned)| warned),
+            Some(false)
+        );
+        // A hopper names no mod type, but its ticker still holds the warning.
+        assert_eq!(b.record_invalid_mod_tick(first, generation), None);
+        assert_eq!(
+            b.live_entity(slots[0]).map(|(_, warned)| warned),
+            Some(true)
+        );
+        b.clear_ticker_warning(first, generation);
+        assert_eq!(
+            b.live_entity(slots[0]).map(|(_, warned)| warned),
+            Some(false)
+        );
+        // A removed block entity's slot is not live, nor is it once one is placed there again.
+        b.remove(&second);
+        assert!(b.live_entity(slots[1]).is_none());
+        b.insert(second, hopper());
+        let again = b.tickers(|p| s.get(&p).copied().unwrap_or(0));
+        assert!(b.live_entity(slots[1]).is_none());
+        assert!(again.iter().all(|&slot| agrees(&b, slot)));
+        assert!(b.live_entity(*again.last().unwrap()).is_some());
     }
 
     #[test]

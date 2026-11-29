@@ -5,6 +5,7 @@
 //! chunks that tick blocks. Sculk, brewing stands and pistons tick in their
 //! own passes.
 use crate::game::ServerGame;
+use crate::game::native_hooks::block_entity_tick::BoundModTick;
 use sunrise_core::position::BlockPos;
 #[allow(unused_imports)]
 use sunrise_game_data::Result;
@@ -337,6 +338,8 @@ impl ServerGame<'_> {
         let tickers = this.world.block_entity_tickers();
         let mut last_chunk = (i32::MIN, i32::MIN);
         let mut last_chunk_ticking = false;
+        // The sampler's id of the last kind's ticker name: a kind always has the same name.
+        let mut named: Option<(TickedKind, u16)> = None;
         for ticker in tickers.iter().copied() {
             let pos = ticker.0;
             let chunk = (pos.0 >> 4, pos.2 >> 4);
@@ -350,32 +353,55 @@ impl ServerGame<'_> {
             if !chunk_ticking {
                 continue;
             }
-            // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`).
-            let live = this.world.block_entities.is_live(ticker);
             let inside = this.border.contains(f64::from(pos.0), f64::from(pos.2));
             if this.world.block_entities.is_asleep(&pos) {
                 // A sleeping hopper's slot still passes: its cooldown and
                 // `tickedGameTime` advance as vanilla's do, without a transfer
                 // attempt, but only where its ticker would run. The published
                 // loop therefore does not visit it.
-                if live && inside && this.world.block_entities.is_hopper_asleep(&pos) {
+                if inside
+                    && this.world.block_entities.is_live(ticker)
+                    && this.world.block_entities.is_hopper_asleep(&pos)
+                {
                     this.tick_sleeping_hopper(pos);
                 }
                 continue;
             }
-            if !live || !inside {
+            if !inside {
                 continue;
             }
-            let Some(entity) = this.world.block_entities.get(&pos) else {
+            // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`). One read of
+            // the slot and the block entity gives what the ticker is bound to, as vanilla's
+            // `BoundTickingBlockEntity` holds its block entity and ticker.
+            let Some((entity, warned)) = this.world.block_entities.live_entity(ticker) else {
                 continue;
             };
             let Some((kind, mod_type)) = TickedKind::with_type(entity) else {
                 continue;
             };
-            if matches!(entity, BlockEntity::Mod(m) if mod_api::__private::block_entity_owner_disabled(m.id()))
-            {
-                continue;
-            }
+            let mod_tick = match entity {
+                BlockEntity::Mod(m) => {
+                    if mod_api::__private::block_entity_owner_disabled(m.id()) {
+                        continue;
+                    }
+                    m.tick_kind()
+                        .zip(mod_type)
+                        .map(|(key, numeric_id)| BoundModTick {
+                            key,
+                            numeric_id,
+                            warned,
+                        })
+                }
+                _ => None,
+            };
+            let entity_id = match named {
+                Some((named_kind, id)) if named_kind == kind => id,
+                _ => {
+                    let id = sunrise_threads::work::entity_id(ticker_name(entity));
+                    named = Some((kind, id));
+                    id
+                }
+            };
             match slot.before(&mut BlockEntityTick {
                 game: this,
                 pos,
@@ -400,9 +426,7 @@ impl ServerGame<'_> {
                 continue;
             }
             sunrise_threads::work::set_chunk(chunk.0, chunk.1);
-            sunrise_threads::work::set_entity(sunrise_threads::work::entity_id(
-                this.world.block_entities.get(&pos).map_or("", ticker_name),
-            ));
+            sunrise_threads::work::set_entity(entity_id);
             match kind {
                 TickedKind::Hopper => this.tick_hopper(pos),
                 TickedKind::Crafter => this.tick_crafter(pos),
@@ -425,7 +449,12 @@ impl ServerGame<'_> {
                 TickedKind::EndGateway => this.tick_end_gateway(pos),
                 TickedKind::Campfire => this.tick_campfire(pos)?,
                 TickedKind::Mod => {
-                    if !this.tick_mod_block_entity(pos) {
+                    let dispatched = match mod_tick {
+                        Some(bound) => this.tick_bound_mod_block_entity(pos, bound, S::RECHECK),
+                        // No typed ticker to bind: the unbound path, which checks it all again.
+                        None => this.tick_mod_block_entity(pos),
+                    };
+                    if !dispatched {
                         continue;
                     }
                 }
