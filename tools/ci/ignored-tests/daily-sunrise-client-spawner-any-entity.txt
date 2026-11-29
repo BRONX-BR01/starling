@@ -4,6 +4,6 @@ sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_adds_arm
 sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_adds_boats_and_minecarts_and_counts_wooden_boats_as_one_class lib daily resources
 sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_adds_primed_tnt lib daily resources
 sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_counts_the_item_frames_beside_it lib daily resources
-sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_counts_the_passengers_it_added lib daily resources
 sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_leaves_the_ender_dragon_out lib daily resources
+sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_sees_the_passengers_it_added lib daily resources
 sunrise-client cut_layout::game::server_side::spawner::tests::a_spawner_spawn_is_no_loaded_record_or_command_strike lib daily resources

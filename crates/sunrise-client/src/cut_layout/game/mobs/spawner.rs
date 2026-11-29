@@ -273,18 +273,27 @@ pub(crate) mod tests {
     }
 
     /// Each attempt's entity and its passengers join before the next attempt reads the level
-    /// (#6599): an armor stand carrying one is two stands near, so with `MaxNearbyEntities` 3
-    /// the first two of four attempts add two each and the third stops.
+    /// (#6599): an armor stand carrying a pig whose data fixes its UUID adds both, and the second
+    /// attempt's `tryAddFreshEntityWithPassengers` finds that pig's UUID loaded and delays. (A
+    /// stand cannot carry a stand here: the shared loader keeps a passenger only when it is a mob,
+    /// a general type or a lightning bolt, as `/summon` does.)
     #[test]
     #[ignore = "daily"]
-    fn a_spawner_counts_the_passengers_it_added() {
+    fn a_spawner_sees_the_passengers_it_added() {
         with_spawner_game(|game| {
             let delay = tick_spawner_from(
                 game,
-                "{Delay:0,SpawnCount:4,MaxNearbyEntities:3,SpawnData:{entity:{\
-                 id:\"minecraft:armor_stand\",Passengers:[{id:\"minecraft:armor_stand\"}]}}}",
+                "{Delay:0,SpawnCount:4,MaxNearbyEntities:6,SpawnData:{entity:{\
+                 id:\"minecraft:armor_stand\",\
+                 Passengers:[{id:\"minecraft:pig\",UUID:[I;1,2,3,4]}]}}}",
             );
-            assert_eq!(game.armor_stands.len(), 4);
+            assert_eq!(game.armor_stands.len(), 1);
+            let pigs = game
+                .mobs
+                .iter()
+                .filter(|m| m.kind.id == "minecraft:pig")
+                .count();
+            assert_eq!(pigs, 1);
             assert!((200..800).contains(&delay), "{delay}");
         });
     }
