@@ -29,7 +29,7 @@ pub use cut_layout::game;
 #[cfg(all(feature = "test-support", feature = "client"))]
 #[doc(hidden)]
 pub use cut_layout::game::native_item_places_test_support;
-#[cfg(all(test, not(feature = "client")))]
+#[cfg(all(any(test, feature = "parity-fixtures"), not(feature = "client")))]
 pub(crate) use sunrise_client_lib::settings;
 #[cfg(all(test, not(feature = "client")))]
 pub(crate) use sunrise_game_data::scoreboard;
@@ -40,7 +40,9 @@ pub(crate) use sunrise_level::chunk;
 #[cfg(all(test, not(feature = "client")))]
 pub(crate) use sunrise_sim::{datapack_net, entities, motion, raw_payloads};
 pub use sunrise_sim::{lan, orb_limits, save};
-#[cfg(test)]
+#[cfg(all(test, feature = "client"))]
+mod fresh_process;
+#[cfg(any(test, feature = "parity-fixtures"))]
 mod test_game_dir;
 
 // The one way a unit test gets prepared data: `SUNRISE_TEST_RESOURCES`, else the checkout's
@@ -50,3 +52,9 @@ mod test_game_dir;
 pub(crate) mod prepared_test_root;
 
 pub use sunrise_level::{crash, logging, spans};
+
+/// Fixtures available to the parity dispatcher in this build.
+#[cfg(feature = "parity-fixtures")]
+pub fn parity_fixtures() -> &'static [(&'static str, fn())] {
+    game::PARITY_FIXTURES
+}

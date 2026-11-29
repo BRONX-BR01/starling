@@ -620,9 +620,7 @@ impl crate::game::ClientGame<'_> {
                 .iter()
                 .find(|c| c.core.id == id)
                 .map(|c| {
-                    c.core
-                        .position
-                        .add_vector(Vec3::new(0.0, super::minecarts::SEAT, 0.0))
+                    sunrise_gameplay_common::game::minecarts::player_cart_seat(c.core.position)
                 })
         } else if let Some(at) =
             self.passenger_riding_position(id, None, None, &std::collections::HashMap::new())

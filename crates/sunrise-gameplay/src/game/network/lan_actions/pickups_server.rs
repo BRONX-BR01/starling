@@ -63,6 +63,12 @@ impl crate::game::ServerGame<'_> {
                         }
                     };
                     if taken {
+                        crate::game::record_departure!(
+                            game.common.dim,
+                            shot.core.id,
+                            shot.entity_type(),
+                            Some("discarded")
+                        );
                         picked.push(shot.clone());
                     }
                     !taken

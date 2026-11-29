@@ -1516,9 +1516,21 @@ impl crate::game::ServerGame<'_> {
                     match self.refresh_entity_handle(entity, handle) {
                         Some(EntityHandle::Item(i)) => {
                             self.common.entities.dropped.remove(i);
+                            crate::game::record_departure!(
+                                self.common.dim,
+                                entity,
+                                "minecraft:item",
+                                Some("killed")
+                            );
                         }
                         Some(EntityHandle::Orb(i)) => {
                             self.common.entities.orbs.remove(i);
+                            crate::game::record_departure!(
+                                self.common.dim,
+                                entity,
+                                "minecraft:experience_orb",
+                                Some("killed")
+                            );
                         }
                         _ => {}
                     }

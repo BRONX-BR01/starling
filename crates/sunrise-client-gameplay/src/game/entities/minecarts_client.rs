@@ -57,6 +57,7 @@ pub(in crate::game) struct PreparedModelFace {
 }
 
 impl PreparedModelFace {
+    #[inline]
     pub(in crate::game) fn new(
         quad: &sunrise_assets::bake::ModelQuad,
         sprite: sunrise_client::hud::Rect,

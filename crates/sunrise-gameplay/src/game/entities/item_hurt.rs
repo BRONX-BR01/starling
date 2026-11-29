@@ -70,6 +70,12 @@ impl crate::game::ServerGame<'_> {
                 .position(|item| item.core.id == id)
             {
                 self.common.entities.dropped.remove(k);
+                crate::game::record_departure!(
+                    self.common.dim,
+                    id,
+                    "minecraft:item",
+                    Some("killed")
+                );
             }
             self.spawn_destroyed_contents(contents.into_iter().map(|stack| (stack, at)).collect());
         }

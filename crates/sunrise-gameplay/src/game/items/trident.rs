@@ -524,6 +524,7 @@ impl crate::game::ServerGame<'_> {
                 continue;
             }
             told = Some(id);
+            crate::game::record_turn!(self.common.dim, id, "minecraft:trident", None);
             let mut t = self.common.entities.tridents.remove(i);
             t.previous = t.core.position;
             t.previous_yaw = t.yaw;
@@ -554,6 +555,12 @@ impl crate::game::ServerGame<'_> {
                 if t.pickup == Pickup::Allowed {
                     self.spawn_at_location(t.core.position, f64::from(0.1f32), t.stack.clone());
                 }
+                crate::game::record_departure!(
+                    self.common.dim,
+                    t.core.id,
+                    "minecraft:trident",
+                    Some("discarded")
+                );
                 continue;
             }
             if t.loyalty > 0
@@ -616,6 +623,12 @@ impl crate::game::ServerGame<'_> {
                 } else if t.tick_despawn() {
                     // `discard()`: gone for everything after, so no block
                     // effects (`isAlive`) and no pickup this tick.
+                    crate::game::record_departure!(
+                        self.common.dim,
+                        t.core.id,
+                        "minecraft:trident",
+                        Some("discarded")
+                    );
                     continue;
                 }
                 t.in_ground_time += 1;
@@ -1122,6 +1135,12 @@ impl crate::game::ServerGame<'_> {
                 if let Some(by) = catchers.iter().find(near)
                     && self.trident_taken(&t, by)
                 {
+                    crate::game::record_departure!(
+                        self.common.dim,
+                        t.core.id,
+                        "minecraft:trident",
+                        Some("discarded")
+                    );
                     if let Some(frame) = transaction.take() {
                         self.common
                             .entities

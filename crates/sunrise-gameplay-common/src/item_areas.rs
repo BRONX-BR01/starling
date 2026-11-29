@@ -207,6 +207,7 @@ mod tests {
                 ..Default::default()
             },
             age: 0,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,

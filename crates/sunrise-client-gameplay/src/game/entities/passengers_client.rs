@@ -233,10 +233,7 @@ impl ClientGame<'_> {
             .iter()
             .find(|c| c.core.id == vehicle)
         {
-            let at = c
-                .core
-                .position
-                .add_vector(Vec3::new(0.0, super::minecarts::SEAT, 0.0));
+            let at = sunrise_gameplay_common::game::minecarts::player_cart_seat(c.core.position);
             return Some(glam::DVec3::new(at.x, at.y, at.z));
         }
         if let Some(a) = self

@@ -529,6 +529,7 @@ mod tests {
             ground: Default::default(),
             vertical_collision: false,
             age: 0,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,

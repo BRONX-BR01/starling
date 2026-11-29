@@ -86,7 +86,6 @@ impl crate::game::ClientGame<'_> {
             }
         }
         if binding == Some(self.client.settings.keys.get("key.inventory")) {
-            self.direct_craft_stop();
             self.close_inventory_key();
             return Ok(true);
         }
@@ -107,7 +106,7 @@ impl crate::game::ClientGame<'_> {
     /// `AbstractContainerScreen.keyPressed`: the inventory binding closes the current menu.
     pub(in crate::game::client_side) fn close_inventory_key(&mut self) {
         if self.client.screen == Screen::Creative {
-            self.pad_clear_focus();
+            self.clear_screen_focus();
             if let Some(c) = self.common.carried.take() {
                 let _ = self.add_stack_to_inventory(c);
             }
@@ -216,23 +215,27 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game::client_side) fn inventory_press(&mut self, right: bool) -> bool {
         use sunrise_client::container_screen::Target;
         use sunrise_sim::menu::Input;
-        self.direct_craft_stop();
         if self.mod_browser_press(right) {
             return true;
         }
-        if !right && self.sort_press() {
-            return true;
-        }
-        // AbstractRecipeBookScreen lets the book handle its buttons before
-        // AbstractContainerScreen starts a drag or chooses an outside slot.
-        // Toggling it can move the inventory under the pointer before release.
-        if self.recipe_book_click(right) {
-            self.client.inv_clicks.skip_release();
-            return true;
+        if !sunrise_client::widgets::is_blocking_engine_widget_click() {
+            if !right && self.sort_press() {
+                return true;
+            }
+            // AbstractRecipeBookScreen lets the book handle its buttons before
+            // AbstractContainerScreen starts a drag or chooses an outside slot.
+            // Toggling it can move the inventory under the pointer before release.
+            if self.recipe_book_click(right) {
+                self.client.inv_clicks.skip_release();
+                return true;
+            }
         }
         if self.native_screen_press(right) {
             self.client.inv_clicks.skip_release();
             return true;
+        }
+        if self.is_redirecting_engine_click() {
+            return self.station_widget_click(right);
         }
         let (slot, outside) = self.inventory_target();
         // mouseClicked: `lastClickSlot = slot` for every press that reaches
