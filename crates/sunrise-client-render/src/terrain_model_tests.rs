@@ -358,3 +358,26 @@ fn draw_model_tinted_applies_default_tint_before_options_tint_and_color() {
     // Untinted quad ignores both default_tint and options.tint.
     assert_eq!(output[4].color, u32::MAX);
 }
+
+#[test]
+fn draw_model_tinted_skips_faces_with_no_sprite_or_fallback() {
+    let mut missing = face();
+    missing.quad.material.sprite = "test:missing".into();
+    missing.quad.tint_index = 0;
+    let present = face();
+    let mut output = Vec::new();
+    draw_model_tinted(
+        &[missing, present],
+        Mat4::IDENTITY,
+        0xf0f0,
+        Default::default(),
+        |index| (index == 0).then_some(0x7C_BD_6B),
+        |name| (name == "test:source").then_some(7),
+        |quad| {
+            output.extend_from_slice(&quad);
+            true
+        },
+    );
+    assert_eq!(output.len(), 4);
+    assert_eq!(output[0].layer >> 16, 7);
+}

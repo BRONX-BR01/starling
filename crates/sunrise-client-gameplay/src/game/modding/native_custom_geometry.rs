@@ -2244,7 +2244,7 @@ impl ClientGame<'_> {
                         capacity,
                         reserved_quads,
                     );
-                    submit_material_model_copy_tinted(
+                    submit_material_model_copy(
                         &mut scope,
                         faces.iter(),
                         pose,
@@ -2320,19 +2320,7 @@ fn submit_opaque_model_copy(
         .retain_valid_since(start);
 }
 
-#[cfg(test)]
-fn submit_material_model_copy(
-    scope: &mut sunrise_client::gfx::EntityQuadScope<'_>,
-    faces: &[sunrise_client::models::catalog::BakedFace],
-    pose: Mat4,
-    light: u32,
-    options: terrain_model::NativeModelRenderOptions<'_>,
-    sprite_layer: impl Fn(&str) -> Option<u32>,
-) {
-    submit_material_model_copy_tinted(scope, faces, pose, light, options, |_| None, sprite_layer);
-}
-
-fn submit_material_model_copy_tinted<'a>(
+fn submit_material_model_copy<'a>(
     scope: &mut sunrise_client::gfx::EntityQuadScope<'_>,
     faces: impl IntoIterator<Item = &'a sunrise_client::models::catalog::BakedFace>,
     pose: Mat4,
@@ -2544,7 +2532,11 @@ mod tests {
             false,
         )
         .expect("software Vulkan entity pixels");
-        let (vertices, ranges) = game.client.standalone_geometry.prepared_upload();
+        let (vertices, ranges) =
+            super::super::native_block_entity_draw::StandaloneGeometry::prepared_upload_for(
+                &game.client.client_pack,
+                &game.client.gui,
+            );
         let gpu = sunrise_client::gfx::entity_pixel_test::render_instance(
             sunrise_client::gfx::entity_pixel_test::PreparedInstanceDraw {
                 vertices: &vertices,
@@ -2856,7 +2848,19 @@ mod tests {
                         let faces = game.model_faces(slot).unwrap();
                         faces
                             .iter()
-                            .map(|face| (face.quad.tint_index, faces.face_color(face)))
+                            .map(|face| {
+                                let colour = match faces.default_tint(face.quad.tint_index) {
+                                    Some(tint) => {
+                                        let base = face.quad.color.map_or(u32::MAX, |v| v as u32);
+                                        Some(sunrise_client::hud_layout::multiply(
+                                            base,
+                                            0xFF00_0000 | tint,
+                                        ) as i32)
+                                    }
+                                    None => face.quad.color,
+                                };
+                                (face.quad.tint_index, colour)
+                            })
                             .collect::<Vec<_>>()
                     };
                     let tinted = |faces: &[(i32, Option<i32>)]| {
@@ -2964,7 +2968,11 @@ mod tests {
             let render = |game: &ClientGame<'_>| {
                 let staged = game.client.prepared_model_draws.borrow();
                 assert_eq!(staged.len(), 1, "the far copy must be culled");
-                let (vertices, ranges) = game.client.standalone_geometry.prepared_upload();
+                let (vertices, ranges) =
+                    super::super::native_block_entity_draw::StandaloneGeometry::prepared_upload_for(
+                        &game.client.client_pack,
+                        &game.client.gui,
+                    );
                 sunrise_client::gfx::entity_pixel_test::render_instance(
                     sunrise_client::gfx::entity_pixel_test::PreparedInstanceDraw {
                         vertices: &vertices,
@@ -4425,6 +4433,7 @@ mod tests {
         super::super::native_terrain_model::draw_terrain_model(
             &mut draw,
             &[make_baked()],
+            |_| None,
             |_| Some(7),
             TerrainModelOptions::default(),
             |_, _, _| {},
@@ -4457,6 +4466,7 @@ mod tests {
                 Mat4::IDENTITY,
                 0xF0F0,
                 terrain_model::NativeModelRenderOptions::default(),
+                |_| None,
                 |_| Some(7),
             );
         }
@@ -4519,6 +4529,7 @@ mod tests {
                 Mat4::IDENTITY,
                 0xF0F0,
                 terrain_model::NativeModelRenderOptions::default(),
+                |_| None,
                 |_| Some(7),
             );
         }
