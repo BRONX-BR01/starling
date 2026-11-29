@@ -1,7 +1,8 @@
 use sunrise_level::containers::{ChestHalf, is_chest_block};
 
+/// A shulker box of any colour. `minecraft:` ids only: `false` for any other namespace.
 pub fn is_shulker_box(name: &str) -> bool {
-    name.ends_with("shulker_box")
+    name.starts_with("minecraft:") && name.ends_with("shulker_box")
 }
 
 /// A chest block state's half: its block, `type` and `facing`.

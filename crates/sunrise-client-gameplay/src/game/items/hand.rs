@@ -574,7 +574,7 @@ impl crate::game::ClientGame<'_> {
                         .chest_other_half(key)
                         .is_none_or(|o| !blocked(o))
             }
-            _ => name.ends_with("shulker_box"),
+            _ => is_shulker_menu_block(id),
         }
     }
     /// `evaluateWhichHandsToRender`: which of the main and off hand show.
@@ -762,5 +762,24 @@ pub(in crate::game) mod tests {
             assert!(attack_range_contains(&defaults, max, creative));
             assert!(!attack_range_contains(&defaults, max + 1e-8, creative));
         }
+    }
+}
+
+/// `ShulkerBoxBlock.useWithoutItem` opens a menu for a vanilla shulker box of any colour.
+/// `minecraft:` ids only: a mod block whose id ends the same way keeps its own use.
+fn is_shulker_menu_block(id: &str) -> bool {
+    id.starts_with("minecraft:") && id.ends_with("shulker_box")
+}
+
+#[cfg(test)]
+mod shulker_menu_tests {
+    use super::is_shulker_menu_block;
+
+    #[test]
+    fn only_a_vanilla_shulker_box_predicts_a_menu() {
+        assert!(is_shulker_menu_block("minecraft:shulker_box"));
+        assert!(is_shulker_menu_block("minecraft:red_shulker_box"));
+        assert!(!is_shulker_menu_block("mymod:red_shulker_box"));
+        assert!(!is_shulker_menu_block("minecraft:chest"));
     }
 }

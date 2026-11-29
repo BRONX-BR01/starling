@@ -248,11 +248,10 @@ pub const HOPPER_SLOTS: usize = 5;
 /// `getDefaultName` of the `BaseContainerBlockEntity` that `block` holds: the
 /// translation key of its menu's title when it has no custom name. Copper
 /// chests hold a `ChestBlockEntity`, shulker boxes of every colour a
-/// `ShulkerBoxBlockEntity`.
+/// `ShulkerBoxBlockEntity`. `minecraft:` ids only: `None` for any other
+/// namespace, whatever the id ends in.
 pub fn default_name_key(block: &str) -> Option<&'static str> {
-    // A mod block answers as its stock template, and a mod's own container (whatever
-    // its name ends in) has no stock title.
-    let block = vanilla_factory(crate::block_entity_types::factory_block(block))?;
+    let block = vanilla_factory(block)?;
     Some(match block {
         "minecraft:chest" | "minecraft:trapped_chest" => "container.chest",
         n if n.ends_with("copper_chest") => "container.chest",
@@ -301,7 +300,8 @@ pub fn locked_message(title: &sunrise_core::nbt::Tag) -> sunrise_core::nbt::Tag 
 /// The menu a container vehicle's `createMenu` builds (`ContainerEntity`):
 /// `AbstractChestBoat.createMenu` and `MinecartChest.createMenu` are
 /// `ChestMenu.threeRows` (a 9x3 menu), `MinecartHopper.createMenu` is a
-/// `HopperMenu` (five slots). `None` for any other entity type.
+/// `HopperMenu` (five slots). `None` for any other entity type, and for any
+/// id outside the `minecraft:` namespace.
 pub fn vehicle_menu(entity_type: &str) -> Option<(&'static str, usize)> {
     let entity_type = vanilla_factory(entity_type)?;
     match entity_type {
@@ -559,8 +559,9 @@ impl Crafter {
 impl BlockEntity {
     /// Whether the stock factory gives this block item slots. Shares the factory's
     /// classifier without constructing an entity or consulting a world instance.
+    /// `minecraft:` ids only: `false` for any other namespace, whatever the id ends in.
     pub fn has_builtin_item_container(name: &str) -> bool {
-        StockItemContainer::for_factory(name).is_some()
+        vanilla_factory(name).is_some_and(|name| StockItemContainer::for_factory(name).is_some())
     }
 
     /// The item-bearing stock factory's entity identity, before the block-specific
@@ -940,10 +941,11 @@ pub use crate::providers::Providers;
 
 /// A `ChestBlock`, which `ChestBlock.combine` can join into a double chest:
 /// chests, trapped chests and copper chests in every weathering state, waxed
-/// or not (`CopperChestBlock` extends `ChestBlock`). Ender chests are
-/// `EnderChestBlock`s and always single.
+/// or not (`CopperChestBlock` overrides `ChestBlock`'s `chestCanConnectTo`).
+/// Ender chests are `EnderChestBlock`s and always single. `minecraft:` ids
+/// only: `false` for any other namespace, whatever the id ends in.
 pub fn is_chest_block(name: &str) -> bool {
-    let Some(name) = vanilla_factory(crate::block_entity_types::factory_block(name)) else {
+    let Some(name) = vanilla_factory(name) else {
         return false;
     };
     matches!(name, "minecraft:chest" | "minecraft:trapped_chest") || name.ends_with("copper_chest")
@@ -1014,9 +1016,10 @@ pub fn create_experience(
 /// (`createMenu`): `ChestMenu.threeRows` for chests, trapped and copper chests
 /// and barrels, `ShulkerBoxMenu` for shulker boxes of any colour (its
 /// `ShulkerBoxSlot`s refuse shulker boxes), `DispenserMenu` for dispensers
-/// and droppers, `HopperMenu` for hoppers. None for other blocks.
+/// and droppers, `HopperMenu` for hoppers. None for other blocks, and for any
+/// id outside the `minecraft:` namespace.
 pub fn block_menu_type(block: &str) -> Option<&'static str> {
-    let block = vanilla_factory(crate::block_entity_types::factory_block(block))?;
+    let block = vanilla_factory(block)?;
     Some(match block {
         "minecraft:chest" | "minecraft:trapped_chest" | "minecraft:barrel" => {
             "minecraft:generic_9x3"
@@ -1341,6 +1344,23 @@ mod vanilla_namespace_tests {
             facing: "north",
         };
         assert!(!own.pairs_with(&other));
+    }
+
+    #[test]
+    fn a_mod_block_ending_like_a_stock_item_container_has_no_builtin_one() {
+        assert!(BlockEntity::has_builtin_item_container(
+            "minecraft:oak_shelf"
+        ));
+        assert!(BlockEntity::has_builtin_item_container(
+            "minecraft:red_shulker_box"
+        ));
+        for block in [
+            "mymod:oak_shelf",
+            "mymod:red_shulker_box",
+            "mymod:copper_chest",
+        ] {
+            assert!(!BlockEntity::has_builtin_item_container(block), "{block}");
+        }
     }
 
     #[test]
