@@ -359,6 +359,7 @@ fn resolve_custom_kind<L: HolderLookup<E> + ?Sized, E: From<String>>(
         registry,
         lookup,
         kinds,
+        _err: std::marker::PhantomData,
     };
     let resolved_ids = registered
         .resolve_data(&data, &bridge)
@@ -386,6 +387,7 @@ struct ErasedBridgeLookup<'a, L: HolderLookup<E> + ?Sized, E> {
     registry: Identifier,
     lookup: &'a L,
     kinds: &'a HolderSetKinds,
+    _err: std::marker::PhantomData<fn() -> E>,
 }
 
 impl<L: HolderLookup<E> + ?Sized, E: From<String>> HolderSetLookup
@@ -454,6 +456,7 @@ impl<L: HolderLookup<E> + ?Sized, E: From<String>> HolderSetLookup
         let adapter = ErasedKeyAdapter {
             inner: self.lookup,
             registry: self.registry.clone(),
+            _err: std::marker::PhantomData,
         };
         let keys = decode_iterative(&json, &adapter, self.kinds, false, None)
             .map_err(HolderSetError::new)?;
@@ -469,6 +472,7 @@ impl<L: HolderLookup<E> + ?Sized, E: From<String>> HolderSetLookup
 struct ErasedKeyAdapter<'a, L: HolderLookup<E> + ?Sized, E> {
     inner: &'a L,
     registry: Identifier,
+    _err: std::marker::PhantomData<fn() -> E>,
 }
 
 impl<L: HolderLookup<E> + ?Sized, E: From<String>> HolderLookup<String>
@@ -542,6 +546,7 @@ pub fn resolve_wire_kind<L: HolderLookup<E> + ?Sized, E: From<String>>(
         registry,
         lookup,
         kinds,
+        _err: std::marker::PhantomData,
     };
     let resolved_ids = registered
         .decode_wire_and_resolve(wire, &bridge)
@@ -830,7 +835,7 @@ mod tests {
             ) -> Result<Vec<u8>, HolderSetError> {
                 let cfg = self.0.decode(data)?;
                 let mut w = mod_api::wire::Writer::new();
-                cfg.put(&mut w);
+                mod_api::wire::Wire::put(&cfg, &mut w);
                 Ok(w.into_bytes())
             }
             fn decode_wire_and_resolve(

@@ -5,9 +5,9 @@
 //! [`Registrar::register_holder_set_type`](crate::Registrar::register_holder_set_type). Any mod or
 //! datapack can then write `{"type": "<ns>:<name>", ...}` wherever Sunrise reads a holder set.
 use crate::{
-    DatapackValue, Identifier, Wire,
+    DatapackValue, Identifier,
     callback_owner::{CallbackOwner, CallbackValue},
-    wire::{Reader, Writer},
+    wire::{Reader, Wire, Writer},
     world::custom_registries::RegistryDirectory,
 };
 use std::{any::Any, fmt, sync::Arc};

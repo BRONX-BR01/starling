@@ -285,7 +285,12 @@ impl crate::holder_set::HolderLookup for StructureBiomes<'_> {
             .collect())
     }
     fn entry_keys(&self) -> Option<Result<Vec<String>, String>> {
-        Some(Ok(self.0.biome_names().to_vec()))
+        Some(Ok(self
+            .0
+            .biome_names()
+            .iter()
+            .map(|name| name.to_string())
+            .collect()))
     }
     fn contains_key(&self, id: &str) -> bool {
         self.0.biome_id(id).is_some()

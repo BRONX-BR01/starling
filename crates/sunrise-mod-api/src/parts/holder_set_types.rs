@@ -105,21 +105,16 @@ mod tests {
                 );
             }
         }
-        let packages = [PackageInfo::new(
-            "hs_provider",
-            "0.1.0",
-            PackageKind::Native,
+        let packages = vec![PackageInfo::new(
+            "hs_provider".into(),
+            "0.1.0".into(),
+            PackageKind::Code,
             Side::Both,
             vec!["hs_provider".into()],
             vec![],
-            vec![],
         )];
-        crate::load_state::with_test_packages(&packages, || {
-            let _guard = crate::parts::tests::install_test_parts(&[ModEntry::new(
-                "hs_provider",
-                Box::new(Provider),
-            )])
-            .unwrap();
+        crate::load_state::with_test_package_inventory(packages, || {
+            install_with(vec![ModEntry::new("hs_provider", Box::new(Provider))]).unwrap();
             let dir = mod_vocab::__private::holder_set_type_directory();
             assert_eq!(dir.id(), crate::HOLDER_SET_TYPES_REGISTRY);
             assert!(dir.sync());
@@ -161,16 +156,15 @@ mod tests {
         }
 
         // Foreign namespace refused
-        let packages = [PackageInfo::new(
-            "mod_a",
-            "0.1.0",
-            PackageKind::Native,
+        let packages = vec![PackageInfo::new(
+            "mod_a".into(),
+            "0.1.0".into(),
+            PackageKind::Code,
             Side::Both,
             vec!["mod_a".into()],
             vec![],
-            vec![],
         )];
-        crate::load_state::with_test_packages(&packages, || {
+        crate::load_state::with_test_package_inventory(packages, || {
             let err = install_with(vec![ModEntry::new(
                 "mod_a",
                 Box::new(RegisterOne("other_ns:kind")),
@@ -184,27 +178,25 @@ mod tests {
         });
 
         // Duplicate across two mods sharing a namespace refused naming both mods
-        let shared_packages = [
+        let shared_packages = vec![
             PackageInfo::new(
-                "mod_a",
-                "0.1.0",
-                PackageKind::Native,
+                "mod_a".into(),
+                "0.1.0".into(),
+                PackageKind::Code,
                 Side::Both,
                 vec!["shared".into()],
-                vec![],
                 vec![],
             ),
             PackageInfo::new(
-                "mod_b",
-                "0.1.0",
-                PackageKind::Native,
+                "mod_b".into(),
+                "0.1.0".into(),
+                PackageKind::Code,
                 Side::Both,
                 vec!["shared".into()],
-                vec![],
                 vec![],
             ),
         ];
-        crate::load_state::with_test_packages(&shared_packages, || {
+        crate::load_state::with_test_package_inventory(shared_packages, || {
             let err = install_with(vec![
                 ModEntry::new("mod_a", Box::new(RegisterOne("shared:kind"))),
                 ModEntry::new("mod_b", Box::new(RegisterOne("shared:kind"))),
@@ -219,16 +211,15 @@ mod tests {
         });
 
         // Server-only package refused from synced neoforge:holder_set_type
-        let server_only = [PackageInfo::new(
-            "srv_mod",
-            "0.1.0",
-            PackageKind::Native,
+        let server_only = vec![PackageInfo::new(
+            "srv_mod".into(),
+            "0.1.0".into(),
+            PackageKind::Code,
             Side::Server,
             vec!["srv_mod".into()],
             vec![],
-            vec![],
         )];
-        crate::load_state::with_test_packages(&server_only, || {
+        crate::load_state::with_test_package_inventory(server_only, || {
             let err = install_with(vec![ModEntry::new(
                 "srv_mod",
                 Box::new(RegisterOne("srv_mod:kind")),

@@ -487,7 +487,7 @@ mod tests {
             ) -> Result<Vec<u8>, HolderSetError> {
                 let cfg = self.0.decode(data)?;
                 let mut w = mod_api::wire::Writer::new();
-                cfg.put(&mut w);
+                mod_api::wire::Wire::put(&cfg, &mut w);
                 Ok(w.into_bytes())
             }
             fn decode_wire_and_resolve(
