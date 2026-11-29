@@ -930,6 +930,11 @@ impl Font {
         }
     }
 
+    /// Whether a lexical HUD draw scope is open: glyphs rasterized now are forgotten again if
+    /// that scope is refused, so text laid out to be kept waits for it to close.
+    pub fn drawing(&self) -> bool {
+        self.cache.borrow().draw.depth != 0
+    }
     /// Forget rasterized glyphs (after changing font options).
     pub fn reset_cache(&self) {
         let mut cache = self.cache.borrow_mut();

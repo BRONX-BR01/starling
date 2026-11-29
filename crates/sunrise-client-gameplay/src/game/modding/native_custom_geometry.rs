@@ -406,45 +406,10 @@ impl ClientGame<'_> {
         text: &mod_api::Text,
         options: WorldTextOptions,
     ) -> Result<f32, DrawError> {
-        draw.check_label(origin)?;
-        if !pose.iter().chain(&options.at).all(|v| v.is_finite()) {
-            return Err(DrawError::NonFinite);
-        }
+        check_world_text(draw, origin, pose, options.at)?;
         let text = sunrise_client_lib::api_text::to_engine_inprocess(text);
-        let from_camera = DVec3::from(origin) - DVec3::from(draw.camera());
-        let pose =
-            Mat4::from_translation(from_camera.as_vec3()) * world_geometry::row_major_3x4(pose);
-        let hud = |c: u32| {
-            sunrise_client::hud::rgba((c >> 16) as u8, (c >> 8) as u8, c as u8, (c >> 24) as u8)
-        };
-        let look = super::native_block_entity_draw::TextLook {
-            color: hud(options.color),
-            shadow: options.shadow,
-            outline: options.outline.map(hud),
-            background: hud(options.background),
-        };
-        let (layer, light) = if options.see_through {
-            (2, 0)
-        } else {
-            let light = if options.glowing { 0xFF } else { options.light };
-            (0, sunrise_client::block_entity_render::vertex_light(light))
-        };
-        let mut quads = Vec::new();
-        let width = self.world_text_quads(&text, options.at, look, pose, |quad| {
-            quads.extend(quad.map(|v| Vertex { layer, light, ..v }));
-            true
-        });
-        // A huge pose entry or origin can overflow the camera-relative corners: draw nothing.
-        if !quads.iter().flat_map(|v| v.pos).all(f32::is_finite) {
-            return Err(DrawError::NonFinite);
-        }
-        let (world, see_through): (&[Vertex], &[Vertex]) = if options.see_through {
-            (&[], &quads)
-        } else {
-            (&quads, &[])
-        };
-        draw.label(from_camera.length_squared(), world, see_through);
-        Ok(width)
+        let layout = self.world_text_layout(&text, options.at, world_text_look(options));
+        submit_world_text(draw, origin, pose, &layout, options, u32::MAX)
     }
     /// Submit unlit ARGB world lines atomically. Invalid coordinates or widths leave the batch
     /// unchanged.
@@ -2266,6 +2231,81 @@ impl ClientGame<'_> {
         }
         draw.clear_copies();
     }
+}
+
+/// What a posed text refuses before its layout: an `origin`, `pose` or `at` that is not finite.
+pub(in crate::game) fn check_world_text(
+    draw: &WorldGeometry,
+    origin: [f64; 3],
+    pose: [f32; 12],
+    at: [f32; 2],
+) -> Result<(), DrawError> {
+    draw.check_label(origin)?;
+    if !pose.iter().chain(&at).all(|v| v.is_finite()) {
+        return Err(DrawError::NonFinite);
+    }
+    Ok(())
+}
+
+/// `options`' colours as [`ClientGame::world_text_layout`] takes them, in the HUD batch's.
+pub(in crate::game) fn world_text_look(
+    options: WorldTextOptions,
+) -> super::native_block_entity_draw::TextLook {
+    use sunrise_client::hud_layout::abgr;
+    super::native_block_entity_draw::TextLook {
+        color: abgr(options.color),
+        shadow: options.shadow,
+        outline: options.outline.map(abgr),
+        background: abgr(options.background),
+    }
+}
+
+/// A laid-out posed text submitted as [`ClientGame::native_world_text`] submits it: under `pose`
+/// (row-major 3×4) at `origin`, the camera subtracted in `f64`, depth tested with the labels the
+/// world's name tags draw with, far to near by `origin`, full bright when glowing and otherwise
+/// in `light`, or see-through with the labels' copies over everything. Each vertex's colour is
+/// multiplied by ARGB `tint` (`u32::MAX` leaves it). A finite pose or origin that still
+/// overflows a vertex to infinity or NaN is refused, with nothing drawn.
+pub(in crate::game) fn submit_world_text(
+    draw: &mut WorldGeometry,
+    origin: [f64; 3],
+    pose: [f32; 12],
+    layout: &super::native_block_entity_draw::WorldTextLayout,
+    options: WorldTextOptions,
+    tint: u32,
+) -> Result<f32, DrawError> {
+    let from_camera = DVec3::from(origin) - DVec3::from(draw.camera());
+    let pose = Mat4::from_translation(from_camera.as_vec3()) * world_geometry::row_major_3x4(pose);
+    let (layer, light) = if options.see_through {
+        (2, 0)
+    } else {
+        let light = if options.glowing { 0xFF } else { options.light };
+        (0, sunrise_client::block_entity_render::vertex_light(light))
+    };
+    let tint = (tint != u32::MAX).then(|| sunrise_client::hud_layout::abgr(tint));
+    let mut quads = Vec::new();
+    let width = layout.emit(pose, |quad| {
+        quads.extend(quad.map(|v| Vertex {
+            layer,
+            light,
+            color: tint.map_or(v.color, |tint| {
+                crate::game::host::draw::gui_canvas::multiply_abgr(v.color, tint)
+            }),
+            ..v
+        }));
+        true
+    });
+    // A huge pose entry or origin can overflow the camera-relative corners: draw nothing.
+    if !quads.iter().flat_map(|v| v.pos).all(f32::is_finite) {
+        return Err(DrawError::NonFinite);
+    }
+    let (world, see_through): (&[Vertex], &[Vertex]) = if options.see_through {
+        (&[], &quads)
+    } else {
+        (&quads, &[])
+    };
+    draw.label(from_camera.length_squared(), world, see_through);
+    Ok(width)
 }
 
 #[allow(clippy::too_many_arguments)]

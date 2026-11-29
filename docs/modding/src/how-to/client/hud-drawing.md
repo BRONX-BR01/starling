@@ -425,3 +425,50 @@ fn register_gui_layers(&self, _: &RegistrationContext, event: &mut RegisterGuiLa
     );
 }
 ```
+
+## Retained text
+
+A line drawn every frame but changed every few seconds (a status line, a subtitle, a lyric line)
+can be laid out once. `host.prepare_text(&text, options)` resolves its styles, puts it in visual
+order (bidi reordering and Arabic joining) and builds its glyph quads, the shadow, an outline's
+ringing copies and a backdrop included, and returns a `TextMeshRef`. Each frame,
+`GuiCanvas::draw_text_mesh(mesh, argb)` draws it on the HUD and `WorldDrawContext::draw_text_mesh(mesh,
+origin, pose, argb)` in the world, with `argb` multiplied in for a fade; with `0xFFFF_FFFF` they draw
+exactly what `GuiCanvas::text` and `WorldDrawContext::text` draw for the same text and options.
+
+`options` is a `WorldTextOptions`: the GUI draw uses its `at`, `color` and `shadow`, and moves with
+the canvas's pose; the world draw uses all of it. When the text changes, `destroy` the old mesh and
+prepare a new one. A draw answers stale (`GuiDrawError::StaleTextMesh`, `DrawError::StaleTextMesh`)
+after a resource reload or when the font's glyphs move in the atlas: prepare it again then. Prepare
+outside `draw_gui`, and keep at most `TEXT_MESHES_PER_MOD` meshes at once.
+
+```rust,ignore
+use mod_api::{GuiLayerPlacement, RegisterGuiLayersEvent, RegistrationContext, Text, TextMeshRef};
+use mod_api::{WorldTextOptions, prelude::ClientTextClientHost};
+use std::sync::Mutex;
+
+static LINE: Mutex<Option<TextMeshRef>> = Mutex::new(None);
+
+fn register_gui_layers(&self, _: &RegistrationContext, event: &mut RegisterGuiLayersEvent<'_>) {
+    event.layers.register(
+        "example:lyric".into(),
+        GuiLayerPlacement::Above("minecraft:hotbar".into()),
+        Box::new(|host, draw| {
+            let mut line = LINE.lock().unwrap();
+            let options = WorldTextOptions::default().with_at([8.0, 8.0]).with_shadow();
+            let mesh = match *line {
+                Some(mesh) => mesh,
+                None => match host.prepare_text(&Text::literal("Hello"), options) {
+                    Ok(mesh) => *line.insert(mesh),
+                    Err(_) => return,
+                },
+            };
+            let drawn = draw.draw_gui(&mut |canvas| canvas.draw_text_mesh(mesh, 0xFFFF_FFFF));
+            if drawn.is_err() {
+                // Stale: prepare it again next frame.
+                *line = None;
+            }
+        }),
+    );
+}
+```

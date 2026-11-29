@@ -46,6 +46,53 @@ pub(in crate::game) struct TextLook {
     pub(in crate::game) background: u32,
 }
 
+/// A line laid out by [`Game::world_text_layout`] and not yet posed: the HUD batch's quads in
+/// font pixels, kept by a text mesh (`ClientTextClientHost::prepare_text`) to be posed again
+/// on each draw.
+pub(in crate::game) struct WorldTextLayout {
+    vertices: Vec<sunrise_client::hud::HudVertex>,
+    /// The first vertex of the text in front of its outline's rings.
+    front: usize,
+    outline: bool,
+    /// `Font.width`, before rounding up.
+    width: f32,
+}
+
+impl WorldTextLayout {
+    /// Each quad's corners through `pose`, in the order the world draws quads, unlit in layer
+    /// 0, to `emit` until it returns false, the text `TEXT_OVER_OUTLINE` in front of its rings.
+    /// Returns the width drawn, in font pixels (`Font.width`, rounded up).
+    pub(in crate::game) fn emit(
+        &self,
+        pose: Mat4,
+        mut emit: impl FnMut([Vertex; 4]) -> bool,
+    ) -> f32 {
+        for (i, quad) in self.vertices.as_chunks::<6>().0.iter().enumerate() {
+            let lift = if self.outline && i * 6 >= self.front {
+                TEXT_OVER_OUTLINE
+            } else {
+                0.0
+            };
+            let corners = sunrise_client::text_display::CORNERS.map(|c| quad[c]);
+            let submitted = corners.map(|v| Vertex {
+                pos: pose
+                    .transform_point3(Vec3::new(v.pos[0], v.pos[1], v.depth + lift))
+                    .to_array(),
+                uv: v.uv,
+                layer: 0,
+                color: v.color,
+                light: 0,
+                normal: [0; 4],
+                glint_uv: [0.0, 0.0],
+            });
+            if !emit(submitted) {
+                break;
+            }
+        }
+        self.width.ceil()
+    }
+}
+
 /// Atlas-resolved standalone geometry, indexed by model slot and resource generation.
 ///
 /// Explicitly registered standalone models keep their prepared GPU/CPU faces in `slots`.
@@ -2405,8 +2452,17 @@ impl crate::game::ClientGame<'_> {
         at: [f32; 2],
         look: TextLook,
         pose: Mat4,
-        mut emit: impl FnMut([Vertex; 4]) -> bool,
+        emit: impl FnMut([Vertex; 4]) -> bool,
     ) -> f32 {
+        self.world_text_layout(text, at, look).emit(pose, emit)
+    }
+    /// The quads [`Self::world_text_quads`] poses, laid out in font pixels.
+    pub(in crate::game) fn world_text_layout(
+        &self,
+        text: &Text,
+        at: [f32; 2],
+        look: TextLook,
+    ) -> WorldTextLayout {
         let atlas = &self.client.gui.atlas;
         let mut batch = sunrise_client::hud::HudBatch::scratch([1, 1]);
         let (width, mut front) = match look.outline {
@@ -2440,29 +2496,12 @@ impl crate::game::ClientGame<'_> {
             .text_patches
             .borrow_mut()
             .append(&mut batch.patches);
-        for (i, quad) in batch.vertices.as_chunks::<6>().0.iter().enumerate() {
-            let lift = if look.outline.is_some() && i * 6 >= front {
-                TEXT_OVER_OUTLINE
-            } else {
-                0.0
-            };
-            let corners = sunrise_client::text_display::CORNERS.map(|c| quad[c]);
-            let submitted = corners.map(|v| Vertex {
-                pos: pose
-                    .transform_point3(Vec3::new(v.pos[0], v.pos[1], v.depth + lift))
-                    .to_array(),
-                uv: v.uv,
-                layer: 0,
-                color: v.color,
-                light: 0,
-                normal: [0; 4],
-                glint_uv: [0.0, 0.0],
-            });
-            if !emit(submitted) {
-                break;
-            }
+        WorldTextLayout {
+            vertices: batch.vertices,
+            front,
+            outline: look.outline.is_some(),
+            width,
         }
-        width.ceil()
     }
     /// The width of `text` in font pixels, as `world_text_quads` draws it, styles
     /// included (`Font.width`), to lay a line out before drawing it.

@@ -77,6 +77,9 @@ pub enum DrawError {
     NoRenderPass,
     /// A name tag's [`NameTagOptions::scale`] is not finite, or is zero or negative.
     InvalidScale,
+    /// [`WorldDrawContext::draw_text_mesh`](crate::WorldDrawContext::draw_text_mesh) of a stale
+    /// mesh ([`crate::TextMeshError::Stale`]).
+    StaleTextMesh,
 }
 
 // no wire: a draw handle only names a batch in the current in-process render view.

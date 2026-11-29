@@ -371,6 +371,10 @@ pub mod built {
         crate::PreparedItemRef::from_parts(generation, slot)
             .expect("published prepared item generation")
     }
+    /// Wrap a slot in the text mesh store.
+    pub fn text_mesh_ref(generation: u64, slot: u32) -> crate::TextMeshRef {
+        crate::TextMeshRef::from_parts(generation, slot).expect("published text mesh generation")
+    }
     /// Wrap a slot in the model store's published generation.
     pub fn model_ref(generation: u64, slot: u32) -> crate::ModelRef {
         crate::ModelRef(generation, slot)

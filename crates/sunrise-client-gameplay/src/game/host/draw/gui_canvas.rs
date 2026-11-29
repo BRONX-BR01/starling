@@ -4,7 +4,7 @@ use super::text_layout::LabelLayout;
 use crate::game::ClientGame;
 use mod_api::{
     FluidStack, GuiBlitRegion, GuiCanvas, GuiDrawError, GuiEntity, GuiEntityError, GuiEntityView,
-    GuiSpriteRegion, GuiVertex, ItemStack, Text, TextLayoutSize, TextLayoutSpec,
+    GuiSpriteRegion, GuiVertex, ItemStack, Text, TextLayoutSize, TextLayoutSpec, TextMeshRef,
 };
 use sunrise_client::{
     hud::{GuiSprite, HudAtlas, HudBatch},
@@ -326,7 +326,7 @@ fn fluid_fill(
 
 /// Two packed colours multiplied channel by channel, as a shader multiplies a vertex colour by
 /// `ColorModulator`: `u32::MAX` leaves `color` unchanged.
-fn multiply_abgr(color: u32, tint: u32) -> u32 {
+pub(in crate::game) fn multiply_abgr(color: u32, tint: u32) -> u32 {
     let channel = |shift: u32| {
         let product = ((color >> shift) & 0xFF) * ((tint >> shift) & 0xFF);
         // Rounded division by 255, exact for every product of two bytes.
@@ -536,6 +536,33 @@ impl GuiCanvas for GameGuiCanvas<'_, '_> {
                     }
                 })
                 .map_err(GuiDrawError::TextLayout)
+        })
+    }
+
+    fn draw_text_mesh(&mut self, mesh: TextMeshRef, argb: u32) -> Result<(), GuiDrawError> {
+        use crate::game::client_side::native_text_meshes::GuiForm;
+        let game = self.game.ok_or(GuiDrawError::Unavailable)?;
+        let meshes = game.client.text_meshes.borrow();
+        let mesh = meshes
+            .get(mesh, self.atlas.font.epoch())
+            .map_err(|_| GuiDrawError::StaleTextMesh)?;
+        let options = mesh.options;
+        // GuiGraphicsExtractor.text skips extraction when the default alpha is zero.
+        if options.color >> 24 == 0 || argb >> 24 == 0 {
+            return Ok(());
+        }
+        self.paint(|batch, atlas| {
+            let start = batch.vertices.len();
+            match &mesh.gui {
+                GuiForm::Kept(vertices) => batch.vertices.extend_from_slice(vertices),
+                GuiForm::Live(text) => {
+                    let [x, y] = options.at;
+                    batch.text_styled(atlas, text, x, y, abgr(options.color), options.shadow);
+                }
+            }
+            if argb != u32::MAX {
+                tint_vertices(batch, start, abgr(argb));
+            }
         })
     }
 
