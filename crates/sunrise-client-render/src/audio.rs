@@ -1647,7 +1647,7 @@ fn audio_stream_config(config: &cpal::SupportedStreamConfig) -> cpal::StreamConf
 }
 
 #[cfg(feature = "audio")]
-fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
+fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32> + 'static>(
     device: &cpal::Device,
     config: &cpal::SupportedStreamConfig,
     stream_config: &cpal::StreamConfig,
@@ -1661,11 +1661,24 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     {
         m.hrtf.install(set);
     }
+    let (mut output, on_error) = output_callbacks::<T>(rate, channels, mixer);
+    let stream =
+        device.build_output_stream(stream_config, move |data, _| output(data), on_error, None)?;
+    Ok(stream)
+}
+
+#[cfg(feature = "audio")]
+fn output_callbacks<T: cpal::SizedSample + cpal::FromSample<f32>>(
+    rate: u32,
+    channels: usize,
+    mixer: Arc<Mutex<Mixer>>,
+) -> (impl FnMut(&mut [T]), impl FnMut(cpal::StreamError)) {
     let mut scratch = Vec::new();
     let on_error = mixer.clone();
-    let stream = device.build_output_stream(
-        stream_config,
-        move |data: &mut [T], _| {
+    (
+        move |data: &mut [T]| {
+            #[cfg(target_os = "linux")]
+            sunrise_threads::heap_sample::ignore_this_thread();
             scratch.resize(data.len(), 0.0f32);
             if let Ok(mut m) = mixer.lock() {
                 mix_pieces(&mut m, &mut scratch, channels, rate);
@@ -1677,6 +1690,8 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
             }
         },
         move |e| {
+            #[cfg(target_os = "linux")]
+            sunrise_threads::heap_sample::ignore_this_thread();
             log::warn!("Sunrise: audio stream error: {e}");
             if let Ok(mut m) = on_error.lock() {
                 let dead = match e {
@@ -1693,10 +1708,17 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                 }
             }
         },
-        None,
-    )?;
-    Ok(stream)
+    )
 }
+
+/// Runs the real output callbacks without opening an audio device.
+#[doc(hidden)]
+#[cfg(all(feature = "audio", feature = "test-support", target_os = "linux"))]
+pub fn test_output_callbacks() -> (impl FnMut(&mut [f32]), impl FnMut()) {
+    let (data, mut error) = output_callbacks(48_000, 2, Arc::new(Mutex::new(Mixer::default())));
+    (data, move || error(cpal::StreamError::DeviceNotAvailable))
+}
+
 /// Available audio output device names.
 #[cfg(feature = "audio")]
 pub fn output_devices() -> Vec<String> {
