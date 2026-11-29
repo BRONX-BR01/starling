@@ -1359,10 +1359,7 @@ impl crate::game::ServerGame<'_> {
             &tree,
             Some("changed_dimension"),
         );
-        self.remove_vehicle_rows(&tree);
-        for id in tree {
-            self.detach_entity(id);
-        }
+        self.extract_vehicle_rows_for_reconstruction(tree);
     }
     /// Where an entity that changes level alone stands, and the width and
     /// height of its box: an item, a primed TNT, a trident, a firework, an
@@ -1455,13 +1452,13 @@ impl crate::game::ServerGame<'_> {
             if let Tag::Compound(c) = &mut tag {
                 c.remove(&"Passengers".into());
             }
-            if let Err(error) =
-                super::persist::write_attachments(&mut tag, id, &self.common.entity_attachments)
-            {
-                log::error!(
-                    "Sunrise: portal transfer attachment encode failed for entity {id}: {error}"
-                );
-            }
+            let encode_context = self.attachment_codec_context();
+            super::persist::write_attachments(
+                &mut tag,
+                id,
+                &self.common.entity_attachments,
+                encode_context.as_ref(),
+            );
             let state = self.take_transferred_entity_state(id);
             #[cfg(feature = "state-digest")]
             if crate::game::state_transcript::is_recording() {
@@ -1672,13 +1669,13 @@ impl crate::game::ServerGame<'_> {
                 })?;
                 (tag, List::Projectile, i)
             };
-        if let Err(error) =
-            super::persist::write_attachments(&mut tag, id, &self.common.entity_attachments)
-        {
-            log::error!(
-                "Sunrise: portal transfer attachment encode failed for entity {id}: {error}"
-            );
-        }
+        let encode_context = self.attachment_codec_context();
+        super::persist::write_attachments(
+            &mut tag,
+            id,
+            &self.common.entity_attachments,
+            encode_context.as_ref(),
+        );
         let state = self.take_transferred_entity_state(id);
         match list {
             List::Item => {
@@ -2036,44 +2033,44 @@ impl crate::game::ServerGame<'_> {
                 self.common.entities.tnts[i].used_portal = true;
             }
         } else {
-            let mut items = self.common.entities.dropped.lift();
-            let mut arrival = None;
-            let mut removed: Vec<_> = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| {
-                    if item.id == id {
-                        arrival = Some(i);
-                    }
-                    self.common
-                        .persist
-                        .removals
-                        .contains(&super::commands::Target::Item(item.id))
-                })
-                .collect();
-            if let Some(item) = arrival {
-                let mut cells = sunrise_sim::entities::ItemCells::new(&items);
-                sunrise_sim::entities::merge_with_neighbours(
-                    &mut items,
-                    &mut removed,
-                    &mut cells,
-                    item,
-                    false,
-                    &|stack| self.stack_max_size(stack).max(1),
-                );
-            }
-            let mut removed = removed.into_iter();
-            // A logically removed row belongs to the native removal sweep, not
-            // this merge's structural retirement.
-            items.retain(|item| {
-                !removed.next().unwrap()
-                    || self
-                        .common
-                        .persist
-                        .removals
-                        .contains(&super::commands::Target::Item(item.id))
+            self.with_lifted_dropped(|game, items| {
+                let mut arrival = None;
+                let mut removed: Vec<_> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        if item.id == id {
+                            arrival = Some(i);
+                        }
+                        game.common
+                            .persist
+                            .removals
+                            .contains(&super::commands::Target::Item(item.id))
+                    })
+                    .collect();
+                if let Some(item) = arrival {
+                    let mut cells = sunrise_sim::entities::ItemCells::new(items);
+                    sunrise_sim::entities::merge_with_neighbours(
+                        items,
+                        &mut removed,
+                        &mut cells,
+                        item,
+                        false,
+                        &|stack| game.stack_max_size(stack).max(1),
+                    );
+                }
+                let mut removed = removed.into_iter();
+                // A logically removed row belongs to the native removal sweep, not
+                // this merge's structural retirement.
+                items.retain(|item| {
+                    !removed.next().unwrap()
+                        || game
+                            .common
+                            .persist
+                            .removals
+                            .contains(&super::commands::Target::Item(item.id))
+                });
             });
-            self.common.put_back_dropped(items);
         }
     }
 
@@ -2138,14 +2135,13 @@ impl crate::game::ServerGame<'_> {
             }
         }
         let transferred = if f.id != 0 {
-            if let Err(error) =
-                super::persist::write_attachments(&mut tag, f.id, &self.common.entity_attachments)
-            {
-                log::error!(
-                    "Sunrise: portal transfer attachment encode failed for entity {}: {error}",
-                    f.id
-                );
-            }
+            let encode_context = self.attachment_codec_context();
+            super::persist::write_attachments(
+                &mut tag,
+                f.id,
+                &self.common.entity_attachments,
+                encode_context.as_ref(),
+            );
             let state = self.take_transferred_entity_state(f.id);
             self.forget_entity(f.id);
             Some(TransferredArrivalState::Entity(state))

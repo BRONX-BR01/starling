@@ -620,7 +620,6 @@ impl crate::game::ClientGame<'_> {
                 build_renderer(
                     window,
                     self.common.options.offscreen,
-                    &pack,
                     &client_pack,
                     &gui,
                     self.client.renderer.0.as_deref().map_or(
@@ -701,6 +700,7 @@ impl crate::game::ClientGame<'_> {
             game.client.standalone_geometry = standalone_geometry;
             game.client.instance_groups.borrow_mut().clear();
             game.client.prepared_items.borrow_mut().clear();
+            game.client.text_meshes.borrow_mut().clear();
             if let Some(renderer) = &game.client.renderer.0 {
                 renderer.clear_mod_meshes();
                 renderer.clear_mod_uniforms();

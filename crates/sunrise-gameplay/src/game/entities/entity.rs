@@ -338,7 +338,7 @@ impl mod_api::InsideEntityAccess for ItemInsideAccess<'_, '_> {
     }
 
     #[inline]
-    fn velocity(&self) -> [f64; 3] {
+    fn delta_movement(&self) -> [f64; 3] {
         [
             self.item.velocity.x,
             self.item.velocity.y,
@@ -383,7 +383,7 @@ impl mod_api::InsideEntityAccess for ItemInsideAccess<'_, '_> {
     }
 
     #[inline]
-    fn set_velocity(&mut self, velocity: [f64; 3]) -> bool {
+    fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool {
         if !velocity.iter().all(|v| v.is_finite()) {
             return false;
         }
@@ -586,7 +586,7 @@ impl mod_api::InsideEntityAccess for ProjectileInsideAccess<'_, '_> {
     }
 
     #[inline]
-    fn velocity(&self) -> [f64; 3] {
+    fn delta_movement(&self) -> [f64; 3] {
         [
             self.shot.velocity.x,
             self.shot.velocity.y,
@@ -631,7 +631,7 @@ impl mod_api::InsideEntityAccess for ProjectileInsideAccess<'_, '_> {
     }
 
     #[inline]
-    fn set_velocity(&mut self, velocity: [f64; 3]) -> bool {
+    fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool {
         if !velocity.iter().all(|v| v.is_finite()) {
             return false;
         }
@@ -1484,6 +1484,17 @@ macro_rules! define_server_entity_handles {
                     debug_assert_eq!(self.common$(.$list)+.len(), expected);
                 })*
             }
+            /// Lends every typed entity list out for a pass and restores survivors before spawns.
+            #[inline(always)]
+            pub fn with_taken_entities<R>(
+                &mut self,
+                work: impl FnOnce(&mut Self, &mut TakenEntities) -> R,
+            ) -> R {
+                let mut taken = self.take_entities();
+                let result = work(self, &mut taken);
+                self.restore_entities(taken);
+                result
+            }
 
             pub(in crate::game::server_side) fn entity_id_cursor(&self) -> EntityIdCursor {
                 EntityIdCursor {
@@ -1551,6 +1562,76 @@ macro_rules! define_server_entity_handles {
 }
 pub(crate) use define_server_entity_handles;
 entity_lists!(crate::game::entity_server::define_server_entity_handles,);
+
+impl crate::game::ServerGame<'_> {
+    #[inline(always)]
+    pub(in crate::game) fn with_lifted_mobs<R>(
+        &mut self,
+        order: sunrise_sim::join_seq::RestoreOrder,
+        work: impl FnOnce(&mut Self, &mut sunrise_sim::join_seq::JoinList<Mob>) -> R,
+    ) -> R {
+        let mut mobs = self.common.entities.mobs.lift();
+        let result = work(self, &mut mobs);
+        self.common.entities.mobs.restore(mobs, order);
+        result
+    }
+
+    #[inline(always)]
+    pub(in crate::game) fn with_lifted_projectiles<R>(
+        &mut self,
+        order: sunrise_sim::join_seq::RestoreOrder,
+        work: impl FnOnce(&mut Self, &mut sunrise_sim::join_seq::JoinList<Projectile, false>) -> R,
+    ) -> R {
+        let mut projectiles = self.common.entities.projectiles.lift();
+        let result = work(self, &mut projectiles);
+        self.common.entities.projectiles.restore(projectiles, order);
+        result
+    }
+
+    #[inline(always)]
+    pub(in crate::game) fn with_lifted_dropped<R>(
+        &mut self,
+        work: impl FnOnce(&mut Self, &mut sunrise_sim::join_seq::JoinList<ItemEntity>) -> R,
+    ) -> R {
+        let mut items = self.common.entities.dropped.lift();
+        let result = work(self, &mut items);
+        self.common.put_back_dropped(items);
+        result
+    }
+
+    #[inline(always)]
+    pub(in crate::game) fn with_lifted_breath_clouds<R>(
+        &mut self,
+        order: sunrise_sim::join_seq::RestoreOrder,
+        work: impl FnOnce(
+            &mut Self,
+            &mut sunrise_sim::join_seq::ResidentList<
+                sunrise_gameplay_common::game::dragon_common::Breath,
+            >,
+        ) -> R,
+    ) -> R {
+        let mut clouds = self.common.entities.breath_clouds.lift();
+        let result = work(self, &mut clouds);
+        self.common.entities.breath_clouds.restore(clouds, order);
+        result
+    }
+
+    #[inline(always)]
+    pub(in crate::game) fn hand_back_projectile_pass<R>(
+        &mut self,
+        projectiles: &mut sunrise_sim::join_seq::JoinList<Projectile, false>,
+        order: sunrise_sim::join_seq::RestoreOrder,
+        work: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.common
+            .entities
+            .projectiles
+            .restore(projectiles.take_owned_pass(), order);
+        let result = work(self);
+        *projectiles = self.common.entities.projectiles.lift();
+        result
+    }
+}
 
 /// What a hit lends its listeners besides the level ([`sunrise_client::health::HitEffects`]):
 /// the level sound queue and sound-seed stream, and the entity the site lends (`$lend`: an
@@ -1795,23 +1876,16 @@ macro_rules! for_each_entity_mut {
 pub(in crate::game) use for_each_entity_mut;
 
 macro_rules! save_lists {
-    (($game:expr, $keys:expr, $out:expr, $failed:expr, $include_transient:expr)
+    (($game:expr, $keys:expr, $out:expr, $include_transient:expr)
      $($kind:ident($ty:ty) $field:ident: $($list:ident).+,)*) => {
         $(for i in 0..$game$(.$list)+.len() {
             let id = $game$(.$list)+[i].id();
             if ($include_transient || !$game.persist.transient.contains(&id)) {
-                $game.persist.attachment_encode_error = None;
                 if let Some((key, mut tag)) = <$ty as $crate::game::entity_server::ServerEntity>::save_nbt($game, i, $keys) {
                     if !<$ty as $crate::game::entity_server::ServerEntity>::SERIALIZES_ATTACHMENTS {
                         $game.write_entity_attachments(&mut tag, id);
                     }
-                    if let Some(error) = $game.persist.attachment_encode_error.take() {
-                        $failed.entry(key).or_insert(error);
-                    } else {
-                        $out.entry(key).or_default().push((id, $game$(.$list)+[i].join_seq(), tag));
-                    }
-                } else {
-                    $game.persist.attachment_encode_error = None;
+                    $out.entry(key).or_default().push((id, $game$(.$list)+[i].join_seq(), tag));
                 }
             }
         })*
@@ -1826,13 +1900,12 @@ pub(crate) use save_lists;
 /// nothing allocated beyond the tags. A kind added to the lists cannot be left
 /// out, since `save_nbt` has no default.
 macro_rules! save_entities_of_every_kind {
-    ($game:expr, $keys:expr, $out:expr, $failed:expr, $include_transient:expr) => {
+    ($game:expr, $keys:expr, $out:expr, $include_transient:expr) => {
         sunrise_gameplay_common::game::entity::entity_lists!(
             $crate::game::entity_server::save_lists,
             $game,
             $keys,
             $out,
-            $failed,
             $include_transient
         )
     };
@@ -2011,10 +2084,9 @@ impl crate::game::ServerGame<'_> {
         &mut self,
         keys: &HashSet<ChunkKey>,
         out: &mut HashMap<ChunkKey, Vec<(u32, JoinSeq, Tag)>>,
-        failed: &mut HashMap<ChunkKey, sunrise_mod_runtime::attachments::AttachmentEncodeError>,
         include_transient: bool,
     ) {
-        save_entities_of_every_kind!(self, keys, out, failed, include_transient);
+        save_entities_of_every_kind!(self, keys, out, include_transient);
     }
 }
 
