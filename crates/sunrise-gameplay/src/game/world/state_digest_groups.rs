@@ -1029,7 +1029,7 @@ fn end_entities(game: &ServerGame<'_>, shared: &mut EntityGroups, items: &Items,
                 potion.guest,
             )
                 .hash(h);
-            (&potion.effects, &potion.hidden, &potion.ambient).hash(h);
+            optional_tag(h, potion.contents.to_nbt().as_ref());
             hash_victims(h, &potion.victims);
             text(h, Some(&potion.source));
             potion.custom_particle.is_some().hash(h);

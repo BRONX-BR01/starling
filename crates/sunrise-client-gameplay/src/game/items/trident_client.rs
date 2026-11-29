@@ -77,9 +77,9 @@ impl ClientGame<'_> {
             .and_then(|e| self.client.gui.atlas.sprites.get(e))
             .map(|r| [r.u0, r.v0, r.u1, r.v1]);
         for (t, at) in tridents {
-            self.run_stock_render_state_modifiers("minecraft:trident", t.id, || {
+            self.run_stock_render_state_modifiers("minecraft:trident", t.core.id, || {
                 super::native_render_state_modifiers::basic_entity_render_state(
-                    t.id,
+                    t.core.id,
                     0.0,
                     t.life as f32,
                     t.yaw,
@@ -99,7 +99,7 @@ impl ClientGame<'_> {
                 t.core.position.y.floor() as i32,
                 t.core.position.z.floor() as i32,
             );
-            if t.fire_ticks > 0 || self.tracked_entity_on_fire(t.id) {
+            if t.fire_ticks > 0 || self.tracked_entity_on_fire(t.core.id) {
                 // The flames face the camera, turned round in the front view.
                 let fire_yaw = if self.client.camera_type
                     == sunrise_level::camera_math::CameraType::ThirdPersonFront
