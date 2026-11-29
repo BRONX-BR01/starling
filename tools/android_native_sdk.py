@@ -204,6 +204,14 @@ def horizon_layer(work: Path) -> None:
     compat(work)
 
 
+def api_layer(built: list, from_horizon: list) -> list[str]:
+    """The mods the compiler-guided fixes (`horizon_fixes`) may edit when the build fails: Horizon's, and Starling's
+    API layer for the others built alone too: a mod made for an older Sunrise meets the API's changes the same way
+    (a value that changed shape, an argument the compiler names). A mod with mixins, built in a set, is left as is."""
+    own = [lib_id for lib_id, _, _, _, staged in built if not staged]
+    return list(dict.fromkeys([*from_horizon, *own]))
+
+
 def horizon_fixes(ids: list[str], profile: str, ndk: Path, sdkdir: Path, abi: str, packages: tuple,
                   check: bool = False) -> None:
     """Builds `packages`; while Horizon mods among them fail, fixes what the compiler pins down
@@ -218,7 +226,7 @@ def horizon_fixes(ids: list[str], profile: str, ndk: Path, sdkdir: Path, abi: st
         for mod_id in ids:
             found = fixes.from_cargo(output, f"smod-{mod_id}")
             made += fixes.apply(fixes.fixes(found, ROOT / MODS_DIR / mod_id, ROOT))
-        print(f"mods: Horizon layer, round {round_}: {made} fixes", flush=True)
+        print(f"mods: API layer, round {round_}: {made} fixes", flush=True)
         if not made:
             return
 
@@ -833,8 +841,9 @@ def mods(out: Path, packages: list[Path], profile: str, abi: str, check: bool = 
     if check:
         check_mods(out, built, from_horizon, refused, profile, ndk, sdk, abi, packages)
         return
-    if from_horizon:
-        horizon_fixes(from_horizon, profile, ndk, sdk, abi, packages)
+    fixable = api_layer(built, from_horizon)
+    if fixable:
+        horizon_fixes(fixable, profile, ndk, sdk, abi, packages)
     build_apk.build_library(profile, ndk, sdk, abi, packages)
     triple = build_apk.TARGETS[abi][0]
     deps = ROOT / "target" / triple / ("debug" if profile == "dev" else profile)
@@ -868,8 +877,9 @@ def check_mods(out: Path, built: list, from_horizon: list, refused: dict, profil
     """`mods --check`: the staged packages through `cargo check` (build_apk.py `build_library` with `check`), the
     Horizon layer's rounds first, and OUT/check.json in place of the libraries: for each package whether it
     compiles and its first errors, or why it was `refused`. An error in the game's own crates fails every mod."""
-    if from_horizon:
-        horizon_fixes(from_horizon, profile, ndk, sdkdir, abi, packages, check=True)
+    fixable = api_layer(built, from_horizon)
+    if fixable:
+        horizon_fixes(fixable, profile, ndk, sdkdir, abi, packages, check=True)
     done, output = build_apk.build_library(profile, ndk, sdkdir, abi, packages, messages=True, check=True) \
         if built else (True, "")
     errors, game = {}, []
