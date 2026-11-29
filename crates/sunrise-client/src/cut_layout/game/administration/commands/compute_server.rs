@@ -164,7 +164,7 @@ pub(crate) mod tests {
         let kind = game.res.mob_types()["minecraft:pig"].clone();
         let (unidentified, identified) = (12500, 12501);
         for id in [unidentified, identified] {
-            game.mobs.push(sunrise_sim::mobs::Mob::new(
+            game.common.entities.mobs.push(sunrise_sim::mobs::Mob::new(
                 id,
                 kind.clone(),
                 sunrise_core::geometry::Vec3::new(4.5, 200.0, 4.5),
