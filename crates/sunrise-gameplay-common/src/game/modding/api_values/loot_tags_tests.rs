@@ -97,7 +97,6 @@ impl mod_api::ModLootCondition for TagReader {
 }
 #[test]
 #[ignore = "daily"]
-#[cfg(any())]
 fn loot_types_read_current_membership_and_order_after_tag_reload() {
     use crate::game::{loot_tags::LootTags, native_entity_refs::tests::run_fresh_cases};
     use mod_api::{Identifier, Tags};
@@ -221,9 +220,7 @@ fn registered_loot_function_reads_only_tags_bound_by_the_pack_loader() {
 
 /// A loot function reading damage type tags through its context, recording what it read:
 /// a pack type in and out of a pack tag, an absent tag and an unknown type.
-#[cfg(any())]
 struct DamageTagReader(std::sync::Arc<std::sync::Mutex<Vec<[Option<bool>; 4]>>>);
-#[cfg(any())]
 #[mod_api::__subscriptions]
 impl Hooks for DamageTagReader {
     fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
@@ -234,13 +231,11 @@ impl Hooks for DamageTagReader {
     }
 }
 
-#[cfg(any())]
 impl mod_api::ModLootFunctionCodec for DamageTagReader {
     fn decode(&self, _: &serde_json::Value) -> Result<std::sync::Arc<dyn ModLootFunction>, String> {
         Ok(std::sync::Arc::new(DamageTagReader(self.0.clone())))
     }
 }
-#[cfg(any())]
 impl ModLootFunction for DamageTagReader {
     fn apply(
         &self,
@@ -266,7 +261,6 @@ impl ModLootFunction for DamageTagReader {
 
 #[test]
 #[ignore = "daily"]
-#[cfg(any())]
 fn a_loot_function_reads_the_bound_damage_type_tags() {
     use crate::game::native_entity_refs::tests::run_fresh_cases;
     use sunrise_core::random::LegacyRandom;
@@ -330,14 +324,11 @@ fn a_loot_function_reads_the_bound_damage_type_tags() {
 
 /// A loot function listing item tags through its context: the item tags an item is in and
 /// every bound item tag's name, as the loot evaluator's own tag source binds them.
-#[cfg(any())]
 struct ItemTagLister(std::sync::Arc<std::sync::Mutex<Vec<ItemTagLists>>>);
-#[cfg(any())]
 type ItemTagLists = (
     Option<Vec<mod_api::Identifier>>,
     Option<Vec<mod_api::Identifier>>,
 );
-#[cfg(any())]
 #[mod_api::__subscriptions]
 impl Hooks for ItemTagLister {
     fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
@@ -348,13 +339,11 @@ impl Hooks for ItemTagLister {
     }
 }
 
-#[cfg(any())]
 impl mod_api::ModLootFunctionCodec for ItemTagLister {
     fn decode(&self, _: &serde_json::Value) -> Result<std::sync::Arc<dyn ModLootFunction>, String> {
         Ok(std::sync::Arc::new(ItemTagLister(self.0.clone())))
     }
 }
-#[cfg(any())]
 impl ModLootFunction for ItemTagLister {
     fn apply(
         &self,
@@ -382,7 +371,6 @@ impl ModLootFunction for ItemTagLister {
 /// identifier, which the loader skips as a pack never lists it.
 #[test]
 #[ignore = "daily"]
-#[cfg(any())]
 fn a_loot_function_lists_the_loot_datas_item_tags() {
     use crate::game::native_entity_refs::tests::run_fresh_cases;
     use sunrise_core::random::LegacyRandom;
