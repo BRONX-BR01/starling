@@ -47,9 +47,18 @@ pub(in crate::game) struct TextLook {
 }
 
 /// Atlas-resolved standalone geometry, indexed by model slot and resource generation.
+///
+/// Explicitly registered standalone models keep their prepared GPU/CPU faces in `slots`.
+/// Block states borrow their faces directly from the generation's `model_catalog` via
+/// lightweight `StateBinding` entries (selected seed-42 slot indices, drawable/special flags,
+/// and selected bounds) and apply atlas UVs and default tints on demand using `layer_sprites`
+/// and `grass_color`.
 pub(in crate::game) struct StandaloneGeometry {
     generation: u64,
     slots: Vec<Option<Vec<crate::game::client_side::minecarts_client::PreparedModelFace>>>,
+    layer_sprites: Box<[Option<Rect>]>,
+    /// `GrassColor.getDefaultColor()` from this generation's colormap, for default block tints.
+    grass_color: u32,
     translucent: Vec<bool>,
     bounds: Vec<[[f32; 3]; 2]>,
     /// What each fluid draws as in a `fluid_box`, by fluid slot, resolved on its first box of
@@ -57,19 +66,131 @@ pub(in crate::game) struct StandaloneGeometry {
     fluid_looks: std::cell::RefCell<Vec<Option<Option<super::native_fluid_render::FluidBoxLook>>>>,
     /// The first slot past the baked store's: block state `n` is slot `states_from + n`.
     states_from: u32,
-    /// Every block state's model, bound when the generation is prepared so a draw only reads.
-    states: Box<[StateModel]>,
+    /// Flat pool of selected catalog model slots for every block state at `BLOCK_MODEL_SEED`.
+    state_slots: Box<[u32]>,
+    /// Lightweight per-state bindings, bound when the generation is prepared so draws only read.
+    states: Box<[StateBinding]>,
 }
 
-/// A block state's faces as vanilla draws it outside the terrain: default tints in the colour.
-pub(in crate::game) struct StateModel {
-    faces: Vec<sunrise_client::models::catalog::BakedFace>,
-    prepared: Vec<crate::game::client_side::minecarts_client::PreparedModelFace>,
-    tints: FxHashMap<i32, u32>,
+/// Lightweight per-state binding to the catalog's existing baked models at `BLOCK_MODEL_SEED`.
+struct StateBinding {
+    /// Start index into `StandaloneGeometry::state_slots`.
+    slots_start: u32,
+    /// Number of selected catalog model slots in `StandaloneGeometry::state_slots`.
+    slots_len: u32,
+    /// At least one selected catalog model has a baked face.
+    has_faces: bool,
     /// The state is also drawn by its block's special renderer, with default data
     /// (`BuiltInBlockModels`' `CompositeBlockModel`: the block-state model, then the special one).
     special: bool,
+    /// Bounds of the selected catalog models' faces plus any default special geometry.
     bounds: [[f32; 3]; 2],
+}
+
+impl StateBinding {
+    fn drawable(&self) -> bool {
+        self.has_faces || self.special
+    }
+}
+
+/// Per-call stack view of a block state's default tints, resolving the common indices once
+/// before walking a state's faces instead of querying `MeshTables` per face.
+struct StateDefaultTints<'a> {
+    tables: &'a sunrise_client::mesher::MeshTables,
+    state: BlockStateId,
+    grass: u32,
+    count: u8,
+    inline: [Option<u32>; 2],
+}
+
+impl<'a> StateDefaultTints<'a> {
+    fn new(
+        tables: &'a sunrise_client::mesher::MeshTables,
+        state: BlockStateId,
+        grass: u32,
+    ) -> Self {
+        let count = tables.facts(state).map_or(0, |f| f.tint_sources);
+        let inline = [
+            (count > 0)
+                .then(|| tables.default_tint(state, 0, grass))
+                .flatten(),
+            (count > 1)
+                .then(|| tables.default_tint(state, 1, grass))
+                .flatten(),
+        ];
+        Self {
+            tables,
+            state,
+            grass,
+            count,
+            inline,
+        }
+    }
+
+    #[inline]
+    fn get(&self, tint_index: i32) -> Option<u32> {
+        if tint_index < 0 || tint_index >= i32::from(self.count) {
+            return None;
+        }
+        if let Some(&tint) = self.inline.get(tint_index as usize) {
+            return tint;
+        }
+        self.tables.default_tint(self.state, tint_index, self.grass)
+    }
+}
+
+enum ModelFaceSlots<'a> {
+    Single(u32),
+    State(&'a [u32]),
+}
+
+/// Borrowed view of the baked faces a model slot draws through the terrain materials:
+/// a registered standalone model's faces, or a block state's seed-42 selected catalog parts
+/// with the state's default tint applied on demand.
+pub struct ModelFaces<'a> {
+    catalog: &'a sunrise_client::models::catalog::StateModels,
+    slots: ModelFaceSlots<'a>,
+    state_tint: Option<StateDefaultTints<'a>>,
+}
+
+impl<'a> ModelFaces<'a> {
+    fn slots(&self) -> &[u32] {
+        match &self.slots {
+            ModelFaceSlots::Single(slot) => std::slice::from_ref(slot),
+            ModelFaceSlots::State(slots) => slots,
+        }
+    }
+
+    /// Borrowed baked faces of the selected catalog part(s), in selection order.
+    pub fn iter(
+        &self,
+    ) -> impl Iterator<Item = &'a sunrise_client::models::catalog::BakedFace> + '_ {
+        self.slots()
+            .iter()
+            .filter_map(|&slot| self.catalog.model_by_slot(slot))
+            .flat_map(|model| model.faces.iter())
+    }
+
+    pub fn len(&self) -> usize {
+        self.slots()
+            .iter()
+            .filter_map(|&slot| self.catalog.model_by_slot(slot))
+            .map(|model| model.faces.len())
+            .sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots()
+            .iter()
+            .filter_map(|&slot| self.catalog.model_by_slot(slot))
+            .all(|model| model.faces.is_empty())
+    }
+
+    /// The block state's default tint (`0xRRGGBB`) for `tint_index`, or `None` for untinted
+    /// faces and standalone models.
+    pub fn default_tint(&self, tint_index: i32) -> Option<u32> {
+        self.state_tint.as_ref()?.get(tint_index)
+    }
 }
 
 /// Whether a resolved slot can take instances, and the local box used to cull copies.
@@ -94,17 +215,122 @@ fn point_bounds(points: impl IntoIterator<Item = [f32; 3]>) -> Option<[[f32; 3];
     min[0].is_finite().then_some([min, max])
 }
 
+fn union_bounds(a: Option<[[f32; 3]; 2]>, b: Option<[[f32; 3]; 2]>) -> Option<[[f32; 3]; 2]> {
+    match (a, b) {
+        (Some([amin, amax]), Some([bmin, bmax])) => Some([
+            std::array::from_fn(|i| amin[i].min(bmin[i])),
+            std::array::from_fn(|i| amax[i].max(bmax[i])),
+        ]),
+        (some @ Some(_), None) | (None, some @ Some(_)) => some,
+        (None, None) => None,
+    }
+}
+
 fn face_bounds(positions: impl IntoIterator<Item = [f32; 3]>) -> [[f32; 3]; 2] {
     point_bounds(positions).unwrap_or_default()
 }
 
+fn prepare_standalone_slots(
+    client_pack: &crate::game::client_side::resource_tables_client::ClientPackResources,
+    gui: &super::UiResources,
+) -> (
+    Box<[Option<Rect>]>,
+    Vec<Option<Vec<crate::game::client_side::minecarts_client::PreparedModelFace>>>,
+    Vec<bool>,
+    Vec<[[f32; 3]; 2]>,
+) {
+    let catalog = &client_pack.render.model_catalog;
+    let max_layer = client_pack
+        .layer_names
+        .keys()
+        .copied()
+        .filter(|&layer| layer <= u16::MAX.into())
+        .max()
+        .map_or(0, |max| max as usize + 1);
+    let mut layer_sprites = vec![None; max_layer].into_boxed_slice();
+    for (&layer, name) in client_pack.layer_names.iter() {
+        if let Some(slot) = layer_sprites.get_mut(layer as usize) {
+            *slot = gui.atlas.sprites.get(name).copied();
+        }
+    }
+    let mut slots = Vec::new();
+    let mut translucent = Vec::new();
+    let mut bounds = Vec::new();
+    for slot in catalog.standalone_slots() {
+        let index = slot as usize;
+        if slots.len() <= index {
+            slots.resize_with(index + 1, || None);
+            translucent.resize(index + 1, false);
+            bounds.resize(index + 1, [[0.0; 3], [0.0; 3]]);
+        }
+
+        let model = catalog.model_by_slot(slot).expect("standalone slot exists");
+        let prepared: Vec<_> = model
+            .faces
+            .iter()
+            .filter_map(|face| {
+                let sprite = layer_sprites.get(face.layer as usize).copied().flatten()?;
+                Some(
+                    crate::game::client_side::minecarts_client::PreparedModelFace::new(
+                        &face.quad, sprite,
+                    ),
+                )
+            })
+            .collect();
+        translucent[index] = model.faces.iter().any(|face| face.translucent);
+        bounds[index] =
+            face_bounds(prepared.iter().flat_map(
+                crate::game::client_side::minecarts_client::PreparedModelFace::positions,
+            ));
+        slots[index] = Some(prepared);
+    }
+    (layer_sprites, slots, translucent, bounds)
+}
+
+fn upload_slots(
+    slots: &[Option<Vec<crate::game::client_side::minecarts_client::PreparedModelFace>>],
+) -> (
+    Vec<sunrise_client::gfx::PreparedModelVertex>,
+    Vec<Option<(u32, u32)>>,
+) {
+    let mut vertices = Vec::new();
+    let mut ranges = Vec::new();
+    for slot in slots {
+        let Some(faces) = slot else {
+            ranges.push(None);
+            continue;
+        };
+        let index_start = vertices.len() as u32 / 4 * 6;
+        for face in faces {
+            for corner in 0..4 {
+                vertices.push(face.gpu_vertex(corner));
+            }
+        }
+        let index_count = vertices.len() as u32 / 4 * 6 - index_start;
+        ranges.push((index_count > 0).then_some((index_start, index_count)));
+    }
+    (vertices, ranges)
+}
+
 impl StandaloneGeometry {
-    /// The standalone models and every block state's model of `pack`.
+    /// Vertices and per-slot index ranges for `client_pack`'s registered standalone models,
+    /// without binding block states (used when building the renderer's GPU upload).
+    pub(in crate::game) fn prepared_upload_for(
+        client_pack: &crate::game::client_side::resource_tables_client::ClientPackResources,
+        gui: &super::UiResources,
+    ) -> (
+        Vec<sunrise_client::gfx::PreparedModelVertex>,
+        Vec<Option<(u32, u32)>>,
+    ) {
+        let (_, slots, _, _) = prepare_standalone_slots(client_pack, gui);
+        upload_slots(&slots)
+    }
+
+    /// The standalone models and lightweight per-state bindings of `pack`.
     ///
     /// With `block_entity_render`, a state whose block has a special renderer also records it
-    /// (`StateModel::special`) and widens its bounds by that part's default geometry. With `None`
-    /// no state records a special part and its bounds hold the block-state faces alone: only
-    /// for a caller that reads `prepared_upload`, which holds the standalone slots and no state.
+    /// (`StateBinding::special`) and widens its bounds by that part's default geometry. With
+    /// `None` no state records a special part and its bounds hold the block-state faces alone.
     /// A `Game` always passes its renderer, joined before the first world frame.
     pub(in crate::game) fn new(
         pack: &super::PackResources,
@@ -113,41 +339,22 @@ impl StandaloneGeometry {
         block_entity_render: Option<&sunrise_client::block_entity_render::BlockEntityRenderer>,
     ) -> Self {
         let catalog = &client_pack.render.model_catalog;
-        let layer_sprites: FxHashMap<_, _> = client_pack
-            .layer_names
-            .iter()
-            .filter_map(|(&layer, name)| Some((layer, *gui.atlas.sprites.get(name)?)))
-            .collect();
-        let mut slots = Vec::new();
-        let mut translucent = Vec::new();
-        let mut bounds = Vec::new();
-        for slot in catalog.standalone_slots() {
-            let index = slot as usize;
-            if slots.len() <= index {
-                slots.resize_with(index + 1, || None);
-                translucent.resize(index + 1, false);
-                bounds.resize(index + 1, [[0.0; 3], [0.0; 3]]);
-            }
+        let (layer_sprites, slots, translucent, bounds) =
+            prepare_standalone_slots(client_pack, gui);
 
-            let model = catalog.model_by_slot(slot).expect("standalone slot exists");
-            let prepared: Vec<_> = model
-                .faces
-                .iter()
-                .filter_map(|face| {
-                    let sprite = layer_sprites.get(&face.layer)?;
-                    Some(
-                        crate::game::client_side::minecarts_client::PreparedModelFace::new(
-                            &face.quad, *sprite,
-                        ),
-                    )
-                })
-                .collect();
-            translucent[index] = model.faces.iter().any(|face| face.translucent);
-            bounds[index] = face_bounds(prepared.iter().flat_map(
-                crate::game::client_side::minecarts_client::PreparedModelFace::positions,
-            ));
-            slots[index] = Some(prepared);
-        }
+        // Precompute each catalog model's face presence and bounds once instead of re-walking
+        // every face for every block state that selects it.
+        let model_count = catalog.model_count();
+        let model_info: Vec<(bool, Option<[[f32; 3]; 2]>)> = (0..model_count)
+            .map(|slot| {
+                let model = catalog.model_by_slot(slot).expect("catalog slot exists");
+                (
+                    !model.faces.is_empty(),
+                    point_bounds(model.faces.iter().flat_map(|face| face.quad.positions)),
+                )
+            })
+            .collect();
+
         // The special parts are sized in an empty world, with no level loaded yet.
         let special_renderer = block_entity_render.map(|renderer| {
             (
@@ -156,127 +363,89 @@ impl StandaloneGeometry {
             )
         });
         let mut special_scratch = Vec::new();
-        let states = (0..pack.assets.registry.len() as u32)
-            .map(|state| {
-                let id = BlockStateId(state);
-                // `BuiltInBlockModels.addDefaults`: only run the special renderer for blocks
-                // that have one, widening the state's bounds with its default geometry.
-                let special = special_renderer.as_ref().and_then(|(renderer, world)| {
-                    if !pack
-                        .assets
-                        .registry
-                        .state(id)?
-                        .name
-                        .strip_prefix("minecraft:")
-                        .is_some_and(super::text_displays::has_special_model)
-                    {
-                        return None;
-                    }
-                    special_scratch.clear();
-                    crate::game::client_side::minecarts_client::with_default_scene(
-                        gui,
-                        world,
-                        false,
-                        |scene| {
-                            renderer.render_state(
-                                scene,
-                                id.0,
-                                Mat4::IDENTITY,
-                                0,
-                                &mut special_scratch,
-                            );
-                        },
-                    );
-                    point_bounds(special_scratch.iter().map(|vertex| vertex.pos))
-                });
-                Self::bind_state(client_pack, &layer_sprites, id, special)
-            })
-            .collect();
+        let mut slot_scratch = Vec::new();
+        let state_count = pack.assets.registry.len();
+        let mut state_slots = Vec::with_capacity(state_count);
+        let mut states = Vec::with_capacity(state_count);
+        for state in 0..state_count as u32 {
+            let id = BlockStateId(state);
+            // `BuiltInBlockModels.addDefaults`: only run the special renderer for blocks
+            // that have one, widening the state's bounds with its default geometry.
+            let special = special_renderer.as_ref().and_then(|(renderer, world)| {
+                if !pack
+                    .assets
+                    .registry
+                    .state(id)?
+                    .name
+                    .strip_prefix("minecraft:")
+                    .is_some_and(super::text_displays::has_special_model)
+                {
+                    return None;
+                }
+                special_scratch.clear();
+                crate::game::client_side::minecarts_client::with_default_scene(
+                    gui,
+                    world,
+                    false,
+                    |scene| {
+                        renderer.render_state(scene, id.0, Mat4::IDENTITY, 0, &mut special_scratch);
+                    },
+                );
+                point_bounds(special_scratch.iter().map(|vertex| vertex.pos))
+            });
+
+            if catalog
+                .slots_seeded(
+                    id,
+                    sunrise_gameplay_common::game::CommonGame::BLOCK_MODEL_SEED,
+                    &mut slot_scratch,
+                )
+                .is_err()
+            {
+                slot_scratch.clear();
+            }
+
+            let mut has_faces = false;
+            let mut state_bounds = special;
+            for &slot in &slot_scratch {
+                let (part_has_faces, part_bounds) = model_info[slot as usize];
+                has_faces |= part_has_faces;
+                state_bounds = union_bounds(state_bounds, part_bounds);
+            }
+
+            let slots_start = state_slots.len() as u32;
+            let slots_len = slot_scratch.len() as u32;
+            state_slots.extend_from_slice(&slot_scratch);
+            states.push(StateBinding {
+                slots_start,
+                slots_len,
+                has_faces,
+                special: special.is_some(),
+                bounds: state_bounds.unwrap_or_default(),
+            });
+        }
         Self {
             generation: client_pack.render.generation,
             slots,
+            layer_sprites,
+            grass_color: client_pack.item_renderer.grass_color(0.5, 1.0) as u32,
             translucent,
             bounds,
             fluid_looks: Default::default(),
-            states_from: catalog.model_count(),
-            states,
-        }
-    }
-
-    /// Block state `id` as one model: the blockstate file's parts at `BLOCK_MODEL_SEED` with
-    /// each tinted face holding the block's default tint (no position) in its colour, bound to
-    /// its atlas regions, plus `special`'s bounds when the state also draws with a special
-    /// renderer.
-    fn bind_state(
-        client_pack: &crate::game::client_side::resource_tables_client::ClientPackResources,
-        layer_sprites: &FxHashMap<u32, Rect>,
-        id: BlockStateId,
-        special: Option<[[f32; 3]; 2]>,
-    ) -> StateModel {
-        use sunrise_client::models::catalog::BakedFace;
-        let mut faces = Vec::new();
-        let mut prepared = Vec::new();
-        let mut tints = FxHashMap::default();
-        let grass = client_pack.item_renderer.grass_color(0.5, 1.0) as u32;
-        let default_tint = |index| {
-            client_pack
-                .context
-                .mesh
-                .tables
-                .default_tint(id, index, grass)
-        };
-        if let Ok(models) = client_pack.render.model_catalog.collect_seeded(
-            id,
-            sunrise_gameplay_common::game::CommonGame::BLOCK_MODEL_SEED,
-        ) {
-            for face in models.iter().flat_map(|(_, model)| &model.faces) {
-                let mut quad = face.quad.clone();
-                if let Some(tint) = default_tint(quad.tint_index) {
-                    tints.insert(quad.tint_index, tint);
-                    let base = quad.color.map_or(u32::MAX, |v| v as u32);
-                    quad.color =
-                        Some(sunrise_client::hud_layout::multiply(base, 0xFF00_0000 | tint) as i32);
-                }
-                if let Some(&sprite) = layer_sprites.get(&face.layer) {
-                    prepared.push(
-                        crate::game::client_side::minecarts_client::PreparedModelFace::new(
-                            &quad, sprite,
-                        ),
-                    );
-                }
-                faces.push(BakedFace::new(
-                    quad,
-                    face.layer,
-                    face.opaque,
-                    face.translucent,
-                    None,
-                ));
-            }
-        }
-        let corners = special.into_iter().flatten();
-        let bounds = face_bounds(
-            faces
-                .iter()
-                .flat_map(|face| face.quad.positions)
-                .chain(corners),
-        );
-        StateModel {
-            faces,
-            prepared,
-            tints,
-            special: special.is_some(),
-            bounds,
+            states_from: model_count,
+            state_slots: state_slots.into_boxed_slice(),
+            states: states.into_boxed_slice(),
         }
     }
 
     pub(in crate::game::client_side) fn instance_slot(&self, slot: u32) -> Option<InstanceSlot> {
         if let Some(state) = slot.checked_sub(self.states_from) {
-            let model = self.states.get(state as usize)?;
+            let binding = self.states.get(state as usize)?;
             return Some(InstanceSlot {
                 translucent: false,
                 state: true,
-                special: model.special.then_some(BlockStateId(state)),
-                bounds: model.bounds,
+                special: binding.special.then_some(BlockStateId(state)),
+                bounds: binding.bounds,
             });
         }
         let index = slot as usize;
@@ -288,18 +457,21 @@ impl StandaloneGeometry {
         })
     }
 
-    /// A state's prepared seed-42 faces and atlas bindings.
-    fn state_model(&self, state: BlockStateId) -> Option<&StateModel> {
+    fn state_binding(&self, state: BlockStateId) -> Option<&StateBinding> {
         self.states.get(state.0 as usize)
     }
 
-    /// The baked faces of a block state's slot.
-    pub(in crate::game::client_side) fn state_faces(
-        &self,
-        slot: u32,
-    ) -> Option<&[sunrise_client::models::catalog::BakedFace]> {
-        let state = slot.checked_sub(self.states_from)?;
-        Some(&self.states.get(state as usize)?.faces)
+    /// The selected seed-42 catalog model slots for `state`, or `None` if `state` is out of range.
+    fn state_slots(&self, state: BlockStateId) -> Option<&[u32]> {
+        let binding = self.states.get(state.0 as usize)?;
+        let start = binding.slots_start as usize;
+        let end = start.checked_add(binding.slots_len as usize)?;
+        self.state_slots.get(start..end)
+    }
+
+    #[inline]
+    fn layer_sprite(&self, layer: u32) -> Option<Rect> {
+        self.layer_sprites.get(layer as usize).copied().flatten()
     }
 
     pub(in crate::game::client_side) fn faces(
@@ -325,32 +497,6 @@ impl StandaloneGeometry {
 
     pub(in crate::game::client_side) fn generation(&self) -> u64 {
         self.generation
-    }
-
-    /// Vertices and per-slot index ranges for the generation's GPU buffer.
-    pub(in crate::game::client_side) fn prepared_upload(
-        &self,
-    ) -> (
-        Vec<sunrise_client::gfx::PreparedModelVertex>,
-        Vec<Option<(u32, u32)>>,
-    ) {
-        let mut vertices = Vec::new();
-        let mut ranges = Vec::new();
-        for slot in &self.slots {
-            let Some(faces) = slot else {
-                ranges.push(None);
-                continue;
-            };
-            let index_start = vertices.len() as u32 / 4 * 6;
-            for face in faces {
-                for corner in 0..4 {
-                    vertices.push(face.gpu_vertex(corner));
-                }
-            }
-            let index_count = vertices.len() as u32 / 4 * 6 - index_start;
-            ranges.push((index_count > 0).then_some((index_start, index_count)));
-        }
-        (vertices, ranges)
     }
 }
 
@@ -2380,16 +2526,36 @@ impl crate::game::ClientGame<'_> {
         draw: &mut BlockEntityDraw,
         state: BlockStateId,
     ) -> bool {
-        let Some(model) = self.resolved_block_model(state) else {
+        let geometry = &self.client.standalone_geometry;
+        let Some(slots) = geometry.state_slots(state) else {
             return false;
         };
         let start = draw.vertices.len();
         let light = draw.element_ambient();
+        let catalog = &self.client.client_pack.render.model_catalog;
+        let tints = StateDefaultTints::new(
+            &self.client.client_pack.context.mesh.tables,
+            state,
+            geometry.grass_color,
+        );
+        let faces = slots
+            .iter()
+            .filter_map(|&slot| catalog.model_by_slot(slot))
+            .flat_map(|model| &model.faces)
+            .filter_map(|face| {
+                let sprite = geometry.layer_sprite(face.layer)?;
+                Some((
+                    crate::game::client_side::minecarts_client::PreparedModelFace::new(
+                        &face.quad, sprite,
+                    ),
+                    light,
+                ))
+            });
         crate::game::client_side::minecarts_client::emit_model_faces(
-            model.prepared.iter().map(|&face| (face, light)),
+            faces,
             draw.pose(),
             true,
-            |index| model.tints.get(&index).copied(),
+            |index| tints.get(index),
             &mut draw.vertices,
         );
         draw.drawn_since(start, BlockEntityDraw::cell_centre, draw.light & 0xffff);
@@ -2513,8 +2679,10 @@ impl crate::game::ClientGame<'_> {
     /// prepared.
     pub fn native_block_state_model(&self, id: BlockStateId) -> Result<ModelRef, ModelError> {
         let _ = self
-            .resolved_block_model(id)
-            .filter(|model| !model.faces.is_empty() || model.special)
+            .client
+            .standalone_geometry
+            .state_binding(id)
+            .filter(|binding| binding.drawable())
             .ok_or(ModelError::UnknownModel)?;
         Ok(mod_api::__private::built::model_ref(
             self.client.standalone_geometry.generation(),
@@ -2564,19 +2732,29 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
-    /// Share the same prepared state model for terrain submissions and block-entity draws.
-    fn resolved_block_model(&self, id: BlockStateId) -> Option<&StateModel> {
-        self.client.standalone_geometry.state_model(id)
-    }
-
     /// The baked faces a slot draws through the terrain materials: a standalone model's, or a
-    /// block state's from `native_block_state_model`.
-    pub fn model_faces(&self, slot: u32) -> Option<&[sunrise_client::models::catalog::BakedFace]> {
+    /// block state's from `native_block_state_model`, borrowed from the catalog.
+    pub fn model_faces(&self, slot: u32) -> Option<ModelFaces<'_>> {
         let catalog = &self.client.client_pack.render.model_catalog;
-        match catalog.model_by_slot(slot) {
-            Some(model) => Some(&model.faces),
-            None => self.client.standalone_geometry.state_faces(slot),
+        if catalog.model_by_slot(slot).is_some() {
+            return Some(ModelFaces {
+                catalog,
+                slots: ModelFaceSlots::Single(slot),
+                state_tint: None,
+            });
         }
+        let state = slot.checked_sub(self.client.standalone_geometry.states_from)?;
+        let id = BlockStateId(state);
+        let slots = self.client.standalone_geometry.state_slots(id)?;
+        Some(ModelFaces {
+            catalog,
+            slots: ModelFaceSlots::State(slots),
+            state_tint: Some(StateDefaultTints::new(
+                &self.client.client_pack.context.mesh.tables,
+                id,
+                self.client.standalone_geometry.grass_color,
+            )),
+        })
     }
 
     /// Resolve a registered standalone model once in `client_setup` and again in
@@ -3400,7 +3578,8 @@ pub mod tests {
                 .unwrap();
             let instance = super::prepared_instance(local, origin, camera, 0xFF80_C040, 0xF030);
             assert_eq!(instance.matrix(), pose);
-            let (vertices, ranges) = game.client.standalone_geometry.prepared_upload();
+            let (vertices, ranges) =
+                StandaloneGeometry::prepared_upload_for(&game.client.client_pack, &game.client.gui);
             let atlas = &game.client.gui.atlas;
             let mut pixels = atlas.pixels().to_vec();
             let face_index = game.client.standalone_geometry.slots[slot as usize]
@@ -3484,7 +3663,11 @@ pub mod tests {
             fail_next_prepared_upload();
             assert!(
                 instance_pixels(
-                    game.client.standalone_geometry.prepared_upload().1,
+                    StandaloneGeometry::prepared_upload_for(
+                        &game.client.client_pack,
+                        &game.client.gui,
+                    )
+                    .1,
                     uploaded
                 )
                 .is_err(),
@@ -3492,7 +3675,11 @@ pub mod tests {
             );
             assert!(
                 instance_pixels(
-                    game.client.standalone_geometry.prepared_upload().1,
+                    StandaloneGeometry::prepared_upload_for(
+                        &game.client.client_pack,
+                        &game.client.gui,
+                    )
+                    .1,
                     uploaded.wrapping_add(1),
                 )
                 .is_err(),
@@ -3857,7 +4044,8 @@ pub mod tests {
             let atlas = &game.client.gui.atlas;
             let pixels = atlas.pixels();
             let uploaded = game.client.standalone_geometry.generation();
-            let (vertices, ranges) = game.client.standalone_geometry.prepared_upload();
+            let (vertices, ranges) =
+                StandaloneGeometry::prepared_upload_for(&game.client.client_pack, &game.client.gui);
             let view = Mat4::from_scale_rotation_translation(
                 Vec3::new(1.4, 1.4, 0.2),
                 Quat::IDENTITY,
@@ -5767,6 +5955,325 @@ pub mod tests {
         overlay: &mut Vec<Vertex>,
     ) {
         crack_overlay(placed, ranges, origin, sprite, overlay);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn block_state_bindings_cover_weighted_multipart_tinted_special_and_empty_states() {
+        use mod_api::__private::game::Fields;
+        crate::game::client_side::native_entity_refs::tests::with_client_game(|game| {
+            let registry = &game.common.pack.assets.registry;
+            let catalog = &game.client.client_pack.render.model_catalog;
+            let parse = |text| sunrise_client::block_sprites::parse_state(registry, text).unwrap();
+
+            // 1. Weighted state (`minecraft:stone` has 4 rotated variants): selects the exact
+            // seed-42 slot from the catalog, borrows its faces in order, and bounds match it.
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            let stone_ref = game.native_block_state_model(stone).unwrap();
+            let stone_slot = stone_ref.fields().slot;
+            let mut expected_slots = Vec::new();
+            catalog
+                .slots_seeded(
+                    stone,
+                    sunrise_gameplay_common::game::CommonGame::BLOCK_MODEL_SEED,
+                    &mut expected_slots,
+                )
+                .unwrap();
+            assert_eq!(expected_slots.len(), 1);
+            assert_eq!(
+                game.client.standalone_geometry.state_slots(stone),
+                Some(expected_slots.as_slice())
+            );
+            let stone_faces = game.model_faces(stone_slot).unwrap();
+            let catalog_stone = catalog.model_by_slot(expected_slots[0]).unwrap();
+            assert_eq!(stone_faces.len(), catalog_stone.faces.len());
+            for (got, want) in stone_faces.iter().zip(&catalog_stone.faces) {
+                assert!(std::ptr::eq(got, want), "borrows catalog face directly");
+            }
+            let stone_inst = game
+                .client
+                .standalone_geometry
+                .instance_slot(stone_slot)
+                .unwrap();
+            assert_eq!(
+                stone_inst.bounds,
+                face_bounds(catalog_stone.faces.iter().flat_map(|f| f.quad.positions))
+            );
+
+            // 2. Multipart state (`oak_fence[north=true,east=true]`): selects multiple catalog
+            // parts in order; `model_faces` and `native_draw_block` both draw all parts.
+            let fence = parse("oak_fence[north=true,east=true,south=false,west=false]");
+            let fence_ref = game.native_block_state_model(fence).unwrap();
+            let fence_slot = fence_ref.fields().slot;
+            catalog
+                .slots_seeded(
+                    fence,
+                    sunrise_gameplay_common::game::CommonGame::BLOCK_MODEL_SEED,
+                    &mut expected_slots,
+                )
+                .unwrap();
+            assert!(expected_slots.len() >= 3, "post + north + east parts");
+            let fence_faces = game.model_faces(fence_slot).unwrap();
+            let expected_face_count: usize = expected_slots
+                .iter()
+                .map(|&s| catalog.model_by_slot(s).unwrap().faces.len())
+                .sum();
+            assert_eq!(fence_faces.len(), expected_face_count);
+            let mut draw = BlockEntityDraw::posed(
+                0.0,
+                0,
+                0xF0F0,
+                [0; 3],
+                Mat4::IDENTITY,
+                diffuse_lights(false),
+                Vec::new(),
+            );
+            assert!(game.native_draw_block(&mut draw, fence));
+            assert_eq!(draw.vertices.len(), expected_face_count * 4);
+
+            // 3. Tinted state (`grass_block`): applies default tint on demand without mutating
+            // the shared catalog face's `quad.color`.
+            let grass = registry.default_state("minecraft:grass_block").unwrap();
+            let grass_ref = game.native_block_state_model(grass).unwrap();
+            let grass_faces = game.model_faces(grass_ref.fields().slot).unwrap();
+            let mut saw_tinted = false;
+            for face in grass_faces.iter() {
+                if face.quad.tint_index >= 0 {
+                    saw_tinted = true;
+                    assert!(
+                        face.quad.color.is_none(),
+                        "shared catalog face stays untinted"
+                    );
+                    assert_eq!(
+                        grass_faces.default_tint(face.quad.tint_index),
+                        Some(0x7C_BD6B),
+                        "default grass tint applied on demand"
+                    );
+                }
+            }
+            assert!(saw_tinted);
+
+            // 4. Special-only state (`chest`): `block_state_model` succeeds, `instance_slot`
+            // records `special` and encloses the special geometry, `model_faces` is empty,
+            // `terrain_model` draws the special part, and `draw.block` emits 0 vertices (no
+            // special pass added to `draw.block`).
+            let chest = registry.default_state("minecraft:chest").unwrap();
+            let chest_ref = game.native_block_state_model(chest).unwrap();
+            let chest_slot = chest_ref.fields().slot;
+            let chest_inst = game
+                .client
+                .standalone_geometry
+                .instance_slot(chest_slot)
+                .unwrap();
+            assert_eq!(chest_inst.special, Some(chest));
+            assert!(chest_inst.bounds[1][1] > 0.8);
+            assert!(game.model_faces(chest_slot).unwrap().is_empty());
+            let mut terrain_draw = BlockEntityDraw::posed(
+                0.0,
+                0,
+                0xF0F0,
+                [0; 3],
+                Mat4::IDENTITY,
+                diffuse_lights(false),
+                Vec::new(),
+            );
+            game.native_draw_terrain_model(
+                &mut terrain_draw,
+                chest_ref,
+                mod_api::TerrainModelOptions::default(),
+            )
+            .unwrap();
+            assert!(!terrain_draw.vertices.is_empty());
+            let mut block_draw = BlockEntityDraw::posed(
+                0.0,
+                0,
+                0xF0F0,
+                [0; 3],
+                Mat4::IDENTITY,
+                diffuse_lights(false),
+                Vec::new(),
+            );
+            assert!(game.native_draw_block(&mut block_draw, chest));
+            assert!(block_draw.vertices.is_empty());
+
+            // 5. Empty and invalid states: both return `UnknownModel` from `block_state_model`;
+            // `draw.block` returns `true` with 0 vertices for valid empty `air` and `false` for
+            // an invalid out-of-range state.
+            let air = game.common.world.air;
+            assert_eq!(
+                game.native_block_state_model(air),
+                Err(ModelError::UnknownModel)
+            );
+            assert_eq!(
+                game.native_block_state_model(BlockStateId(u32::MAX)),
+                Err(ModelError::UnknownModel)
+            );
+            let mut empty_draw = BlockEntityDraw::posed(
+                0.0,
+                0,
+                0xF0F0,
+                [0; 3],
+                Mat4::IDENTITY,
+                diffuse_lights(false),
+                Vec::new(),
+            );
+            assert!(game.native_draw_block(&mut empty_draw, air));
+            assert!(empty_draw.vertices.is_empty());
+            assert!(!game.native_draw_block(&mut empty_draw, BlockStateId(u32::MAX)));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn block_state_handles_handle_reload_stale_and_restitch() {
+        crate::game::client_side::native_entity_refs::tests::with_client_game(|game| {
+            let stone = game
+                .common
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            let old_gen = game.client.standalone_geometry.generation();
+            let handle = game.native_block_state_model(stone).unwrap();
+
+            // Same-generation GUI restitch: shift stone's sprite rect and rebuild
+            // `StandaloneGeometry` as `recover_device` does. The existing handle stays valid
+            // and `native_draw_block` immediately emits the new atlas UVs.
+            let draw_uvs = |game: &crate::game::ClientGame<'_>| {
+                let mut draw = BlockEntityDraw::posed(
+                    0.0,
+                    0,
+                    0xF0F0,
+                    [0; 3],
+                    Mat4::IDENTITY,
+                    diffuse_lights(false),
+                    Vec::new(),
+                );
+                assert!(game.native_draw_block(&mut draw, stone));
+                draw.vertices.iter().map(|v| v.uv).collect::<Vec<_>>()
+            };
+            let uvs_before = draw_uvs(game);
+            assert!(!uvs_before.is_empty());
+            let stone_rect = game
+                .client
+                .gui
+                .atlas
+                .sprites
+                .get_mut("block/stone")
+                .expect("block/stone sprite");
+            stone_rect.u0 = (stone_rect.u0 + 0.125).min(0.875);
+            stone_rect.u1 = (stone_rect.u0 + 0.0625).min(1.0);
+            game.client.standalone_geometry = StandaloneGeometry::new(
+                &game.common.pack,
+                &game.client.client_pack,
+                &game.client.gui,
+                Some(game.client_res().block_entity_render()),
+            );
+            assert_eq!(game.client.standalone_geometry.generation(), old_gen);
+            assert_eq!(game.native_block_state_model(stone), Ok(handle));
+            let uvs_after_restitch = draw_uvs(game);
+            assert_ne!(uvs_before, uvs_after_restitch, "restitch updates UVs");
+
+            // A face whose sprite is absent from the GUI atlas is skipped cleanly by
+            // `native_draw_block` (0 vertices, no panic), while `native_draw_terrain_model`
+            // draws from the terrain texture array (`sprite_layers`) and still emits it.
+            let saved_stone = game
+                .client
+                .gui
+                .atlas
+                .sprites
+                .remove("block/stone")
+                .expect("block/stone sprite");
+            game.client.standalone_geometry = StandaloneGeometry::new(
+                &game.common.pack,
+                &game.client.client_pack,
+                &game.client.gui,
+                Some(game.client_res().block_entity_render()),
+            );
+            assert!(
+                draw_uvs(game).is_empty(),
+                "native_draw_block skips faces whose layer has no GUI atlas sprite"
+            );
+            let mut terrain_missing_gui = BlockEntityDraw::posed(
+                0.0,
+                0,
+                0xF0F0,
+                [0; 3],
+                Mat4::IDENTITY,
+                diffuse_lights(false),
+                Vec::new(),
+            );
+            game.native_draw_terrain_model(
+                &mut terrain_missing_gui,
+                handle,
+                mod_api::TerrainModelOptions::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                terrain_missing_gui.vertices.len(),
+                24,
+                "terrain_model draws from sprite_layers independently of the GUI atlas"
+            );
+            game.client
+                .gui
+                .atlas
+                .sprites
+                .insert("block/stone".into(), saved_stone);
+
+            // Resource reload advances the generation: the old handle reports `StaleModel`,
+            // while a freshly resolved handle draws cleanly.
+            let listeners = game.register_client_reload_listeners(
+                &game
+                    .capture_candidate_settings(&game.options.resources)
+                    .unwrap(),
+            );
+            let staged = super::super::packs::stage_pack(
+                &game.options.resources,
+                &[],
+                &[],
+                &game.mods,
+                listeners,
+                &[],
+                &game.pack.assets,
+                &game.res,
+                game.client_res(),
+                &game.client.client_pack.context,
+                false,
+                false,
+                &super::super::Progress::new(),
+            )
+            .unwrap();
+            game.apply_staged_pack(staged).unwrap();
+            assert_ne!(game.client.standalone_geometry.generation(), old_gen);
+
+            let mut draw = BlockEntityDraw::posed(
+                0.0,
+                0,
+                0xF0F0,
+                [0; 3],
+                Mat4::IDENTITY,
+                diffuse_lights(false),
+                Vec::new(),
+            );
+            assert_eq!(
+                game.native_draw_terrain_model(
+                    &mut draw,
+                    handle,
+                    mod_api::TerrainModelOptions::default(),
+                ),
+                Err(ModelError::StaleModel)
+            );
+            let fresh = game.native_block_state_model(stone).unwrap();
+            assert_ne!(fresh, handle);
+            game.native_draw_terrain_model(
+                &mut draw,
+                fresh,
+                mod_api::TerrainModelOptions::default(),
+            )
+            .unwrap();
+            assert!(!draw.vertices.is_empty());
+        });
     }
 }
 
