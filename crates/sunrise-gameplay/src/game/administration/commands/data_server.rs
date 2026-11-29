@@ -1391,12 +1391,22 @@ impl crate::game::ServerGame<'_> {
         &mut self,
         tree: crate::game::persist::StagedEntityTree,
     ) -> Option<Target> {
+        self.spawn_staged_entity_from(tree, crate::game::persist::FreshTree::Command)
+    }
+
+    /// [`Self::spawn_staged_entity_from_nbt`] for what `origin` added, with only its
+    /// notifications.
+    pub(in crate::game::server_side) fn spawn_staged_entity_from(
+        &mut self,
+        tree: crate::game::persist::StagedEntityTree,
+        origin: crate::game::persist::FreshTree,
+    ) -> Option<Target> {
         let key = {
             let p = entity_nbt::position(tree.tag())?;
             ((p.x.floor() as i32) >> 4, (p.z.floor() as i32) >> 4)
         };
         let before = self.server.next_entity;
-        self.spawn_staged_entity_tree(key, tree);
+        self.spawn_fresh_entity_tree(key, tree, origin);
         if self.server.next_entity == before {
             return None;
         }

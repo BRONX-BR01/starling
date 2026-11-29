@@ -379,8 +379,6 @@ pub struct GameLevel<'g, 'a> {
     pending: std::cell::RefCell<Vec<PendingMob>>,
     /// UUIDs reserved by configured spawner trees in this pass (both families).
     pending_uuids: std::cell::RefCell<sunrise_core::fast_hash::FxHashSet<[i32; 4]>>,
-    /// Entities outside the mob table a spawner accepted during this pass, not yet added.
-    pending_entities: std::cell::RefCell<Vec<PendingEntity>>,
     /// The mobs this pass's finalizeSpawn calls made (jockeys and mounts),
     /// and the chicken-jockey links on mobs already in the game's list, both
     /// applied by [`Game::add_spawned`].
@@ -407,6 +405,12 @@ pub struct GameLevel<'g, 'a> {
     /// The mob a listened position check created and lent, which the spawn
     /// that follows takes rather than creating it again ([`Checked`]).
     checked: std::cell::RefCell<Option<Checked>>,
+    /// The tree of a type outside the mob table a spawner attempt loaded
+    /// (`SpawnerLevel::load_spawner_entity`), until its spawn takes it.
+    spawner_loaded: std::cell::RefCell<Option<super::persist::StagedEntityTree>>,
+    /// That tree once `tryAddFreshEntityWithPassengers` accepted it, for the spawner to add
+    /// before its next attempt.
+    spawner_accepted: std::cell::RefCell<Option<super::persist::StagedEntityTree>>,
     /// Single-entry cache of the last looked-up chunk: natural spawning makes
     /// dozens of block, heightmap, light, biome and structure queries in the
     /// same chunk per pass.
@@ -435,23 +439,6 @@ struct PendingMob {
     kind: std::sync::Arc<MobType>,
     bounds: Aabb,
     collidable: bool,
-}
-/// A spawner's entity outside the mob table, which vanilla adds before the next attempt.
-struct PendingEntity {
-    id: String,
-    bounds: Aabb,
-    /// `canBeCollidedWith(null)`: a boat's.
-    collidable: bool,
-}
-/// `EntityTypeTest.forExactClass(entity.getClass())` as a type key: the wooden boats are all a
-/// `Boat` and the chest boats a `ChestBoat`; every other vanilla type has a class of its own.
-fn spawner_class(id: &str) -> &str {
-    match id {
-        "minecraft:bamboo_raft" | "minecraft:bamboo_chest_raft" => id,
-        _ if id.starts_with("minecraft:") && id.ends_with("_chest_boat") => "minecraft:chest_boat",
-        _ if id.starts_with("minecraft:") && id.ends_with("_boat") => "minecraft:boat",
-        _ => id,
-    }
 }
 /// A mob not removed: its index in `Game::mobs`, box, and whether
 /// `EntitySelector.CAN_BE_COLLIDED_WITH` counts it.
@@ -542,6 +529,25 @@ impl<'g> GameLevel<'g, '_> {
             });
         }
     }
+    /// The tree the attempt's `load_spawner_entity` loaded, taken by its spawn.
+    pub(in crate::game::server_side) fn take_spawner_entity(
+        &self,
+    ) -> Option<super::persist::StagedEntityTree> {
+        self.spawner_loaded.borrow_mut().take()
+    }
+    /// Keep the tree a spawner's `tryAddFreshEntityWithPassengers` accepted.
+    pub(in crate::game::server_side) fn accept_spawner_entity(
+        &self,
+        tree: super::persist::StagedEntityTree,
+    ) {
+        *self.spawner_accepted.borrow_mut() = Some(tree);
+    }
+    /// The tree this attempt accepted, for the spawner to add.
+    pub(in crate::game::server_side) fn take_accepted_spawner_entity(
+        &self,
+    ) -> Option<super::persist::StagedEntityTree> {
+        self.spawner_accepted.borrow_mut().take()
+    }
     pub(in crate::game::server_side) fn admit_pending_tree(
         &self,
         tree: &mut super::persist::SpawnTree,
@@ -570,48 +576,6 @@ impl<'g> GameLevel<'g, '_> {
             self.record_pending(mob);
         }
         true
-    }
-    /// `tryAddFreshEntityWithPassengers` of a spawner's entity outside the mob table, `id` at
-    /// `at`: refused when one of its tree's `uuids` is loaded or taken by this pass. Accepted, it
-    /// counts for the next attempts' nearby count and collision as vanilla's added entity does.
-    pub(in crate::game::server_side) fn admit_pending_entity(
-        &self,
-        id: &str,
-        at: [f64; 3],
-        uuids: Vec<[i32; 4]>,
-    ) -> bool {
-        let mut pending = self.pending_uuids.borrow_mut();
-        if uuids
-            .iter()
-            .any(|uuid| pending.contains(uuid) || self.game.is_loaded_uuid_in_level(*uuid))
-        {
-            return false;
-        }
-        pending.extend(uuids);
-        let (width, height) = self
-            .game
-            .res
-            .rest()
-            .spawner_types
-            .get(id)
-            .map_or((0.0, 0.0), |kind| kind.entity_dimensions());
-        let class = spawner_class(id);
-        self.pending_entities.borrow_mut().push(PendingEntity {
-            id: id.to_owned(),
-            bounds: spawn_selection::spawn_box(at[0], at[1], at[2], width as f32, height as f32),
-            collidable: matches!(
-                class,
-                "minecraft:boat"
-                    | "minecraft:chest_boat"
-                    | "minecraft:bamboo_raft"
-                    | "minecraft:bamboo_chest_raft"
-            ),
-        });
-        true
-    }
-    /// Whether this pass already accepted an entity of type `id` outside the mob table.
-    pub(in crate::game::server_side) fn has_pending_entity(&self, id: &str) -> bool {
-        self.pending_entities.borrow().iter().any(|e| e.id == id)
     }
     fn biome(&self, x: i32, y: i32, z: i32) -> Option<&BiomeInfo> {
         Some(self.w.biomes.get(self.noise_biome(x, y, z)?))
@@ -1162,11 +1126,6 @@ impl NaturalLevel for GameLevel<'_, '_> {
                     .borrow()
                     .iter()
                     .any(|mob| mob.collidable && mob.bounds.intersects(query))
-                || self
-                    .pending_entities
-                    .borrow()
-                    .iter()
-                    .any(|entity| entity.collidable && entity.bounds.intersects(query))
         })
     }
     /// `EntityGetter.isUnobstructed`: the fresh mob cannot already have a
@@ -1278,26 +1237,36 @@ impl sunrise_sim::mobs::spawner::SpawnerLevel for GameLevel<'_, '_> {
             .count();
         mobs + pending
     }
-    /// `EntityType.create` makes every type but these two from spawn data; the ender dragon is
-    /// the one `Mob` outside the mob table.
-    #[inline]
-    fn spawner_entity(&self, id: &str) -> Option<sunrise_sim::mobs::spawner::SpawnerEntity> {
-        use sunrise_sim::mobs::spawner::SpawnerEntity;
-        match id {
-            "minecraft:player" | "minecraft:fishing_bobber" => None,
-            "minecraft:ender_dragon" => Some(SpawnerEntity::Mob),
-            _ => Some(SpawnerEntity::Entity),
-        }
+    /// `EntityType.loadEntityRecursive` of a type outside the mob table: the tree as `/summon`
+    /// stages it, kept for the attempt's spawn.
+    fn load_spawner_entity(
+        &self,
+        entity: &sunrise_core::nbt::Compound,
+        id: &str,
+        at: [f64; 3],
+    ) -> bool {
+        let tree = self.game.load_spawner_entity_tree(entity, id, at);
+        let loaded = tree.is_some();
+        *self.spawner_loaded.borrow_mut() = tree;
+        loaded
     }
-    /// `getEntities(EntityTypeTest.forExactClass(..), box)` over every entity of the level that
-    /// is not a mob, the dragon and this pass's accepted spawns included.
+    /// `getEntities(EntityTypeTest.forExactClass(..), box)`: every live entity of `id`'s class
+    /// ([`spawner_class`](sunrise_sim::mobs::spawner::spawner_class)) wherever the level keeps it:
+    /// the entity lists, then the lists they leave out (item frames, paintings, cushions, End
+    /// crystals, the entities Sunrise does not simulate, evoker fangs, ominous item spawners,
+    /// area-effect clouds, lightning bolts and leash knots), as `level_candidates` walks them.
+    /// A kind with no box modelled counts by its position. No spawner makes the dragon.
     fn count_spawner_entities(&self, id: &str, bounds: Aabb) -> usize {
+        use sunrise_gameplay_common::game::commands_common::Target;
         use sunrise_gameplay_common::game::entity::{
             Entity as _, entity_lists_of, for_each_entity,
         };
+        use sunrise_gameplay_common::game::transactions::entities::EntityRemovalGameExt as _;
+        use sunrise_sim::mobs::spawner::spawner_class;
         let class = spawner_class(id);
+        let game = self.game;
         let mut count = 0;
-        for_each_entity!(entity_lists_of!(self.game), entity => {
+        for_each_entity!(entity_lists_of!(game), entity => {
             if !entity.is_removed()
                 && spawner_class(&entity.native_type()) == class
                 && entity.bounds().intersects(bounds)
@@ -1305,31 +1274,81 @@ impl sunrise_sim::mobs::spawner::SpawnerLevel for GameLevel<'_, '_> {
                 count += 1;
             }
         });
-        if class == "minecraft:ender_dragon"
-            && self
-                .game
-                .dragon
-                .as_ref()
-                .is_some_and(|dragon| dragon.body_bounds().intersects(bounds))
-        {
-            count += 1;
-        }
-        let crystals = if class == "minecraft:end_crystal" {
-            self.game
-                .crystals
-                .iter()
-                .filter(|crystal| crystal.bounds().intersects(bounds))
-                .count()
-        } else {
-            0
+        let extents = |(lo, hi): ([f64; 3], [f64; 3])| {
+            Aabb::new(
+                Vec3::new(lo[0], lo[1], lo[2]),
+                Vec3::new(hi[0], hi[1], hi[2]),
+            )
         };
-        let pending = self
-            .pending_entities
-            .borrow()
-            .iter()
-            .filter(|entity| spawner_class(&entity.id) == class && entity.bounds.intersects(bounds))
-            .count();
-        count + crystals + pending
+        let point = |p: [f64; 3]| extents((p, p));
+        let mut side = |target: Target, kind: &str, b: Aabb| {
+            if spawner_class(kind) == class && b.intersects(bounds) && !game.target_removed(&target)
+            {
+                count += 1;
+            }
+        };
+        for f in &game.item_frames {
+            let kind = if f.glow {
+                "minecraft:glow_item_frame"
+            } else {
+                "minecraft:item_frame"
+            };
+            side(Target::Frame(f.id), kind, extents(f.bounds()));
+        }
+        for p in &game.paintings {
+            side(
+                Target::Painting(p.id),
+                "minecraft:painting",
+                extents(p.bounds()),
+            );
+        }
+        for c in &game.cushions {
+            side(
+                Target::Cushion(c.id),
+                "minecraft:cushion",
+                extents(c.bounds()),
+            );
+        }
+        for c in &game.crystals {
+            side(Target::Crystal(c.id), "minecraft:end_crystal", c.bounds());
+        }
+        for o in &game.server.others.0 {
+            let at = [o.position.x, o.position.y, o.position.z];
+            side(Target::Other(o.id), &o.kind, point(at));
+        }
+        for f in &game.fangs.list {
+            side(Target::Fangs(f.id), "minecraft:evoker_fangs", point(f.pos));
+        }
+        for s in &game.ominous_spawners {
+            side(
+                Target::Spawner(s.id),
+                "minecraft:ominous_item_spawner",
+                point(s.position),
+            );
+        }
+        for c in game.breath_clouds.iter().filter(|c| c.id != 0) {
+            side(
+                Target::Cloud(c.id),
+                "minecraft:area_effect_cloud",
+                point(c.at),
+            );
+        }
+        for b in game.bolts.iter().filter(|b| b.id != 0) {
+            side(Target::Bolt(b.id), "minecraft:lightning_bolt", point(b.at));
+        }
+        for knot in game.natural_knot_ids() {
+            if let Some(fence) = game.natural_knot(knot) {
+                // LeashFenceKnotEntity.recalculateBoundingBox, at the knot's centre.
+                let state = sunrise_sim::mobs::leash::knot_state(fence);
+                let (p, half) = (state.position, state.width / 2.0);
+                let b = Aabb::new(
+                    Vec3::new(p.x - half, p.y, p.z - half),
+                    Vec3::new(p.x + half, p.y + state.height, p.z + half),
+                );
+                side(Target::Knot(knot), "minecraft:leash_knot", b);
+            }
+        }
+        count
     }
 }
 fn remap_spawn_links(mob: &mut Mob, links: &HashMap<u32, u32>) {
@@ -1483,7 +1502,6 @@ impl<'a> crate::game::ServerGame<'a> {
             search,
             pending: Default::default(),
             pending_uuids: Default::default(),
-            pending_entities: Default::default(),
             spawned: Default::default(),
             rides: Default::default(),
             provisional: Default::default(),
@@ -1493,6 +1511,8 @@ impl<'a> crate::game::ServerGame<'a> {
             spawner: None,
             spawner_active: None,
             checked: Default::default(),
+            spawner_loaded: Default::default(),
+            spawner_accepted: Default::default(),
             last_chunk: Default::default(),
         }
     }

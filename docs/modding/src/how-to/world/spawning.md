@@ -296,10 +296,12 @@ loads its configured entity data before the position check. Trial spawners post 
 obstruction checks directly without posting a position check.
 
 A monster spawner block or spawner minecart creates any entity type its `SpawnData` names, as vanilla's
-`BaseSpawner` does: an armor stand, a boat, a minecart, primed TNT or the ender dragon spawns with its passengers.
-`mob_spawn_position_check` fires only for a type in the mob table. Of the rest, only the dragon is a `Mob`:
-its spawn runs `finalize_spawn` as `/summon`'s dragon does. The others skip both hooks, as NeoForge's events
-are a `Mob`'s. Sunrise keeps one dragon per level, so a dragon spawner adds nothing while one is there.
+`BaseSpawner` does: an armor stand, a boat, a minecart or primed TNT spawns with its passengers. Such a type is
+not a `Mob`, so neither `mob_spawn_position_check` nor `finalize_spawn` fires for it, as NeoForge's events are a
+`Mob`'s. Each attempt's entity joins before the next attempt counts the entities near: `entity_join_level` fires
+for it then, and a join you cancel still counts as a spawn for the spawner's effects and delay, but leaves nothing
+near for the next attempt. A spawner's entity is a fresh spawn: no `entities_load` fires for it, and a lightning
+bolt it makes fires no `lightning_strike`. No spawner makes the ender dragon.
 Trial spawners still spawn only types in the mob table.
 
 To keep a monster spawner running with no player near, or idle with one beside it, answer [`spawner_active`](https://github.com/sunrise-org/sunrise/blob/main/crates/sunrise-mod-vocab/src/hooks/spawner_active.rs).

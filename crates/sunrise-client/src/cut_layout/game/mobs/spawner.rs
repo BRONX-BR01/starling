@@ -232,24 +232,172 @@ pub(crate) mod tests {
         });
     }
 
-    /// The ender dragon, a `Mob` outside the mob table, spawns from a spawner (#6599): within
-    /// the spawn range. Sunrise keeps one dragon a level, so a second
-    /// spawn tick adds none.
+    /// The ender dragon stays as before #6599: no spawner makes one, and the attempt delays.
     #[test]
     #[ignore = "daily"]
-    fn a_spawner_adds_the_ender_dragon() {
+    fn a_spawner_leaves_the_ender_dragon_out() {
         with_spawner_game(|game| {
-            let snbt = "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:ender_dragon\"}}}";
-            tick_spawner_from(game, snbt);
-            let dragon = game.dragon.as_ref().expect("the spawner's dragon");
-            let (at, id) = (dragon.position, dragon.id);
-            assert!(
-                (4.5..=12.5).contains(&at.x) && (4.5..=12.5).contains(&at.z),
-                "{at:?}"
+            let delay = tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:ender_dragon\"}}}",
             );
-            assert!((63.0..=65.0).contains(&at.y), "{at:?}");
-            tick_spawner_from(game, snbt);
-            assert_eq!(game.dragon.as_ref().map(|d| d.id), Some(id));
+            assert!(game.dragon.is_none());
+            assert!((200..800).contains(&delay), "{delay}");
+        });
+    }
+
+    /// The nearby count reads every live entity of the spawned class, those outside the main
+    /// entity lists too (#6599): an item frame beside an item frame spawner counts against its
+    /// `MaxNearbyEntities`. With a limit of 1 it adds none; with 2, the first attempt adds one
+    /// and the second finds two.
+    #[test]
+    #[ignore = "daily"]
+    fn a_spawner_counts_the_item_frames_beside_it() {
+        with_spawner_game(|game| {
+            game.summon_with_nbt("minecraft:item_frame", [9.5, 64.5, 8.5], "{Facing:3b}")
+                .unwrap()
+                .expect("the frame beside the spawner");
+            tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:4,MaxNearbyEntities:1,\
+                 SpawnData:{entity:{id:\"minecraft:item_frame\"}}}",
+            );
+            assert_eq!(game.item_frames.len(), 1, "the frame beside it counts");
+            tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:4,MaxNearbyEntities:2,\
+                 SpawnData:{entity:{id:\"minecraft:item_frame\"}}}",
+            );
+            assert_eq!(game.item_frames.len(), 2);
+        });
+    }
+
+    /// Each attempt's entity and its passengers join before the next attempt reads the level
+    /// (#6599): an armor stand carrying one is two stands near, so with `MaxNearbyEntities` 3
+    /// the first two of four attempts add two each and the third stops.
+    #[test]
+    #[ignore = "daily"]
+    fn a_spawner_counts_the_passengers_it_added() {
+        with_spawner_game(|game| {
+            let delay = tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:4,MaxNearbyEntities:3,SpawnData:{entity:{\
+                 id:\"minecraft:armor_stand\",Passengers:[{id:\"minecraft:armor_stand\"}]}}}",
+            );
+            assert_eq!(game.armor_stands.len(), 4);
+            assert!((200..800).contains(&delay), "{delay}");
+        });
+    }
+
+    /// Keeps every armor stand out of the level; counts the joins it was asked about, the
+    /// `entities_load` notifications and the lightning strikes by cause.
+    #[derive(Default)]
+    struct Gate {
+        joins: std::sync::atomic::AtomicUsize,
+        cancel: std::sync::atomic::AtomicBool,
+        loads: std::sync::atomic::AtomicUsize,
+        strikes: std::sync::Mutex<Vec<String>>,
+    }
+    struct GateMod(std::sync::Arc<Gate>);
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for GateMod {
+        fn entity_join_level(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            event: &mut mod_api::EntityJoinLevelEvent<'_>,
+        ) -> mod_api::Flow {
+            use std::sync::atomic::Ordering;
+            if event.kind != "minecraft:armor_stand" {
+                return mod_api::Flow::Continue;
+            }
+            self.0.joins.fetch_add(1, Ordering::SeqCst);
+            if self.0.cancel.load(Ordering::SeqCst) {
+                mod_api::Flow::Cancel
+            } else {
+                mod_api::Flow::Continue
+            }
+        }
+        fn entities_load(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            _: &mut mod_api::EntitiesLoadEvent<'_>,
+        ) {
+            self.0
+                .loads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn lightning_strike(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            event: &mut mod_api::LightningStrikeEvent<'_>,
+        ) -> mod_api::Flow {
+            self.0.strikes.lock().unwrap().push(event.cause.to_owned());
+            mod_api::Flow::Continue
+        }
+    }
+    fn with_gate(test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>, &Gate)) {
+        let gate = std::sync::Arc::new(Gate::default());
+        let mods = vec![mod_api::ModEntry::new(
+            "gate",
+            Box::new(GateMod(std::sync::Arc::clone(&gate))),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || with_spawner_game(|game| test(game, &gate)));
+    }
+
+    /// A join a mod cancels after the UUID check (#6599): the attempt still counts as a spawn,
+    /// as vanilla's `tryAddFreshEntityWithPassengers` is true, so the tick ends with a new
+    /// delay; but the stand kept out is not near for the next attempt, which is asked about too.
+    #[test]
+    #[ignore = "daily"]
+    fn a_canceled_join_counts_as_a_spawn_but_not_as_a_nearby_entity() {
+        with_gate(|game, gate| {
+            use std::sync::atomic::Ordering;
+            gate.cancel.store(true, Ordering::SeqCst);
+            let joins = gate.joins.load(Ordering::SeqCst);
+            let delay = tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:2,MaxNearbyEntities:1,\
+                 SpawnData:{entity:{id:\"minecraft:armor_stand\"}}}",
+            );
+            assert!(game.armor_stands.is_empty());
+            assert_eq!(
+                gate.joins.load(Ordering::SeqCst) - joins,
+                2,
+                "both attempts spawn"
+            );
+            assert!((200..800).contains(&delay), "{delay}");
+        });
+    }
+
+    /// A spawner's entity is a fresh spawn (#6599): it joins, but no `entities_load` tells of a
+    /// saved record read, and a lightning bolt it makes is no command's strike.
+    #[test]
+    #[ignore = "daily"]
+    fn a_spawner_spawn_is_no_loaded_record_or_command_strike() {
+        with_gate(|game, gate| {
+            use std::sync::atomic::Ordering;
+            let (joins, loads) = (
+                gate.joins.load(Ordering::SeqCst),
+                gate.loads.load(Ordering::SeqCst),
+            );
+            tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:armor_stand\"}}}",
+            );
+            assert_eq!(game.armor_stands.len(), 1);
+            assert_eq!(gate.joins.load(Ordering::SeqCst) - joins, 1);
+            tick_spawner_from(
+                game,
+                "{Delay:0,SpawnCount:1,SpawnData:{entity:{id:\"minecraft:lightning_bolt\"}}}",
+            );
+            assert_eq!(game.bolts.len(), 1);
+            assert_eq!(gate.loads.load(Ordering::SeqCst), loads);
+            assert!(
+                !gate.strikes.lock().unwrap().iter().any(|c| c == "command"),
+                "{:?}",
+                gate.strikes.lock().unwrap()
+            );
         });
     }
 
