@@ -38,6 +38,7 @@ pub fn reconcile(home: &Path) -> Result<(), String> {
 }
 
 fn reconcile_locked(home: &Path) -> Result<(), String> {
+    durable::remove_abandoned(home).map_err(|e| format!("{}: {e}", home.display()))?;
     let path = home.join(PENDING);
     let error = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     match fs::symlink_metadata(&path) {
