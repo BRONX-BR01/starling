@@ -3051,12 +3051,7 @@ mod tests {
         )
         .unwrap();
         let mut warnings = Vec::new();
-        let loaded = data::load_fluid_tags(
-            dir,
-            &WorldgenOverrides::default(),
-            &mut warnings,
-            data::registered_fluid,
-        );
+        let loaded = data::load_fluid_tags(dir, &WorldgenOverrides::default(), &mut warnings);
         let error = loaded.expect_err("prepared fluid tags must still resolve");
         assert!(error.to_string().contains("test:broken"), "{error}");
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -3091,7 +3086,7 @@ mod tests {
             overrides.add_tag("fluid_tags", id, "pack", (*json).to_owned());
         }
         let mut warnings = Vec::new();
-        let tags = data::load_fluid_tags(scratch.path(), &overrides, &mut warnings, |id| {
+        let tags = data::load_fluid_tags_with(scratch.path(), &overrides, &mut warnings, |id| {
             crate::fluid::FluidKind::from_name_in_test_table(table, id).is_some()
         })
         .unwrap();

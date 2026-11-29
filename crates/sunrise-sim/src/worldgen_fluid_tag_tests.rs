@@ -41,6 +41,8 @@ fn a_registered_mod_world_fluid_resolves_in_the_worldgen_fluid_tags_a_world_load
             "minecraft:water",
             r#"{"values":["mymod:creosote","mymod:flowing_creosote"]}"#,
         ),
+        // The control: the loader saw the pack tags and refuses a fluid nobody registered.
+        ("c:unregistered", r#"{"values":["mymod:unregistered"]}"#),
     ] {
         overrides.add_tag("fluid_tags", tag, "pack", json.to_owned());
     }
@@ -55,5 +57,10 @@ fn a_registered_mod_world_fluid_resolves_in_the_worldgen_fluid_tags_a_world_load
         .iter()
         .filter(|warning| warning.starts_with("fluid_tags:"))
         .collect();
-    assert!(fluid_tag_warnings.is_empty(), "{fluid_tag_warnings:?}");
+    assert_eq!(
+        fluid_tag_warnings,
+        [
+            r#"fluid_tags: tag c:unregistered names what is missing: TagEntry { id: "mymod:unregistered", tag: false, required: true } (pack)"#
+        ]
+    );
 }

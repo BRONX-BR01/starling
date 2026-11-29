@@ -421,11 +421,20 @@ pub(in crate::worldgen) fn registered_fluid(id: &str) -> bool {
     crate::fluid::FluidKind::from_name(id).is_some()
 }
 
-/// The fluid tags, as `TagLoader.loadPendingTags` builds them for the static `Registries.FLUID`:
-/// an entry resolves when `known` names it, so a tag may name a mod's registered fluid; a tag
-/// with a required entry that `known` refuses is left out and reported in `warnings`; with no
+/// The fluid tags over the fluid registry (`registered_fluid`), as `TagLoader.loadPendingTags`
+/// builds them for the static `Registries.FLUID`: a tag may name a mod's registered fluid; a tag
+/// with a required entry the registry lacks is left out and reported in `warnings`; with no
 /// pack fluid tags, an unresolved prepared entry is an error.
 pub(in crate::worldgen) fn load_fluid_tags(
+    dir: &Path,
+    overrides: &WorldgenOverrides,
+    warnings: &mut Vec<String>,
+) -> Result<BTreeMap<String, Vec<String>>, GeneratorError> {
+    load_fluid_tags_with(dir, overrides, warnings, registered_fluid)
+}
+
+/// [`load_fluid_tags`] with the registry as `known`, so a test can name its own fluids.
+pub(in crate::worldgen) fn load_fluid_tags_with(
     dir: &Path,
     overrides: &WorldgenOverrides,
     warnings: &mut Vec<String>,
@@ -535,7 +544,7 @@ impl GeneratorData {
             return Err(resource("block_flags.json does not match the registry"));
         }
         let block_tags = load_block_tags(dir, ov, true, &mut warnings, registry)?;
-        let fluid_tags = load_fluid_tags(dir, ov, &mut warnings, registered_fluid)?;
+        let fluid_tags = load_fluid_tags(dir, ov, &mut warnings)?;
         // The three biggest reads (the block tables, the structure templates
         // and the block behaviours) need only the tags: they run on threads of
         // their own while this one reads the rest. A new world's first chunks

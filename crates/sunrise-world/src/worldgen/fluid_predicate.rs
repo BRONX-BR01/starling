@@ -118,10 +118,8 @@ impl BoundFluidSet {
 mod tests {
     use super::*;
     use crate::worldgen::{
-        block_feature::FeatureBlockBindings,
-        block_predicate::BlockPredicate,
-        generator::data::{load_fluid_tags, registered_fluid},
-        overrides::WorldgenOverrides,
+        block_feature::FeatureBlockBindings, block_predicate::BlockPredicate,
+        generator::data::load_fluid_tags, overrides::WorldgenOverrides,
     };
     use std::collections::BTreeSet;
 
@@ -180,7 +178,7 @@ mod tests {
             r#"{"values":["minecraft:lava"]}"#.to_owned(),
         );
         let mut warnings = Vec::new();
-        let tags = load_fluid_tags(scratch.path(), &overrides, &mut warnings, registered_fluid)
+        let tags = load_fluid_tags(scratch.path(), &overrides, &mut warnings)
             .expect("the real loader accepts past 8,192 fluid tag definitions");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(tags.len() >= 8200);
