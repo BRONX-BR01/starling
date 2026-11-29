@@ -551,6 +551,7 @@ pub mod register_particle_groups;
 pub mod register_particle_providers;
 pub mod register_preset_editors;
 pub mod register_range_select_item_model_property;
+pub mod register_render_controls;
 pub mod register_render_pipelines;
 pub mod register_select_item_model_property;
 pub mod register_special_model_renderer;
@@ -706,6 +707,7 @@ pub use register_particle_providers::native_register_particle_providers;
 pub use register_preset_editors::native_register_preset_editors;
 #[allow(unused_imports)]
 pub use register_range_select_item_model_property::native_register_range_select_item_model_property;
+pub use register_render_controls::native_register_render_controls;
 #[allow(unused_imports)]
 pub use register_render_pipelines::native_register_render_pipelines;
 #[allow(unused_imports)]

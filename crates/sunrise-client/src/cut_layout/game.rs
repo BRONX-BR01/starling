@@ -574,7 +574,9 @@ pub(crate) fn run_with(
                 log::error!("Sunrise: {error}");
                 #[cfg(feature = "client")]
                 {
-                    let settings = Settings::load(&sunrise_gameplay_common::game::options_path());
+                    let mut settings =
+                        Settings::load(&sunrise_gameplay_common::game::options_path());
+                    settings.apply_render_override_gate(false);
                     return no_resources::show(&vanilla_root, &settings);
                 }
             }
@@ -704,6 +706,11 @@ pub(crate) fn run_with(
         #[cfg(feature = "client")]
         mods_client::register_particles(options.execution_role)?;
         mods::freeze_declarations();
+    }
+    #[cfg(feature = "client")]
+    if options.execution_role.is_client() {
+        let render_overrides = mods_client::register_render_controls(options.execution_role);
+        early_settings.apply_render_override_gate(render_overrides);
     }
     // Minecraft.<init>: read the last start's flag, then mark this one as not
     // finished until onGameLoadFinished. A dedicated server has no options.txt.
