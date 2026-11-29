@@ -1,9 +1,8 @@
 ids = [
-    "const:HOLDER_SET_TYPES_REGISTRY",
     "type:HolderSetError",
-    "type:HolderSetLookup",
-    "type:HolderSetKind",
-    "method:Registrar::register_holder_set_type",
+    "trait:HolderSetLookup",
+    "trait:HolderSetKind",
+    "handle:Registrar::register_holder_set_type",
 ]
 why = """
 Add mod-registered custom holder set kinds (`neoforge:holder_set_type`, sunrise#5141).
