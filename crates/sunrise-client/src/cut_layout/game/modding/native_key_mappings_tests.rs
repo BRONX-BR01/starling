@@ -331,8 +331,10 @@ fn a_mod_rebinds_and_resets_its_own_mapping() {
 
             // Capture a non-default binding through the Config UI: click the bind button to
             // enter capture mode, then send N, and assert the live binding and the saved value.
+            // At this width the row's Bind button spans x 85 to 235 (`cx - 155`, 150 wide), its
+            // Reset 245 to 320.
             let config_size = (480.0, 270.0);
-            let bind_events = options_click(game, config_size, 75.0, 99.0);
+            let bind_events = options_click(game, config_size, 160.0, 99.0);
             assert!(bind_events.contains(&sunrise_client::options_ui::Event::ButtonClick));
             let capture_events = game.client.chat_ui.options.key(
                 &mut game.client.settings,
@@ -552,6 +554,9 @@ fn a_mod_rebinds_and_resets_its_own_mapping() {
                 }]);
             let replacement =
                 ClientInputClientHost::mod_key_mapping(game, "keys", "replacement").unwrap();
+            // Config is still open from the UI checks above: back to Playing, or the open screen
+            // drops the tap before the mapping sees it.
+            game.set_screen(Screen::Playing);
             line(game, "key n tap");
             let file_before = file();
             assert_eq!(zoom.binding(game), Err(ModKeyRefusal::Stale));
