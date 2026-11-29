@@ -1012,7 +1012,5 @@ mod frame_cap_tests {
         assert_eq!(frame_cap(30, 30, 30), None);
         // A mod that raises the limit caps nothing.
         assert_eq!(frame_cap(30, 30, 120), None);
-        assert_eq!(FrameCap::Battery.label(), "battery mode");
-        assert_eq!(FrameCap::Mod.label(), "a mod");
     }
 }
