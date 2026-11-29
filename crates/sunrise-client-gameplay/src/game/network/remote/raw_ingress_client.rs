@@ -445,6 +445,8 @@ impl crate::game::ClientGame<'_> {
                     remote.pending_cauldrons.get_mut().clear();
                 }
                 self.remove_local_player_body();
+                // The cleared level's camera goes with it: frames without a level extract none.
+                self.client.native_camera_frame = None;
                 self.client.post_effects.clear();
                 // clearClientLevel drops the LocalPlayer: the next login's new one has
                 // sent no input and no sprint yet (`Input.EMPTY`, `wasSprinting` false).

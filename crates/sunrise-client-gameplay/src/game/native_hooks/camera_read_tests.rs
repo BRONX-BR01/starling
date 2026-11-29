@@ -1,5 +1,5 @@
 //! The camera read after leaving a world (#6731): no level, no camera.
-use super::native_entity_refs::tests::with_client_game;
+use super::native_entity_refs::tests::{run_fresh_cases, with_client_game};
 use glam::Mat4;
 use sunrise_protocol::packets::play::{self, Clientbound as C};
 
@@ -40,6 +40,13 @@ fn spawn() -> play::SpawnInfo {
 #[test]
 #[ignore = "daily"]
 fn leaving_a_server_leaves_no_camera_behind() {
+    if run_fresh_cases(
+        "game::client_side::camera_read_tests::leaving_a_server_leaves_no_camera_behind",
+        "SUNRISE_CAMERA_READ_LEAVE_CHILD",
+        &["game"],
+    ) {
+        return;
+    }
     with_client_game(|game| {
         let (pipe, _server) = sunrise_protocol::connection::Pipe::pair();
         game.connect_local(pipe, "Steve").unwrap();
@@ -88,6 +95,13 @@ fn leaving_a_server_leaves_no_camera_behind() {
 #[test]
 #[ignore = "daily"]
 fn no_level_reads_no_camera() {
+    if run_fresh_cases(
+        "game::client_side::camera_read_tests::no_level_reads_no_camera",
+        "SUNRISE_CAMERA_READ_NO_LEVEL_CHILD",
+        &["game"],
+    ) {
+        return;
+    }
     with_client_game(|game| {
         game.common.player = None;
         game.client.native_camera_frame = Some(camera());
