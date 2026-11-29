@@ -1075,7 +1075,9 @@ pub(super) fn bind_registry_tags<T: Clone + Ord>(
             .or_default()
             .extend(versions.iter().map(Vec::as_slice));
     }
-    let mut definitions = TagDefinitions::default();
+    // Built-in c: convention tags sit below every pack layer, as in tag_layers::load (#6208).
+    let mut definitions =
+        TagDefinitions::with_conventions(kind).expect("built-in convention tags decode");
     for ((path, namespace), stack) in files {
         let id = format!("{namespace}:{}", path.strip_suffix(".json").unwrap());
         for bytes in stack {
