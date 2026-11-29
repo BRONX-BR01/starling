@@ -405,7 +405,7 @@ impl Skull {
         note_block_sound: Option<String>,
         custom_name: Option<sunrise_core::nbt::Tag>,
     ) -> Self {
-        let skin = profile.as_ref().map(SkullSkin::of);
+        let skin = profile.as_ref().and_then(SkullSkin::of);
         Self {
             profile,
             note_block_sound,
@@ -415,19 +415,13 @@ impl Skull {
     }
 }
 impl SkullSkin {
-    pub fn of(profile: &sunrise_core::nbt::Tag) -> Self {
-        // One decode of the profile picks both the texture and whether it is
-        // `Dynamic`. A profile `ResolvableProfile.CODEC` rejects leaves the
-        // skull without one (`SkullBlockEntity.loadAdditional`): no skin, no
-        // lookup, no skin patch, and `DefaultPlayerSkin.getDefaultSkin`.
-        let Some(decoded) = crate::profile_lookup::skull_profile_nbt(profile) else {
-            return Self {
-                download: None,
-                dynamic: None,
-                texture: None,
-                fallback: crate::profile_lookup::DEFAULT_SKIN,
-            };
-        };
+    /// The skin of a skull's `profile` NBT, from one decode of it
+    /// ([`crate::profile_lookup::skull_profile_nbt`]). `None` when
+    /// `SkullBlockEntity.loadAdditional` keeps no profile: the owner is null,
+    /// so `SkullBlockRenderer.resolveSkullRenderType` draws the head type's
+    /// own texture, with no skin, lookup or skin patch.
+    pub fn of(profile: &sunrise_core::nbt::Tag) -> Option<Self> {
+        let decoded = crate::profile_lookup::skull_profile_nbt(profile)?;
         let download = decoded
             .textures
             .as_deref()
@@ -445,25 +439,16 @@ impl SkullSkin {
                 );
                 Some((url, location))
             });
-        // A `Dynamic` profile (a name or id only) resolves through the
-        // services when the skull is drawn.
-        let dynamic = decoded.dynamic;
-        // DefaultPlayerSkin.get(id), or getDefaultSkin without an id.
-        let fallback = crate::profile_lookup::profile_uuid_nbt(profile)
-            .or_else(|| {
-                crate::profile_lookup::nbt_text(profile.get("name"))
-                    .map(|name| sunrise_protocol::crypto::offline_uuid(&name))
-            })
-            .map_or(
-                crate::profile_lookup::DEFAULT_SKIN,
-                crate::profile_lookup::default_skin,
-            );
-        Self {
+        Some(Self {
             download,
-            dynamic,
+            // A `Dynamic` profile (a name or id only) resolves through the
+            // services when the skull is drawn.
+            dynamic: decoded.dynamic,
             texture: crate::profile_lookup::profile_texture_nbt(profile),
-            fallback,
-        }
+            // `PlayerSkinRenderCache.getOrDefault`: `DefaultPlayerSkin.get` of
+            // the partial profile's id until the skin is there.
+            fallback: crate::profile_lookup::default_skin(decoded.id),
+        })
     }
 }
 /// Stock factories interpret names only in vanilla's namespace. Call after resolving

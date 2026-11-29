@@ -23,8 +23,9 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;
  * reads it with ResolvableProfile.CODEC through TagValueInput.read, which keeps an
  * error's partial value. Prints "null" when getOwnerProfile() is null, else
  * "static" or "dynamic" plus Dynamic's nameOrId ("name:..." or "id:<uuid>"), then
- * the first "textures" property value of partialProfile() as its UTF-16 length
- * and first 32 characters, or "-".
+ * partialProfile().id() (the key of the DefaultPlayerSkin.get fallback that
+ * PlayerSkinRenderCache.getOrDefault draws), then the first "textures" property
+ * value of partialProfile() as its UTF-16 length and first 32 characters, or "-".
  */
 public final class VanillaSkullProfileOracle {
     static final BlockPos POS = new BlockPos(0, 64, 0);
@@ -51,7 +52,7 @@ public final class VanillaSkullProfileOracle {
             String v = textures.value();
             value = v.length() + ":" + v.substring(0, Math.min(32, v.length()));
         }
-        return kind + " textures=" + value;
+        return kind + " partial=" + profile.partialProfile().id() + " textures=" + value;
     }
 
     static String load(String profile) throws Exception {

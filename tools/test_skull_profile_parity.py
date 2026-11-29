@@ -5,16 +5,18 @@ The Java oracle (VanillaSkullProfileOracle) loads a player head's block entity
 with each `profile` SNBT through BlockEntity.loadStatic, so
 SkullBlockEntity.loadAdditional reads it with ResolvableProfile.CODEC through
 TagValueInput.read, which keeps an error's partial value. It prints whether
-getOwnerProfile() is null, Static or Dynamic (with Dynamic's nameOrId), and the
-first `textures` property value of partialProfile(). The Rust example
-(skull_profile_fixture) answers with sunrise_level::profile_lookup's
-skull_profile_nbt and SkullSkin::of, which the placed skull's skin uses.
+getOwnerProfile() is null, Static or Dynamic (with Dynamic's nameOrId),
+partialProfile().id() (the key of the DefaultPlayerSkin.get fallback skin) and
+the first `textures` property value of partialProfile(). The Rust example
+(skull_profile_fixture) answers with the skin Skull::new gives the head (none
+for a dropped profile) and sunrise_level::profile_lookup's skull_profile_nbt.
 Compared for the list and old map forms of `properties` with and without a
 name, at 16 and 17 properties, name-only and with an id; bad list elements and
 map entries; the ExtraCodecs.PROPERTY lengths and a bad signature; invalid,
 non-string and bare names (ExtraCodecs.PLAYER_NAME); short, long, string and
-list ids (UUIDUtil.CODEC); empty and non-empty typed arrays; and properties
-that are neither a list nor a map.
+list ids (UUIDUtil.CODEC); empty and non-empty typed arrays; properties that
+are neither a list nor a map; bad PlayerSkin.Patch fields; and the shapes of
+the profile_lookup unit tests. Each profile is compared once.
 """
 import argparse
 import json
@@ -85,13 +87,21 @@ def cases():
         out += ['{name:%s}' % name, '{name:%s,properties:{%s}}' % (name, MAP_TEXTURES),
                 '{%sname:%s,properties:[%s]}' % (ID, name, TEXTURES)]
     out += ['"T"', '"bad name!"', '""', '1', '[]']
+    # PlayerSkin.Patch's strict optional fields keep a partial value: a bad one never drops the profile.
+    out += ['{name:"T",texture:1}', '{name:"T",model:"x"}', '{id:[I;1,2,3,4],name:"T",cape:1}',
+            '{name:"T",elytra:1,properties:[%s]}' % TEXTURES]
+    # The profile_lookup unit tests' shapes (their textures value is dGV4dHVyZXM=).
+    for owner in ('', ID):
+        out += [profile(owner, '[{name:"x"}]'),
+                profile(owner, '[{name:"textures",value:"%s"}]' % ('a' * 32768)),
+                profile(owner, '[{name:"textures",value:"dGV4dHVyZXM=",signature:1}]')]
     # UUIDUtil.CODEC: exactly 4 ints (a list or typed array of numbers too, as Number.intValue); a longer stream
     # keeps the first 4. No case uses a mixed-type list, which the two SNBT readers hold differently.
     for uid in ('[I;1,2,3,4]', '[I;1,2,3]', '[I;1,2,3,4,5]', '[1,2,3,4]', '[1b,2b,3b,4b]', '[B;1b,2b,3b,4b]',
                 '[L;1L,2L,3L,4L]', '[1.0d,2.0d,3.0d,4.9d]', '["a","b","c","d"]', '"00000001-0000-0002-0000-000300000004"', '{}'):
         out += ['{id:%s}' % uid, '{id:%s,name:"T"}' % uid, '{id:%s,name:"T",properties:[%s]}' % (uid, TEXTURES),
                 '{id:%s,properties:{%s}}' % (uid, MAP_TEXTURES)]
-    return [{'profile': p} for p in out]
+    return [{'profile': p} for p in dict.fromkeys(out)]
 
 
 def main():

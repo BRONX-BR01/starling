@@ -1,15 +1,17 @@
 //! Skull profiles for tools/test_skull_profile_parity.py: reads one JSON case
 //! per line (see VanillaSkullProfileOracle) and prints what a player head's
 //! block entity keeps of its `profile` NBT, as the oracle prints
-//! `getOwnerProfile()`: "null" when `skull_profile_nbt` keeps nothing, else
-//! "static" or "dynamic" with the key `SkullSkin::of` resolves the head by,
-//! then the first `textures` value as its UTF-16 length and first 32 units.
+//! `getOwnerProfile()`: "null" when `Skull::new` gives the head no skin, else
+//! "static" or "dynamic" with the key its `SkullSkin` resolves the head by,
+//! the partial profile's id (the fallback skin's key, from
+//! `skull_profile_nbt`), then the first `textures` value as its UTF-16 length
+//! and first 32 units.
 //!
 //! usage: skull_profile_fixture INPUT OUTPUT
 use serde_json::Value;
 use std::fs;
 use sunrise_core::nbt::parse_snbt;
-use sunrise_level::chunk::block_entity::SkullSkin;
+use sunrise_level::chunk::block_entity::Skull;
 use sunrise_level::profile_lookup::{NameOrId, skull_profile_nbt};
 
 /// `UUID.toString`.
@@ -28,11 +30,11 @@ fn uuid(id: u128) -> String {
 fn case(line: &str) -> Option<String> {
     let case: Value = serde_json::from_str(line).ok()?;
     let (profile, _) = parse_snbt(case["profile"].as_str()?).ok()?;
-    let Some(kept) = skull_profile_nbt(&profile) else {
+    // The placed skull's skin, as the renderer reads it.
+    let Some(skin) = Skull::new(Some(profile.clone()), None, None).skin else {
         return Some("null".to_owned());
     };
-    // The placed skull's skin reads the same decode.
-    let skin = SkullSkin::of(&profile);
+    let kept = skull_profile_nbt(&profile)?;
     let kind = match &skin.dynamic {
         Some(NameOrId::Name(name)) => format!("dynamic name:{name}"),
         Some(NameOrId::Id(id)) => format!("dynamic id:{}", uuid(*id)),
@@ -46,7 +48,10 @@ fn case(line: &str) -> Option<String> {
         }
         None => "-".to_owned(),
     };
-    Some(format!("{kind} textures={textures}"))
+    Some(format!(
+        "{kind} partial={} textures={textures}",
+        uuid(kept.id)
+    ))
 }
 
 pub fn main() -> sunrise_client::Result<()> {
