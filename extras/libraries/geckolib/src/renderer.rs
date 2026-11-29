@@ -19,6 +19,8 @@ pub type ControllerFactory = Arc<dyn Fn() -> Vec<AnimationController> + Send + S
 
 /// Submit a posed [`BakedGeoModel`] to Sunrise's [`BlockEntityDrawContext`] (used by
 /// `GeoEntityRenderer`, `GeoBlockRenderer`, and `GeoArmorRenderer`).
+///
+/// Uses an explicit stack so arbitrarily deep bone chains never recurse on the call stack.
 pub fn submit_geo_model(
     model: &BakedGeoModel,
     snapshots: &BoneSnapshots,
@@ -26,40 +28,55 @@ pub fn submit_geo_model(
     tint_rgb: u32,
     draw: &mut dyn BlockEntityDrawContext,
 ) {
-    for bone in &model.top_level_bones {
-        submit_bone(bone, snapshots, texture_sprite, tint_rgb, draw);
+    for &root_idx in &model.top_level_bones {
+        submit_bone_subtree(model, root_idx, snapshots, texture_sprite, tint_rgb, draw);
     }
 }
 
-/// Submit a single [`GeoBone`] and its children (used by `GeoArmorRenderer` for per-slot bone
-/// roots).
-pub fn submit_bone(
-    bone: &GeoBone,
+/// Submit a single bone subtree rooted at `root_idx` iteratively (used by `GeoArmorRenderer` for
+/// per-slot bone roots).
+pub fn submit_bone_subtree(
+    model: &BakedGeoModel,
+    root_idx: usize,
     snapshots: &BoneSnapshots,
     texture_sprite: &str,
     tint_rgb: u32,
     draw: &mut dyn BlockEntityDrawContext,
 ) {
-    let snap = snapshots.get(&bone.name);
-    let hidden = snap.is_some_and(|s| s.hidden);
-    let children_hidden = snap.is_some_and(|s| s.children_hidden);
+    enum Step {
+        Enter(usize),
+        Exit,
+    }
+    let mut stack = vec![Step::Enter(root_idx)];
+    while let Some(step) = stack.pop() {
+        match step {
+            Step::Exit => draw.pop(),
+            Step::Enter(idx) => {
+                let Some(bone) = model.bones.get(idx) else {
+                    continue;
+                };
+                let snap = snapshots.get_index(idx);
+                let hidden = snap.is_some_and(|s| s.hidden);
+                let children_hidden = snap.is_some_and(|s| s.children_hidden);
 
-    draw.push();
-    apply_bone_pose(bone, snap, draw);
+                draw.push();
+                apply_bone_pose(bone, snap, draw);
 
-    if !hidden {
-        for cube in &bone.cubes {
-            submit_cube(cube, texture_sprite, tint_rgb, draw);
+                if !hidden {
+                    for cube in &bone.cubes {
+                        submit_cube(cube, texture_sprite, tint_rgb, draw);
+                    }
+                }
+
+                stack.push(Step::Exit);
+                if !children_hidden {
+                    for &child_idx in bone.children.iter().rev() {
+                        stack.push(Step::Enter(child_idx));
+                    }
+                }
+            }
         }
     }
-
-    if !children_hidden {
-        for child in &bone.children {
-            submit_bone(child, snapshots, texture_sprite, tint_rgb, draw);
-        }
-    }
-
-    draw.pop();
 }
 
 /// Apply GeckoLib's exact bone transform sequence (`RenderUtil.prepMatrixForBone`) to `draw`.
@@ -173,7 +190,7 @@ pub fn pose_model(model: &BakedGeoModel, controller_states: &[ControllerState]) 
 /// Per-bone baked [`SpecialModelGeometry`] leases for drawing a GeckoLib model inside a
 /// [`mod_api::SpecialModelRenderer`].
 pub struct BakedSpecialGeoModel {
-    bone_geometries: HashMap<String, SpecialModelGeometry>,
+    bone_geometries: HashMap<usize, SpecialModelGeometry>,
 }
 
 impl BakedSpecialGeoModel {
@@ -184,7 +201,7 @@ impl BakedSpecialGeoModel {
         bake_ctx: &dyn SpecialModelBakeContext,
     ) -> Result<Self, String> {
         let mut bone_geometries = HashMap::new();
-        for bone in model.all_bones() {
+        for (idx, bone) in model.bones.iter().enumerate() {
             if bone.cubes.is_empty() {
                 continue;
             }
@@ -205,13 +222,14 @@ impl BakedSpecialGeoModel {
             }
             if !quads.is_empty() {
                 let geom = bake_ctx.bake_geometry(&quads)?;
-                bone_geometries.insert(bone.name.clone(), geom);
+                bone_geometries.insert(idx, geom);
             }
         }
         Ok(Self { bone_geometries })
     }
 
-    /// Submit `model` posed with `snapshots` into `collector`.
+    /// Submit `model` posed with `snapshots` into `collector` iteratively (stack-safe on deep
+    /// bone chains).
     pub fn submit(
         &self,
         model: &BakedGeoModel,
@@ -220,36 +238,33 @@ impl BakedSpecialGeoModel {
         options: SpecialModelSubmitOptions,
         collector: &mut SpecialModelCollector<'_>,
     ) -> Result<(), String> {
-        for bone in &model.top_level_bones {
-            self.submit_bone(bone, snapshots, &tints, options, collector)?;
-        }
-        Ok(())
-    }
+        let mut stack: Vec<(usize, Mat4)> = model
+            .top_level_bones
+            .iter()
+            .rev()
+            .map(|&idx| (idx, Mat4::IDENTITY))
+            .collect();
+        while let Some((idx, parent_mat)) = stack.pop() {
+            let Some(bone) = model.bones.get(idx) else {
+                continue;
+            };
+            let snap = snapshots.get_index(idx);
+            let hidden = snap.is_some_and(|s| s.hidden);
+            let children_hidden = snap.is_some_and(|s| s.children_hidden);
+            let world_mat = parent_mat * bone_local_matrix(bone, snap);
 
-    fn submit_bone(
-        &self,
-        bone: &GeoBone,
-        snapshots: &BoneSnapshots,
-        tints: &SpecialModelTints,
-        options: SpecialModelSubmitOptions,
-        collector: &mut SpecialModelCollector<'_>,
-    ) -> Result<(), String> {
-        let snap = snapshots.get(&bone.name);
-        let hidden = snap.is_some_and(|s| s.hidden);
-        let children_hidden = snap.is_some_and(|s| s.children_hidden);
-        let mat = bone_local_matrix(bone, snap);
-
-        collector.with_pose(mat4_to_row_major_3x4(mat), |c| {
-            if !hidden && let Some(geom) = self.bone_geometries.get(&bone.name) {
-                c.submit_model(geom, tints.clone(), options)?;
+            if !hidden && let Some(geom) = self.bone_geometries.get(&idx) {
+                collector.with_pose(mat4_to_row_major_3x4(world_mat), |c| {
+                    c.submit_model(geom, tints.clone(), options)
+                })?;
             }
             if !children_hidden {
-                for child in &bone.children {
-                    self.submit_bone(child, snapshots, tints, options, c)?;
+                for &child_idx in bone.children.iter().rev() {
+                    stack.push((child_idx, world_mat));
                 }
             }
-            Ok(())
-        })
+        }
+        Ok(())
     }
 }
 
@@ -386,8 +401,8 @@ pub fn submit_armor_slot(
     draw: &mut dyn BlockEntityDrawContext,
 ) {
     for &segment in ArmorSegment::for_slot(slot) {
-        if let Some(bone) = model.get_bone(segment.default_bone_name()) {
-            submit_bone(bone, snapshots, texture_sprite, tint_rgb, draw);
+        if let Some(root_idx) = model.get_bone_index(segment.default_bone_name()) {
+            submit_bone_subtree(model, root_idx, snapshots, texture_sprite, tint_rgb, draw);
         }
     }
 }

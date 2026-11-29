@@ -783,11 +783,24 @@ impl StockLayerDraw for StockDraw<'_, '_> {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// Per-thread override used by `with_resolved_entity_layers` so test fixtures never mutate
+    /// the process-global `TABLE` or `ANY`.
+    static TEST_TABLE: std::cell::RefCell<Option<LayerTable>> = const { std::cell::RefCell::new(None) };
+}
+
 impl crate::game::ClientGame<'_> {
     /// The layers and hidden stock-layer mask the last load resolved for `mob` (a player's model's
     /// for a player), looked up once per mob a frame. With no layer added and no stock layer hidden
     /// at all, returns empty after one atomic check, with no lock and no lookup.
     pub(in crate::game) fn entity_layers(&self, mob: &Mob) -> ResolvedEntityLayers {
+        #[cfg(test)]
+        if let Some(resolved) =
+            TEST_TABLE.with(|slot| slot.borrow().as_ref().map(|t| t.resolve_for(mob)))
+        {
+            return resolved;
+        }
         if !ANY.load(Ordering::Relaxed) {
             return ResolvedEntityLayers::default();
         }
@@ -805,21 +818,26 @@ impl crate::game::ClientGame<'_> {
 
     /// The layers and hidden stock-layer mask the last load resolved for `minecraft:armor_stand`.
     pub(in crate::game) fn armor_stand_layers(&self) -> ResolvedEntityLayers {
+        let resolve = |t: &LayerTable| ResolvedEntityLayers {
+            layers: t
+                .armor_stand
+                .as_ref()
+                .filter(|layers| layers.iter().any(RegisteredLayer::is_enabled))
+                .cloned(),
+            hidden: t.hidden_armor_stand,
+            supported: ARMOR_STAND_STOCK_MASK,
+        };
+        #[cfg(test)]
+        if let Some(resolved) = TEST_TABLE.with(|slot| slot.borrow().as_ref().map(resolve)) {
+            return resolved;
+        }
         if !ANY.load(Ordering::Relaxed) {
             return ResolvedEntityLayers::default();
         }
         let table = TABLE.read().unwrap_or_else(PoisonError::into_inner);
         table
             .as_ref()
-            .map_or_else(ResolvedEntityLayers::default, |t| ResolvedEntityLayers {
-                layers: t
-                    .armor_stand
-                    .as_ref()
-                    .filter(|layers| layers.iter().any(RegisteredLayer::is_enabled))
-                    .cloned(),
-                hidden: t.hidden_armor_stand,
-                supported: ARMOR_STAND_STOCK_MASK,
-            })
+            .map_or_else(ResolvedEntityLayers::default, resolve)
     }
 }
 
@@ -886,8 +904,8 @@ impl ClientGame<'_> {
         }
     }
 
-    /// Test helper: resolves entity layers for `f` and always restores the previous global
-    /// `TABLE`/`ANY` on exit (including on panic).
+    /// Test helper: resolves entity layers into a thread-local `TEST_TABLE` for `f` without
+    /// mutating the process-global `TABLE` or `ANY`, restoring the previous thread-local on drop.
     #[cfg(test)]
     pub(in crate::game) fn with_resolved_entity_layers<R>(
         &self,
@@ -895,29 +913,23 @@ impl ClientGame<'_> {
         mod_renderers: &BTreeMap<String, RegisteredEntityRenderer>,
         f: impl FnOnce() -> R,
     ) -> R {
-        static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _serial = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        struct Restore(Option<LayerTable>, bool);
+        let table = self.build_entity_layer_table(rows, mod_renderers);
+        let prev = TEST_TABLE.with(|slot| slot.borrow_mut().replace(table));
+        struct Restore(Option<LayerTable>);
         impl Drop for Restore {
             fn drop(&mut self) {
-                *TABLE.write().unwrap_or_else(PoisonError::into_inner) = self.0.take();
-                ANY.store(self.1, Ordering::Relaxed);
+                TEST_TABLE.with(|slot| *slot.borrow_mut() = self.0.take());
             }
         }
-        let prev_table = TABLE.write().unwrap_or_else(PoisonError::into_inner).take();
-        let prev_any = ANY.swap(false, Ordering::Relaxed);
-        let _restore = Restore(prev_table, prev_any);
-        self.resolve_entity_layers(rows, mod_renderers);
+        let _restore = Restore(prev);
         f()
     }
 
-    /// Asks the mods for their layers and stock-layer hides on the renderers this load built
-    /// (`rows` its entity types, `mod_renderers` the registered renderers) and resolves them.
-    pub(in crate::game::client_side) fn resolve_entity_layers(
+    fn build_entity_layer_table(
         &self,
         rows: &EntityTypeRows,
         mod_renderers: &BTreeMap<String, RegisteredEntityRenderer>,
-    ) {
+    ) -> LayerTable {
         let mob_types = self.common.res.mob_types();
         let routed = |id: &str| mob_types.contains_key(id) || id == ARMOR_STAND;
         let mut stock_by_entity: BTreeMap<String, Vec<StockLayer>> = mob_types
@@ -931,7 +943,17 @@ impl ClientGame<'_> {
             &RegistrationContext::new(),
             &mut registration,
         );
-        let table = LayerTable::resolve(registration, mob_types, &LAYER_OWNERS);
+        LayerTable::resolve(registration, mob_types, &LAYER_OWNERS)
+    }
+
+    /// Asks the mods for their layers and stock-layer hides on the renderers this load built
+    /// (`rows` its entity types, `mod_renderers` the registered renderers) and resolves them.
+    pub(in crate::game::client_side) fn resolve_entity_layers(
+        &self,
+        rows: &EntityTypeRows,
+        mod_renderers: &BTreeMap<String, RegisteredEntityRenderer>,
+    ) {
+        let table = self.build_entity_layer_table(rows, mod_renderers);
         let any = !table.is_empty();
         *TABLE.write().unwrap_or_else(PoisonError::into_inner) = Some(table);
         ANY.store(any, Ordering::Relaxed);
@@ -941,7 +963,23 @@ impl ClientGame<'_> {
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|_, entry| entry.layer.strong_count() != 0);
     }
+}
 
+/// Parameters for [`ClientGame::registered_layer_geometry_with_state`].
+pub(in crate::game) struct RegisteredLayerDraw<'a> {
+    pub mob: &'a Mob,
+    pub id: u32,
+    pub layers: &'a Layers,
+    pub model: Option<&'a dyn FrameModel>,
+    pub stock_ctx: &'a StockLayerContext<'a>,
+    pub partial: f32,
+    pub render_origin: DVec3,
+    pub explicit_view: Option<&'a mod_api::WorldRenderView<'a>>,
+    pub light: u32,
+    pub extracted: Option<&'a mod_api::EntityRenderState>,
+}
+
+impl ClientGame<'_> {
     /// Draws `layers` over `mob`, told as the entity `id`, each from its frame (at the feet,
     /// turned with the body), in the order they were added, using `view` (or the current
     /// world view when `None`). Each layer borrows the same final `model`, if this draw
@@ -949,21 +987,22 @@ impl ClientGame<'_> {
     /// the vertex range in `out` of any redrawn `Wings` layer (used by the GUI player preview to
     /// disable back-face culling on elytra quads).
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn registered_layer_geometry_with_view(
         &self,
-        mob: &Mob,
-        id: u32,
-        layers: &Layers,
-        model: Option<&dyn FrameModel>,
-        stock_ctx: &StockLayerContext<'_>,
-        partial: f32,
-        render_origin: DVec3,
-        explicit_view: Option<&mod_api::WorldRenderView<'_>>,
-        light: u32,
+        draw: RegisteredLayerDraw<'_>,
         out: &mut Vec<Vertex>,
     ) -> Option<Range<usize>> {
-        self.registered_layer_geometry_with_state(
+        self.registered_layer_geometry_with_state(draw, out)
+    }
+
+    /// [`Self::registered_layer_geometry_with_view`] reading an already-extracted
+    /// [`mod_api::EntityRenderState`] when provided, or extracting once otherwise.
+    pub(in crate::game) fn registered_layer_geometry_with_state(
+        &self,
+        draw: RegisteredLayerDraw<'_>,
+        out: &mut Vec<Vertex>,
+    ) -> Option<Range<usize>> {
+        let RegisteredLayerDraw {
             mob,
             id,
             layers,
@@ -973,28 +1012,8 @@ impl ClientGame<'_> {
             render_origin,
             explicit_view,
             light,
-            None,
-            out,
-        )
-    }
-
-    /// [`Self::registered_layer_geometry_with_view`] reading an already-extracted
-    /// [`mod_api::EntityRenderState`] when provided, or extracting once otherwise.
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::game) fn registered_layer_geometry_with_state(
-        &self,
-        mob: &Mob,
-        id: u32,
-        layers: &Layers,
-        model: Option<&dyn FrameModel>,
-        stock_ctx: &StockLayerContext<'_>,
-        partial: f32,
-        render_origin: DVec3,
-        explicit_view: Option<&mod_api::WorldRenderView<'_>>,
-        light: u32,
-        extracted: Option<&mod_api::EntityRenderState>,
-        out: &mut Vec<Vertex>,
-    ) -> Option<Range<usize>> {
+            extracted,
+        } = draw;
         let view_camera = explicit_view.map_or(render_origin, |v| DVec3::from(v.camera.position));
         let owned;
         let entity = match extracted {

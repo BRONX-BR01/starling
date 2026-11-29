@@ -466,8 +466,11 @@ class LockTests(unittest.TestCase):
 class BuiltinLibraryStagingTests(unittest.TestCase):
     def test_builtin_library_is_staged_under_builtin_prefix_and_passes_check_files(self):
         import json
+        import shutil
         import subprocess
         import tomllib
+        if not shutil.which("cargo"):
+            self.skipTest("cargo is not on PATH")
         workspace_root = api_source.ROOT
         metadata = json.loads(
             subprocess.check_output(

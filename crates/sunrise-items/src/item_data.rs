@@ -374,12 +374,6 @@ impl std::hash::Hash for StackData {
     }
 }
 
-/// Custom component types registered with `ComponentType::per_stack_instance_identity`.
-///
-/// Installed once at startup by `register_components`; unit tests use
-/// [`with_instance_identity_components_for_tests`] instead of mutating process-global state.
-static INSTANCE_IDENTITY_COMPONENTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-
 #[cfg(any(test, feature = "test-support"))]
 std::thread_local! {
     static TEST_INSTANCE_IDENTITY: std::cell::RefCell<Option<Vec<String>>> =
@@ -387,13 +381,12 @@ std::thread_local! {
 }
 
 /// Freeze the sorted list of custom component IDs carrying per-stack instance identity semantics.
-pub fn install_instance_identity_components(mut ids: Vec<String>) {
-    if ids.is_empty() {
-        return;
-    }
-    ids.sort();
-    ids.dedup();
-    let _ = INSTANCE_IDENTITY_COMPONENTS.set(ids);
+///
+/// Installed once at startup by `register_components` into `mod_vocab`'s single
+/// process-wide set; unit tests use [`with_instance_identity_components_for_tests`] instead of
+/// mutating process-global state.
+pub fn install_instance_identity_components(ids: Vec<String>) {
+    mod_vocab::__private::install_instance_identity_components(ids);
 }
 
 /// Scope a temporary set of per-stack instance identity component IDs to the current test thread.
@@ -418,23 +411,23 @@ fn has_instance_identity_components() -> bool {
     if TEST_INSTANCE_IDENTITY.with(|slot| slot.borrow().as_ref().is_some_and(|v| !v.is_empty())) {
         return true;
     }
-    INSTANCE_IDENTITY_COMPONENTS.get().is_some()
+    mod_vocab::__private::has_instance_identity_components()
 }
 
 /// Whether `id` (or a `!id` removal entry) is registered with per-stack instance identity.
 pub fn is_instance_identity_component(id: &str) -> bool {
-    let key = id.strip_prefix('!').unwrap_or(id);
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(found) = TEST_INSTANCE_IDENTITY.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .map(|ids| ids.binary_search_by(|s| s.as_str().cmp(key)).is_ok())
-    }) {
-        return found;
+    {
+        let key = id.strip_prefix('!').unwrap_or(id);
+        if let Some(found) = TEST_INSTANCE_IDENTITY.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .map(|ids| ids.binary_search_by(|s| s.as_str().cmp(key)).is_ok())
+        }) {
+            return found;
+        }
     }
-    INSTANCE_IDENTITY_COMPONENTS
-        .get()
-        .is_some_and(|ids| ids.binary_search_by(|s| s.as_str().cmp(key)).is_ok())
+    mod_vocab::__private::is_instance_identity_component(id)
 }
 
 fn preserved_eq_ignoring_instance_identity(a: &[(String, Tag)], b: &[(String, Tag)]) -> bool {
