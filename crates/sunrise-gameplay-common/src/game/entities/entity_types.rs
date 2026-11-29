@@ -646,8 +646,7 @@ pub use list_borrows::entity_lists_of;
 pub use list_borrows::{borrow_level_list, borrow_lists};
 #[allow(unused_imports)]
 pub use projection::{
-    DragonPartRef, EntityProjection, common_saved_uuid, extents_aabb, knot_bounds,
-    with_common_entity_projection,
+    DragonPartRef, EntityProjection, extents_aabb, knot_bounds, with_common_entity_projection,
 };
 #[doc(hidden)]
 #[macro_export]
