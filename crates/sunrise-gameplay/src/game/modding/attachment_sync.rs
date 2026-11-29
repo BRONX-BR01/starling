@@ -179,10 +179,14 @@ impl ServerGame<'_> {
                 self.send_attachment_sync(&senders, &message);
             }
         }
+        let syncs = std::mem::take(&mut self.common.world.attachment_syncs);
+        if syncs.is_empty() {
+            return;
+        }
         let mut recipients = Vec::new();
         let mut ordered = Vec::new();
         let codec_context = self.server_attachment_codec_context();
-        for holder in std::mem::take(&mut self.common.world.attachment_syncs) {
+        for holder in syncs {
             if !self
                 .attachment_map_read(holder)
                 .ok()
