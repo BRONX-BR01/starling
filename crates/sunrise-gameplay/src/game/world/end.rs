@@ -1127,7 +1127,7 @@ impl crate::game::ServerGame<'_> {
         {
             let pearl = Box::new(self.common.entities.projectiles.remove(i));
             let location =
-                exceptional_location(self.common.dim.key(), Kind::Projectile, pearl.join);
+                exceptional_location(self.common.dim.key(), Kind::Projectile, pearl.core.join);
             let membership = ExceptionalMembership::publish(
                 self.common.persist.membership_journal(),
                 std::num::NonZeroU32::new(id).map(|id| {

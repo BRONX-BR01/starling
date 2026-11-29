@@ -128,8 +128,8 @@ impl RemovedVehicle {
                 mob.map_or(JoinSeq::UNJOINED, |mob| mob.join),
                 mob.map_or(EntitySubtype::Ordinary, mob_membership_subtype),
             ),
-            Self::Boat(boat) => (Kind::Boat, boat.join, EntitySubtype::Ordinary),
-            Self::Cart(cart) => (Kind::Cart, cart.join, cart_membership_subtype(cart)),
+            Self::Boat(boat) => (Kind::Boat, boat.core.join, EntitySubtype::Ordinary),
+            Self::Cart(cart) => (Kind::Cart, cart.core.join, cart_membership_subtype(cart)),
         }
     }
 
@@ -167,8 +167,8 @@ impl OffLevel {
     pub fn membership_identity(&self) -> (Kind, JoinSeq, EntitySubtype) {
         match self {
             Self::Mob(mob) => (Kind::Mob, mob.join, mob_membership_subtype(mob)),
-            Self::Boat(boat) => (Kind::Boat, boat.join, EntitySubtype::Ordinary),
-            Self::Cart(cart) => (Kind::Cart, cart.join, cart_membership_subtype(cart)),
+            Self::Boat(boat) => (Kind::Boat, boat.core.join, EntitySubtype::Ordinary),
+            Self::Cart(cart) => (Kind::Cart, cart.core.join, cart_membership_subtype(cart)),
         }
     }
 

@@ -483,8 +483,9 @@ fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
             .entities
             .projectiles
             .iter()
-            .find(|p| p.id != arrow)
+            .find(|p| p.core.id != arrow)
             .unwrap()
+            .core
             .id;
         game.tick_world(true).unwrap();
         let resumed: Vec<_> = events(witness).into_iter().filter(|event| {
@@ -553,7 +554,7 @@ fn general_roots_and_foreign_riders_keep_their_separate_walks_on_cancel() {
             rows.iter().map(|r| r.tick_count).collect::<Vec<_>>(),
             [1, 1, 1, 1, 1, 0, 0]
         );
-        let joined = rows.last().unwrap().id;
+        let joined = rows.last().unwrap().core.id;
         witness.lock().unwrap().cancel = None;
 
         game.tick_world(true).unwrap();
@@ -598,7 +599,7 @@ fn boat_cursor_sees_its_append_and_painting_snapshot_defers_its_append() {
         ]);
         game.tick_world(true).unwrap();
         let painted = game.entities.paintings[2].id;
-        let afloat = game.entities.boats[1].id;
+        let afloat = game.entities.boats[1].core.id;
         assert_eq!(
             events(witness),
             [
@@ -652,7 +653,7 @@ fn tnt_and_falling_blocks_wait_for_their_side_of_the_announcement_cut() {
 
         let late_tnt = id(summon(game, "minecraft:tnt", 8.5, 2.5, "{fuse:80s}"));
         let late_fall = id(summon(game, "minecraft:falling_block", 11.5, 2.5, FALLING));
-        let last_late_join = game.entities.falling[1].join;
+        let last_late_join = game.entities.falling[1].core.join;
         let after_early = marker(game);
         {
             let mut witness = witness.lock().unwrap();
@@ -851,7 +852,7 @@ fn reseed_entities(game: &mut ServerGame<'_>) {
         mob.random = LegacyRandom::new(i64::from(mob.id));
     }
     for stand in &mut game.entities.armor_stands {
-        stand.random = LegacyRandom::new(i64::from(stand.id));
+        stand.random = LegacyRandom::new(i64::from(stand.core.id));
     }
 }
 
@@ -1142,11 +1143,11 @@ fn built_in_stand_effects_between_mob_turns() {
                 summon(game, "minecraft:armor_stand", 3.5, 6.5, QUIET_STAND);
                 summon(game, "minecraft:pig", 2.5, 11.5, QUIET_MOB);
                 summon(game, "minecraft:armor_stand", 5.5, 5.5, "{}");
-                game.entities.armor_stands[1].velocity.y = -0.25;
+                game.entities.armor_stands[1].core.velocity.y = -0.25;
                 game.entities.armor_stands[1].enchantment_fall_distance = 1.0;
                 summon(game, "minecraft:pig", 5.5, 11.5, QUIET_MOB);
                 summon(game, "minecraft:armor_stand", 10.5, 10.5, FROST_BOOTS);
-                game.entities.armor_stands[2].velocity.y = -0.25;
+                game.entities.armor_stands[2].core.velocity.y = -0.25;
                 game.entities.armor_stands[2].enchantment_fall_distance = 1.0;
                 summon(game, "minecraft:pig", 9.5, 14.5, QUIET_MOB);
                 game.summon_with_nbt("minecraft:armor_stand", [14.5, 100.5, 4.5], "{}")

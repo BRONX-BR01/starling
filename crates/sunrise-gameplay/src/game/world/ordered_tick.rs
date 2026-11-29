@@ -116,17 +116,17 @@ impl OrderedCut {
             .entities
             .orbs
             .iter()
-            .for_each(|e| offer(e.join, Pending::Orb));
+            .for_each(|e| offer(e.core.join, Pending::Orb));
         game.common
             .entities
             .tnts
             .iter()
-            .for_each(|e| offer(e.join, Pending::Tnt));
+            .for_each(|e| offer(e.core.join, Pending::Tnt));
         game.common
             .entities
             .falling
             .iter()
-            .for_each(|e| offer(e.join, Pending::Falling));
+            .for_each(|e| offer(e.core.join, Pending::Falling));
         if let Some(dragon) = game.common.entities.dragon.as_ref() {
             offer(dragon.join, Pending::Dragon);
         }

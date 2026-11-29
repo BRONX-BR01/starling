@@ -139,6 +139,9 @@ macro_rules! resident_id {
     (General, $entity:expr) => {
         $crate::game::entity_residency::resident_id!(@core, $entity)
     };
+    (Projectile, $entity:expr) => {
+        $crate::game::entity_residency::resident_id!(@core, $entity)
+    };
     (Trident, $entity:expr) => {
         $crate::game::entity_residency::resident_id!(@core, $entity)
     };
