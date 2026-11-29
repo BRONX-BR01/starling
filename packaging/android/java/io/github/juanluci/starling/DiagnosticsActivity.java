@@ -257,6 +257,7 @@ public final class DiagnosticsActivity extends Activity {
                 out.write(text.toString().getBytes(StandardCharsets.UTF_8));
             }
             new File(folder, RENDERER_MARKER).delete();
+            chooseLauncherRenderer(api);
         } catch (IOException error) {
             status.setText(getString(R.string.diagnostics_failed, String.valueOf(error.getMessage())));
             return;
@@ -264,6 +265,49 @@ public final class DiagnosticsActivity extends Activity {
         showApi(api);
         for (int i = 0; i < APIS.length; i++) {
             if (APIS[i].equals(api)) status.setText(getString(R.string.diagnostics_api_set, getString(API_LABELS[i])));
+        }
+    }
+    /**
+     * The launcher's own renderer (`renderer` in `android-launcher.json`, ha_launcher/catalog.rs's
+     * `RendererMode`) to go with `api`: the launcher draws with it, and Play writes it into the instance
+     * again. A launcher on OpenGL ES that draws black (a Mali-G52, 29/11) was out of reach: Vulkan chosen
+     * here changed only the game's file. OpenGL ES here is the launcher's "open-gl"; Auto or Vulkan takes
+     * it off "open-gl" (to its default, "vulkan-compatibility") and leaves the Vulkan modes as they are.
+     */
+    private void chooseLauncherRenderer(String api) throws IOException {
+        File file = new File(gameFolder(), "android-launcher.json");
+        StringBuilder text = new StringBuilder();
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            for (String line = in.readLine(); line != null; line = in.readLine()) text.append(line).append('\n');
+        } catch (FileNotFoundException missing) {
+            // No launcher settings yet: the launcher starts on its default.
+            return;
+        }
+        org.json.JSONObject config;
+        try {
+            config = new org.json.JSONObject(text.toString());
+        } catch (org.json.JSONException unreadable) {
+            return;
+        }
+        // No renderer saved: the launcher is not on OpenGL ES, and its own default (from gpu_batching, the ABI) stays.
+        if (!config.has("renderer") && !"opengl".equals(api)) return;
+        String now = config.optString("renderer", "vulkan-compatibility");
+        String next = "opengl".equals(api) ? "open-gl" : "open-gl".equals(now) ? "vulkan-compatibility" : now;
+        if (next.equals(now) && config.has("renderer")) return;
+        String written;
+        try {
+            config.put("renderer", next);
+            written = config.toString(2);
+        } catch (org.json.JSONException impossible) {
+            return;
+        }
+        File part = new File(file.getParentFile(), "android-launcher.partial");
+        try (OutputStream out = new FileOutputStream(part)) {
+            out.write(written.getBytes(StandardCharsets.UTF_8));
+        }
+        if (!part.renameTo(file)) {
+            part.delete();
+            throw new IOException("could not write " + file.getName());
         }
     }
     private void report(final boolean export) {
