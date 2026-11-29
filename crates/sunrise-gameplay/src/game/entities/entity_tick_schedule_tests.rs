@@ -153,16 +153,17 @@ impl Hooks for Listen {
         };
         for (_, edit) in edits {
             let changed = match edit {
-                MobEdit::Velocity(id) => host
-                    .entity(id)
-                    .is_some_and(|entity| entity.set_velocity(host, [0.125, 0.0, 0.0])),
+                MobEdit::Velocity(id) => host.entity(id).is_some_and(|entity| {
+                    entity.set_delta_movement(host, [0.125, 0.0, 0.0]).is_ok()
+                }),
                 MobEdit::Invisible(id) => host
                     .entity(id)
                     .is_some_and(|entity| entity.set_invisible(host, true)),
                 MobEdit::Discard(id) => host.entity(id).is_some_and(|entity| entity.discard(host)),
                 MobEdit::Move(id) => host.entity(id).is_some_and(|entity| {
-                    entity.move_by(host, [8.0, 0.0, 0.0], mod_api::MoveCause::SelfMovement)
-                        == Some([8.0, 0.0, 0.0])
+                    entity
+                        .move_by(host, [8.0, 0.0, 0.0], mod_api::MoveCause::SelfMovement)
+                        .is_ok_and(|moved| moved == [8.0, 0.0, 0.0])
                 }),
                 MobEdit::Transfer(id) => host.entity(id).is_some_and(|entity| {
                     entity.teleport_to_level(host, "minecraft:the_nether", [2.5, 100.0, 2.5], None)
