@@ -1261,7 +1261,12 @@ mod plain_stack_decorations_tests {
                 }
 
                 let mut frame_ns = Vec::with_capacity(frames);
-                for _ in 0..frames {
+                let mut ns_cross = 0u128;
+                let mut ns_model = 0u128;
+                let mut ns_decor = 0u128;
+                let mut bucket_frames = 0usize;
+                let bucket_stride = (frames / 100).max(1);
+                for f in 0..frames {
                     batch.vertices.clear();
                     let t0 = std::time::Instant::now();
                     {
@@ -1279,6 +1284,29 @@ mod plain_stack_decorations_tests {
                     }
                     frame_ns.push(t0.elapsed().as_nanos());
                     g.client.client_pack.item_renderer.end_gui_frame();
+
+                    if f % bucket_stride == 0 {
+                        bucket_frames += 1;
+                        batch.vertices.clear();
+                        for (i, api_stack) in page.iter().enumerate() {
+                            let x = 200.0 + (i % 10) as f32 * 18.0;
+                            let y = 20.0 + (i / 10) as f32 * 18.0;
+                            let t0 = std::time::Instant::now();
+                            let (item, _) = g.lookup_gui_item_id(api_stack.item()).unwrap();
+                            let eng = g
+                                .gui_encode_stack(api_stack, item, batch.scale.max(1.0))
+                                .unwrap();
+                            let t1 = std::time::Instant::now();
+                            g.draw_item_model(&mut batch, &eng, x, y, 0);
+                            let t2 = std::time::Instant::now();
+                            g.draw_item_decorations(&mut batch, &eng, x, y, Some(""));
+                            let t3 = std::time::Instant::now();
+                            ns_cross += (t1 - t0).as_nanos();
+                            ns_model += (t2 - t1).as_nanos();
+                            ns_decor += (t3 - t2).as_nanos();
+                        }
+                        g.client.client_pack.item_renderer.end_gui_frame();
+                    }
                 }
                 let n = frame_ns.len() as f64;
                 let mean_frame_us = frame_ns.iter().sum::<u128>() as f64 / (n * 1000.0);
@@ -1296,37 +1324,13 @@ mod plain_stack_decorations_tests {
                 let p99_us = frame_ns[(frame_ns.len() * 99) / 100] as f64 / 1000.0;
                 let per_call_us = mean_frame_us / page.len() as f64;
 
-                let bucket_frames = frames.min(100);
-                let mut ns_cross = 0u128;
-                let mut ns_model = 0u128;
-                let mut ns_decor = 0u128;
-                for _ in 0..bucket_frames {
-                    batch.vertices.clear();
-                    for (i, api_stack) in page.iter().enumerate() {
-                        let x = 200.0 + (i % 10) as f32 * 18.0;
-                        let y = 20.0 + (i / 10) as f32 * 18.0;
-                        let t0 = std::time::Instant::now();
-                        let (item, _) = g.lookup_gui_item_id(api_stack.item()).unwrap();
-                        let eng = g
-                            .gui_encode_stack(api_stack, item, batch.scale.max(1.0))
-                            .unwrap();
-                        let t1 = std::time::Instant::now();
-                        g.draw_item_model(&mut batch, &eng, x, y, 0);
-                        let t2 = std::time::Instant::now();
-                        g.draw_item_decorations(&mut batch, &eng, x, y, Some(""));
-                        let t3 = std::time::Instant::now();
-                        ns_cross += (t1 - t0).as_nanos();
-                        ns_model += (t2 - t1).as_nanos();
-                        ns_decor += (t3 - t2).as_nanos();
-                    }
-                    g.client.client_pack.item_renderer.end_gui_frame();
-                }
                 let calls = (bucket_frames * page.len()) as f64;
+                let cross_us = ns_cross as f64 / (calls * 1000.0);
+                let model_us = ns_model as f64 / (calls * 1000.0);
+                let decor_us = ns_decor as f64 / (calls * 1000.0);
+                let sum_us = cross_us + model_us + decor_us;
                 eprintln!(
-                    "BENCH_7223[{label}] ({frames}f): mean={mean_frame_us:.2}us p50={p50_us:.2}us p99={p99_us:.2}us sd={stddev_us:.2}us per_call={per_call_us:.3}us | buckets(us/call): cross={:.3} model={:.3} decor={:.3}",
-                    ns_cross as f64 / (calls * 1000.0),
-                    ns_model as f64 / (calls * 1000.0),
-                    ns_decor as f64 / (calls * 1000.0),
+                    "BENCH_7223[{label}] ({frames}f): mean={mean_frame_us:.2}us p50={p50_us:.2}us p99={p99_us:.2}us sd={stddev_us:.2}us per_call={per_call_us:.3}us | buckets(us/call): cross={cross_us:.3} model={model_us:.3} decor={decor_us:.3} sum={sum_us:.3}",
                 );
             };
 
