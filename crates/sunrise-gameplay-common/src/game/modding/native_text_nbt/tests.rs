@@ -220,14 +220,14 @@ fn player_object_properties_decode_as_the_profile_codec_reads_them() {
             "{{type:'object',object:'player',player:{{name:'Alex',properties:{properties}}}}}"
         ));
         let text = codec.read(&input).unwrap()?;
-        let TextContent::Object(TextObject::Player { profile, .. }) = text.content else {
+        let TextContent::Object(TextObject::Player { profile, .. }) = &text.content else {
             panic!("not a player object: {properties}");
         };
         Some(
             profile
                 .properties
-                .into_iter()
-                .map(|p| (p.name, p.value, p.signature))
+                .iter()
+                .map(|p| (p.name.clone(), p.value.clone(), p.signature.clone()))
                 .collect::<Vec<_>>(),
         )
     };
