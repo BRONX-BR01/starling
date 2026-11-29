@@ -199,13 +199,27 @@ impl crate::game::ClientGame<'_> {
             self.cull_entity_vertices(out, entity_start);
             return;
         }
-        // A mod's renderer for the type (`register_entity_renderers`) draws in place of its
-        // model and vanilla layers; the mods' layers and post hooks still follow.
-        let modded =
-            self.mod_living_renderer_geometry(mob, alpha as f32, camera, packed, true, out);
         // AvatarRenderer.shouldRenderLayers: a spectator draws no layers.
         let layers = sunrise_client::mobs::render::layers_shown(mob);
         let resolved = self.entity_layers(mob);
+        let added = if layers { resolved.layers } else { None };
+        // Extract the living EntityRenderState once per view and run render-state modifiers once,
+        // so both a replacement renderer and added entity layers read the same record.
+        let extracted = (super::super::native_entity_renderers::living_renderer(mob).is_some()
+            || added.is_some())
+        .then(|| self.extract_living_render_state(mob, mob.id, alpha as f32, camera, true));
+        // A mod's renderer for the type (`register_entity_renderers`) draws in place of its
+        // model and vanilla layers; the mods' layers and post hooks still follow.
+        let modded = self.mod_living_renderer_geometry_with_state(
+            mob,
+            alpha as f32,
+            camera,
+            None,
+            packed,
+            true,
+            extracted.as_ref(),
+            out,
+        );
         let hidden = if modded {
             StockLayerMask::EMPTY
         } else {
@@ -231,7 +245,6 @@ impl crate::game::ClientGame<'_> {
         // (a player's, the HDR tiers below, the sulfur cube's shell, an invisible illusioner's
         // four mirrors).
         let posable = vis.posable(mob, skinning, is_player, modded, armor.is_empty());
-        let added = if layers { resolved.layers } else { None };
         let data = super::super::humanoid_setup_anim::HiddenLayersData {
             game: self,
             hidden_layers: hidden,
@@ -366,7 +379,7 @@ impl crate::game::ClientGame<'_> {
                 },
                 hidden,
             };
-            self.mod_layer_geometry(
+            self.mod_layer_geometry_with_state(
                 mob,
                 who,
                 model,
@@ -374,7 +387,9 @@ impl crate::game::ClientGame<'_> {
                 &stock_ctx,
                 alpha as f32,
                 camera,
+                None,
                 packed,
+                extracted.as_ref(),
                 out,
             );
         }

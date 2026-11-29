@@ -410,9 +410,40 @@ impl crate::game::ClientGame<'_> {
         light: u32,
         out: &mut Vec<Vertex>,
     ) -> bool {
-        let pose = Mat4::from_translation(at.as_vec3());
         let entity_id = (world_origin.is_some() && entity.id != 0).then_some(entity.id);
         let entity = self.project_render_state(entity_type, None, entity_id, entity);
+        self.mod_entity_renderer_geometry_prepared(
+            resolved,
+            &entity,
+            entity_type,
+            at,
+            world_origin,
+            camera,
+            explicit_view,
+            block,
+            light,
+            out,
+        )
+    }
+
+    /// Submits an already-extracted (and modifier-projected) [`EntityRenderState`] to `resolved`
+    /// without re-running render-state modifiers. Used when a living entity shares one extracted
+    /// state across its replacement renderer and entity layers.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::game) fn mod_entity_renderer_geometry_prepared(
+        &self,
+        resolved: &RegisteredEntityRenderer,
+        entity: &EntityRenderState,
+        entity_type: &str,
+        at: DVec3,
+        world_origin: Option<DVec3>,
+        camera: DVec3,
+        explicit_view: Option<&mod_api::WorldRenderView<'_>>,
+        block: [i32; 3],
+        light: u32,
+        out: &mut Vec<Vertex>,
+    ) -> bool {
+        let pose = Mat4::from_translation(at.as_vec3());
         self.guarded_entity_draw(
             resolved.owner.as_ref(),
             "entity renderer",
@@ -426,7 +457,7 @@ impl crate::game::ClientGame<'_> {
             camera,
             explicit_view,
             out,
-            |draw| resolved.renderer.submit(&entity, draw),
+            |draw| resolved.renderer.submit(entity, draw),
         )
     }
 
