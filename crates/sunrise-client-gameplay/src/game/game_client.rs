@@ -1172,9 +1172,18 @@ impl crate::game::ClientGame<'_> {
                 // `BlockEntityRenderer` (`BlockEntityRenderDispatcher.getRenderer` returns null);
                 // skip the whole pass when no mod block entity or renderer is present, and filter
                 // per state so unrendered mod block entities do no visibility or geometry work.
-                let mod_cracks = if self.common.world.block_entities.has_mods()
-                    && self.has_mod_block_entity_renderers()
-                {
+                let mod_cracks = if !self.has_mod_block_entity_renderers() {
+                    Vec::new()
+                } else if !self.common.world.block_entities.has_mods() {
+                    // Nothing of a mod's to draw, but the geometry kept from earlier frames still
+                    // ages out.
+                    self.mod_block_entity_geometry(
+                        std::iter::empty(),
+                        camera,
+                        alpha as f32,
+                        &mut out,
+                    )
+                } else {
                     let radius = self.effective_render_distance();
                     let untemplated = self.untemplated_mod_block_entities(camera);
                     let distances = self.view_distances();
@@ -1206,8 +1215,6 @@ impl crate::game::ClientGame<'_> {
                         alpha as f32,
                         &mut out,
                     )
-                } else {
-                    Vec::new()
                 };
                 self.mark_stage(out.len(), "DESTROY");
                 out.extend(mod_cracks);
