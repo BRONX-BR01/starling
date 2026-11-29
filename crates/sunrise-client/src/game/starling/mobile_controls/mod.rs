@@ -81,19 +81,20 @@ impl Game<'_> {
                 .chain(self.offhand.as_ref())
                 .any(|s| s.item.as_ref() == "minecraft:firework_rocket")
     }
+    /// Whether a hold on the view uses the held item instead of breaking. The offhand's item (a
+    /// shield, food) counts only off a block: on one the hold breaks it, as in Bedrock and Horizon
+    /// Android 0.7.0 (#889; the shield has its own button).
     fn mobile_hold_uses_item(&self) -> bool {
+        let uses = |s: &sunrise_client::items::ItemStack| {
+            !sunrise_client::android_controls::item_uses_on_tap(&s.item)
+                && self
+                    .items()
+                    .get(&s.item)
+                    .is_some_and(super::remote::item_has_use)
+        };
         self.mobile_rocket_boost()
-            || self
-                .held()
-                .into_iter()
-                .chain(self.offhand.as_ref())
-                .any(|s| {
-                    !sunrise_client::android_controls::item_uses_on_tap(&s.item)
-                        && self
-                            .items()
-                            .get(&s.item)
-                            .is_some_and(super::remote::item_has_use)
-                })
+            || self.held().is_some_and(uses)
+            || (self.pick().is_none() && self.offhand.as_ref().is_some_and(uses))
     }
     pub(in crate::game) fn mobile_controls_enabled(&self) -> bool {
         cfg!(target_os = "android")
