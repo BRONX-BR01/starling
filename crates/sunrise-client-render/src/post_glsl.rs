@@ -507,7 +507,10 @@ mod tests {
                 [(file, line, Some(ShaderStage::Fragment))],
                 "{errors:?}"
             );
-            assert!(errors[0].message.contains("chains more than"), "{errors:?}");
+            assert!(
+                errors[0].message.contains("Shader nesting exceeds"),
+                "{errors:?}"
+            );
         }
     }
 
