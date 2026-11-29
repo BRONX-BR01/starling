@@ -3014,6 +3014,30 @@ mod tests {
         };
         use sunrise_world::registry::BlockStateId;
 
+        /// The mask of `chunk`'s one randomly ticking section as the random tick loop leaves
+        /// it: `tick_chunk_view` builds it when it finds the section unchanged a second time.
+        fn built_mask(
+            sections: &mut sunrise_sim::random_tick_sections::RandomTickSections,
+            key: (i32, i32),
+            chunk: &Arc<Chunk>,
+            facts: &sunrise_sim::blocks::BlockFacts,
+            behaviours: &sunrise_world::level::Behaviours,
+        ) -> Rc<sunrise_world::level::RandomTickMask> {
+            let mut mask = None;
+            for _ in 0..2 {
+                let (_, masks) = sections.tick_chunk_view(
+                    key,
+                    chunk,
+                    facts,
+                    |id| behaviours.random_tick_candidate(BlockStateId(id)),
+                    0,
+                    i32::MAX,
+                );
+                mask = masks.iter().flatten().next().cloned();
+            }
+            mask.expect("the second unchanged tick builds the mask")
+        }
+
         if run_fresh_cases(
             "game::server_side::levels::tests::production_level_swap_exchanges_all_six_subsystems_and_keeps_siblings",
             "SUNRISE_LEVEL_SWAP_CHILD",
@@ -3044,25 +3068,18 @@ mod tests {
                 let mut chunk_ow = Chunk::with_layout(-7, -8, game.common.world.layout());
                 chunk_ow.set(0, 64, 0, grass);
                 let chunk_ow = Arc::new(chunk_ow);
-                let facts = game.common.res.facts();
-                let behaviours = game.common.res.behaviours();
                 game.server.chunk_ticking.tickets.add_portal((-2, -3));
                 game.server
                     .chunk_ticking
                     .tickets
                     .add_spawn((-4, -5), SpawnTicketKind::Player);
-                let (_, mask_ow) = game
-                    .server
-                    .chunk_ticking
-                    .random_tick_sections
-                    .next_masked(
-                        (-7, -8),
-                        &chunk_ow,
-                        facts,
-                        |id| behaviours.random_tick_candidate(BlockStateId(id)),
-                        0,
-                    )
-                    .unwrap();
+                let mask_ow = built_mask(
+                    &mut game.server.chunk_ticking.random_tick_sections,
+                    (-7, -8),
+                    &chunk_ow,
+                    game.common.res.facts(),
+                    game.common.res.behaviours(),
+                );
                 game.server.knot_state.knot_ids = [([-1, 70, -2], 402)].into_iter().collect();
                 game.server.knot_state.broken_knots = vec![[-3, 71, -4]];
                 let ow_broken_ptr = game.server.knot_state.broken_knots.as_ptr();
@@ -3105,23 +3122,13 @@ mod tests {
                         .random_tick_bounds()
                         .is_none()
                 );
-                let (_, fresh_nether_mask) = game
-                    .server
-                    .chunk_ticking
-                    .random_tick_sections
-                    .next_masked(
-                        (-7, -8),
-                        &chunk_ow,
-                        game.common.res.facts(),
-                        |id| {
-                            game.common
-                                .res
-                                .behaviours()
-                                .random_tick_candidate(BlockStateId(id))
-                        },
-                        0,
-                    )
-                    .unwrap();
+                let fresh_nether_mask = built_mask(
+                    &mut game.server.chunk_ticking.random_tick_sections,
+                    (-7, -8),
+                    &chunk_ow,
+                    game.common.res.facts(),
+                    game.common.res.behaviours(),
+                );
                 assert!(!Rc::ptr_eq(&fresh_nether_mask, &mask_ow));
                 game.server
                     .chunk_ticking
@@ -3151,23 +3158,13 @@ mod tests {
                     .chunk_ticking
                     .tickets
                     .add_spawn((8, 9), SpawnTicketKind::Search);
-                let (_, mask_n) = game
-                    .server
-                    .chunk_ticking
-                    .random_tick_sections
-                    .next_masked(
-                        (3, 4),
-                        &chunk_n,
-                        game.common.res.facts(),
-                        |id| {
-                            game.common
-                                .res
-                                .behaviours()
-                                .random_tick_candidate(BlockStateId(id))
-                        },
-                        0,
-                    )
-                    .unwrap();
+                let mask_n = built_mask(
+                    &mut game.server.chunk_ticking.random_tick_sections,
+                    (3, 4),
+                    &chunk_n,
+                    game.common.res.facts(),
+                    game.common.res.behaviours(),
+                );
                 game.server.knot_state.knot_ids = [([1, 64, 2], 301)].into_iter().collect();
                 game.server.knot_state.broken_knots = vec![[3, 65, 4]];
                 let n_broken_ptr = game.server.knot_state.broken_knots.as_ptr();
@@ -3490,23 +3487,13 @@ mod tests {
                         .collect::<Vec<_>>(),
                     vec![(-4, -5)]
                 );
-                let (_, ow_after_first) = game
-                    .server
-                    .chunk_ticking
-                    .random_tick_sections
-                    .next_masked(
-                        (-7, -8),
-                        &chunk_ow,
-                        game.common.res.facts(),
-                        |id| {
-                            game.common
-                                .res
-                                .behaviours()
-                                .random_tick_candidate(BlockStateId(id))
-                        },
-                        0,
-                    )
-                    .unwrap();
+                let ow_after_first = built_mask(
+                    &mut game.server.chunk_ticking.random_tick_sections,
+                    (-7, -8),
+                    &chunk_ow,
+                    game.common.res.facts(),
+                    game.common.res.behaviours(),
+                );
                 assert!(Rc::ptr_eq(&ow_after_first, &mask_ow));
                 assert_eq!(
                     game.server.knot_state.knot_ids.get(&[-1, 70, -2]),
@@ -3695,23 +3682,13 @@ mod tests {
                         .collect::<Vec<_>>(),
                     vec![(8, 9)]
                 );
-                let (_, n_after_return) = game
-                    .server
-                    .chunk_ticking
-                    .random_tick_sections
-                    .next_masked(
-                        (3, 4),
-                        &chunk_n,
-                        game.common.res.facts(),
-                        |id| {
-                            game.common
-                                .res
-                                .behaviours()
-                                .random_tick_candidate(BlockStateId(id))
-                        },
-                        0,
-                    )
-                    .unwrap();
+                let n_after_return = built_mask(
+                    &mut game.server.chunk_ticking.random_tick_sections,
+                    (3, 4),
+                    &chunk_n,
+                    game.common.res.facts(),
+                    game.common.res.behaviours(),
+                );
                 assert!(Rc::ptr_eq(&n_after_return, &mask_n));
                 assert_eq!(game.server.knot_state.knot_ids.get(&[1, 64, 2]), Some(&301));
                 assert_eq!(game.server.knot_state.knot_ids.len(), 1);

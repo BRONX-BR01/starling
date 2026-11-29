@@ -407,6 +407,8 @@ impl crate::game::ServerGame<'_> {
             from: Some([arrow.previous.x, arrow.previous.y, arrow.previous.z]),
             attacker_species,
             direct: Some(arrow.entity_type()),
+            // `SulfurCube.hurtServer` primes for a burning arrow-type direct entity (#6475).
+            direct_on_fire: arrow.arrow.as_ref().is_some_and(|a| a.on_fire()),
         };
         let aim = self.attacker_aim(source.attacker);
         let player_fire = self.common.player.as_ref().map(|pl| pl.fire_ticks);
@@ -514,9 +516,6 @@ impl crate::game::ServerGame<'_> {
             Who::Player => self.common.player.is_some(),
             Who::Mob(id) => self.common.entities.mobs.iter().any(|m| same_target(m, id)),
         };
-        if target_present {
-            self.burning_arrow_primes(arrow, who);
-        }
         let horizontal_len = (arrow.core.velocity.x * arrow.core.velocity.x
             + arrow.core.velocity.z * arrow.core.velocity.z)
             .sqrt();
@@ -2321,6 +2320,7 @@ impl crate::game::ServerGame<'_> {
                                 kind: DamageKind::SonicBoom,
                                 attacker: Some(Who::Mob(attacker)),
                                 from: Some(from),
+                                direct_on_fire: false,
                                 attacker_species: Some(sunrise_sim::mobs::species::vanilla_id(
                                     Species::Warden,
                                 )),
@@ -5346,6 +5346,8 @@ impl crate::game::ServerGame<'_> {
             from: Some([p.previous.x, p.previous.y, p.previous.z]),
             attacker_species,
             direct: Some(p.entity_type()),
+            // `SulfurCube.hurtServer` primes for a burning arrow-type direct entity (#6475).
+            direct_on_fire: p.arrow.as_ref().is_some_and(|a| a.on_fire()),
         };
         let aim = self.attacker_aim(source.attacker);
         match (&p.kind, hit) {
@@ -5409,7 +5411,6 @@ impl crate::game::ServerGame<'_> {
                 } else {
                     arrow_miss(dodged)
                 };
-                self.burning_arrow_primes(p, who);
                 self.finish_arrow_hit(trident, outcome);
                 self.settle_hurt_teleports()?;
                 self.projectile_hit_landed_event(p.core.id, p.owner, hit);
