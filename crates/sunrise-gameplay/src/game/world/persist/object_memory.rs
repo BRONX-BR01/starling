@@ -4,7 +4,7 @@ use super::*;
 impl crate::game::ServerGame<'_> {
     pub(super) fn mob_at(&self, object: MobObject) -> &Mob {
         match object {
-            MobObject::Resident(index) => &self.common.mobs[index],
+            MobObject::Resident(index) => &self.common.entities.mobs[index],
             MobObject::OffLevel(id) => self.common.persist.off_level[&id]
                 .as_mob()
                 .expect("mob object slot"),
@@ -13,7 +13,7 @@ impl crate::game::ServerGame<'_> {
 
     pub(super) fn mob_at_mut(&mut self, object: MobObject) -> &mut Mob {
         match object {
-            MobObject::Resident(index) => &mut self.common.mobs[index],
+            MobObject::Resident(index) => &mut self.common.entities.mobs[index],
             MobObject::OffLevel(id) => self
                 .common
                 .persist
@@ -26,8 +26,14 @@ impl crate::game::ServerGame<'_> {
 
     /// Mutate an extant mob object without making it resident.
     pub fn mob_object_mut(&mut self, id: u32) -> Option<&mut Mob> {
-        if let Some(index) = self.common.mobs.iter().position(|mob| mob.id == id) {
-            return Some(&mut self.common.mobs[index]);
+        if let Some(index) = self
+            .common
+            .entities
+            .mobs
+            .iter()
+            .position(|mob| mob.id == id)
+        {
+            return Some(&mut self.common.entities.mobs[index]);
         }
         self.common
             .persist
@@ -43,6 +49,7 @@ impl crate::game::ServerGame<'_> {
         id: u32,
     ) -> Option<&sunrise_gameplay_common::game::boats_common::Boat> {
         self.common
+            .entities
             .boats
             .iter()
             .find(|boat| boat.id == id)
@@ -62,6 +69,7 @@ impl crate::game::ServerGame<'_> {
         id: u32,
     ) -> Option<&sunrise_gameplay_common::game::minecarts::Minecart> {
         self.common
+            .entities
             .carts
             .iter()
             .find(|cart| cart.id == id)
@@ -77,7 +85,7 @@ impl crate::game::ServerGame<'_> {
     /// Internal topology only: resident objects followed by retained passengers.
     /// Callers needing level membership must continue to iterate `mobs` instead.
     pub fn mob_objects(&self) -> impl Iterator<Item = &Mob> {
-        self.common.mobs.iter().chain(
+        self.common.entities.mobs.iter().chain(
             self.common
                 .persist
                 .off_level
@@ -109,7 +117,7 @@ impl crate::game::ServerGame<'_> {
                 tag,
                 &mut e.attachment_lifetime,
             );
-            self.common.dropped.push(e);
+            self.common.entities.dropped.push(e);
         }
     }
 
@@ -134,7 +142,7 @@ impl crate::game::ServerGame<'_> {
             }
             // An orb that came through a portal keeps its cooldown.
             self.restore_portal_cooldown(id, &tag);
-            self.common.orbs.push(orb);
+            self.common.entities.orbs.push(orb);
             self.remember_tags(id, &tag);
         }
     }
@@ -271,7 +279,7 @@ impl crate::game::ServerGame<'_> {
             let (no_gravity, drop_item) = entity_nbt::falling_block_flags(&tag);
             advance_entity_id_counter(&mut self.server.next_entity);
             let uuid = self.resolve_loaded_falling_uuid_before_install(&tag, uuid, transferred);
-            self.common.falling.push(FallingBlock {
+            self.common.entities.falling.push(FallingBlock {
                 size_answer: None,
                 attachment_lifetime: Default::default(),
                 // Entity.load's rotation, which nothing turns afterwards.
@@ -339,7 +347,7 @@ impl crate::game::ServerGame<'_> {
             self.resolve_trident_loyalty(&mut t);
             // One that came through a portal keeps its cooldown.
             let id = t.id;
-            self.common.tridents.push(t);
+            self.common.entities.tridents.push(t);
             self.remember_loaded_entity_after_install(id, uuid, tag, transferred);
         }
     }
@@ -357,7 +365,7 @@ impl crate::game::ServerGame<'_> {
             rocket.id = id;
             // One that came through a portal keeps its cooldown.
             self.restore_portal_cooldown(id, &tag);
-            self.common.rockets.push(rocket);
+            self.common.entities.rockets.push(rocket);
             self.remember_loaded_entity_after_install(id, uuid, tag, transferred);
         }
     }
@@ -388,7 +396,17 @@ impl crate::game::ServerGame<'_> {
             // getShortOr uses NumericTag.shortValue: floor floating values
             // to int before short narrowing; integer tags narrow directly.
             let fuse = tnt_fuse(&tag);
+            let default_tnt = self
+                .common
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:tnt");
+            let block_state = tag
+                .get("block_state")
+                .and_then(|v| entity_nbt::state_from_nbt(self.common.pack.assets.registry, v));
             self.common
+                .entities
                 .tnts
                 .push(sunrise_gameplay_common::game::tnt_common::PrimedTnt {
                     size_answer: None,
@@ -415,10 +433,16 @@ impl crate::game::ServerGame<'_> {
                     // PrimedTnt.readAdditionalSaveData: 4 by default,
                     // kept to 0..128.
                     power: entity_nbt::tnt_power(&tag),
-                    block_state: tag.get("block_state").and_then(|v| {
-                        entity_nbt::state_from_nbt(self.common.pack.assets.registry, v)
-                    }),
+                    block_state,
                 });
+            // `PrimedTnt.readAdditionalSaveData` calls `setFuse` and `setBlockState`,
+            // marking non-default values dirty across pairing until the first `sendChanges`.
+            if fuse != 80 {
+                self.common.persist.force_meta(id, 8);
+            }
+            if block_state.is_some_and(|state| Some(state) != default_tnt) {
+                self.common.persist.force_meta(id, 9);
+            }
             // `Entity.load`: the `PortalCooldown` of one that just came through.
             self.remember_loaded_entity_after_install(id, uuid, tag, transferred);
             self.load_passengers(id, riders);
@@ -476,7 +500,7 @@ impl crate::game::ServerGame<'_> {
                 self.retain_refused_admission(id, OffLevel::Boat(b));
             } else {
                 self.bind_saved_entity_attachments(id, &mut b.attachment_lifetime);
-                self.common.boats.push(b);
+                self.common.entities.boats.push(b);
             }
             self.load_passengers(id, riders);
             return Some(id);
@@ -515,7 +539,7 @@ impl crate::game::ServerGame<'_> {
                 self.retain_refused_admission(id, OffLevel::Cart(c));
             } else {
                 self.bind_saved_entity_attachments(id, &mut c.attachment_lifetime);
-                self.common.carts.push(c);
+                self.common.entities.carts.push(c);
             }
             self.load_passengers(id, riders);
             return Some(id);
@@ -657,8 +681,8 @@ impl crate::game::ServerGame<'_> {
         self.remember(id, Some(uuid), tag);
         if resident {
             self.bind_saved_entity_attachments(id, &mut m.attachment_lifetime);
-            self.common.mobs.push(m);
-            let join = self.common.mobs.last().unwrap().join;
+            self.common.entities.mobs.push(m);
+            let join = self.common.entities.mobs.last().unwrap().join;
             self.flush_resident_mob_parts(id, join);
             if restore_target {
                 self.native_restore_loaded_target(id, anger_uuid);
@@ -712,6 +736,7 @@ impl crate::game::ServerGame<'_> {
     pub(super) fn mob_passenger_objects(&self, id: u32) -> Vec<MobObject> {
         let mut riders: Vec<(i64, u32, MobObject)> = self
             .common
+            .entities
             .mobs
             .iter()
             .enumerate()
@@ -771,6 +796,7 @@ impl crate::game::ServerGame<'_> {
             (VehicleTreeKind::Cart, cart.kind.id().to_owned())
         } else if self
             .common
+            .entities
             .armor_stands
             .iter()
             .any(|stand| stand.id == root)
@@ -911,6 +937,7 @@ impl crate::game::ServerGame<'_> {
                 let id = candidate_entity_id(self.server.next_entity);
                 self.load_armor_stand_transferred(tag, uuid, Some(state));
                 self.common
+                    .entities
                     .armor_stands
                     .iter()
                     .any(|stand| stand.id == id)
@@ -922,6 +949,7 @@ impl crate::game::ServerGame<'_> {
 
     pub(super) fn mob_object_slot(&self, id: u32) -> Option<MobObject> {
         self.common
+            .entities
             .mobs
             .iter()
             .position(|mob| mob.id == id)
@@ -1005,14 +1033,14 @@ impl crate::game::ServerGame<'_> {
         // target still in the world gets it now, so `uuid_of` can name it.
         if let Some(sunrise_sim::mobs::Who::Mob(target)) = self.mob_at(object).extra.angry_at
             && target != 0
-            && self.common.mobs.iter().any(|m| m.id == target)
+            && self.common.entities.mobs.iter().any(|m| m.id == target)
         {
             self.uuid_for(target);
         }
         // The mob that last hurt it, still resident, gets its UUID now, as the
         // anger target does, so `put_last_hurt_by_mob` can name it.
         if let Some(sunrise_sim::mobs::Who::Mob(attacker)) = self.mob_at(object).ai.last_hurt_by
-            && self.common.mobs.iter().any(|m| m.id == attacker)
+            && self.common.entities.mobs.iter().any(|m| m.id == attacker)
         {
             self.uuid_for(attacker);
         }

@@ -143,6 +143,28 @@ fn cart_display_data(
     }
 }
 
+/// `PrimedTnt`'s `DATA_FUSE_ID` (entry 8, default 80) and `DATA_BLOCK_STATE_ID`
+/// (entry 9, default `Blocks.TNT.defaultBlockState()`).
+fn tnt_meta(
+    e: &mut EntityState,
+    fuse: i32,
+    block_state: Option<BlockStateId>,
+    default_tnt: Option<BlockStateId>,
+) {
+    e.defaults.push((8, serializer::INT, Value::Int(80)));
+    if let Some(default) = default_tnt {
+        e.defaults
+            .push((9, serializer::BLOCK_STATE, Value::Id(default.0 as i32)));
+    }
+    if fuse != 80 {
+        e.meta.push((8, serializer::INT, Value::Int(fuse)));
+    }
+    if let Some(state) = block_state.filter(|&state| Some(state) != default_tnt) {
+        e.meta
+            .push((9, serializer::BLOCK_STATE, Value::Id(state.0 as i32)));
+    }
+}
+
 /// An armor stand's pose (`ArmorStandPose`), each part that differs from the
 /// default, as DATA_HEAD_POSE to DATA_RIGHT_LEG_POSE (entries 16 to 21).
 fn push_stand_poses(meta: &mut Vec<(u8, i32, Value)>, a: &sunrise_sim::entities::ArmorStand) {
@@ -263,7 +285,7 @@ impl ServerGame<'_> {
         for &(vehicle, guest) in guests {
             riding.add(vehicle as i32, guest);
         }
-        for m in self.common.mobs.iter().filter(|m| !m.removed) {
+        for m in self.common.entities.mobs.iter().filter(|m| !m.removed) {
             if let Some(vehicle) = m.extra.mount {
                 riding.add(vehicle as i32, m.id as i32);
             }
@@ -276,6 +298,7 @@ impl ServerGame<'_> {
             }
             if let Some(driver) = self
                 .common
+                .entities
                 .mobs
                 .iter()
                 .find(|m| m.id == vehicle as u32)
@@ -288,7 +311,7 @@ impl ServerGame<'_> {
             }
         }
         let mut mixed = sunrise_level::fast_hash::FxHashSet::default();
-        for row in &self.common.resident_entities.general.rows {
+        for row in &self.common.entities.general.rows {
             if let Some(vehicle) = row.mount
                 && !self
                     .common
@@ -300,7 +323,7 @@ impl ServerGame<'_> {
                 mixed.insert(vehicle);
             }
         }
-        for b in &self.common.bolts {
+        for b in &self.common.entities.bolts {
             if let Some(vehicle) = b.mount
                 && !self
                     .common
@@ -336,7 +359,7 @@ impl ServerGame<'_> {
             .filter(|g| hub.here(g))
             .map(|g| (g.uuid, g.entity_id))
             .collect();
-        for b in self.common.boats.iter().filter(|b| b.id > after) {
+        for b in self.common.entities.boats.iter().filter(|b| b.id > after) {
             let p = b.position;
             let leash = self.boat_leash_link(b, &guests);
             let e = add_state(
@@ -375,7 +398,7 @@ impl ServerGame<'_> {
             e.defaults.push((13, serializer::INT, Value::Int(0)));
         }
         let improvements = self.minecart_improvements();
-        self.common.carts.for_each_mut(|c| {
+        self.common.entities.carts.for_each_mut(|c| {
             if c.id <= after {
                 return;
             }
@@ -439,7 +462,13 @@ impl ServerGame<'_> {
                 _ => {}
             }
         });
-        for a in self.common.armor_stands.iter().filter(|a| a.id > after) {
+        for a in self
+            .common
+            .entities
+            .armor_stands
+            .iter()
+            .filter(|a| a.id > after)
+        {
             let p = a.position;
             let e = add_state(
                 out,
@@ -513,7 +542,13 @@ impl ServerGame<'_> {
             }
             self.stand_attributes(&a.live, &mut e.attributes);
         }
-        for f in self.common.item_frames.iter().filter(|f| f.id > after) {
+        for f in self
+            .common
+            .entities
+            .item_frames
+            .iter()
+            .filter(|f| f.id > after)
+        {
             // ItemFrame.getAddEntityPacket: the block it hangs in and its direction.
             let e = add_state(out, f.id, f.kind(), f.pos.map(f64::from), 0.0, false);
             e.pitch = match f.facing {
@@ -570,7 +605,13 @@ impl ServerGame<'_> {
                 false,
             );
         }
-        for p in self.common.paintings.iter().filter(|p| p.id > after) {
+        for p in self
+            .common
+            .entities
+            .paintings
+            .iter()
+            .filter(|p| p.id > after)
+        {
             let e = add_state(
                 out,
                 p.id,
@@ -626,7 +667,13 @@ impl ServerGame<'_> {
                 ));
             }
         }
-        for c in self.common.cushions.iter().filter(|c| c.id > after) {
+        for c in self
+            .common
+            .entities
+            .cushions
+            .iter()
+            .filter(|c| c.id > after)
+        {
             let p = c.position;
             let e = add_state(
                 out,
@@ -643,7 +690,13 @@ impl ServerGame<'_> {
             }
         }
         // DATA_ITEM, `ItemStack.EMPTY` by default.
-        for o in self.common.ominous_spawners.iter().filter(|o| o.id > after) {
+        for o in self
+            .common
+            .entities
+            .ominous_spawners
+            .iter()
+            .filter(|o| o.id > after)
+        {
             let e = add_state(
                 out,
                 o.id,
@@ -708,21 +761,23 @@ impl ServerGame<'_> {
     /// tracking pass are taken.
     pub(in crate::game::server_side) fn lan_syncs_looked(&mut self) {
         self.common.persist.sync_body_position.clear();
-        for m in &mut self.common.mobs {
+        for m in &mut self.common.entities.mobs {
             m.needs_sync = false;
             m.sync_position = false;
         }
-        self.common.creatures.projectiles.for_each_mut(|p| {
+        self.common.entities.projectiles.for_each_mut(|p| {
             p.needs_sync = false;
             p.sync_velocity = false;
         });
         self.common
+            .entities
             .falling
             .for_each_mut(|f| f.sync_velocity = false);
-        for d in &mut self.common.dropped {
+        for d in &mut self.common.entities.dropped {
             d.needs_sync = false;
         }
         self.common
+            .entities
             .tridents
             .iter_mut()
             .for_each(|t| t.needs_sync = false);
@@ -737,22 +792,32 @@ impl ServerGame<'_> {
         self.forget_untied_knots();
         let next = &mut self.server.next_entity;
         use super::entity_residency::assign_resident_ids;
-        assign_resident_ids!(self.common.tnts, t, next, None);
-        assign_resident_ids!(self.common.falling, f, next, Some(&f.attachment_lifetime));
+        assign_resident_ids!(self.common.entities.tnts, t, next, None);
         assign_resident_ids!(
-            self.common.creatures.projectiles,
+            self.common.entities.falling,
+            f,
+            next,
+            Some(&f.attachment_lifetime)
+        );
+        assign_resident_ids!(
+            self.common.entities.projectiles,
             p,
             next,
             Some(&p.attachment_lifetime)
         );
-        assign_resident_ids!(self.common.tridents, t, next, None);
-        assign_resident_ids!(self.common.rockets, r, next, None);
-        assign_resident_ids!(self.common.crystals, c, next, None);
-        assign_resident_ids!(self.common.bolts, b, next, Some(&b.attachment_lifetime));
-        assign_resident_ids!(self.common.ominous_spawners, o, next, None);
+        assign_resident_ids!(self.common.entities.tridents, t, next, None);
+        assign_resident_ids!(self.common.entities.rockets, r, next, None);
+        assign_resident_ids!(self.common.entities.crystals, c, next, None);
+        assign_resident_ids!(
+            self.common.entities.bolts,
+            b,
+            next,
+            Some(&b.attachment_lifetime)
+        );
+        assign_resident_ids!(self.common.entities.ominous_spawners, o, next, None);
         assign_thrown_potion_ids(next, &mut self.common.potions);
         assign_thrown_eye_ids(next, &mut self.common.end);
-        assign_resident_ids!(self.common.breath_clouds, b, next, None);
+        assign_resident_ids!(self.common.entities.breath_clouds, b, next, None);
     }
 
     /// A mod's general entity rows (#792), as the tracker reads them. Their type key is no
@@ -762,7 +827,7 @@ impl ServerGame<'_> {
     /// is no row and is tracked as an unknown kind (never paired).
     fn collect_lan_general_states(&self, out: &mut States, after: u32) {
         let catalog = super::general::general_type_catalog();
-        let rows = self.common.resident_entities.general.rows.iter();
+        let rows = self.common.entities.general.rows.iter();
         for row in rows.filter(|row| row.id > after) {
             let kind = catalog.key(row.type_slot);
             let e = out.add(
@@ -832,14 +897,21 @@ impl ServerGame<'_> {
             Some(sunrise_sim::mobs::Who::Player) | None => 0,
         };
         let at = |p: sunrise_core::geometry::Vec3| [p.x, p.y, p.z];
-        for f in self.common.fangs.list.iter().filter(|f| f.id > after) {
+        for f in self
+            .common
+            .entities
+            .fangs
+            .list
+            .iter()
+            .filter(|f| f.id > after)
+        {
             let e = add_state(out, f.id, "minecraft:evoker_fangs", f.pos, f.yaw, false);
             if f.synced_fire {
                 e.meta.push((0, serializer::BYTE, Value::Byte(1)));
             }
         }
         // LightningBolt: each client draws and flashes its own; sync inherited Entity data.
-        for b in self.common.bolts.iter().filter(|b| b.id > after) {
+        for b in self.common.entities.bolts.iter().filter(|b| b.id > after) {
             let e = add_state(
                 out,
                 b.id,
@@ -890,7 +962,16 @@ impl ServerGame<'_> {
                 .push((5, serializer::BOOLEAN, Value::Bool(false)));
             e.defaults.push((7, serializer::INT, Value::Int(0)));
         }
-        for t in self.common.tnts.iter().filter(|t| t.id > after) {
+        let default_tnt = (!self.common.entities.tnts.is_empty())
+            .then(|| {
+                self.common
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:tnt")
+            })
+            .flatten();
+        for t in self.common.entities.tnts.iter().filter(|t| t.id > after) {
             let e = add_state(
                 out,
                 t.id,
@@ -900,14 +981,12 @@ impl ServerGame<'_> {
                 t.ground.on_ground,
             );
             e.velocity = at(t.velocity);
-            // PrimedTnt.DATA_FUSE_ID, 80 by default; requiresPrecisePosition
-            // while it touches a block.
-            if t.fuse != 80 {
-                e.meta.push((8, serializer::INT, Value::Int(t.fuse)));
-            }
+            // PrimedTnt.DATA_FUSE_ID (80) and DATA_BLOCK_STATE_ID (`minecraft:tnt`);
+            // requiresPrecisePosition while it touches a block.
+            tnt_meta(e, t.fuse, t.block_state, default_tnt);
             e.precise = t.ground.on_ground;
         }
-        for f in self.common.falling.iter().filter(|f| f.id > after) {
+        for f in self.common.entities.falling.iter().filter(|f| f.id > after) {
             let e = add_state(
                 out,
                 f.id,
@@ -930,7 +1009,7 @@ impl ServerGame<'_> {
         }
         for p in self
             .common
-            .creatures
+            .entities
             .projectiles
             .iter()
             .filter(|p| p.id > after)
@@ -1061,7 +1140,13 @@ impl ServerGame<'_> {
             let e = add_state(out, id, "minecraft:eye_of_ender", position, 0.0, false);
             e.velocity = velocity;
         }
-        for t in self.common.tridents.iter().filter(|t| t.id > after) {
+        for t in self
+            .common
+            .entities
+            .tridents
+            .iter()
+            .filter(|t| t.id > after)
+        {
             let data = match t.guest.and_then(|conn| hub.guest(conn)) {
                 Some(g) => g.entity_id,
                 None => owner(Some(sunrise_sim::mobs::Who::Player)),
@@ -1094,7 +1179,7 @@ impl ServerGame<'_> {
                 e.meta.push((12, serializer::BOOLEAN, Value::Bool(true)));
             }
         }
-        for r in self.common.rockets.iter().filter(|r| r.id > after) {
+        for r in self.common.entities.rockets.iter().filter(|r| r.id > after) {
             let plain = &*r.item.item == "minecraft:firework_rocket"
                 && r.item.count == 1
                 && r.item.extra.is_none();
@@ -1140,7 +1225,13 @@ impl ServerGame<'_> {
                 e.meta.push((10, serializer::BOOLEAN, Value::Bool(true)));
             }
         }
-        for c in self.common.crystals.iter().filter(|c| c.id > after) {
+        for c in self
+            .common
+            .entities
+            .crystals
+            .iter()
+            .filter(|c| c.id > after)
+        {
             let e = add_state(
                 out,
                 c.id,
@@ -1171,7 +1262,13 @@ impl ServerGame<'_> {
             ),
             None,
         );
-        for b in self.common.breath_clouds.iter().filter(|b| b.id > after) {
+        for b in self
+            .common
+            .entities
+            .breath_clouds
+            .iter()
+            .filter(|b| b.id > after)
+        {
             // The hub is out of `self.lan` while these states are built, so
             // the particle must be encoded through the hub passed in: going
             // through `network_particle` would drop it and leave the client
@@ -1413,15 +1510,19 @@ mod tests {
             let mut events = Vec::new();
             journal.drain_into(&mut events);
             events.clear();
-            game.common.dragon.replace(Dragon::new(Vec3::ZERO, 0.0, 7));
             game.common
+                .entities
+                .dragon
+                .replace(Dragon::new(Vec3::ZERO, 0.0, 7));
+            game.common
+                .entities
                 .crystals
                 .push(Crystal::new(0, Vec3::ZERO, false, 0));
-            let dragon_join = game.common.dragon.as_ref().unwrap().join;
-            let crystal_join = game.common.crystals[0].join;
+            let dragon_join = game.common.entities.dragon.as_ref().unwrap().join;
+            let crystal_join = game.common.entities.crystals[0].join;
             game.assign_dragon_and_crystal_ids();
-            assert_eq!(game.common.dragon.as_ref().unwrap().id, next + 1);
-            assert_eq!(game.common.crystals[0].id, next + 10);
+            assert_eq!(game.common.entities.dragon.as_ref().unwrap().id, next + 1);
+            assert_eq!(game.common.entities.crystals[0].id, next + 10);
             assert_eq!(game.server.next_entity, next + 10);
             journal.drain_into(&mut events);
             let spawned: Vec<_> = events
@@ -1461,7 +1562,7 @@ mod tests {
             journal.drain_into(&mut events);
             events.clear();
 
-            game.common.tnts.push(PrimedTnt {
+            game.common.entities.tnts.push(PrimedTnt {
                 size_answer: None,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0; 2],
@@ -1483,7 +1584,7 @@ mod tests {
                 used_portal: false,
                 block_state: None,
             });
-            game.common.falling.push(FallingBlock {
+            game.common.entities.falling.push(FallingBlock {
                 size_answer: None,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0; 2],
@@ -1507,21 +1608,27 @@ mod tests {
                 damage: Default::default(),
                 saved: None,
             });
-            game.common.creatures.projectiles.push(Projectile::new(
+            game.common.entities.projectiles.push(Projectile::new(
                 ProjectileKind::Snowball,
                 Vec3::ZERO,
                 None,
             ));
             game.common
+                .entities
                 .tridents
                 .push(ThrownTrident::remote(0, Vec3::ZERO, 0.0, 0.0));
             game.common
+                .entities
                 .rockets
                 .push(Rocket::remote(0, Vec3::ZERO, Vec3::ZERO));
             game.common
+                .entities
                 .crystals
                 .push(Crystal::new(0, Vec3::ZERO, false, 0));
-            game.common.bolts.push(Bolt::new(0, [0.0; 3], false).0);
+            game.common
+                .entities
+                .bolts
+                .push(Bolt::new(0, [0.0; 3], false).0);
             game.common.add_remote_ominous_item_spawner(0, [0.0; 3]);
             game.common.potions.thrown.push(ThrownPotion {
                 id: 0,
@@ -1538,7 +1645,7 @@ mod tests {
                 random: LegacyRandom::new(0),
             });
             game.common.end.add_remote_eye(0, [0.0; 3], [0.0; 3]);
-            game.common.breath_clouds.push(Breath {
+            game.common.entities.breath_clouds.push(Breath {
                 attachment_lifetime: Default::default(),
                 join: Default::default(),
                 id: 0,
@@ -1560,17 +1667,17 @@ mod tests {
             let next = game.server.next_entity;
             game.lan_assign_ids();
             let ids = [
-                game.common.tnts[0].id,
-                game.common.falling[0].id,
-                game.common.creatures.projectiles[0].id,
-                game.common.tridents[0].id,
-                game.common.rockets[0].id,
-                game.common.crystals[0].id,
-                game.common.bolts[0].id,
-                game.common.ominous_spawners[0].id,
+                game.common.entities.tnts[0].id,
+                game.common.entities.falling[0].id,
+                game.common.entities.projectiles[0].id,
+                game.common.entities.tridents[0].id,
+                game.common.entities.rockets[0].id,
+                game.common.entities.crystals[0].id,
+                game.common.entities.bolts[0].id,
+                game.common.entities.ominous_spawners[0].id,
                 game.common.potions.thrown[0].id,
                 game.common.end.eyes_tracked().next().unwrap().0,
-                game.common.breath_clouds[0].id,
+                game.common.entities.breath_clouds[0].id,
             ];
             assert_eq!(ids, std::array::from_fn(|index| next + index as u32 + 1));
             assert_eq!(game.server.next_entity, next + 11);
@@ -1639,10 +1746,10 @@ mod tests {
                 let next = game.server.next_entity;
                 assert!(game.place_item_frame(&hit, &ItemStack::new("minecraft:item_frame", 1)));
                 assert_eq!(game.server.next_entity, next);
-                assert!(game.common.item_frames.is_empty());
+                assert!(game.common.entities.item_frames.is_empty());
                 assert!(game.place_painting(&hit, &ItemStack::new("minecraft:painting", 1)));
                 assert_eq!(game.server.next_entity, next + 1);
-                assert!(game.common.paintings.is_empty());
+                assert!(game.common.entities.paintings.is_empty());
                 assert_eq!(
                     &*heard.lock().unwrap(),
                     &["minecraft:item_frame", "minecraft:painting"]
@@ -1791,7 +1898,10 @@ mod tests {
 
             game.dispense_armor_stand((8, 70, 5), Direction::East, stack);
             assert_eq!(game.server.next_entity, next + 2);
-            let [placed, dispensed] = [&game.common.armor_stands[0], &game.common.armor_stands[1]];
+            let [placed, dispensed] = [
+                &game.common.entities.armor_stands[0],
+                &game.common.entities.armor_stands[1],
+            ];
             assert_eq!((placed.id, dispensed.id), (next + 1, next + 2));
             assert!(placed.join < dispensed.join);
             for stand in [placed, dispensed] {
@@ -1842,7 +1952,7 @@ mod tests {
             let at = [3.0, 64.0, 5.0];
             let mut stand = ArmorStand::new(40, Vec3::new(at[0], at[1], at[2]), 45.0);
             stand.head_yaw = 90.0;
-            game.armor_stands.push(stand);
+            game.entities.armor_stands.push(stand);
             let packet = track_stands(game, &mut Entities::default(), &mut Tracker::default())
                 .into_iter()
                 .find_map(|packet| match packet {
@@ -1947,7 +2057,12 @@ mod tests {
                 "teleport" => ("teleport @e[tag=turn_me,limit=1] 4 64 5 135 0", [96, 96]),
                 "teleport_without_rotation" => {
                     // The head can be turned independently of view before /tp.
-                    game.armor_stands.iter_mut().next().unwrap().head_yaw = 90.0;
+                    game.entities
+                        .armor_stands
+                        .iter_mut()
+                        .next()
+                        .unwrap()
+                        .head_yaw = 90.0;
                     ("teleport @e[tag=turn_me,limit=1] 4 64 5", [32, 32])
                 }
                 _ => unreachable!(),
@@ -2003,6 +2118,374 @@ mod tests {
         cart_display_data(&mut plain, None, Some(1), 1);
         assert!(plain.meta.is_empty());
         assert_eq!(plain.defaults[1], (12, serializer::INT, Value::Int(1)));
+    }
+
+    /// Issue #6870: `PrimedTnt`'s `DATA_FUSE_ID` (8) and `DATA_BLOCK_STATE_ID` (9)
+    /// are emitted when non-default and carry defaults so reverting to default syncs.
+    #[test]
+    fn primed_tnt_block_state_and_fuse_are_synched() {
+        use sunrise_protocol::{buf::Reader, packets::play::Clientbound};
+        use sunrise_sim::lan::entity::{Entities, Tracker, Viewer};
+
+        let default_tnt = BlockStateId(17);
+        let custom_stone = BlockStateId(42);
+
+        let mut custom = state(10, "minecraft:tnt", [0.0; 3], 0.0, false);
+        tnt_meta(&mut custom, 35, Some(custom_stone), Some(default_tnt));
+        assert_eq!(
+            custom.meta,
+            vec![
+                (8, serializer::INT, Value::Int(35)),
+                (9, serializer::BLOCK_STATE, Value::Id(42)),
+            ]
+        );
+        assert_eq!(
+            custom.defaults,
+            vec![
+                (8, serializer::INT, Value::Int(80)),
+                (9, serializer::BLOCK_STATE, Value::Id(17)),
+            ]
+        );
+
+        let mut plain = state(11, "minecraft:tnt", [0.0; 3], 0.0, false);
+        tnt_meta(&mut plain, 80, None, Some(default_tnt));
+        assert!(plain.meta.is_empty());
+        assert_eq!(plain.defaults, custom.defaults);
+
+        // Explicit default TNT block state is omitted just like `None`.
+        let mut explicit_default = state(12, "minecraft:tnt", [0.0; 3], 0.0, false);
+        tnt_meta(
+            &mut explicit_default,
+            80,
+            Some(default_tnt),
+            Some(default_tnt),
+        );
+        assert!(explicit_default.meta.is_empty());
+
+        // Ordered dirty transition: fuse resets from 81 -> 80 (default) while block_state changes
+        // from stone -> air (0); vanilla `SynchedEntityData.packDirty` emits accessor order [8, 9].
+        let mut level = Entities::default();
+        let mut tracker = Tracker::default();
+        let chunks = [(0, 0)].into_iter().collect();
+        let riding = Riding::default();
+        let mut tick_once = |s: EntityState| {
+            let rows = [&s];
+            let mut raw = Vec::new();
+            let mut viewers = [Viewer {
+                entity_id: 1,
+                spectator: false,
+                permission: 0,
+                sunrise: false,
+                general_entity: false,
+                moved: false,
+                position: [0.0; 3],
+                view_distance: 2,
+                chunks: &chunks,
+                sources: None,
+                far: &[],
+                attachment_sender: None,
+                tracker: &mut tracker,
+                out: &mut raw,
+            }];
+            level.tick(&rows, &riding, &mut viewers, None, |kind| {
+                (kind == "minecraft:tnt").then_some(1)
+            });
+            raw.iter()
+                .map(|body| {
+                    let mut reader = Reader::new(body);
+                    Clientbound::decode(reader.varint().unwrap(), reader.rest()).unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let meta_packets = |packets: &[Clientbound], id: i32| {
+            packets
+                .iter()
+                .filter_map(|p| match p {
+                    Clientbound::SetEntityData(d) if d.id == id => Some(d.values.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let mut initial = state(10, "minecraft:tnt", [0.0; 3], 0.0, false);
+        tnt_meta(&mut initial, 81, Some(custom_stone), Some(default_tnt));
+        initial.forced_meta[0] = (1 << 8) | (1 << 9);
+        let spawned = tick_once(initial);
+        assert_eq!(
+            spawned
+                .iter()
+                .filter(|p| matches!(p, Clientbound::AddEntity(a) if a.id == 10))
+                .count(),
+            1
+        );
+        assert_eq!(
+            meta_packets(&spawned, 10),
+            vec![vec![
+                (8, serializer::INT, Value::Int(81)),
+                (9, serializer::BLOCK_STATE, Value::Id(42)),
+            ]]
+        );
+
+        // First post-pairing update emits the preserved initial dirty bits once, then goes quiet.
+        let mut same = state(10, "minecraft:tnt", [0.0; 3], 0.0, false);
+        tnt_meta(&mut same, 81, Some(custom_stone), Some(default_tnt));
+        let first_update = tick_once(same);
+        assert_eq!(
+            meta_packets(&first_update, 10),
+            vec![vec![
+                (8, serializer::INT, Value::Int(81)),
+                (9, serializer::BLOCK_STATE, Value::Id(42)),
+            ]]
+        );
+        let mut quiet = state(10, "minecraft:tnt", [0.0; 3], 0.0, false);
+        tnt_meta(&mut quiet, 81, Some(custom_stone), Some(default_tnt));
+        assert!(meta_packets(&tick_once(quiet), 10).is_empty());
+
+        let mut next = state(10, "minecraft:tnt", [0.0; 3], 0.0, false);
+        tnt_meta(&mut next, 80, Some(BlockStateId(0)), Some(default_tnt));
+        let updated = tick_once(next);
+        assert_eq!(
+            meta_packets(&updated, 10),
+            vec![vec![
+                (8, serializer::INT, Value::Int(80)),
+                (9, serializer::BLOCK_STATE, Value::Id(0)),
+            ]]
+        );
+
+        let mut reverted = state(10, "minecraft:tnt", [0.0; 3], 0.0, false);
+        tnt_meta(&mut reverted, 80, None, Some(default_tnt));
+        let reset = tick_once(reverted);
+        assert_eq!(
+            meta_packets(&reset, 10),
+            vec![vec![(9, serializer::BLOCK_STATE, Value::Id(17))]]
+        );
+    }
+
+    /// Issue #6870: drive resident `PrimedTnt`s through `lan_object_states` (hitting the
+    /// live `lan_projectile_states` loop), verifying exact `SetEntityData` packet sequences
+    /// and field order across pairing, initial dirty update, quiet tick, ordered `[8, 9]`
+    /// reset/change, same-tick `/data` roundtrip dirty marking, and revert to default TNT.
+    #[test]
+    #[ignore = "daily"]
+    fn resident_primed_tnt_syncs_block_state_and_ordered_resets_through_lan_object_states() {
+        if crate::game::native_entity_refs::tests::run_fresh_cases(
+            concat!(
+                module_path!(),
+                "::resident_primed_tnt_syncs_block_state_and_ordered_resets_through_lan_object_states"
+            )
+            .split_once("::")
+            .unwrap()
+            .1,
+            "SUNRISE_TNT_BLOCK_STATE_SYNC_SERVER_CHILD",
+            &["tnt-sync"],
+        ) {
+            return;
+        }
+        use sunrise_protocol::{buf::Reader, packets::play::Clientbound};
+        use sunrise_sim::lan::entity::{Entities, Tracker, Viewer};
+
+        let root = crate::prepared_test_root::prepared_root(&[
+            sunrise_core::prepared_test_support::SERVER_INPUTS,
+            &["gameplay-facts.json"],
+        ]);
+        crate::game::native_guest_turn_tests::with_guests_at(root, |game| {
+            game.options.dedicated = Some(Vec::new());
+            game.common.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+            );
+            let run = |game: &mut crate::game::ServerGame<'_>, command: &str| {
+                game.server.chat_capture = Some(Vec::new());
+                let ok = game.as_console_in_spawn_level(|g| g.run_command(command));
+                let feedback = game.server.chat_capture.take().unwrap();
+                assert!(
+                    ok,
+                    "{command}: {:?}",
+                    feedback.iter().map(|m| m.plain()).collect::<Vec<_>>()
+                );
+            };
+
+            let registry = game.common.pack.assets.registry;
+            let default_tnt = registry.default_state("minecraft:tnt").unwrap();
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            let air = registry.default_state("minecraft:air").unwrap();
+
+            let summoned = game
+                .summon_with_nbt(
+                    "minecraft:tnt",
+                    [3.0, 64.0, 5.0],
+                    r#"{Tags:["sync_tnt"],fuse:81s,block_state:"minecraft:stone"}"#,
+                )
+                .unwrap();
+            let Some(crate::game::commands::Target::Tnt(id)) = summoned else {
+                panic!("summoned entity was not a primed TNT");
+            };
+            let wire_id = id as i32;
+            // Also spawn an explosion-primed TNT with a shortened fuse through `add_primed_tnt`,
+            // and a default-state TNT to verify vanilla emits no metadata for default entries.
+            game.add_primed_tnt(
+                sunrise_core::position::BlockPos::new(4, 64, 5),
+                0.0,
+                25,
+                None,
+                None,
+            );
+            let blasted_wire_id = game.common.entities.tnts.last().unwrap().id as i32;
+            let plain = game
+                .summon_with_nbt("minecraft:tnt", [5.0, 64.0, 5.0], "{}")
+                .unwrap();
+            let Some(crate::game::commands::Target::Tnt(plain_id)) = plain else {
+                panic!("summoned plain entity was not a primed TNT");
+            };
+            let plain_wire_id = plain_id as i32;
+
+            let mut level = Entities::default();
+            let mut tracker = Tracker::default();
+            let chunks = [(0, 0)].into_iter().collect();
+            let riding = Riding::default();
+            let tick_once = |game: &mut crate::game::ServerGame<'_>,
+                             level: &mut Entities,
+                             tracker: &mut Tracker| {
+                let mut rows = States::default();
+                game.lan_object_states(&mut rows, false, 0);
+                game.lan_entity_uuids(&mut rows);
+                let rows: Vec<_> = rows.as_slice().iter().collect();
+                let mut out = Vec::new();
+                let sync = game.server.lan.as_ref().unwrap().hub.sync_data();
+                let mut viewers = [Viewer {
+                    entity_id: 12,
+                    spectator: false,
+                    permission: 0,
+                    sunrise: false,
+                    general_entity: false,
+                    moved: false,
+                    position: [3.0, 64.0, 5.0],
+                    view_distance: 2,
+                    chunks: &chunks,
+                    sources: None,
+                    far: &[],
+                    attachment_sender: None,
+                    tracker,
+                    out: &mut out,
+                }];
+                level.tick(&rows, &riding, &mut viewers, None, |kind| {
+                    sync.id("minecraft:entity_type", kind)
+                });
+                game.spend_forced_meta();
+                out.iter()
+                    .map(|body| {
+                        let mut reader = Reader::new(body);
+                        Clientbound::decode(reader.varint().unwrap(), reader.rest()).unwrap()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let all_meta_packets = |packets: &[Clientbound]| {
+                packets
+                    .iter()
+                    .filter_map(|p| match p {
+                        Clientbound::SetEntityData(d) => Some((d.id, d.values.clone())),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+
+            // 1. Initial pairing tick emits AddEntity for all three TNTs and exact SetEntityData
+            //    sequences in accessor order [8, 9] (and none for default TNT).
+            let paired = tick_once(game, &mut level, &mut tracker);
+            let added_ids: Vec<i32> = paired
+                .iter()
+                .filter_map(|p| match p {
+                    Clientbound::AddEntity(a) => Some(a.id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(added_ids, vec![wire_id, blasted_wire_id, plain_wire_id]);
+            assert_eq!(
+                all_meta_packets(&paired),
+                vec![
+                    (
+                        wire_id,
+                        vec![
+                            (8, serializer::INT, Value::Int(81)),
+                            (9, serializer::BLOCK_STATE, Value::Id(stone.0 as i32)),
+                        ],
+                    ),
+                    (blasted_wire_id, vec![(8, serializer::INT, Value::Int(25))]),
+                ]
+            );
+
+            // 2. First post-pairing update still emits the initial dirty notification from
+            //    `PrimedTnt.readAdditionalSaveData` and `add_primed_tnt` (`setFuse`) before any
+            //    `/data` command or fuse decrement; the next tick is completely quiet.
+            let initial_dirty = tick_once(game, &mut level, &mut tracker);
+            assert_eq!(
+                all_meta_packets(&initial_dirty),
+                vec![
+                    (
+                        wire_id,
+                        vec![
+                            (8, serializer::INT, Value::Int(81)),
+                            (9, serializer::BLOCK_STATE, Value::Id(stone.0 as i32)),
+                        ],
+                    ),
+                    (blasted_wire_id, vec![(8, serializer::INT, Value::Int(25))]),
+                ]
+            );
+            let quiet = tick_once(game, &mut level, &mut tracker);
+            assert!(all_meta_packets(&quiet).is_empty());
+
+            // 3. Fuse resets to default (80) while block_state changes to air (0): exact order [8, 9].
+            run(
+                game,
+                r#"data merge entity @e[tag=sync_tnt,limit=1] {fuse:80s,block_state:"minecraft:air"}"#,
+            );
+            let ordered = tick_once(game, &mut level, &mut tracker);
+            assert_eq!(
+                all_meta_packets(&ordered),
+                vec![(
+                    wire_id,
+                    vec![
+                        (8, serializer::INT, Value::Int(80)),
+                        (9, serializer::BLOCK_STATE, Value::Id(air.0 as i32)),
+                    ],
+                )]
+            );
+
+            // 4. Two writes between snapshots (air -> stone -> air) keep accessor 9 dirty.
+            run(
+                game,
+                r#"data merge entity @e[tag=sync_tnt,limit=1] {block_state:"minecraft:stone"}"#,
+            );
+            run(
+                game,
+                r#"data merge entity @e[tag=sync_tnt,limit=1] {block_state:"minecraft:air"}"#,
+            );
+            let roundtrip = tick_once(game, &mut level, &mut tracker);
+            assert_eq!(
+                all_meta_packets(&roundtrip),
+                vec![(
+                    wire_id,
+                    vec![(9, serializer::BLOCK_STATE, Value::Id(air.0 as i32))],
+                )]
+            );
+
+            // 5. Reverting back to default TNT emits default_tnt id once, then goes quiet.
+            run(
+                game,
+                r#"data merge entity @e[tag=sync_tnt,limit=1] {block_state:"minecraft:tnt"}"#,
+            );
+            let reverted = tick_once(game, &mut level, &mut tracker);
+            assert_eq!(
+                all_meta_packets(&reverted),
+                vec![(
+                    wire_id,
+                    vec![(9, serializer::BLOCK_STATE, Value::Id(default_tnt.0 as i32))],
+                )]
+            );
+            let post_revert_quiet = tick_once(game, &mut level, &mut tracker);
+            assert!(all_meta_packets(&post_revert_quiet).is_empty());
+        });
     }
 
     #[test]
@@ -2091,7 +2574,7 @@ mod vehicle_meta_tests {
                 );
                 rocket.attached = true;
                 rocket.guest = Some(conn);
-                game.common.rockets.push(rocket);
+                game.common.entities.rockets.push(rocket);
             }
             let mut states = States::default();
             game.lan_object_states(&mut states, false, 0);

@@ -16,11 +16,12 @@ pub(in crate::game) struct SeatedPassenger {
     pub player: bool,
 }
 
-struct LazySeatSources<'a, PG, RP, RM, OM, GP, B> {
+struct LazySeatSources<'a, PG, DP, RP, RM, OM, GP, B> {
     acting: Option<u32>,
     riding: Option<u32>,
     has_player: bool,
     placed_guests: PG,
+    displaced_player_seats: DP,
     riding_player: RP,
     resident_mobs: RM,
     lent_mobs: &'a [Mob],
@@ -30,16 +31,17 @@ struct LazySeatSources<'a, PG, RP, RM, OM, GP, B> {
 }
 
 #[inline(always)]
-fn visit_player_seat_sources<'a>(
+fn visit_player_seat_sources<'a, D: Iterator<Item = (i64, u32)>>(
     vehicle: u32,
     acting: Option<u32>,
     riding: Option<u32>,
     has_player: bool,
-    placed_guests: impl Iterator<Item = &'a Guest>,
+    sources: (impl Iterator<Item = &'a Guest>, impl FnOnce() -> D),
     riding_player: impl FnOnce() -> Option<(u32, i64)>,
     mut matches: impl FnMut(i64, u32) -> bool,
 ) -> bool {
     let mut acting_listed = false;
+    let (placed_guests, displaced) = sources;
     for g in placed_guests {
         let rides = if acting == Some(g.conn) {
             acting_listed = true;
@@ -51,20 +53,25 @@ fn visit_player_seat_sources<'a>(
             return true;
         }
     }
+    if displaced().any(|(order, id)| matches(order, id)) {
+        return true;
+    }
     riding_player().is_some_and(|(me, place)| {
         !acting_listed && has_player && riding == Some(vehicle) && matches(place, me)
     })
 }
 
 #[inline(always)]
-fn visit_seat_sources_lazy<'g, 'l, PG, G, RP, RM, R, OM, O, GP, P, B, BI>(
+fn visit_seat_sources_lazy<'g, 'l, PG, G, DP, D, RP, RM, R, OM, O, GP, P, B, BI>(
     vehicle: u32,
-    sources: LazySeatSources<'l, PG, RP, RM, OM, GP, B>,
+    sources: LazySeatSources<'l, PG, DP, RP, RM, OM, GP, B>,
     mut matches: impl FnMut(SeatedPassenger) -> bool,
 ) -> bool
 where
     PG: FnOnce() -> G,
     G: Iterator<Item = &'g Guest>,
+    DP: FnOnce() -> D,
+    D: Iterator<Item = (i64, u32)>,
     RP: FnOnce() -> Option<(u32, i64)>,
     RM: FnOnce() -> R,
     R: Iterator<Item = &'g Mob>,
@@ -80,7 +87,7 @@ where
         sources.acting,
         sources.riding,
         sources.has_player,
-        (sources.placed_guests)(),
+        ((sources.placed_guests)(), sources.displaced_player_seats),
         sources.riding_player,
         |order, id| {
             matches(SeatedPassenger {
@@ -149,6 +156,27 @@ fn collect_ordered_seats(
 }
 
 #[inline(always)]
+fn displaced_player_seats<'a>(
+    game: &'a ServerGame<'_>,
+    vehicle: u32,
+) -> impl Iterator<Item = (i64, u32)> + 'a {
+    game.server
+        .lan_displaced_players
+        .0
+        .iter()
+        .filter_map(move |frame| {
+            if frame.uuid.is_none()
+                && frame.riding == Some(vehicle)
+                && let Some(body) = &frame.body
+            {
+                Some((game.server.riding_order, body.entity_id as u32))
+            } else {
+                None
+            }
+        })
+}
+
+#[inline(always)]
 fn visit_game_passenger_seats(
     game: &ServerGame<'_>,
     vehicle: u32,
@@ -165,6 +193,7 @@ fn visit_game_passenger_seats(
             riding: game.common.riding,
             has_player: game.common.player.is_some(),
             placed_guests: || game.placed_seat_guests(),
+            displaced_player_seats: || displaced_player_seats(game, vehicle),
             riding_player: || game.riding_player(),
             resident_mobs: || game.resident_mob_riders(vehicle).map(|(_, m)| m),
             lent_mobs,
@@ -182,6 +211,7 @@ fn visit_game_passenger_seats(
             },
             bolts: || {
                 game.common
+                    .entities
                     .bolts
                     .iter()
                     .map(|b| (b.mount, b.vehicle_order, b.id))
@@ -311,7 +341,9 @@ impl ServerGame<'_> {
                 .filter(|_| self.common.player.is_some()),
             self.common.riding,
             self.common.player.is_some(),
-            self.placed_seat_guests(),
+            (self.placed_seat_guests(), || {
+                displaced_player_seats(self, vehicle)
+            }),
             || self.riding_player(),
             matches,
         )
@@ -336,6 +368,11 @@ impl ServerGame<'_> {
             .find(|g| g.entity_id as u32 == rider)
         {
             return guest.vehicle;
+        }
+        if let Some(frame) = self.server.lan_displaced_players.0.iter().find(|f| {
+            f.uuid.is_none() && f.body.as_ref().is_some_and(|b| b.entity_id as u32 == rider)
+        }) {
+            return frame.riding;
         }
         self.vehicle_of_any(rider)
     }
@@ -365,22 +402,34 @@ impl ServerGame<'_> {
         let Some(conn) = self.server.lan_acting else {
             return;
         };
-        if let Some(i) = self.common.boats.iter().position(|b| b.id == vehicle) {
+        if let Some(i) = self
+            .common
+            .entities
+            .boats
+            .iter()
+            .position(|b| b.id == vehicle)
+        {
             let seat = self.position_boat_player(i);
             if let Some(p) = self.common.player.as_mut() {
                 p.position = seat;
             }
-        } else if let Some(c) = self.common.carts.iter().find(|c| c.id == vehicle) {
+        } else if let Some(c) = self.common.entities.carts.iter().find(|c| c.id == vehicle) {
             let seat = sunrise_gameplay_common::game::minecarts::player_cart_seat(c.position);
             if let Some(p) = self.common.player.as_mut() {
                 p.position = seat;
             }
-        } else if let Some(c) = self.common.cushions.iter().find(|c| c.id == vehicle) {
+        } else if let Some(c) = self
+            .common
+            .entities
+            .cushions
+            .iter()
+            .find(|c| c.id == vehicle)
+        {
             let seat = c.seat();
             if let Some(p) = self.common.player.as_mut() {
                 p.position = seat;
             }
-        } else if self.common.mobs.iter().any(|m| m.id == vehicle) {
+        } else if self.common.entities.mobs.iter().any(|m| m.id == vehicle) {
             self.position_rider();
         }
         let Some(p) = self.common.player.as_mut() else {
@@ -391,6 +440,7 @@ impl ServerGame<'_> {
         let seat = [p.position.x, p.position.y, p.position.z];
         let effects: Vec<_> = self
             .common
+            .entities
             .mobs
             .iter()
             .find(|m| m.id == vehicle)
@@ -642,6 +692,7 @@ mod tests {
                     riding: Some(vehicle),
                     has_player: true,
                     placed_guests: || guests.iter(),
+                    displaced_player_seats: std::iter::empty,
                     riding_player: || Some((101, i64::MIN)),
                     resident_mobs: || resident_mobs.iter(),
                     lent_mobs: &lent_mobs,
@@ -702,6 +753,7 @@ mod tests {
                     riding: Some(vehicle),
                     has_player: true,
                     placed_guests: || guests.iter(),
+                    displaced_player_seats: std::iter::empty,
                     riding_player: || Some((110, 0)),
                     resident_mobs: || resident_mobs.iter(),
                     lent_mobs: &lent_mobs,
@@ -729,6 +781,7 @@ mod tests {
                     riding: Some(vehicle),
                     has_player: true,
                     placed_guests: || guests.iter(),
+                    displaced_player_seats: std::iter::empty,
                     riding_player: || Some((110, 0)),
                     resident_mobs: || resident_mobs.iter(),
                     lent_mobs: &lent_mobs,
@@ -768,6 +821,7 @@ mod tests {
                     riding: Some(vehicle),
                     has_player: true,
                     placed_guests: || guests.iter(),
+                    displaced_player_seats: std::iter::empty,
                     riding_player: || Some((110, 0)),
                     resident_mobs: || resident_mobs.iter(),
                     lent_mobs: &[],
@@ -887,26 +941,30 @@ mod tests {
                 .hub
                 .guests
                 .push(test_guest(1, 510, Some(vehicle), 0));
-            let mob_index = game.common.mobs.len();
+            let mob_index = game.common.entities.mobs.len();
             game.common
+                .entities
                 .mobs
                 .push(test_mob(520, Some(vehicle), 0, false));
-            game.common.mobs.push(test_mob(521, Some(vehicle), 0, true));
+            game.common
+                .entities
+                .mobs
+                .push(test_mob(521, Some(vehicle), 0, true));
             game.common
                 .persist
                 .off_level
                 .insert(522, OffLevel::Mob(test_mob(522, Some(vehicle), 0, false)));
-            let general_index = game.common.resident_entities.general.rows.len();
+            let general_index = game.common.entities.general.rows.len();
             game.common
-                .resident_entities
+                .entities
                 .general
                 .rows
                 .push(test_general_row(530, Some(vehicle), 0));
-            let bolt_index = game.common.bolts.len();
+            let bolt_index = game.common.entities.bolts.len();
             let (mut bolt, _) = Bolt::new(540, [0.0, 64.0, 0.0], false);
             bolt.mount = Some(vehicle);
             bolt.vehicle_order = 0;
-            game.common.bolts.push(bolt);
+            game.common.entities.bolts.push(bolt);
 
             let seats = ordered_passengers(game, vehicle);
             let as_tuples: Vec<(i64, u32, bool)> =
@@ -941,14 +999,16 @@ mod tests {
                 .guests
                 .update(guest_index, |g| g.vehicle_order = 1);
             game.common
+                .entities
                 .mobs
                 .update(mob_index, |m| m.extra.vehicle_order = -1);
             game.common
-                .resident_entities
+                .entities
                 .general
                 .rows
                 .update(general_index, |r| r.vehicle_order = -1);
             game.common
+                .entities
                 .bolts
                 .update(bolt_index, |b| b.vehicle_order = 0);
 
@@ -987,6 +1047,7 @@ mod tests {
                         riding: has_own.then_some(vehicle),
                         has_player: has_own,
                         placed_guests: || guest_slice.iter(),
+                        displaced_player_seats: std::iter::empty,
                         riding_player: || {
                             rp.set(rp.get() + 1);
                             has_own.then_some((711, 0))
@@ -1092,18 +1153,20 @@ mod tests {
 
             // Resident mobs, bolt, and armor stand with a vehicle link.
             game.common
+                .entities
                 .mobs
                 .push(test_mob(820, Some(vehicle), 0, false));
             game.common
+                .entities
                 .mobs
                 .push(test_mob(821, Some(mob_only_vehicle), 0, false));
             let (mut bolt, _) = Bolt::new(840, [0.0, 64.0, 0.0], false);
             bolt.mount = Some(vehicle);
             bolt.vehicle_order = 0;
-            game.common.bolts.push(bolt);
+            game.common.entities.bolts.push(bolt);
             let mut stand = ArmorStand::new(850, Vec3::new(0.0, 64.0, 0.0), 0.0);
             stand.vehicle = Some(vehicle);
-            game.common.armor_stands.push(stand);
+            game.common.entities.armor_stands.push(stand);
 
             // Stale VehicleMobs cache stays unbuilt on early player hit, builds on full scan.
             game.vehicles_ticking(true);
@@ -1113,7 +1176,7 @@ mod tests {
             let full = game.seated_passengers(vehicle);
             assert_eq!(
                 game.server.vehicle_mobs.riders_cache_stamp(),
-                Some(game.common.mobs.stamp())
+                Some(game.common.entities.mobs.stamp())
             );
             assert_eq!(
                 full,
@@ -1126,20 +1189,23 @@ mod tests {
             );
 
             // Physically lent mob list works with VehicleMobs indexing active.
-            let lent = game.common.mobs.lift();
+            let lent = game.common.entities.mobs.lift();
             assert!(!game.has_seated_passengers(mob_only_vehicle));
             assert!(game.has_seated_passengers_with_lent_mobs(mob_only_vehicle, &lent));
-            game.common.mobs.restore(lent, RestoreOrder::SurvivorsFirst);
+            game.common
+                .entities
+                .mobs
+                .restore(lent, RestoreOrder::SurvivorsFirst);
             game.vehicles_ticking(false);
 
             // Fresh vs stale RiderIndex ordering for equal-place general rows.
             game.common
-                .resident_entities
+                .entities
                 .general
                 .rows
                 .push(test_general_row(831, Some(gen_vehicle), 0));
             game.common
-                .resident_entities
+                .entities
                 .general
                 .rows
                 .push(test_general_row(830, Some(gen_vehicle), 0));
@@ -1147,9 +1213,9 @@ mod tests {
                 game.seated_passengers(gen_vehicle),
                 vec![(0, 831, false), (0, 830, false)]
             );
-            game.common.resident_entities.general.riders.refresh(
-                &game.common.resident_entities.general.rows,
-                game.common.resident_entities.general.mount_writes,
+            game.common.entities.general.riders.refresh(
+                &game.common.entities.general.rows,
+                game.common.entities.general.mount_writes,
             );
             assert_eq!(
                 game.seated_passengers(gen_vehicle),

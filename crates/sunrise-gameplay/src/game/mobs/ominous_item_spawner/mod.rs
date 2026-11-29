@@ -39,20 +39,23 @@ impl ServerGame<'_> {
     /// `OminousItemSpawner.create` added at `position`.
     pub fn add_ominous_item_spawner(&mut self, item: ItemStack, position: [f64; 3], delay: i32) {
         advance_entity_id_counter(&mut self.server.next_entity);
-        self.common.ominous_spawners.push(OminousItemSpawner {
-            attachment_lifetime: Default::default(),
-            join: Default::default(),
-            id: self.server.next_entity,
-            item,
-            position,
-            spawn_item_after: i64::from(delay),
-            tick_count: 0,
-            fire_ticks: 0,
-            synced_fire: false,
-            has_visual_fire: false,
-            uuid: sunrise_sim::save::random_uuid(),
-            raw: None,
-        });
+        self.common
+            .entities
+            .ominous_spawners
+            .push(OminousItemSpawner {
+                attachment_lifetime: Default::default(),
+                join: Default::default(),
+                id: self.server.next_entity,
+                item,
+                position,
+                spawn_item_after: i64::from(delay),
+                tick_count: 0,
+                fire_ticks: 0,
+                synced_fire: false,
+                has_visual_fire: false,
+                uuid: sunrise_sim::save::random_uuid(),
+                raw: None,
+            });
     }
     /// A saved spawner, as `readAdditionalSaveData` leaves it: its tick
     /// count starts again from 0.
@@ -84,20 +87,23 @@ impl ServerGame<'_> {
         let uuid = self.uuid_for(id);
         let fire_ticks = sunrise_sim::entity_nbt::fire_ticks_from_nbt(&tag);
         let has_visual_fire = sunrise_sim::entity_nbt::flag(&tag, "HasVisualFire");
-        self.common.ominous_spawners.push(OminousItemSpawner {
-            attachment_lifetime: Default::default(),
-            join: Default::default(),
-            id,
-            item,
-            position: [at.x, at.y, at.z],
-            spawn_item_after,
-            tick_count: 0,
-            fire_ticks,
-            synced_fire: false,
-            has_visual_fire,
-            uuid,
-            raw: Some(Box::new(tag)),
-        });
+        self.common
+            .entities
+            .ominous_spawners
+            .push(OminousItemSpawner {
+                attachment_lifetime: Default::default(),
+                join: Default::default(),
+                id,
+                item,
+                position: [at.x, at.y, at.z],
+                spawn_item_after,
+                tick_count: 0,
+                fire_ticks,
+                synced_fire: false,
+                has_visual_fire,
+                uuid,
+                raw: Some(Box::new(tag)),
+            });
     }
     #[inline(always)]
     fn with_lifted_ominous_spawners<R>(
@@ -105,9 +111,12 @@ impl ServerGame<'_> {
         order: sunrise_sim::join_seq::RestoreOrder,
         work: impl FnOnce(&mut Self, &mut sunrise_sim::join_seq::ResidentList<OminousItemSpawner>) -> R,
     ) -> R {
-        let mut spawners = self.common.ominous_spawners.lift();
+        let mut spawners = self.common.entities.ominous_spawners.lift();
         let result = work(self, &mut spawners);
-        self.common.ominous_spawners.restore(spawners, order);
+        self.common
+            .entities
+            .ominous_spawners
+            .restore(spawners, order);
         result
     }
 

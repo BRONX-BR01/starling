@@ -289,12 +289,13 @@ impl crate::game::ServerGame<'_> {
             hook.nibble = 10;
             hook.random = LegacyRandom::new(seed);
             self.install_fishing_hook(hook);
-            let item_start = self.common.dropped.len();
-            let orb_start = self.common.orbs.len();
+            let item_start = self.common.entities.dropped.len();
+            let orb_start = self.common.entities.orbs.len();
             self.common.world.random.set_seed(seed);
             self.use_fishing_rod(&rod);
             let items: Vec<_> = self
                 .common
+                .entities
                 .dropped
                 .iter()
                 .skip(item_start)
@@ -302,6 +303,7 @@ impl crate::game::ServerGame<'_> {
                 .collect();
             let xp: Vec<_> = self
                 .common
+                .entities
                 .orbs
                 .iter()
                 .skip(orb_start)
@@ -581,31 +583,41 @@ impl crate::game::ServerGame<'_> {
             );
             let pulled = |v: Vec3| pull_hooked(v, hook.position, owner);
             let mut hooked_item = false;
-            if let Some(m) = self.common.mobs.iter_mut().find(|m| m.id == id) {
+            if let Some(m) = self.common.entities.mobs.iter_mut().find(|m| m.id == id) {
                 m.velocity = pulled(m.velocity);
-            } else if let Some(item) = self.common.dropped.iter_mut().find(|i| i.id == id) {
+            } else if let Some(item) = self.common.entities.dropped.iter_mut().find(|i| i.id == id)
+            {
                 pull_item(item, Vec3::new(d.x * 0.1, d.y * 0.1, d.z * 0.1));
                 hooked_item = true;
             } else if let Some(t) = self
                 .common
+                .entities
                 .tnts
                 .iter_mut()
                 .find(|t| t.id != 0 && t.id == id)
             {
                 t.velocity = pulled(t.velocity);
-            } else if let Some(a) = self.common.armor_stands.iter_mut().find(|a| a.id == id) {
+            } else if let Some(a) = self
+                .common
+                .entities
+                .armor_stands
+                .iter_mut()
+                .find(|a| a.id == id)
+            {
                 a.velocity = pulled(a.velocity);
-            } else if let Some(i) = self.common.boats.iter().position(|b| b.id == id) {
-                self.common.boats.update(i, |b| {
+            } else if let Some(i) = self.common.entities.boats.iter().position(|b| b.id == id) {
+                self.common.entities.boats.update(i, |b| {
                     b.velocity = pulled(b.velocity);
                 });
-            } else if let Some(i) = self.common.carts.iter().position(|c| c.id == id) {
+            } else if let Some(i) = self.common.entities.carts.iter().position(|c| c.id == id) {
                 // `AbstractMinecart` is pickable, so `pullEntity` moves it too.
                 self.common
+                    .entities
                     .carts
                     .update(i, |c| c.velocity = pulled(c.velocity));
-            } else if let Some(i) = self.common.falling.iter().position(|f| f.id == id) {
+            } else if let Some(i) = self.common.entities.falling.iter().position(|f| f.id == id) {
                 self.common
+                    .entities
                     .falling
                     .update(i, |f| f.velocity = pulled(f.velocity));
             } else if self
@@ -626,6 +638,7 @@ impl crate::game::ServerGame<'_> {
             // CriteriaTriggers.FISHING_ROD_HOOKED for any hooked entity type.
             let hooked = self
                 .common
+                .entities
                 .mobs
                 .iter()
                 .find(|m| m.id == id)
@@ -1153,6 +1166,7 @@ impl crate::game::ServerGame<'_> {
                     } else if id != 0 {
                         let breeze = self
                             .common
+                            .entities
                             .mobs
                             .iter()
                             .find(|m| {
@@ -1222,6 +1236,7 @@ impl crate::game::ServerGame<'_> {
                 // updateHookedEntity: ride the hooked mob, player or item at 0.8 of its height.
                 let hooked = self
                     .common
+                    .entities
                     .mobs
                     .iter()
                     .find(|m| m.id == id && m.alive())
@@ -1241,6 +1256,7 @@ impl crate::game::ServerGame<'_> {
                     })
                     .or_else(|| {
                         self.common
+                            .entities
                             .armor_stands
                             .iter()
                             .find(|a| a.id == id)
@@ -1250,15 +1266,21 @@ impl crate::game::ServerGame<'_> {
                             })
                     })
                     .or_else(|| {
-                        self.common.boats.iter().find(|b| b.id == id).map(|b| {
-                            (
-                                b.position,
-                                sunrise_gameplay_common::game::boats_common::HEIGHT,
-                            )
-                        })
+                        self.common
+                            .entities
+                            .boats
+                            .iter()
+                            .find(|b| b.id == id)
+                            .map(|b| {
+                                (
+                                    b.position,
+                                    sunrise_gameplay_common::game::boats_common::HEIGHT,
+                                )
+                            })
                     })
                     .or_else(|| {
                         self.common
+                            .entities
                             .carts
                             .iter()
                             .find(|c| c.id == id)
@@ -1266,6 +1288,7 @@ impl crate::game::ServerGame<'_> {
                     })
                     .or_else(|| {
                         self.common
+                            .entities
                             .dropped
                             .iter()
                             .find(|i| i.id == id)
@@ -1273,6 +1296,7 @@ impl crate::game::ServerGame<'_> {
                     })
                     .or_else(|| {
                         self.common
+                            .entities
                             .tnts
                             .iter()
                             .find(|t| t.id != 0 && t.id == id)
@@ -1285,6 +1309,7 @@ impl crate::game::ServerGame<'_> {
                     })
                     .or_else(|| {
                         self.common
+                            .entities
                             .item_frames
                             .iter()
                             .find(|f| f.id == id)
@@ -1301,20 +1326,26 @@ impl crate::game::ServerGame<'_> {
                             })
                     })
                     .or_else(|| {
-                        self.common.paintings.iter().find(|p| p.id == id).map(|p| {
-                            let (lo, hi) = p.bounds();
-                            (
-                                Vec3::new(
-                                    (lo[0] + hi[0]) * 0.5,
-                                    (lo[1] + hi[1]) * 0.5,
-                                    (lo[2] + hi[2]) * 0.5,
-                                ),
-                                f64::from(0.5_f32),
-                            )
-                        })
+                        self.common
+                            .entities
+                            .paintings
+                            .iter()
+                            .find(|p| p.id == id)
+                            .map(|p| {
+                                let (lo, hi) = p.bounds();
+                                (
+                                    Vec3::new(
+                                        (lo[0] + hi[0]) * 0.5,
+                                        (lo[1] + hi[1]) * 0.5,
+                                        (lo[2] + hi[2]) * 0.5,
+                                    ),
+                                    f64::from(0.5_f32),
+                                )
+                            })
                     })
                     .or_else(|| {
                         self.common
+                            .entities
                             .falling
                             .iter()
                             .find(|f| f.id == id)
@@ -1322,6 +1353,7 @@ impl crate::game::ServerGame<'_> {
                     })
                     .or_else(|| {
                         self.common
+                            .entities
                             .crystals
                             .iter()
                             .find(|c| c.id != 0 && c.id == id)
@@ -1329,6 +1361,7 @@ impl crate::game::ServerGame<'_> {
                     })
                     .or_else(|| {
                         self.common
+                            .entities
                             .cushions
                             .iter()
                             .find(|c| c.id == id)
@@ -1336,7 +1369,7 @@ impl crate::game::ServerGame<'_> {
                     })
                     .or_else(|| {
                         self.common
-                            .resident_entities
+                            .entities
                             .knots
                             .iter()
                             .find(|k| k.id == id)
@@ -1822,8 +1855,9 @@ use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(in crate::game) mod tests {
+    #[cfg(test)]
     use super::{Hook, cast_direction, entity_hit_margin, first_entity_hit, pull_item, rebound};
 
     /// `fishing_medium`'s surface: a bobber is in the medium below `floor(surface) + 1`, and a
@@ -2060,8 +2094,12 @@ pub(in crate::game) mod tests {
         }
     }
 
-    use sunrise_core::geometry::{Aabb, Vec3};
+    #[cfg(test)]
+    use sunrise_core::geometry::Aabb;
+    use sunrise_core::geometry::Vec3;
+    #[cfg(test)]
     use sunrise_items::items::ItemStack;
+    #[cfg(test)]
     use sunrise_sim::entities::ItemEntity;
 
     #[test]
@@ -2115,6 +2153,7 @@ pub(in crate::game) mod tests {
             ground: sunrise_world::ground_support::GroundState::from_ground_flag(true),
             vertical_collision: false,
             age: 0,
+            synced_fire: false,
             stack_revision: 0,
             lifespan: ItemEntity::LIFETIME,
             pickup_delay: 0,

@@ -34,6 +34,7 @@ impl ServerGame<'_> {
         let id = candidate_entity_id(self.server.next_entity);
         self.add_item_entity(stack, at, motion, pickup_delay);
         self.common
+            .entities
             .dropped
             .iter()
             .rev()
