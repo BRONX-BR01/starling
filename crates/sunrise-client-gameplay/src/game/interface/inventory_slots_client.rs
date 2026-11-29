@@ -340,37 +340,36 @@ impl crate::game::ClientGame<'_> {
         y: f32,
         count_text: Option<&str>,
     ) {
-        // Fast-path plain stacks: default components, zero damage, no count to
-        // draw, no active cooldowns, and no mod `ItemBar` listener.
-        let no_count = matches!(count_text, Some("")) || (count_text.is_none() && stack.count == 1);
-        if no_count
-            && stack.damage == 0
-            && stack.extra.is_none()
-            && self.common.cooldowns.is_empty()
-            && (sunrise_client::widgets::is_collecting_widgets()
-                || (!mod_api::__private::has_part_hook(mod_api::HookId::ItemBar)
-                    && !mod_api::__private::listened(mod_api::HookId::ItemBar)))
-        {
-            return;
-        }
         // GuiGraphicsExtractor.itemDecorations, laid out at the origin and
         // moved to (x, y): the damage bar, the cooldown shade and the count.
         let items = self.items();
         let info = items.get(&stack.item);
-        let cooldown =
-            sunrise_items::cooldowns::group(stack, info.and_then(|i| i.use_cooldown.as_ref()));
-        let partial = self.common.clock.fraction() as f32;
         let mut bar = sunrise_items::properties::stack_bar(items, stack, info)
             .map(|bar| (bar.width, bar.color));
         // Client-only: a mod may replace or hide the bar vanilla just chose.
-        if !sunrise_client::widgets::is_collecting_widgets() {
+        if !sunrise_client::widgets::is_collecting_widgets()
+            && (mod_api::__private::has_part_hook(mod_api::HookId::ItemBar)
+                || mod_api::__private::listened(mod_api::HookId::ItemBar))
+        {
             self.native_item_bar(stack, &mut bar);
+        }
+        let cooldown = if self.common.cooldowns.is_empty() {
+            0.0
+        } else {
+            let group =
+                sunrise_items::cooldowns::group(stack, info.and_then(|i| i.use_cooldown.as_ref()));
+            let partial = self.common.clock.fraction() as f32;
+            self.common.cooldowns.percent(&group, partial)
+        };
+        let no_count = matches!(count_text, Some("")) || (count_text.is_none() && stack.count <= 1);
+        if bar.is_none() && cooldown <= 0.0 && no_count {
+            return;
         }
         let decorations = hud_overlays::ItemDecorations {
             count: stack.count,
             count_text,
             bar,
-            cooldown: self.common.cooldowns.percent(&cooldown, partial),
+            cooldown,
         };
         hud_overlays::paint_item_decorations(batch, &self.client.gui.atlas, [x, y], &decorations);
     }
@@ -805,12 +804,21 @@ impl crate::game::ClientGame<'_> {
 #[cfg(test)]
 mod plain_stack_decorations_tests {
     use super::*;
-    use crate::game::native_entity_refs::tests::{fixture_root, with_game_role_client};
+    use crate::game::native_entity_refs::tests::{
+        fixture_root, run_fresh_cases, with_game_role_client,
+    };
     use sunrise_gameplay_common::game::execution_role::ExecutionRole;
 
     #[test]
-    #[ignore]
+    #[ignore = "daily"]
     fn plain_stack_decorations_fast_path_skips_only_plain_and_keeps_count_damage_cooldown() {
+        if run_fresh_cases(
+            "game::client_side::inventory_slots_client::plain_stack_decorations_tests::plain_stack_decorations_fast_path_skips_only_plain_and_keeps_count_damage_cooldown",
+            "SUNRISE_TEST_PLAIN_STACK_DECORATIONS_CHILD",
+            &["decorations"],
+        ) {
+            return;
+        }
         with_game_role_client(fixture_root(), ExecutionRole::Client, |g| {
             let plain = ItemStack::new("minecraft:stone", 1);
 

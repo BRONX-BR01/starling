@@ -257,9 +257,12 @@ pub fn draw_with_frame(
     if state.is_empty() {
         return;
     }
-    // A static item drawn where it was drawn before gives the same vertices:
-    // take them instead of submitting, sorting and clipping its quads again.
-    let key = DrawnKey::of(state, renderer, sprites, x, y);
+    let gui_scale = batch.scale.max(1.0);
+    let slot = (!is_oversized_target(state)).then(|| renderer.gui_item_slot(state, gui_scale));
+    // A static item drawn where it was drawn before at the same physical slot and
+    // GUI scale gives the same vertices: take them instead of submitting, sorting
+    // and clipping its quads again.
+    let key = DrawnKey::of(state, renderer, sprites, x, y, slot, gui_scale);
     if let Some(key) = &key
         && let Some(drawn) = renderer
             .gui_drawn
@@ -267,14 +270,13 @@ pub fn draw_with_frame(
             .ok()
             .and_then(|d| d.get(key).cloned())
     {
-        if !is_oversized_target(state) {
-            renderer.gui_item_slot(state, batch.scale.max(1.0));
-        }
         batch.vertices.extend_from_slice(&drawn);
         return;
     }
     let start = batch.vertices.len();
-    draw_now(state, renderer, sprites, host, batch, x, y, frame, None);
+    draw_now(
+        state, renderer, sprites, host, batch, x, y, frame, None, slot,
+    );
     if let Some(key) = key
         && let Ok(mut drawn) = renderer.gui_drawn.lock()
     {
@@ -313,23 +315,45 @@ pub fn draw_scissored(
         y,
         GlintFrame::default(),
         Some(scissor),
+        None,
     );
 }
 
 /// Entries of `ItemRenderer::gui_drawn` before it starts over.
 const DRAWN_LIMIT: usize = 8192;
 
+/// Small inline list avoiding heap allocations for the common 0- and 1-element
+/// cases (single-layer items and 0/1-tint layers).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Inline<T> {
+    Empty,
+    One(T),
+    Many(Vec<T>),
+}
+
+impl<T> Inline<T> {
+    fn from_iter_exact(mut iter: impl ExactSizeIterator<Item = T>) -> Self {
+        match iter.len() {
+            0 => Self::Empty,
+            1 => Self::One(iter.next().expect("len == 1")),
+            _ => Self::Many(iter.collect()),
+        }
+    }
+}
+
 /// What a GUI item's vertices depend on: its layers' baked models (kept for the
 /// renderer's life, so their addresses name them), tints and transforms, the
-/// atlas, and the exact position. None for items whose drawing changes with time
-/// or the host: a glint, or a special model renderer.
+/// atlas, the physical slot and GUI scale, and the exact position. None for items
+/// whose drawing changes with time or the host: a glint, or a special model renderer.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct DrawnKey {
     renderer: usize,
     sprites: (usize, usize),
     at: [u32; 2],
+    slot: Option<(u32, u32)>,
+    gui_scale: u32,
     oversized: bool,
-    layers: Vec<(usize, Vec<i32>, [u32; 16], bool)>,
+    layers: Inline<(usize, Inline<i32>, [u32; 16], bool)>,
 }
 impl DrawnKey {
     fn of(
@@ -338,33 +362,53 @@ impl DrawnKey {
         sprites: &HashMap<String, Rect>,
         x: f32,
         y: f32,
+        slot: Option<(u32, u32)>,
+        gui_scale: f32,
     ) -> Option<Self> {
         if state.animated || state.cit_glint.is_some() {
             return None;
         }
-        let layers = state
-            .layers
-            .iter()
-            .map(|layer| match (&layer.geometry, &layer.tints) {
+        let mut many = Vec::new();
+        let mut one = None;
+        for layer in &state.layers {
+            let entry = match (&layer.geometry, &layer.tints) {
                 (super::LayerGeometry::Quads(baked), super::LayerTints::Owned(tints))
                     if layer.foil == super::FoilType::None
                         && layer.submit_options
                             == mod_api::SpecialModelSubmitOptions::default() =>
                 {
-                    Some((
+                    (
                         Arc::as_ptr(baked) as usize,
-                        tints.clone(),
+                        Inline::from_iter_exact(tints.iter().copied()),
                         layer.matrix.to_cols_array().map(f32::to_bits),
                         layer.uses_block_light,
-                    ))
+                    )
                 }
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()?;
+                _ => return None,
+            };
+            if !many.is_empty() {
+                many.push(entry);
+            } else if let Some(first) = one.take() {
+                many.reserve(state.layers.len());
+                many.push(first);
+                many.push(entry);
+            } else {
+                one = Some(entry);
+            }
+        }
+        let layers = if !many.is_empty() {
+            Inline::Many(many)
+        } else if let Some(first) = one {
+            Inline::One(first)
+        } else {
+            Inline::Empty
+        };
         Some(Self {
             renderer: std::ptr::from_ref(renderer) as usize,
             sprites: (std::ptr::from_ref(sprites) as usize, sprites.len()),
             at: [x.to_bits(), y.to_bits()],
+            slot,
+            gui_scale: gui_scale.to_bits(),
             oversized: state.oversized_in_gui,
             layers,
         })
@@ -414,7 +458,7 @@ enum SlotGeometryKey {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct SlotLayerKey {
     geometry: SlotGeometryKey,
-    tints: Vec<i32>,
+    tints: Inline<i32>,
     special_tints: Option<String>,
     foil: u8,
     matrix: [u32; 16],
@@ -423,50 +467,69 @@ struct SlotLayerKey {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct SlotKey {
+struct SlotKey {
     oversized: bool,
-    layers: Vec<SlotLayerKey>,
+    layers: Inline<SlotLayerKey>,
 }
 
 impl SlotKey {
     fn of(state: &ItemRenderState) -> Self {
-        let layers = state
-            .layers
-            .iter()
-            .map(|layer| {
-                let geometry = match &layer.geometry {
-                    super::LayerGeometry::Quads(baked) => {
-                        SlotGeometryKey::Quads(Arc::as_ptr(baked) as usize)
-                    }
-                    super::LayerGeometry::Special { model, argument } => {
-                        SlotGeometryKey::Special(format!("{model:?}"), argument.to_string())
-                    }
-                };
-                let (tints, special_tints) = match &layer.tints {
-                    super::LayerTints::Owned(tints) => (tints.clone(), None),
-                    super::LayerTints::Special(tints) => (Vec::new(), Some(format!("{tints:?}"))),
-                };
-                let foil = match layer.foil {
-                    super::FoilType::None => 0,
-                    super::FoilType::Standard => 1,
-                    super::FoilType::Special => 2,
-                };
-                SlotLayerKey {
-                    geometry,
-                    tints,
-                    special_tints,
-                    foil,
-                    matrix: layer.matrix.to_cols_array().map(f32::to_bits),
-                    uses_block_light: layer.uses_block_light,
-                    display: layer.display,
+        let layers = Inline::from_iter_exact(state.layers.iter().map(|layer| {
+            let geometry = match &layer.geometry {
+                super::LayerGeometry::Quads(baked) => {
+                    SlotGeometryKey::Quads(Arc::as_ptr(baked) as usize)
                 }
-            })
-            .collect();
+                super::LayerGeometry::Special { model, argument } => {
+                    SlotGeometryKey::Special(format!("{model:?}"), argument.to_string())
+                }
+            };
+            let (tints, special_tints) = match &layer.tints {
+                super::LayerTints::Owned(tints) => {
+                    (Inline::from_iter_exact(tints.iter().copied()), None)
+                }
+                super::LayerTints::Special(tints) => (Inline::Empty, Some(format!("{tints:?}"))),
+            };
+            let foil = match layer.foil {
+                super::FoilType::None => 0,
+                super::FoilType::Standard => 1,
+                super::FoilType::Special => 2,
+            };
+            SlotLayerKey {
+                geometry,
+                tints,
+                special_tints,
+                foil,
+                matrix: layer.matrix.to_cols_array().map(f32::to_bits),
+                uses_block_light: layer.uses_block_light,
+                display: layer.display,
+            }
+        }));
         Self {
             oversized: state.oversized_in_gui,
             layers,
         }
     }
+}
+
+enum ResolvedEntry {
+    Dynamic,
+    Static(Arc<ItemRenderState>),
+}
+
+fn is_cacheable_static_state(state: &ItemRenderState) -> bool {
+    if state.is_empty() || state.animated || state.cit_glint.is_some() {
+        return false;
+    }
+    state.layers.iter().all(|layer| {
+        matches!(
+            (&layer.geometry, &layer.tints),
+            (
+                super::LayerGeometry::Quads(_),
+                super::LayerTints::Owned(_)
+            ) if layer.foil == super::FoilType::None
+                && layer.submit_options == mod_api::SpecialModelSubmitOptions::default()
+        )
+    })
 }
 
 fn is_animated_slot(state: &ItemRenderState) -> bool {
@@ -482,7 +545,8 @@ struct SlotEntry {
     used_this_frame: bool,
 }
 
-/// Vanilla 26.3's `GuiItemAtlas` / `DynamicAtlasAllocator` physical slot tracker per GUI scale.
+/// Vanilla 26.3's `GuiItemAtlas` / `DynamicAtlasAllocator` physical slot tracker per GUI scale,
+/// plus cached static plain-item [`ItemRenderState`]s invalidated along the atlas lifecycle.
 #[derive(Default)]
 pub(crate) struct GuiItemAtlasSlots {
     gui_scale: u32,
@@ -491,6 +555,8 @@ pub(crate) struct GuiItemAtlasSlots {
     storage_size: u32,
     free: Vec<bool>,
     used: HashMap<SlotKey, SlotEntry>,
+    resolved_hdr_on: bool,
+    resolved: HashMap<String, ResolvedEntry>,
 }
 
 impl GuiItemAtlasSlots {
@@ -503,6 +569,46 @@ impl GuiItemAtlasSlots {
         self.free.clear();
         self.free.resize(total, true);
         self.used.clear();
+        self.resolved.clear();
+    }
+
+    pub(crate) fn cached_plain_state(
+        &mut self,
+        item: &str,
+        hdr_on: bool,
+    ) -> Option<Option<Arc<ItemRenderState>>> {
+        if self.resolved_hdr_on != hdr_on {
+            self.resolved.clear();
+            self.resolved_hdr_on = hdr_on;
+        }
+        match self.resolved.get(item) {
+            None => None,
+            Some(ResolvedEntry::Dynamic) => Some(None),
+            Some(ResolvedEntry::Static(state)) => Some(Some(Arc::clone(state))),
+        }
+    }
+
+    pub(crate) fn record_plain_state(
+        &mut self,
+        item: &str,
+        is_static_model: bool,
+        state: ItemRenderState,
+        hdr_on: bool,
+    ) -> Arc<ItemRenderState> {
+        if self.resolved_hdr_on != hdr_on {
+            self.resolved.clear();
+            self.resolved_hdr_on = hdr_on;
+        }
+        let cacheable = is_static_model && is_cacheable_static_state(&state);
+        let state = Arc::new(state);
+        if cacheable {
+            self.resolved
+                .insert(item.to_owned(), ResolvedEntry::Static(Arc::clone(&state)));
+        } else {
+            self.resolved
+                .insert(item.to_owned(), ResolvedEntry::Dynamic);
+        }
+        state
     }
 
     pub(crate) fn end_frame(&mut self) {
@@ -526,23 +632,14 @@ impl GuiItemAtlasSlots {
         gui_scale: f32,
         max_texture_size: u32,
     ) -> (u32, u32) {
-        let key = SlotKey::of(state);
-        self.slot_for_key(&key, is_animated_slot(state), gui_scale, max_texture_size)
-    }
-
-    pub(crate) fn slot_for_key(
-        &mut self,
-        key: &SlotKey,
-        animated: bool,
-        gui_scale: f32,
-        max_texture_size: u32,
-    ) -> (u32, u32) {
         let scale = (gui_scale.round() as u32).max(1);
         if self.gui_scale != scale || self.storage_size == 0 {
             let tex = compute_atlas_texture_size(16 * scale, 1, max_texture_size);
             self.reset(scale, tex);
         }
-        if let Some(entry) = self.used.get_mut(key) {
+        let key = SlotKey::of(state);
+        let animated = is_animated_slot(state);
+        if let Some(entry) = self.used.get_mut(&key) {
             entry.discard_after_frame |= animated;
             entry.used_this_frame = true;
             return (
@@ -595,7 +692,7 @@ impl GuiItemAtlasSlots {
         self.free[idx] = false;
         let index = idx as u32;
         self.used.insert(
-            key.clone(),
+            key,
             SlotEntry {
                 index,
                 discard_after_frame: animated,
@@ -604,175 +701,6 @@ impl GuiItemAtlasSlots {
         );
         (index % self.storage_size, index / self.storage_size)
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct GuiStaticDrawnKey {
-    sprites_ptr: usize,
-    sprites_len: usize,
-    at: [u32; 2],
-    gui_scale: u32,
-}
-
-struct GuiStaticItem {
-    state: Arc<ItemRenderState>,
-    slot_key: SlotKey,
-    oversized_target: bool,
-    drawn: HashMap<GuiStaticDrawnKey, Arc<[crate::hud::HudVertex]>>,
-}
-
-enum GuiStaticEntry {
-    Dynamic,
-    Static(GuiStaticItem),
-}
-
-/// Per-item cache for plain static GUI stacks (default components, zero damage,
-/// no CIT rules): holds the resolved [`ItemRenderState`], precomputed [`SlotKey`],
-/// and position-keyed HUD vertices. Invalidated on resource reload (new
-/// [`ItemRenderer`]), HDR toggle, or GUI scale / atlas change.
-#[derive(Default)]
-pub(crate) struct GuiStaticCache {
-    hdr_on: bool,
-    total_drawn: usize,
-    entries: HashMap<String, GuiStaticEntry>,
-}
-
-fn is_cacheable_static_state(state: &ItemRenderState) -> bool {
-    if state.is_empty() || state.animated || state.cit_glint.is_some() {
-        return false;
-    }
-    state.layers.iter().all(|layer| {
-        matches!(
-            (&layer.geometry, &layer.tints),
-            (
-                super::LayerGeometry::Quads(_),
-                super::LayerTints::Owned(_)
-            ) if layer.foil == super::FoilType::None
-                && layer.submit_options == mod_api::SpecialModelSubmitOptions::default()
-        )
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_cached_plain<H: SpecialHost>(
-    renderer: &ItemRenderer,
-    item: &str,
-    sprites: &HashMap<String, Rect>,
-    make_host: impl FnOnce() -> H,
-    batch: &mut HudBatch,
-    x: f32,
-    y: f32,
-    frame: GlintFrame,
-    hdr_on: bool,
-) -> Option<bool> {
-    let gui_scale = batch.scale.max(1.0);
-    let key = GuiStaticDrawnKey {
-        sprites_ptr: std::ptr::from_ref(sprites) as usize,
-        sprites_len: sprites.len(),
-        at: [x.to_bits(), y.to_bits()],
-        gui_scale: gui_scale.to_bits(),
-    };
-    let state = {
-        let mut cache = renderer.gui_static.lock().ok()?;
-        if cache.hdr_on != hdr_on {
-            cache.entries.clear();
-            cache.total_drawn = 0;
-            cache.hdr_on = hdr_on;
-        }
-        match cache.entries.get(item) {
-            None => return None,
-            Some(GuiStaticEntry::Dynamic) => return Some(false),
-            Some(GuiStaticEntry::Static(entry)) => {
-                if let Some(verts) = entry.drawn.get(&key) {
-                    if !entry.oversized_target {
-                        renderer.gui_item_slot_by_key(&entry.slot_key, false, gui_scale);
-                    }
-                    batch.vertices.extend_from_slice(verts);
-                    return Some(true);
-                }
-                Arc::clone(&entry.state)
-            }
-        }
-    };
-    let host = make_host();
-    let start = batch.vertices.len();
-    draw_now(&state, renderer, sprites, &host, batch, x, y, frame, None);
-    let verts: Arc<[crate::hud::HudVertex]> = batch.vertices[start..].into();
-    if let Ok(mut cache) = renderer.gui_static.lock()
-        && cache.hdr_on == hdr_on
-    {
-        if cache.total_drawn >= DRAWN_LIMIT {
-            for entry in cache.entries.values_mut() {
-                if let GuiStaticEntry::Static(item) = entry {
-                    item.drawn.clear();
-                }
-            }
-            cache.total_drawn = 0;
-        }
-        if let Some(GuiStaticEntry::Static(entry)) = cache.entries.get_mut(item)
-            && entry.drawn.insert(key, verts).is_none()
-        {
-            cache.total_drawn += 1;
-        }
-    }
-    Some(true)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn record_plain(
-    renderer: &ItemRenderer,
-    item: &str,
-    state: ItemRenderState,
-    sprites: &HashMap<String, Rect>,
-    verts: &[crate::hud::HudVertex],
-    x: f32,
-    y: f32,
-    gui_scale: f32,
-    hdr_on: bool,
-) {
-    let is_static = renderer.models.is_static_plain_item(item) && is_cacheable_static_state(&state);
-    let Ok(mut cache) = renderer.gui_static.lock() else {
-        return;
-    };
-    if cache.hdr_on != hdr_on {
-        cache.entries.clear();
-        cache.total_drawn = 0;
-        cache.hdr_on = hdr_on;
-    }
-    if !is_static {
-        cache
-            .entries
-            .insert(item.to_owned(), GuiStaticEntry::Dynamic);
-        return;
-    }
-    if cache.total_drawn >= DRAWN_LIMIT {
-        for entry in cache.entries.values_mut() {
-            if let GuiStaticEntry::Static(item) = entry {
-                item.drawn.clear();
-            }
-        }
-        cache.total_drawn = 0;
-    }
-    let key = GuiStaticDrawnKey {
-        sprites_ptr: std::ptr::from_ref(sprites) as usize,
-        sprites_len: sprites.len(),
-        at: [x.to_bits(), y.to_bits()],
-        gui_scale: gui_scale.max(1.0).to_bits(),
-    };
-    let slot_key = SlotKey::of(&state);
-    let oversized_target = is_oversized_target(&state);
-    let mut drawn = HashMap::new();
-    drawn.insert(key, Arc::from(verts));
-    cache.entries.insert(
-        item.to_owned(),
-        GuiStaticEntry::Static(GuiStaticItem {
-            state: Arc::new(state),
-            slot_key,
-            oversized_target,
-            drawn,
-        }),
-    );
-    cache.total_drawn += 1;
 }
 
 /// Whether `state` uses vanilla's `OversizedItemRenderer` target instead of `GuiItemAtlas`.
@@ -793,6 +721,7 @@ fn gui_target_pose(
     state: &ItemRenderState,
     renderer: &ItemRenderer,
     gui_scale: f32,
+    preallocated_slot: Option<(u32, u32)>,
 ) -> (Mat4, f32, f32, f32, f32) {
     if state.oversized_in_gui {
         let (lo, hi) = state.bounding_box();
@@ -819,7 +748,8 @@ fn gui_target_pose(
             return (pose, rel_x0 as f32, rel_y0 as f32, 0.0, 0.0);
         }
     }
-    let (slot_x, slot_y) = renderer.gui_item_slot(state, gui_scale);
+    let (slot_x, slot_y) =
+        preallocated_slot.unwrap_or_else(|| renderer.gui_item_slot(state, gui_scale));
     let slot_size = 16.0 * gui_scale;
     let slot_left = slot_x as f32 * slot_size;
     let slot_top = slot_y as f32 * slot_size;
@@ -843,10 +773,11 @@ fn draw_now(
     y: f32,
     frame: GlintFrame,
     scissor: Option<[f32; 4]>,
+    preallocated_slot: Option<(u32, u32)>,
 ) {
     let gui_scale = batch.scale.max(1.0);
     let (target_pose, rel_x0, rel_y0, slot_left, slot_top) =
-        gui_target_pose(state, renderer, gui_scale);
+        gui_target_pose(state, renderer, gui_scale, preallocated_slot);
     let mut quads: Vec<ItemQuad> = Vec::new();
     state.submit(renderer, sprites, host, target_pose, &mut quads);
     // Place submitted target-space geometry onto the GUI screen after decal UV3 projection.

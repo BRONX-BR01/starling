@@ -1524,10 +1524,8 @@ fn gui_special_foil_projects_in_slot_and_oversized_target_pose_before_screen_pla
 }
 
 #[test]
-fn gui_static_plain_cache_is_bit_exact_and_invalidates_on_hdr_and_dynamic() {
-    let root = fixture("gui-static-cache");
-    // Add a static plain item (`minecraft:stone`) and a dynamic conditional item (`minecraft:bow`)
-    // so both branches of `ItemModels::is_static_plain_item` are exercised.
+fn gui_drawn_and_atlas_resolved_cache_stay_bit_exact_across_slot_relocation_and_scale_reset() {
+    let root = fixture("gui-atlas-resolved-cache");
     fs::write(
         root.join("items.json"),
         r#"{"minecraft:stone":{"minecraft:item_model":"minecraft:stone"},"minecraft:bow":{"minecraft:item_model":"minecraft:bow"}}"#,
@@ -1561,153 +1559,121 @@ fn gui_static_plain_cache_is_bit_exact_and_invalidates_on_hdr_and_dynamic() {
     assert!(renderer.models.is_static_plain_item("minecraft:stone"));
     assert!(!renderer.models.is_static_plain_item("minecraft:bow"));
 
-    // First draw: cache miss -> resolve + draw + record.
-    let static_state = state(
+    // Record static plain item and verify hit.
+    assert!(
+        renderer
+            .cached_gui_plain_state("minecraft:stone", false)
+            .is_none()
+    );
+    let stone_state = state(
         "minecraft:item/enchanted_book",
         FoilType::None,
         DisplayContext::Gui,
     );
-    let mut ref_a = crate::hud::HudBatch::scratch([640, 360]);
-    ref_a.scale = 2.0;
-    assert_eq!(
-        renderer.draw_cached_gui_plain_item(
-            "minecraft:stone",
-            &sprites,
-            || NoHost,
-            &mut ref_a,
-            10.0,
-            20.0,
-            frame,
-            false,
-        ),
-        None
-    );
-    gui::draw_with_frame(
-        &static_state,
-        &renderer,
-        &sprites,
-        &NoHost,
-        &mut ref_a,
-        10.0,
-        20.0,
-        frame,
-    );
-    assert!(!ref_a.vertices.is_empty());
-    renderer.record_gui_plain_item(
-        "minecraft:stone",
-        static_state,
-        &sprites,
-        &ref_a.vertices,
-        10.0,
-        20.0,
-        ref_a.scale,
-        false,
-    );
+    let recorded = renderer.record_gui_plain_state("minecraft:stone", stone_state, false);
+    let hit = renderer
+        .cached_gui_plain_state("minecraft:stone", false)
+        .flatten()
+        .expect("static plain item must hit resolved cache");
+    assert!(Arc::ptr_eq(&recorded, &hit));
 
-    // Second draw at the same (x, y) and scale: full vertex cache hit, bit-exact.
-    let mut hit_a = crate::hud::HudBatch::scratch([640, 360]);
-    hit_a.scale = 2.0;
-    assert_eq!(
-        renderer.draw_cached_gui_plain_item(
-            "minecraft:stone",
-            &sprites,
-            || NoHost,
-            &mut hit_a,
-            10.0,
-            20.0,
-            frame,
-            false,
-        ),
-        Some(true)
-    );
-    assert_eq!(
-        bytemuck::cast_slice::<_, u8>(&hit_a.vertices),
-        bytemuck::cast_slice::<_, u8>(&ref_a.vertices),
-        "cached plain GUI draw must be bit-exact with draw_with_frame"
-    );
-
-    // Draw at a new (x, y) and new gui_scale: reuses cached state without re-resolving, bit-exact.
-    let ref_state_b = state(
+    // Dynamic item is recorded as Dynamic (`Some(None)`).
+    let bow_state = state(
         "minecraft:item/enchanted_book",
         FoilType::None,
         DisplayContext::Gui,
     );
-    let mut ref_b = crate::hud::HudBatch::scratch([640, 360]);
-    ref_b.scale = 3.0;
-    gui::draw_with_frame(
-        &ref_state_b,
-        &renderer,
-        &sprites,
-        &NoHost,
-        &mut ref_b,
-        120.0,
-        80.0,
-        frame,
-    );
-    let mut hit_b = crate::hud::HudBatch::scratch([640, 360]);
-    hit_b.scale = 3.0;
-    assert_eq!(
-        renderer.draw_cached_gui_plain_item(
-            "minecraft:stone",
-            &sprites,
-            || NoHost,
-            &mut hit_b,
-            120.0,
-            80.0,
-            frame,
-            false,
+    renderer.record_gui_plain_state("minecraft:bow", bow_state, false);
+    assert!(
+        matches!(
+            renderer.cached_gui_plain_state("minecraft:bow", false),
+            Some(None)
         ),
-        Some(true)
-    );
-    assert_eq!(
-        bytemuck::cast_slice::<_, u8>(&hit_b.vertices),
-        bytemuck::cast_slice::<_, u8>(&ref_b.vertices),
-        "position/scale miss on cached state must be bit-exact with draw_with_frame"
+        "dynamic item must be marked Dynamic in resolved cache"
     );
 
-    // Dynamic item (`minecraft:bow`) is recorded as Dynamic and never statically served.
-    let dyn_state = state(
+    // Draw plain + non-plain (foil) items in the same frame, then return to prior scale
+    // after a scale reset (`2.0 -> 3.0 -> 2.0`), verifying bit-exact vertices against fresh renderer.
+    let fresh = renderer.clone_for_tests().unwrap();
+    let foil_state = state(
+        "minecraft:item/enchanted_book",
+        FoilType::Standard,
+        DisplayContext::Gui,
+    );
+    for scale in [2.0_f32, 3.0, 2.0] {
+        let mut batch_cached = crate::hud::HudBatch::scratch([640, 360]);
+        batch_cached.scale = scale;
+        gui::draw_with_frame(
+            &hit,
+            &renderer,
+            &sprites,
+            &NoHost,
+            &mut batch_cached,
+            10.0,
+            20.0,
+            frame,
+        );
+        gui::draw_with_frame(
+            &foil_state,
+            &renderer,
+            &sprites,
+            &NoHost,
+            &mut batch_cached,
+            30.0,
+            20.0,
+            frame,
+        );
+        renderer.end_gui_frame();
+
+        let mut batch_fresh = crate::hud::HudBatch::scratch([640, 360]);
+        batch_fresh.scale = scale;
+        gui::draw_with_frame(
+            &hit,
+            &fresh,
+            &sprites,
+            &NoHost,
+            &mut batch_fresh,
+            10.0,
+            20.0,
+            frame,
+        );
+        gui::draw_with_frame(
+            &foil_state,
+            &fresh,
+            &sprites,
+            &NoHost,
+            &mut batch_fresh,
+            30.0,
+            20.0,
+            frame,
+        );
+        fresh.end_gui_frame();
+
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&batch_cached.vertices),
+            bytemuck::cast_slice::<_, u8>(&batch_fresh.vertices),
+            "plain + non-plain draw at scale={scale} must be bit-exact across scale reset"
+        );
+    }
+
+    // Scale reset clears the atlas's resolved-state cache; HDR toggle also invalidates it.
+    assert!(
+        renderer
+            .cached_gui_plain_state("minecraft:stone", false)
+            .is_none(),
+        "scale reset inside GuiItemAtlasSlots::reset must clear resolved cache"
+    );
+    let stone_state2 = state(
         "minecraft:item/enchanted_book",
         FoilType::None,
         DisplayContext::Gui,
     );
-    renderer.record_gui_plain_item(
-        "minecraft:bow",
-        dyn_state,
-        &sprites,
-        &ref_a.vertices,
-        10.0,
-        20.0,
-        2.0,
-        false,
-    );
-    assert_eq!(
-        renderer.draw_cached_gui_plain_item(
-            "minecraft:bow",
-            &sprites,
-            || NoHost,
-            &mut hit_a,
-            10.0,
-            20.0,
-            frame,
-            false,
-        ),
-        Some(false)
-    );
-
-    // Toggling HDR invalidates the static cache.
-    assert_eq!(
-        renderer.draw_cached_gui_plain_item(
-            "minecraft:stone",
-            &sprites,
-            || NoHost,
-            &mut hit_a,
-            10.0,
-            20.0,
-            frame,
-            true,
-        ),
-        None
+    renderer.record_gui_plain_state("minecraft:stone", stone_state2, false);
+    assert!(
+        renderer
+            .cached_gui_plain_state("minecraft:stone", true)
+            .is_none(),
+        "HDR toggle must invalidate resolved cache"
     );
 
     fs::remove_dir_all(root).ok();
