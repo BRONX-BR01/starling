@@ -1,3 +1,4 @@
+sunrise-client cut_layout::game::native_hooks::base::screen_open_tests::child_screen_lifecycle_parent_stack_veto_hdr_chain_and_first_click lib daily child-process
 sunrise-client cut_layout::game::native_hooks::base::screen_open_tests::mod_screen_open_replaces_vanilla_screens_overlays_and_mod_screens lib daily child-process
 sunrise-client cut_layout::game::client_side::native_hooks_client::base::screen_widgets_tests::button_on_press_state_mutation_keyboard_and_synchronous_transitions lib daily child-process
 sunrise-client cut_layout::game::client_side::native_hooks_client::base::screen_widgets_tests::custom_screen_widget_callbacks_and_per_widget_panic_isolation lib daily child-process

@@ -2306,6 +2306,11 @@ impl OptionsUi {
     pub fn effective_output(&self) -> crate::gfx::EffectiveOutput {
         self.output
     }
+    /// Toggle HDR output active state in tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_test_hdr_active(&mut self, active: bool) {
+        self.output.encoding = active.then_some(crate::gfx::HdrOutput::Pq);
+    }
     /// Start the fullscreen HDR calibration wizard on top of the current options stack.
     /// Returns `false` and leaves the stack unchanged when HDR output is inactive.
     pub fn open_hdr_calibration(&mut self, s: &Settings) -> bool {
@@ -5350,9 +5355,8 @@ mod tests {
         // Every key these pages ask for is in the table; vanilla's own keys (`options.*`,
         // `key.*`: dotted ids without spaces) come from the prepared resources, which this
         // language does not have.
-        // Sunrise Settings holds the graphics screen too, whose values go through the table
-        // as words ("64 Chunks") and whose descriptions are English texts as keys: its own test
-        // covers those (`graphics_ui`). Its `sunrise.*` keys are checked here.
+        // Sunrise Settings hosts shader-pack rows whose names/descriptions come from the pack
+        // or the shell; its `sunrise.*` keys are checked here.
         let s = Settings::default();
         let graphics = || crate::settings_shell::Screen::sheets(&SunriseScreen::default(), &s);
         let de = || lang::Language::load(&[], "de_de");

@@ -1847,6 +1847,9 @@ pub struct ClientState {
     /// Stack of actual parent screens for ordinary child-screen navigation (`OptionsSubScreen` /
     /// `IConfigScreenFactory` / `mod_screen_open_child` / `open_vanilla_screen_child`).
     pub(in crate::game) screen_parent_stack: Vec<ParentScreen>,
+    /// Deferred settings write from a mod screen (matches vanilla `OptionsSubScreen.removed`,
+    /// which saves on screen removal rather than on every slider drag step).
+    pub(in crate::game) mod_settings_dirty: bool,
     /// Meshed sections waiting for an upload budget (Sunrise settings).
     pub(in crate::game::client_side) pending_uploads:
         ClientOnly<Vec<sunrise_client::streaming::MeshUpload>>,
@@ -2322,6 +2325,7 @@ impl ClientState {
             occlusion: wc.occlusion,
             async_particle_culler: wc.async_particle_culler,
             screen_parent_stack: Vec::new(),
+            mod_settings_dirty: false,
             pending_uploads: wc.pending_uploads,
             pending_uploads_merge: wc.pending_uploads_merge,
             client_item_use: wc.client_item_use,

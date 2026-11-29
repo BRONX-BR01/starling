@@ -1031,7 +1031,7 @@ impl Graphics {
                 }
                 "entityCulling" => g.entity_culling = EntityCullingMode::parse(value),
                 "entityCullingPrecheck" => {
-                    g.entity_culling_precheck = number(g.entity_culling_precheck).min(512)
+                    g.entity_culling_precheck = number(g.entity_culling_precheck)
                 }
                 "particleCulling" => g.particle_culling = ParticleCullingMode::parse(value),
                 "leafCulling" => g.leaf_culling = LeafCullingMode::parse(value),
@@ -1060,11 +1060,9 @@ impl Graphics {
                 "blockEntityCacheCopperGolemStatues" => {
                     g.cache_copper_golem_statues = flag(g.cache_copper_golem_statues)
                 }
-                "chunkUpdates" => g.chunk_updates = number(g.chunk_updates).min(512),
-                "uploadBudgetKiB" => g.upload_budget_kib = number(g.upload_budget_kib).min(65536),
-                "textureBudgetMiB" => {
-                    g.texture_budget_mib = number(g.texture_budget_mib).min(16384);
-                }
+                "chunkUpdates" => g.chunk_updates = number(g.chunk_updates),
+                "uploadBudgetKiB" => g.upload_budget_kib = number(g.upload_budget_kib),
+                "textureBudgetMiB" => g.texture_budget_mib = number(g.texture_budget_mib),
                 "sky" => g.sky = flag(g.sky),
                 "fog" => g.fog = flag(g.fog),
                 "weather" => g.weather = flag(g.weather),
@@ -1078,16 +1076,14 @@ impl Graphics {
                         Pacing::Efficient
                     }
                 }
-                "workers" => g.workers = number(g.workers).min(64),
-                "resolutionScale" => g.resolution_scale = number(g.resolution_scale).clamp(50, 200),
+                "workers" => g.workers = number(g.workers),
+                "resolutionScale" => g.resolution_scale = number(g.resolution_scale),
                 "dynamicResolution" => g.dynamic_resolution = flag(g.dynamic_resolution),
-                "targetFps" => g.target_fps = number(g.target_fps).clamp(30, 240),
+                "targetFps" => g.target_fps = number(g.target_fps),
                 "fxaa" => g.fxaa = flag(g.fxaa),
                 "taa" => g.taa = flag(g.taa),
                 "upscaling" => g.upscaling = Upscaling::parse(value),
-                "upscalingSharpness" => {
-                    g.upscaling_sharpness = number(g.upscaling_sharpness).min(100)
-                }
+                "upscalingSharpness" => g.upscaling_sharpness = number(g.upscaling_sharpness),
                 "screenshotQuality" => {
                     g.screenshot_quality = Some(number(0))
                         .filter(|q| SCREENSHOT_QUALITIES.contains(q))
@@ -1099,13 +1095,8 @@ impl Graphics {
                 "hdrPaperWhite" => g.hdr_paper_white = nits_setting(number(g.hdr_paper_white)),
                 "hdrUiNits" => ui_nits = value.parse().ok().map(nits_setting),
                 "hdrUiBrightness" => ui_share = value.parse::<u32>().ok(),
-                "hdrPeak" => {
-                    g.hdr_peak = match number(g.hdr_peak) {
-                        0 => 0,
-                        n => n.clamp(200, 10_000),
-                    }
-                }
-                "hdrBlackLevel" => g.hdr_black_level = number(g.hdr_black_level).min(100),
+                "hdrPeak" => g.hdr_peak = number(g.hdr_peak),
+                "hdrBlackLevel" => g.hdr_black_level = number(g.hdr_black_level),
                 "hdrFailedStart" => g.hdr_failed_start = Some(value.to_owned()),
                 "batteryMode" => g.battery = flag(g.battery),
                 "shadowCache" => g.shadow_cache = flag(g.shadow_cache),
@@ -1154,6 +1145,7 @@ impl Graphics {
             _ => gpu_culling.or(older),
         }
         .unwrap_or(g.gpu_culling);
+        g.normalize();
         g
     }
     pub fn serialize(&self) -> String {

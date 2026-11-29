@@ -267,10 +267,14 @@ fn mount_widgets(
     let [w, h] = size;
     let cx = (w * 0.5).floor();
 
-    // Top tab bar (5 tabs centered above the scrolled list).
-    let tab_w = 78.0;
+    // Top tab bar (5 tabs centered above the scrolled list, shrinking cleanly on 320-wide screens).
     let tab_gap = 4.0;
-    let total_w = Tab::ALL.len() as f32 * tab_w + (Tab::ALL.len() - 1) as f32 * tab_gap;
+    let count = Tab::ALL.len() as f32;
+    let max_tab_w = ((w - 16.0 - (count - 1.0) * tab_gap) / count)
+        .floor()
+        .max(48.0);
+    let tab_w = 78.0_f32.min(max_tab_w);
+    let total_w = count * tab_w + (count - 1.0) * tab_gap;
     let start_x = ((w - total_w) * 0.5).floor();
     for (idx, t) in Tab::ALL.iter().copied().enumerate() {
         let x = start_x + idx as f32 * (tab_w + tab_gap);

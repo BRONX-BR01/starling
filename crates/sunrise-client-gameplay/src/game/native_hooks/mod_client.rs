@@ -373,6 +373,14 @@ impl crate::game::ClientGame<'_> {
         if self.client.screen == Screen::Chat && screen != Screen::Chat {
             self.remove_chat_screen(crate::game::client_side::chat::ChatExit::Interrupted);
         }
+        if self.client.screen == Screen::Mod
+            && screen != Screen::Mod
+            && std::mem::take(&mut self.client.mod_settings_dirty)
+        {
+            self.client
+                .settings
+                .save(&sunrise_gameplay_common::game::options_path());
+        }
         self.client.screen = screen;
         if clear_parents {
             self.client.screen_parent_stack.clear();

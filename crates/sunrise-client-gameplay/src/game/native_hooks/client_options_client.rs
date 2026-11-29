@@ -367,13 +367,13 @@ impl crate::game::ClientGame<'_> {
             dither_changed = true;
         }
         if let Some(v) = change.resolution_scale {
-            s.resolution_scale = u32::from(v.clamp(50, 200));
+            s.resolution_scale = u32::from(v);
         }
         if let Some(v) = change.dynamic_resolution {
             s.dynamic_resolution = v;
         }
         if let Some(v) = change.target_fps {
-            s.target_fps = u32::from(v.clamp(30, 240));
+            s.target_fps = u32::from(v);
         }
         if let Some(aa) = change.antialiasing {
             match aa {
@@ -401,15 +401,10 @@ impl crate::game::ClientGame<'_> {
             };
         }
         if let Some(v) = change.upscaling_sharpness {
-            s.upscaling_sharpness = u32::from(v.clamp(0, 100));
+            s.upscaling_sharpness = u32::from(v);
         }
         if let Some(v) = change.screenshot_quality {
-            s.screenshot_quality = match v {
-                0..=1 => 1,
-                2..=3 => 2,
-                4..=7 => 4,
-                _ => 8,
-            };
+            s.screenshot_quality = u32::from(v);
         }
         if let Some(v) = change.frame_generation {
             s.frame_generation = match v {
@@ -548,9 +543,15 @@ impl crate::game::ClientGame<'_> {
                 self.client.settings.sunrise.dither_cutout_mips,
             );
         }
-        self.client
-            .settings
-            .save(&sunrise_gameplay_common::game::options_path());
+        if self.client.screen == Screen::Mod {
+            // Vanilla `OptionsSubScreen.removed` saves when the screen closes rather than on
+            // every slider drag step.
+            self.client.mod_settings_dirty = true;
+        } else {
+            self.client
+                .settings
+                .save(&sunrise_gameplay_common::game::options_path());
+        }
         self.apply_settings();
         if dither_changed {
             self.reload_packs();
@@ -568,11 +569,18 @@ impl crate::game::ClientGame<'_> {
         } else {
             sunrise_client::options_ui::VANILLA_MAX_RENDER_DISTANCE
         };
-        let s = &mut self.client.settings;
         if let Some(rd) = change.render_distance {
-            s.set_render_distance(i32::from(rd).clamp(2, max_rd));
+            self.client
+                .settings
+                .set_render_distance(i32::from(rd).clamp(2, max_rd));
         }
-        s.save(&sunrise_gameplay_common::game::options_path());
+        if self.client.screen == Screen::Mod {
+            self.client.mod_settings_dirty = true;
+        } else {
+            self.client
+                .settings
+                .save(&sunrise_gameplay_common::game::options_path());
+        }
         self.apply_settings();
     }
 }

@@ -168,6 +168,16 @@ impl crate::game::ClientGame<'_> {
     pub fn mod_screen_open_child(&mut self, mod_id: &str) -> bool {
         self.open_mod_screen_inner(mod_id, true)
     }
+    /// Current parent-screen stack depth (tests only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_parent_stack_len(&self) -> usize {
+        self.client.screen_parent_stack.len()
+    }
+    /// Whether deferred mod settings save is pending (tests only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_mod_settings_dirty(&self) -> bool {
+        self.client.mod_settings_dirty
+    }
     /// Opens vanilla screen `target` as a child of the currently open screen. Only targets with
     /// child-screen return semantics (`VideoSettings`, `HdrCalibration`) are accepted; others
     /// return `false` and leave the caller intact. Refusal or `screen_opening` cancellation
