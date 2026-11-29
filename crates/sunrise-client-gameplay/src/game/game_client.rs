@@ -1168,40 +1168,47 @@ impl crate::game::ClientGame<'_> {
                 }
                 // Mod block entities: their mods draw them (`native_block_entity_submit`),
                 // culled by the eye-visible section filter (ordinary renderers) and the bounds
-                // they give. A world without any (`has_mods`) has none to find among its other
-                // unrendered block entities (furnaces, hoppers...).
-                let radius = self.effective_render_distance();
-                let untemplated = self.untemplated_mod_block_entities(camera);
-                let mods = self
-                    .common
-                    .world
-                    .block_entities
-                    .has_mods()
-                    .then(|| {
-                        r.visible_block_entities(
+                // they give. Vanilla skips any block entity whose type has no registered
+                // `BlockEntityRenderer` (`BlockEntityRenderDispatcher.getRenderer` returns null);
+                // skip the whole pass when no mod block entity or renderer is present, and filter
+                // per state so unrendered mod block entities do no visibility or geometry work.
+                let mod_cracks = if self.common.world.block_entities.has_mods()
+                    && self.has_mod_block_entity_renderers()
+                {
+                    let radius = self.effective_render_distance();
+                    let untemplated = self.untemplated_mod_block_entities(camera);
+                    let distances = self.view_distances();
+                    let mods = r
+                        .visible_block_entities(
                             self.client.settings.chunk_fade as f32,
                             camera,
                             view,
                             radius,
                         )
                         .filter(|((_, state), _)| {
-                            !self.client_res().block_entity_render().renders(*state)
-                        })
-                    })
-                    .into_iter()
-                    .flatten();
-                let untemplated_eye = untemplated.iter().map(|block| {
-                    (
-                        block,
-                        r.block_entity_section_in_eye_view(block.0, camera, view.as_ref(), radius),
+                            distances.renders(*state)
+                                && !self.client_res().block_entity_render().renders(*state)
+                        });
+                    let untemplated_eye = untemplated.iter().map(|block| {
+                        (
+                            block,
+                            r.block_entity_section_in_eye_view(
+                                block.0,
+                                camera,
+                                view.as_ref(),
+                                radius,
+                            ),
+                        )
+                    });
+                    self.mod_block_entity_geometry(
+                        mods.chain(untemplated_eye),
+                        camera,
+                        alpha as f32,
+                        &mut out,
                     )
-                });
-                let mod_cracks = self.mod_block_entity_geometry(
-                    mods.chain(untemplated_eye),
-                    camera,
-                    alpha as f32,
-                    &mut out,
-                );
+                } else {
+                    Vec::new()
+                };
                 self.mark_stage(out.len(), "DESTROY");
                 out.extend(mod_cracks);
                 for &(pos, stage) in &cracks {
