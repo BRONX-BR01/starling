@@ -901,17 +901,24 @@ pub fn has_optional_pack(selected: &[Pack]) -> bool {
 #[derive(Clone, Copy)]
 struct FilteredLeaves(bool);
 
+/// The answer of [`replaces_leaves`], kept on the composed source it was computed for.
+#[derive(Clone, Copy)]
+struct ReplacesLeaves(bool);
+
 /// Whether the active pack layers replace or filter a leaf blockstate, model, texture, metadata or
-/// connected-texture file.
+/// connected-texture file. The answer is computed once per composed source: `apply_settings`
+/// asks on every settings change, and the walk reads and parses each connected-texture file.
 pub fn replaces_leaves(source: &crate::resource_source::ResourceSource) -> bool {
-    if source.cached_get::<FilteredLeaves>().is_some_and(|f| f.0) {
-        return true;
+    if let Some(known) = source.cached_get::<ReplacesLeaves>() {
+        return known.0;
     }
-    source.layers().is_some_and(|layers| {
-        layers
-            .iter()
-            .any(|(name, stack)| layer_affects_leaves(source, layers, name, stack))
-    })
+    let replaces = source.cached_get::<FilteredLeaves>().is_some_and(|f| f.0)
+        || source.layers().is_some_and(|layers| {
+            layers
+                .iter()
+                .any(|(name, stack)| layer_affects_leaves(source, layers, name, stack))
+        });
+    source.cached(|| ReplacesLeaves(replaces)).0
 }
 
 fn split_asset_path(name: &str) -> Option<(&str, &str)> {
