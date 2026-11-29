@@ -73,33 +73,8 @@ pub fn run_daily(
     print!("{stdout}");
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
     assert!(output.status.success(), "{label} {test} failed");
-    assert_ran_one(&stdout, test, label);
-}
-
-/// libtest's own summary of the child: it ran one test, that one, and it passed.
-pub fn assert_ran_one(stdout: &str, test: &str, label: &str) {
-    assert!(
-        stdout.lines().any(|line| line.trim() == "running 1 test"),
-        "{label} {test}: the child ran no test of that name"
-    );
-    assert!(
-        stdout
-            .lines()
-            .any(|line| line.starts_with("test result: ok. 1 passed;")),
-        "{label} {test}: the child's test did not pass"
-    );
-}
-
-/// A child that matched nothing, or failed, fails its wrapper; one that ran and passed doesn't.
-#[test]
-fn a_child_that_ran_no_test_fails_its_wrapper() {
-    let ran = "\nrunning 1 test\ntest pack ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 1.00s\n";
-    assert_ran_one(ran, "pack", "fixture");
-    let none = "\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s\n";
-    for stdout in [none, ""] {
-        let refused = std::panic::catch_unwind(|| assert_ran_one(stdout, "renamed", "fixture"));
-        assert!(refused.is_err(), "{stdout:?} passed");
-    }
+    // The same check the lib's isolated dailies make (`test_process`).
+    sunrise_client_render::test_process::assert_ran_one(&stdout, test, label);
 }
 
 /// The name a test hands its child is its own path, so a rename can't leave a stale one behind.
