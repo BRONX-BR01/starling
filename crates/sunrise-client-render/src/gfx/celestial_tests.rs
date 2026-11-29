@@ -47,32 +47,45 @@ fn draw_as(
     sky: [f32; 3],
     sun_peak: f32,
 ) -> Option<Vec<[f32; 3]>> {
-    let frame = render(
+    let frame = render(Scene {
         body,
         lifted,
         row,
         tier,
         sky,
         sun_peak,
-        super::super::LINEAR_FRAME,
-        true,
-    )?;
+        format: super::super::LINEAR_FRAME,
+        hdr_on: true,
+    })?;
     Some(frame.into_iter().map(|[r, g, b, _]| [r, g, b]).collect())
 }
 
-/// Every texel of `row` as the frame of `format` holds it (colour and alpha), drawn by the
-/// bodies' passes over `sky` with alpha 1, with HDR output on (`hdr_on`) or off.
-#[allow(clippy::too_many_arguments)]
-fn render(
+/// What `render` draws: the quad's body, its texels and tier, the sky under it, the sun's peak, the
+/// frame's format and whether HDR output is on.
+struct Scene<'a> {
     body: CelestialBody,
     lifted: bool,
-    row: &[[u8; 3]],
+    row: &'a [[u8; 3]],
     tier: u8,
     sky: [f32; 3],
     sun_peak: f32,
     format: wgpu::TextureFormat,
     hdr_on: bool,
-) -> Option<Vec<[f32; 4]>> {
+}
+
+/// Every texel of `row` as the frame of `format` holds it (colour and alpha), drawn by the
+/// bodies' passes over `sky` with alpha 1, with HDR output on (`hdr_on`) or off.
+fn render(scene: Scene<'_>) -> Option<Vec<[f32; 4]>> {
+    let Scene {
+        body,
+        lifted,
+        row,
+        tier,
+        sky,
+        sun_peak,
+        format,
+        hdr_on,
+    } = scene;
     // Every celestial test draws through here: hold the GPU test lock before any GPU object
     // exists, so it outlives them all (test_gpu::lock); only CPU data leaves.
     let _gpu = crate::gfx::test_gpu::lock();
@@ -294,26 +307,26 @@ fn the_suns_disc_leaves_the_frame_opaque_without_hdr_output() {
     let row: Vec<_> = RINGS.into_iter().chain(halo).collect();
     for sky in SKIES {
         let (Some(off), Some(on)) = (
-            render(
-                CelestialBody::Sun,
-                false,
-                &row,
-                VERY_BRIGHT,
+            render(Scene {
+                body: CelestialBody::Sun,
+                lifted: false,
+                row: &row,
+                tier: VERY_BRIGHT,
                 sky,
-                S,
+                sun_peak: S,
                 format,
-                false,
-            ),
-            render(
-                CelestialBody::Sun,
-                false,
-                &row,
-                VERY_BRIGHT,
+                hdr_on: false,
+            }),
+            render(Scene {
+                body: CelestialBody::Sun,
+                lifted: false,
+                row: &row,
+                tier: VERY_BRIGHT,
                 sky,
-                S,
+                sun_peak: S,
                 format,
-                true,
-            ),
+                hdr_on: true,
+            }),
         ) else {
             eprintln!("celestial GPU unavailable");
             return;
