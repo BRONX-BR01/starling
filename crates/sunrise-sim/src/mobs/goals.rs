@@ -1810,7 +1810,7 @@ mod breeding_variant_tests {
         // A wolf's voice is drawn from the world's sound-variant table, so its case lends the
         // prepared tables; with none, no voice is drawn and XP would come one draw early (#7034).
         let tables = crate::mobs::variants::VariantTables::load_prepared(
-            &crate::prepared_test_root::prepared_root(&[]),
+            &crate::prepared_test_root::prepared_root(&[&["data/minecraft/wolf_sound_variant"]]),
         );
         assert!(with_test_world(&[], |world, types| {
             for id in [
