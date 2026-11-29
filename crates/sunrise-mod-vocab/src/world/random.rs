@@ -66,6 +66,8 @@ impl RandomDraw<'_> {
 
 /// A mutable host that can lend a level's live `Level.getRandom` stream on its logical side
 /// (`ServerHost`, `ClientHost`, or `HostSide`).
+// no wire: a compile-time bound on `LevelRef::with_random`'s host argument; it only picks the
+// side's backend and never crosses.
 pub trait LevelRandomAccess {
     /// Borrows the active hook host for the duration of a level random draw.
     fn level_random_host(&mut self) -> crate::HostSide<'_>;
