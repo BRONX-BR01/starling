@@ -42,11 +42,11 @@ impl DrawContext for GameDrawContext<'_, '_> {
     }
     #[inline]
     fn item_model(&mut self, item: ItemKey, model: &str, at: [f32; 2], size: f32) -> bool {
-        let Some((item, true)) = self.game.cached_gui_item_key(item) else {
+        let Some((item, true)) = self.game.lookup_gui_item_id(item) else {
             return false;
         };
         self.game
-            .native_item_model(&mut *self.surface, &item, model, at, size)
+            .native_item_model(&mut *self.surface, item, model, at, size)
     }
     #[inline]
     fn quad(&mut self, points: [[f32; 2]; 4], argb: u32) {
@@ -68,7 +68,7 @@ impl DrawContext for GameDrawContext<'_, '_> {
     }
     #[inline]
     fn item(&mut self, item: ItemKey, at: [f32; 2], size: f32) -> bool {
-        let Some((item, true)) = self.game.cached_gui_item_key(item) else {
+        let Some((item, true)) = self.game.lookup_gui_item_id(item) else {
             return false;
         };
         self.game
@@ -128,10 +128,13 @@ impl DrawContext for GameDrawContext<'_, '_> {
     }
     #[inline]
     fn item_stack(&mut self, stack: &ItemStack, at: [f32; 2], size: f32) -> bool {
-        let Some((item, true)) = self.game.cached_gui_item_key(stack.item()) else {
+        let Some((item, true)) = self.game.lookup_gui_item_id(stack.item()) else {
             return false;
         };
-        let Ok(stack) = sunrise_gameplay_common::game::api_values::encode_stack(stack, item) else {
+        let Ok(stack) = self
+            .game
+            .gui_encode_stack(stack, item, self.surface.scale.max(1.0))
+        else {
             return false;
         };
         self.game
@@ -293,10 +296,13 @@ impl DrawContext for GameDrawContext<'_, '_> {
     }
     #[inline]
     fn gui_draw_item_with(&mut self, stack: &ItemStack, at: [f32; 2], text: Option<&str>) {
-        let Some((item, _)) = self.game.cached_gui_item_key(stack.item()) else {
+        let Some((item, _)) = self.game.lookup_gui_item_id(stack.item()) else {
             return;
         };
-        let Ok(stack) = sunrise_gameplay_common::game::api_values::encode_stack(stack, item) else {
+        let Ok(stack) = self
+            .game
+            .gui_encode_stack(stack, item, self.surface.scale.max(1.0))
+        else {
             return;
         };
         self.game

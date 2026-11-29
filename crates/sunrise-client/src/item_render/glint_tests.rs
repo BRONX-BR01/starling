@@ -2178,6 +2178,151 @@ fn gui_memo_8_bounded_by_vanilla_atlas_capacity() {
     fs::remove_dir_all(root).ok();
 }
 
+#[test]
+fn gui_crossing_memo_cow_mutation_clone_eviction_reload_and_zero_damage() {
+    use mod_api::__private::parts_installation::item_key;
+    use sunrise_core::nbt::{Compound, JavaString, Tag};
+
+    struct DyedColorComp;
+    impl mod_api::Component for DyedColorComp {
+        type Value = i32;
+        fn id(&self) -> &str {
+            "minecraft:dyed_color"
+        }
+        fn decode(&self, value: &Tag) -> Option<i32> {
+            match value {
+                Tag::Int(v) => Some(*v),
+                _ => None,
+            }
+        }
+        fn encode(&self, value: i32) -> Tag {
+            Tag::Int(value)
+        }
+    }
+
+    let (root, renderer) = memo_fixture("gui-crossing-memo");
+    renderer
+        .max_texture_size
+        .store(512, std::sync::atomic::Ordering::Relaxed);
+
+    // Build an owned mod_api::ItemStack with a component patch.
+    let key = item_key(1);
+    let mut stack = mod_api::ItemStack::new(key, 1).unwrap();
+    let mut patch = Compound::new();
+    patch.insert(
+        JavaString::from("minecraft:dyed_color"),
+        Tag::Int(0x00FF_0000),
+    );
+    stack.set_components(patch).unwrap();
+
+    let arc1 = Arc::clone(
+        mod_api::__private::item_stack_components_arc(&stack)
+            .expect("stack with patch has Arc<Components>"),
+    );
+    let (_, extra1) = sunrise_items::item_data::decode_components_compound(arc1.as_nbt());
+    assert!(
+        renderer
+            .cached_gui_decoded_patch(&arc1, false, false, 4.0)
+            .is_none()
+    );
+    renderer.record_gui_decoded_patch(&arc1, false, extra1.clone(), false, 4.0);
+    assert_eq!(renderer.gui_decoded_patch_len(), 1);
+    assert_eq!(
+        Arc::strong_count(&arc1),
+        3,
+        "stack + local arc1 + memo guard hold strong refs"
+    );
+
+    // Clone shares the same Arc<Components> and hits the crossing memo.
+    let cloned = stack.clone();
+    let cloned_arc = mod_api::__private::item_stack_components_arc(&cloned).unwrap();
+    assert!(Arc::ptr_eq(&arc1, cloned_arc));
+    let hit = renderer
+        .cached_gui_decoded_patch(cloned_arc, false, false, 4.0)
+        .expect("clone must hit crossing memo");
+    assert_eq!(hit, extra1);
+    assert_eq!(renderer.gui_decoded_patch_hits(), 1);
+
+    // Explicit zero-damage flag stays distinct on the same Arc<Components>.
+    assert!(
+        renderer
+            .cached_gui_decoded_patch(&arc1, true, false, 4.0)
+            .is_none(),
+        "explicit zero-damage must not alias non-explicit-zero entry"
+    );
+    renderer.record_gui_decoded_patch(&arc1, true, extra1.clone(), false, 4.0);
+    assert_eq!(renderer.gui_decoded_patch_len(), 2);
+
+    // Mutating via set / remove / set_components / clear allocates a new Arc (or None)
+    // and misses the old cached entry.
+    stack.set(&DyedColorComp, 0x0000_FF00).unwrap();
+    let arc_set = mod_api::__private::item_stack_components_arc(&stack).unwrap();
+    assert!(!Arc::ptr_eq(&arc1, arc_set));
+    assert!(
+        renderer
+            .cached_gui_decoded_patch(arc_set, false, false, 4.0)
+            .is_none()
+    );
+
+    stack.remove(&DyedColorComp);
+    assert!(mod_api::__private::item_stack_components_arc(&stack).is_none());
+
+    let mut patch2 = Compound::new();
+    patch2.insert(
+        JavaString::from("minecraft:dyed_color"),
+        Tag::Int(0x0000_00FF),
+    );
+    stack.set_components(patch2).unwrap();
+    let arc2 = mod_api::__private::item_stack_components_arc(&stack).unwrap();
+    assert!(!Arc::ptr_eq(&arc1, arc2));
+    assert!(
+        renderer
+            .cached_gui_decoded_patch(arc2, false, false, 4.0)
+            .is_none()
+    );
+
+    stack.set_components(Compound::new()).unwrap();
+    assert!(mod_api::__private::item_stack_components_arc(&stack).is_none());
+
+    // Drop `cloned` so only `arc1` + memo guard remain; verify eviction drops the memo's Arc.
+    drop(cloned);
+    assert_eq!(Arc::strong_count(&arc1), 3); // arc1 + (false) guard + (true) guard
+    for i in 0..80 {
+        let mut s = mod_api::ItemStack::new(key, 1).unwrap();
+        let mut p = Compound::new();
+        p.insert(JavaString::from("minecraft:dyed_color"), Tag::Int(i));
+        s.set_components(p).unwrap();
+        let a = mod_api::__private::item_stack_components_arc(&s).unwrap();
+        renderer.record_gui_decoded_patch(a, false, None, false, 4.0);
+        renderer.end_gui_frame();
+    }
+    assert!(renderer.gui_decoded_patch_len() <= renderer.gui_resolved_capacity());
+    assert_eq!(
+        Arc::strong_count(&arc1),
+        1,
+        "eviction must drop memo's strong Arc<Components>"
+    );
+
+    // Verify dropping ItemRenderer (resource reload) drops all cached Arc<Components>.
+    let mut reload_stack = mod_api::ItemStack::new(key, 1).unwrap();
+    let mut rp = Compound::new();
+    rp.insert(JavaString::from("minecraft:dyed_color"), Tag::Int(0x123456));
+    reload_stack.set_components(rp).unwrap();
+    let reload_arc =
+        Arc::clone(mod_api::__private::item_stack_components_arc(&reload_stack).unwrap());
+    renderer.record_gui_decoded_patch(&reload_arc, false, None, false, 4.0);
+    drop(reload_stack);
+    assert_eq!(Arc::strong_count(&reload_arc), 2);
+    drop(renderer);
+    assert_eq!(
+        Arc::strong_count(&reload_arc),
+        1,
+        "dropping ItemRenderer on reload must release cached Arc<Components>"
+    );
+
+    fs::remove_dir_all(root).ok();
+}
+
 fn glint_witness_26_3() -> Value {
     let path = std::env::var_os("SUNRISE_ITEM_GLINT_WITNESS")
         .map(PathBuf::from)

@@ -1471,7 +1471,7 @@ pub struct ItemRenderer {
     special_generation: Arc<()>,
     /// GUI items already drawn: the HUD vertices of a static item at a GUI position
     /// (`gui::draw`), which are the same every frame it stays there.
-    pub(crate) gui_drawn: Mutex<HashMap<gui::DrawnKey, Arc<[crate::hud::HudVertex]>>>,
+    pub(crate) gui_drawn: Mutex<gui::FastHashMap<gui::DrawnKey, Arc<[crate::hud::HudVertex]>>>,
     /// Vanilla 26.3's `GuiItemAtlas` / `DynamicAtlasAllocator` physical slot assignment.
     pub(crate) gui_item_atlas: Mutex<gui::GuiItemAtlasSlots>,
     max_texture_size: AtomicU32,
@@ -1800,13 +1800,6 @@ impl ItemRenderer {
     /// Whether `stack`'s item model tree (respecting `minecraft:item_model` overrides
     /// and any selected bundle item) is context-free and eligible for GUI resolved-state memoization.
     pub fn is_static_stack(&self, stack: &sunrise_items::items::ItemStack) -> bool {
-        self.is_static_stack_depth(stack, 0)
-    }
-
-    fn is_static_stack_depth(&self, stack: &sunrise_items::items::ItemStack, depth: usize) -> bool {
-        if depth >= 8 {
-            return false;
-        }
         let model_override = match stack
             .extra
             .as_deref()
@@ -1836,9 +1829,57 @@ impl ItemRenderer {
             && extra.bundle_selected.0 >= 0
             && let Some(selected) = extra.bundle_contents.get(extra.bundle_selected.0 as usize)
         {
-            return self.is_static_stack_depth(selected, depth + 1);
+            return self.is_static_stack(selected);
         }
         true
+    }
+
+    /// Look up a previously decoded & validated `StackData` for `arc` (copy-on-write
+    /// `Arc<mod_api::Components>`) in the GUI atlas memo.
+    pub fn cached_gui_decoded_patch(
+        &self,
+        arc: &Arc<mod_api::Components>,
+        explicit_zero_damage: bool,
+        hdr_on: bool,
+        gui_scale: f32,
+    ) -> Option<Option<Box<sunrise_items::item_data::StackData>>> {
+        let max_tex = self.max_texture_size.load(Ordering::Relaxed);
+        self.gui_item_atlas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cached_decoded_patch(arc, explicit_zero_damage, hdr_on, gui_scale, max_tex)
+    }
+
+    /// Record a decoded & validated `StackData` for `arc` into the GUI atlas memo.
+    pub fn record_gui_decoded_patch(
+        &self,
+        arc: &Arc<mod_api::Components>,
+        explicit_zero_damage: bool,
+        extra: Option<Box<sunrise_items::item_data::StackData>>,
+        hdr_on: bool,
+        gui_scale: f32,
+    ) {
+        let max_tex = self.max_texture_size.load(Ordering::Relaxed);
+        self.gui_item_atlas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record_decoded_patch(arc, explicit_zero_damage, extra, hdr_on, gui_scale, max_tex);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn gui_decoded_patch_hits(&self) -> u64 {
+        self.gui_item_atlas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .decoded_patch_hits()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn gui_decoded_patch_len(&self) -> usize {
+        self.gui_item_atlas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .decoded_patch_len()
     }
 
     /// Look up a cached resolved [`ItemRenderState`] and its preallocated `GuiItemAtlas`

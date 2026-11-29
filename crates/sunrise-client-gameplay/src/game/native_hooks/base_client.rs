@@ -379,32 +379,66 @@ impl crate::game::ClientGame<'_> {
     }
     /// Item `item`'s icon (`mymod:machine`) with its top left at `at`,
     /// `size` GUI pixels square (16 in a slot); false for an unknown item.
-    /// Resolve `key` once per loaded resource pack to its canonical item id and whether it
-    /// exists in `self.common.res.items()`, reusing the registry's `Arc<str>` allocation.
-    pub(in crate::game) fn cached_gui_item_key(
+    /// Look up `key`'s canonical item id and whether it exists in `self.common.res.items()`,
+    /// reusing the registry's `Arc<str>` allocation when registered.
+    pub(in crate::game) fn lookup_gui_item_id(
         &self,
         key: mod_api::ItemKey,
     ) -> Option<(Arc<str>, bool)> {
-        let pack_id = Arc::as_ptr(&self.client.client_pack.item_renderer) as usize;
-        let mut cache = self.client.gui_item_key_cache.borrow_mut();
-        if cache.0 != pack_id {
-            cache.1.clear();
-            cache.0 = pack_id;
+        let id = mod_api::__private::item_key_id(key)?;
+        if let Some((canonical, _)) = self.common.res.items().items.get_key_value(id) {
+            Some((Arc::clone(canonical), true))
+        } else {
+            Some((Arc::from(id), false))
         }
-        if let Some(cached) = cache.1.get(&key) {
-            return cached.clone();
-        }
-        let resolved = mod_api::__private::item_key_id(key).map(|id| {
-            if let Some((canonical, _)) = self.common.res.items().items.get_key_value(id) {
-                (Arc::clone(canonical), true)
-            } else {
-                (Arc::from(id), false)
-            }
-        });
-        cache.1.insert(key, resolved.clone());
-        resolved
     }
 
+    /// Encode a `mod_api::ItemStack` for GUI drawing, memoizing decoded & validated
+    /// component patches inside `GuiItemAtlasSlots` keyed on the stack's copy-on-write
+    /// `Arc<Components>` pointer (and explicit zero-damage flag).
+    pub(in crate::game) fn gui_encode_stack(
+        &self,
+        value: &mod_api::ItemStack,
+        item: Arc<str>,
+        gui_scale: f32,
+    ) -> Result<ItemStack, mod_api::StackWriteError> {
+        let explicit_zero_damage = value.damage_component() == Some(0);
+        let Some(arc) = mod_api::__private::item_stack_components_arc(value) else {
+            if !explicit_zero_damage {
+                return Ok(ItemStack {
+                    item,
+                    count: value.count(),
+                    damage: value.damage(),
+                    extra: None,
+                });
+            }
+            return sunrise_gameplay_common::game::api_values::encode_stack(value, item);
+        };
+        let hdr_on = self.client.renderer.0.as_ref().is_some_and(|r| r.hdr_on());
+        let renderer = &self.client.client_pack.item_renderer;
+        if let Some(extra) =
+            renderer.cached_gui_decoded_patch(arc, explicit_zero_damage, hdr_on, gui_scale)
+        {
+            return Ok(ItemStack {
+                item,
+                count: value.count(),
+                damage: value.damage(),
+                extra,
+            });
+        }
+        let stack = sunrise_gameplay_common::game::api_values::encode_stack(value, item)?;
+        renderer.record_gui_decoded_patch(
+            arc,
+            explicit_zero_damage,
+            stack.extra.clone(),
+            hdr_on,
+            gui_scale,
+        );
+        Ok(stack)
+    }
+
+    /// Item `item`'s icon drawn at `at`, `size` GUI pixels square, when the caller has
+    /// already verified `item` exists in `self.common.res.items()`.
     pub(in crate::game) fn native_item_registered(
         &self,
         batch: &mut HudBatch,
@@ -456,26 +490,27 @@ impl crate::game::ClientGame<'_> {
         self.fire_item_decorations(stack, x, y, draw);
     }
     /// Item `item`'s icon drawn with model `model` (`minecraft:paper` as
-    /// `mymod:wheel_icon`, an `item_model` of a content mod's), as `native_item`
-    /// draws one; false for an unknown item.
+    /// `mymod:wheel_icon`, an `item_model` of a content mod's), as `native_item_registered`
+    /// draws one, when the caller has already verified `item` exists in `self.common.res.items()`.
     pub(in crate::game) fn native_item_model(
         &self,
         batch: &mut HudBatch,
-        item: &str,
+        item: Arc<str>,
         model: &str,
         at: [f32; 2],
         size: f32,
     ) -> bool {
-        if self.common.res.items().get(item).is_none() {
-            return false;
-        }
-        let mut stack = ItemStack::new(item, 1);
         let mut data = sunrise_items::item_data::StackData::default();
         data.set_other(
             "minecraft:item_model",
             Some(sunrise_core::nbt::Tag::String(model.into())),
         );
-        stack.extra = Some(Box::new(data));
+        let stack = ItemStack {
+            item,
+            count: 1,
+            damage: 0,
+            extra: Some(Box::new(data)),
+        };
         let start = batch.vertices.len();
         self.draw_item_model(batch, &stack, at[0], at[1], 0);
         // Intentional: skipping `scale_since` at 16px is the exact path (avoids 1-ULP pivot

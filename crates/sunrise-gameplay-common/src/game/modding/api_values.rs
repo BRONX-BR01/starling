@@ -1033,14 +1033,6 @@ pub fn stack_value(value: &ApiStack) -> Result<EngineStack, StackWriteError> {
 }
 
 pub fn encode_stack(value: &ApiStack, item: Arc<str>) -> Result<EngineStack, StackWriteError> {
-    if value.components().is_none() && value.damage_component() != Some(0) {
-        return Ok(EngineStack {
-            item,
-            count: value.count(),
-            damage: value.damage(),
-            extra: None,
-        });
-    }
     let stack = decode_stack_record(value, item);
     // Check the original override even if its value failed to decode.
     let patch = value.components().map(|patch| patch.as_nbt());

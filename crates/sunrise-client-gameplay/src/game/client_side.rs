@@ -1459,10 +1459,6 @@ pub struct ClientState {
             sunrise_assets::item_model::LevelState,
         )>,
     >,
-    /// `mod_api::ItemKey` -> `(canonical item id, registered in Items)` cache for GUI
-    /// draw calls, keyed by the active `ItemRenderer` address so resource reload clears it.
-    pub(in crate::game) gui_item_key_cache:
-        std::cell::RefCell<(usize, HashMap<mod_api::ItemKey, Option<(Arc<str>, bool)>>)>,
     /// Frames drawn with the player in the world, for `--world-frames`.
     pub(in crate::game::client_side) world_frames: u64,
     pub(in crate::game::client_side) fps: f32,
@@ -2125,7 +2121,6 @@ impl ClientState {
             mod_view_distances: Default::default(),
             block_entity_reach: Default::default(),
             item_level_cache: Default::default(),
-            gui_item_key_cache: Default::default(),
             world_frames: 0,
             fps: 0.0,
             fps_frames: 0,

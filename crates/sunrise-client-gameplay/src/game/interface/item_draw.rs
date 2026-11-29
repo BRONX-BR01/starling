@@ -790,6 +790,9 @@ impl crate::game::ClientGame<'_> {
             && &*stack.item != "minecraft:air"
             && self.client.client_pack.item_renderer.cit.is_none()
     }
+    fn is_gui_memo_recordable(&self, stack: &ItemStack) -> bool {
+        !self.has_foil(stack) && self.client.client_pack.item_renderer.is_static_stack(stack)
+    }
     fn try_draw_cached_gui_item_model(
         &self,
         batch: &mut HudBatch,
@@ -849,17 +852,37 @@ impl crate::game::ClientGame<'_> {
             } else {
                 None
             };
-            let cached = cached.unwrap_or_else(|| {
-                let state = self.resolve_item(stack, DisplayContext::Gui, opts.owner, seed);
-                renderer.record_gui_resolved_state(key, state)
-            });
+            if let Some(cached) = cached {
+                item_render::gui::draw_with_frame_and_slot(
+                    &cached.state,
+                    &env,
+                    batch,
+                    [x, y],
+                    self.client.glint_frame,
+                    Some(cached.preallocated_slot),
+                );
+                return;
+            }
+            let state = self.resolve_item(stack, DisplayContext::Gui, opts.owner, seed);
+            if self.is_gui_memo_recordable(stack) {
+                let cached = renderer.record_gui_resolved_state(key, state);
+                item_render::gui::draw_with_frame_and_slot(
+                    &cached.state,
+                    &env,
+                    batch,
+                    [x, y],
+                    self.client.glint_frame,
+                    Some(cached.preallocated_slot),
+                );
+                return;
+            }
             item_render::gui::draw_with_frame_and_slot(
-                &cached.state,
+                &state,
                 &env,
                 batch,
                 [x, y],
                 self.client.glint_frame,
-                Some(cached.preallocated_slot),
+                None,
             );
             return;
         }
