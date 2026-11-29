@@ -146,6 +146,18 @@ impl ServerGame<'_> {
                 return true;
             }
         }
+        // This game's own player while a guest's turn holds its place: the turn keeps its rider
+        // link in the displaced frame (a guest's frame carries the guest's UUID, the window
+        // player's none), and its place stays in `riding_order`.
+        for frame in self.server.lan_displaced_players.0.iter() {
+            if frame.uuid.is_none()
+                && frame.riding == Some(vehicle)
+                && let Some(body) = &frame.body
+                && matches(self.server.riding_order, body.entity_id as u32)
+            {
+                return true;
+            }
+        }
         // An unlisted acting guest goes first. This game's own player keeps its seat order.
         self.riding_player().is_some_and(|(me, place)| {
             !acting_listed
@@ -174,6 +186,11 @@ impl ServerGame<'_> {
             .find(|g| g.entity_id as u32 == rider)
         {
             return guest.vehicle;
+        }
+        if let Some(frame) = self.server.lan_displaced_players.0.iter().find(|f| {
+            f.uuid.is_none() && f.body.as_ref().is_some_and(|b| b.entity_id as u32 == rider)
+        }) {
+            return frame.riding;
         }
         self.vehicle_of_any(rider)
     }
