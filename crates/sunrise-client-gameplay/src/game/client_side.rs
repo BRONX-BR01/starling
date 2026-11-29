@@ -1,4 +1,7 @@
 //! Client-owned fields of [`super::Game`].
+
+#[cfg(feature = "parity-fixtures")]
+include!(concat!(env!("OUT_DIR"), "/parity_fixtures.rs"));
 use crate::game::{ConstructInit, client_side};
 use {crate::game::*, sunrise_gameplay_common::game::*};
 
@@ -364,6 +367,9 @@ mod native_chunk_snapshot_client_tests;
 #[path = "modding/native_claimed_items.rs"]
 pub(in crate::game) mod native_claimed_items;
 #[cfg(feature = "client")]
+#[path = "interface/native_client_input.rs"]
+pub(in crate::game) mod native_client_input;
+#[cfg(feature = "client")]
 #[path = "modding/native_client_particles.rs"]
 pub(in crate::game) mod native_client_particles;
 #[cfg(feature = "client")]
@@ -429,6 +435,8 @@ pub(in crate::game) mod native_render_hooks;
 #[cfg(all(test, feature = "client"))]
 #[path = "modding/native_render_hooks_tests.rs"]
 mod native_render_hooks_tests;
+#[path = "modding/native_render_state_modifiers.rs"]
+pub mod native_render_state_modifiers;
 #[cfg(feature = "client")]
 #[path = "modding/native_section_dirty.rs"]
 pub(in crate::game) mod native_section_dirty;
@@ -570,18 +578,6 @@ pub(in crate::game) mod pack_clouds_frame_tests;
 pub(in crate::game) mod pack_sources_tests;
 #[path = "world/packs/mod.rs"]
 pub mod packs;
-#[cfg(feature = "client")]
-#[path = "interface/pad/mod.rs"]
-pub mod pad;
-#[cfg(feature = "client")]
-#[path = "interface/pad_actions.rs"]
-pub(in crate::game) mod pad_actions;
-#[cfg(feature = "client")]
-#[path = "interface/pad_craft.rs"]
-pub(in crate::game) mod pad_craft;
-#[cfg(feature = "client")]
-#[path = "interface/pad_menu.rs"]
-pub(in crate::game) mod pad_menu;
 #[cfg(feature = "client")]
 #[path = "entities/paintings_client.rs"]
 pub(in crate::game) mod paintings_client;
@@ -1192,6 +1188,9 @@ pub struct ClientState {
     pub agent: agent::Agent,
     /// Connected to a server: the world comes from the network (game/network/remote/mod.rs).
     pub remote: Option<remote_client::Remote>,
+    /// The packet's entity type, available to the constructor's size callback.
+    pub(in crate::game) constructing_size_kind:
+        Option<(mod_api::EntityRef, Option<mod_api::EntityTypeKey>)>,
     /// The current connection came from Realms (retained for reconnect).
     pub(in crate::game::client_side) realm_session: bool,
     /// The current connection came from the LAN list (`ServerData.isLan`).
@@ -1323,8 +1322,8 @@ pub struct ClientState {
     pub(in crate::game) pointer_grab_request: std::cell::Cell<Option<bool>>,
     /// Files dropped on the window in this event-loop pass, in the order winit gave them (one event each), kept only while a mod listens to `screen_files_dropped`; the pass's `idle` fires them as one list, as vanilla's `MouseHandler.onDrop` hands `Screen.onFilesDrop`.
     pub(in crate::game) dropped_files: Vec<std::path::PathBuf>,
-    /// Controller connection notices.
-    pub controller_notice: sunrise_client::controller_notice::NoticeSlot,
+    /// Whether a queued `key.drop` click was pressed with Control held (e.g. a fast tap or injected Ctrl+Q).
+    pub(in crate::game::client_side) drop_stack_queued: bool,
     pub focused: bool,
     /// The pointer is over the window, as the window system last told (its enter and leave events, or a move inside it).
     pub(in crate::game) window_hovered: bool,
@@ -1340,6 +1339,11 @@ pub struct ClientState {
     pub(in crate::game::client_side) focus_after_run: Option<bool>,
     /// Whether the window currently accepts input method events.
     pub(in crate::game::client_side) ime_allowed: bool,
+    /// Whether a client mod asked to hide the operating-system cursor while ungrabbed.
+    pub(in crate::game::client_side) os_cursor_hidden: bool,
+    /// True while a mod's synthetic input injection (`inject_key`, `inject_char`, `inject_scroll`)
+    /// is dispatching so device-input mod hooks do not mistake synthetic input for physical input.
+    pub(in crate::game) synthetic_input: std::cell::Cell<bool>,
     /// The character of the key held down, for the input method's echo of it.
     pub(in crate::game::client_side) held_key_text: ime::HeldKeyText,
     /// The candidate window's area last given to the window, in pixels.
@@ -1737,6 +1741,8 @@ pub struct ClientState {
     /// screen in front drops it, as `Gui.setScreen` drops the focus of the
     /// screen it leaves (`Screen.clearFocus`).
     pub(in crate::game::client_side) focus_screen: u64,
+    /// Vanilla keyboard focus navigation state (`menu_focus`), independent of controllers.
+    pub menu_focus: menu_focus::MenuFocus,
     pub(in crate::game::client_side) gamemode_switcher:
         Option<sunrise_client::game_mode_switcher::GameModeSwitcher>,
     /// Select All in the append-only text fields.
@@ -1799,8 +1805,6 @@ pub struct ClientState {
     /// the game's own draws during the call go through it (`with_lent_level_random`).
     pub lent_level_random:
         ClientOnly<Option<std::rc::Rc<std::cell::RefCell<mod_api::LegacyRandomSource>>>>,
-    /// Controllers (Sunrise's own).
-    pub pad: ClientShared<pad::Pads>,
     /// Mod screens' living scenes, per mod and clock id (game/modding/native_scene_live.rs).
     pub live_scenes: ClientOnly<std::cell::RefCell<native_scene_live::LiveScenes>>,
     /// The shader pack's state and bound mod pipeline slots as the latest frame's render callbacks read them, set before `Renderer::render` takes `self.renderer` away (`ClientOptionsClientHost::shader_pack_state`, `RenderAssets::pipeline_pack_bound`).
@@ -1843,6 +1847,10 @@ pub struct ClientState {
     pub client_item_use: ClientShared<Option<native_claimed_items::ActiveClientItemUse>>,
     /// The open mod screen came from the Mods screen's Config (`IConfigScreenFactory`'s `parent`): closing it returns to Options > Mods.
     pub(in crate::game) native_mod_screen_parent: bool,
+    /// The server menu (its window id and `ClientMenu` generation) the open mod screen was
+    /// opened over with `mod_screen_open_over_menu`: the menu stays open under it, and closing
+    /// it returns to that menu's container screen (`Minecraft.setScreen(parent)`).
+    pub(in crate::game) native_mod_screen_menu: Option<(i32, u64)>,
     /// Meshed sections waiting for an upload budget (Sunrise settings).
     pub(in crate::game::client_side) pending_uploads:
         ClientOnly<Vec<sunrise_client::streaming::MeshUpload>>,
@@ -1928,6 +1936,12 @@ impl ClientState {
         &self.debug_keys
     }
 
+    /// The server menu (window id, `ClientMenu` generation) the open mod screen was opened over.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_native_mod_screen_menu(&self) -> Option<(i32, u64)> {
+        self.native_mod_screen_menu
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_tick_debug_keys(
         &mut self,
@@ -1980,6 +1994,7 @@ impl ClientState {
             native_leave: None,
             agent: agent::Agent::default(),
             remote: None,
+            constructing_size_kind: None,
             realm_session: false,
             lan_session: false,
             integrated: None,
@@ -2047,7 +2062,7 @@ impl ClientState {
             screen_grab: false,
             pointer_grab_request: std::cell::Cell::new(None),
             dropped_files: Vec::new(),
-            controller_notice: Default::default(),
+            drop_stack_queued: false,
             focused: true,
             window_hovered: false,
             window_occluded: false,
@@ -2055,6 +2070,8 @@ impl ClientState {
             unclaimed_modifiers: None,
             focus_after_run: None,
             ime_allowed: false,
+            os_cursor_hidden: false,
+            synthetic_input: std::cell::Cell::new(false),
             held_key_text: Default::default(),
             ime_area: None,
             focus_lost: None,
@@ -2255,6 +2272,7 @@ impl ClientState {
             pause_focus: None,
             death_focus: None,
             focus_screen: 0,
+            menu_focus: Default::default(),
             gamemode_switcher: None,
             text_selection: Default::default(),
             client_quit: std::cell::Cell::new(saving::ClientQuit::Running),
@@ -2289,7 +2307,6 @@ impl ClientState {
             renderer: wr.renderer,
             skin_models: wc.skin_models,
             lent_level_random: wc.lent_level_random,
-            pad: wc.pad,
             live_scenes: wc.live_scenes,
             pack_frame_state: std::cell::Cell::new(None),
             pack_frame_slots: Default::default(),
@@ -2317,6 +2334,7 @@ impl ClientState {
             occlusion: wc.occlusion,
             async_particle_culler: wc.async_particle_culler,
             native_mod_screen_parent: false,
+            native_mod_screen_menu: None,
             pending_uploads: wc.pending_uploads,
             pending_uploads_merge: wc.pending_uploads_merge,
             client_item_use: wc.client_item_use,
@@ -2502,6 +2520,10 @@ pub mod test_key_codes {
 #[cfg(any(test, feature = "client"))]
 #[path = "interface/key_focus.rs"]
 pub(in crate::game) mod key_focus;
+
+#[cfg(feature = "client")]
+#[path = "interface/menu_focus.rs"]
+pub(in crate::game) mod menu_focus;
 
 #[cfg(feature = "client")]
 impl crate::game::ClientGame<'_> {
