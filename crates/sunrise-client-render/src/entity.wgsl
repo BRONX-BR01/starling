@@ -214,6 +214,9 @@ struct CloudOut {
 }
 @fragment fn fs_cloud_plain(in: CloudOut) -> @location(0) vec4<f32> {
     let a = in.color.a * (1.0 - linear_fog(in.fog_distance, 0.0, globals.fog_ends.y));
+    if HDR_WRITE_LIGHT && globals.hdr_light.w != 0.0 {
+        return vec4(hdr_written(in.color.rgb, 1.0, globals.hdr_settings, globals.hdr_gains), a);
+    }
     return frame_stored(vec4(in.color.rgb, a));
 }
 @fragment fn fs_hdr_cloud_mark_plain(in: CloudOut) -> @location(0) vec4<f32> {

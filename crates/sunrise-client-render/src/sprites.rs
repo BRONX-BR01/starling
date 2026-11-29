@@ -1900,7 +1900,17 @@ mod tests {
             }
             out
         };
-        for (src_side, dst_w, dst_h) in [(16, 16, 16), (16, 64, 64), (4, 8, 12), (4, 6, 10)] {
+        for (src_side, dst_w, dst_h) in [
+            (1, 1, 1),
+            (1, 5, 7),
+            (3, 5, 7),
+            (8, 4, 16),
+            (16, 16, 16),
+            (16, 64, 64),
+            (16, 10, 24),
+            (4, 8, 12),
+            (4, 6, 10),
+        ] {
             let animation = test_animation(src_side, 0);
             let got = animation.resized_pixels(1, dst_w, dst_h).unwrap();
             let expected = reference(animation.pixels(1), dst_w as usize, dst_h as usize);

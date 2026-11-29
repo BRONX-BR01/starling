@@ -249,6 +249,12 @@ impl Input<'_> {
 
 /// Edge length of a frustum-culling tile, in cloud cells (`16 * 12 = 192` blocks).
 const TILE_CELLS: i32 = 16;
+/// Shift so tile `(0, 0)` spans `[-6, +10)` in both axes, centering the camera's
+/// `[0, SNAP_CELLS)` snapped-origin window with 6 cells of margin to every tile
+/// boundary. Every ray from inside `[0, 4) × [0, 4)` therefore crosses tile
+/// boundaries in strictly ascending `|tx| + |tz|` ring order, matching vanilla's
+/// nearest-first cell order along every ray.
+const TILE_OFFSET: i32 = (TILE_CELLS - SNAP_CELLS as i32) / 2;
 
 #[derive(Clone, Copy, Debug)]
 struct TileLayout {
@@ -471,8 +477,8 @@ impl Mesh {
         let mut buckets: std::collections::BTreeMap<(i32, i32, i32), Vec<(i32, i32)>> =
             std::collections::BTreeMap::new();
         for (dx, dz) in self::cells(radius) {
-            let tx = dx.div_euclid(TILE_CELLS);
-            let tz = dz.div_euclid(TILE_CELLS);
+            let tx = (dx + TILE_OFFSET).div_euclid(TILE_CELLS);
+            let tz = (dz + TILE_OFFSET).div_euclid(TILE_CELLS);
             let ring = tx.abs() + tz.abs();
             buckets.entry((ring, tx, tz)).or_default().push((dx, dz));
         }
@@ -510,20 +516,11 @@ impl Mesh {
         out: &mut Vec<std::ops::Range<u32>>,
     ) {
         out.clear();
-        const PAD: f32 = 0.5;
-        let min_y = offset[1] - PAD;
-        let max_y = offset[1] + 4.0 + PAD;
+        let min_y = offset[1];
+        let max_y = offset[1] + 4.0;
         for tile in &self.tiles {
-            let min = glam::Vec3::new(
-                tile.min_x + offset[0] - PAD,
-                min_y,
-                tile.min_z + offset[2] - PAD,
-            );
-            let max = glam::Vec3::new(
-                tile.max_x + offset[0] + PAD,
-                max_y,
-                tile.max_z + offset[2] + PAD,
-            );
+            let min = glam::Vec3::new(tile.min_x + offset[0], min_y, tile.min_z + offset[2]);
+            let max = glam::Vec3::new(tile.max_x + offset[0], max_y, tile.max_z + offset[2]);
             if !frustum.intersects(min, max) {
                 continue;
             }
@@ -1041,5 +1038,177 @@ mod tests {
             visible_indices < total_indices / 2,
             "expected >50% of cloud indices culled, kept {visible_indices}/{total_indices}"
         );
+
+        // Every individual quad whose shifted AABB intersects the frustum must be
+        // included in `visible_ranges` (zero false culls).
+        let off = glam::Vec3::from_array(uniform.offset());
+        let mut kept = vec![false; total_quads as usize];
+        for r in &ranges {
+            assert_eq!(r.start % 6, 0);
+            assert_eq!(r.end % 6, 0);
+            for q in (r.start / 6)..(r.end / 6) {
+                kept[q as usize] = true;
+            }
+        }
+        for (q, quad) in mesh.vertices.as_chunks::<4>().0.iter().enumerate() {
+            let mut qmin = glam::Vec3::splat(f32::INFINITY);
+            let mut qmax = glam::Vec3::splat(f32::NEG_INFINITY);
+            for v in quad {
+                let p = glam::Vec3::from_array(v.pos) + off;
+                qmin = qmin.min(p);
+                qmax = qmax.max(p);
+            }
+            if frustum.intersects(qmin, qmax) {
+                assert!(kept[q], "visible quad {q} ({qmin:?}..{qmax:?}) was culled");
+            }
+        }
+    }
+
+    #[test]
+    fn tiled_cloud_draw_order_matches_vanilla_along_every_ray() {
+        // Checkerboard-plus-stripes cloud texture so adjacent cells have distinct
+        // exterior side faces that overlap along shallow rays.
+        let mut cells_tex = vec![false; 32 * 32];
+        for z in 0..32 {
+            for x in 0..32 {
+                cells_tex[z * 32 + x] = ((x + z) & 1 == 0) || (x % 5 == 0);
+            }
+        }
+        let texture = (32u32, 32u32, cells_tex);
+        let filled =
+            |cx: i64, cz: i64| texture.2[(cz.rem_euclid(32) * 32 + cx.rem_euclid(32)) as usize];
+
+        // Ray-quad intersection (double-sided for fast, front-facing for fancy, matching
+        // GPU CCW back-face culling with vertex order p0,p1,p2 / p0,p2,p3).
+        let ray_hit_quad =
+            |dir: glam::Vec3, quad: &[crate::mesher::Vertex; 4], off: glam::Vec3| -> Option<f32> {
+                let p0 = glam::Vec3::from_array(quad[0].pos) + off;
+                let p1 = glam::Vec3::from_array(quad[1].pos) + off;
+                let p2 = glam::Vec3::from_array(quad[2].pos) + off;
+                let p3 = glam::Vec3::from_array(quad[3].pos) + off;
+                let tri = |a: glam::Vec3, b: glam::Vec3, c: glam::Vec3| -> Option<f32> {
+                    let e1 = b - a;
+                    let e2 = c - a;
+                    let h = dir.cross(e2);
+                    let det = e1.dot(h);
+                    if det.abs() < 1e-7 {
+                        return None;
+                    }
+                    let inv = 1.0 / det;
+                    let s = -a;
+                    let u = inv * s.dot(h);
+                    if !(0.0..=1.0).contains(&u) {
+                        return None;
+                    }
+                    let q = s.cross(e1);
+                    let v = inv * dir.dot(q);
+                    if v < 0.0 || u + v > 1.0 {
+                        return None;
+                    }
+                    let t = inv * e2.dot(q);
+                    (t > 1e-4).then_some(t)
+                };
+                tri(p0, p1, p2).or_else(|| tri(p0, p2, p3))
+            };
+
+        // Software depth-buffered alpha blend matching the classic cloud pipeline
+        // (`depth_write: true`, `depth_compare: GreaterEqual` in reversed-Z, i.e. nearer
+        // `t` passes and overwrites depth).
+        let trace_ray = |dir: glam::Vec3,
+                         verts: &[crate::mesher::Vertex],
+                         off: glam::Vec3,
+                         colors: &[[f32; 4]; 4]|
+         -> [f32; 3] {
+            let mut best_t = f32::INFINITY;
+            let mut rgb = [0.2f32, 0.4, 0.8];
+            for quad in verts.as_chunks::<4>().0 {
+                if let Some(t) = ray_hit_quad(dir, quad, off)
+                    && t <= best_t + 1e-5
+                {
+                    best_t = t;
+                    let c = colors[quad[0].light as usize];
+                    let a = c[3];
+                    for i in 0..3 {
+                        rgb[i] = c[i] * a + rgb[i] * (1.0 - a);
+                    }
+                }
+            }
+            rgb
+        };
+
+        // Test camera positions across the full [0, SNAP_CELLS) window (including right
+        // at snap boundaries and both below and inside the cloud layer).
+        for &(cam_x, cam_y, cam_z) in &[
+            (0.05, 185.0, 0.05),
+            (47.95, 185.0, 0.05),
+            (47.95, 185.0, 47.95),
+            (24.0, 194.0, 24.0),
+            (47.95, 202.0, 12.0),
+        ] {
+            let input = Input {
+                texture: &texture,
+                uv: [0.5, 0.5],
+                camera: glam::DVec3::new(cam_x, cam_y, cam_z),
+                time: 0,
+                partial_tick: 0.0,
+                range: 16,
+                fast: false,
+                color: [1.0, 1.0, 1.0, 0.8],
+                height: CLOUD_HEIGHT,
+            };
+            let mut mesh = Mesh::default();
+            let (_, uniform) = mesh.prepare(&input);
+            let (key, _) = input.state(SNAP_CELLS);
+            let off = glam::Vec3::from_array(uniform.offset());
+
+            // Build untiled vanilla cell-ring reference with the exact same MeshKey.
+            let mut vanilla_verts = Vec::new();
+            for (dx, dz) in self::cells(key.radius) {
+                let (cx, cz) = (key.cell_x + i64::from(dx), key.cell_z + i64::from(dz));
+                if !filled(cx, cz) {
+                    continue;
+                }
+                let mask = face_mask(
+                    dx - key.sub_x,
+                    dz - key.sub_z,
+                    uniform.offset[1],
+                    [
+                        !filled(cx, cz - 1),
+                        !filled(cx, cz + 1),
+                        !filled(cx - 1, cz),
+                        !filled(cx + 1, cz),
+                    ],
+                );
+                emit_faces(
+                    &mut vanilla_verts,
+                    mask,
+                    dx as f32 * 12.0,
+                    dz as f32 * 12.0,
+                    input.uv,
+                );
+            }
+
+            let y_dirs: &[f32] = if cam_y < f64::from(CLOUD_HEIGHT) {
+                &[0.03, 0.08, 0.25]
+            } else if cam_y > f64::from(CLOUD_HEIGHT) + 4.0 {
+                &[-0.03, -0.08, -0.25]
+            } else {
+                &[-0.02, 0.0, 0.02]
+            };
+            for &dy in y_dirs {
+                for deg in (0..360).step_by(15) {
+                    let rad = (deg as f32).to_radians();
+                    let dir = glam::Vec3::new(rad.cos(), dy, rad.sin()).normalize();
+                    let got = trace_ray(dir, &mesh.vertices, off, &uniform.colors);
+                    let want = trace_ray(dir, &vanilla_verts, off, &uniform.colors);
+                    for c in 0..3 {
+                        assert!(
+                            (got[c] - want[c]).abs() < 1e-5,
+                            "cam ({cam_x},{cam_y},{cam_z}) deg={deg} dy={dy}: got {got:?} != vanilla {want:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
