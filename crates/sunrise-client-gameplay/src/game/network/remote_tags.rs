@@ -236,15 +236,16 @@ impl ClientGame<'_> {
             let Some(r) = self.client.remote.as_ref() else {
                 return;
             };
-            let Some(raw_tags) = r.registries.tags.get("minecraft:block") else {
-                return;
-            };
             let names = SyncedNames {
                 builtin: &r.builtin,
                 dynamic: &r.registries,
             };
-            raw_tags
-                .iter()
+            // A server that sends no block tags gives every tag no members.
+            r.registries
+                .tags
+                .get("minecraft:block")
+                .into_iter()
+                .flatten()
                 .map(|(tag, ids)| {
                     let members = ids
                         .iter()
