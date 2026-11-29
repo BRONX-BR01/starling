@@ -1065,8 +1065,8 @@ impl Chunk {
     /// [`Self::prime`] for column `i` alone.
     fn column_height(&self, i: usize, counts: impl Fn(u32) -> bool) -> i16 {
         for (s, section) in self.sections.iter().enumerate().rev() {
-            if let Some(v) = section.blocks.uniform() {
-                if counts(v) {
+            if section.blocks.palette_len() == 1 {
+                if counts(section.blocks.get(0)) {
                     return (self.min_y + s as i32 * 16 + 16) as i16;
                 }
                 continue;
@@ -1093,8 +1093,8 @@ impl Chunk {
                 break;
             }
             let base = self.min_y + s as i32 * 16;
-            if let Some(v) = section.blocks.uniform() {
-                if counts(v) {
+            if section.blocks.palette_len() == 1 {
+                if counts(section.blocks.get(0)) {
                     let top = (base + 16) as i16;
                     for (w, bits) in remaining.iter_mut().enumerate() {
                         let mut b = *bits;
@@ -1109,7 +1109,7 @@ impl Chunk {
                 }
                 continue;
             }
-            if !section.blocks.maybe_has(&counts) {
+            if !section.blocks.is_global() && !section.blocks.maybe_has(&counts) {
                 continue;
             }
             section.unpack(&mut values);

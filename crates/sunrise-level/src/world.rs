@@ -883,8 +883,8 @@ impl World {
                 && let Some(section) = chunk.sections.get((rel_y >> 4) as usize)
             {
                 let blocks = &section.blocks;
-                if let Some(v) = blocks.uniform() {
-                    return [BlockStateId(v); 6];
+                if blocks.palette_len() == 1 {
+                    return [BlockStateId(blocks.get(0)); 6];
                 }
                 let idx = (ly as usize) << 8 | (lz as usize) << 4 | (lx as usize);
                 return [
