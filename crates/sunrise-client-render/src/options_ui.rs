@@ -6988,9 +6988,7 @@ mod tests {
             vec![Event::ButtonClick, Event::Changed]
         );
         assert!(s.extras.pregen);
-        ui.sunrise.show(crate::sunrise_ui::Tab::Graphics(
-            crate::graphics_ui::Page::Shaders,
-        ));
+        ui.sunrise.show(Tab::Shaders);
         assert_eq!(
             press(&mut ui, &mut s, crate::extras::Item::ShaderPackKey),
             vec![Event::ButtonClick]
