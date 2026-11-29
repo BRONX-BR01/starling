@@ -125,6 +125,15 @@ pub struct Settings {
     pub ctrl_click_emulates_right_click: bool,
     /// Sunrise's own graphics settings (`sunrise-graphics.txt`, not options.txt).
     pub sunrise: crate::graphics::Graphics,
+    /// Authoritative saved `sunrise-graphics.txt` state, kept intact when extended renderer
+    /// overrides are gated off so disabling Video+ never erases saved preferences.
+    pub sunrise_saved: crate::graphics::Graphics,
+    /// Saved `renderDistance` from `options.txt` (may exceed 32 when Video+ saved an extended
+    /// distance), preserved when Video+ is off unless the player edits render distance on
+    /// vanilla Video Settings.
+    pub render_distance_saved: i32,
+    /// Whether an enabled client mod activated saved extended renderer overrides at startup.
+    pub render_overrides_active: bool,
     /// The graphics API the game started with: `Options.preferredGraphicsBackendFromStartup`.
     pub startup_api: crate::graphics::GraphicsApi,
     /// `Monitor.videoModes` of the window's monitor, for the Video page (set by the game).
@@ -215,6 +224,9 @@ impl Default for Settings {
             quit_shortcuts: true,
             ctrl_click_emulates_right_click: false,
             sunrise: Default::default(),
+            sunrise_saved: Default::default(),
+            render_distance_saved: 12,
+            render_overrides_active: true,
             startup_api: Default::default(),
             video_modes: Vec::new(),
             extras: Default::default(),
@@ -298,11 +310,13 @@ impl Settings {
             .parent()
             .map(|dir| crate::mod_list::ModList::load(&crate::logging::shared_dir(dir)))
             .unwrap_or_default();
-        let settings = match fs::read(path) {
+        let sunrise_saved = sunrise.clone();
+        let mut settings = match fs::read(path) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
                 Self {
                     sunrise,
+                    sunrise_saved,
                     extras,
                     mods,
                     ..Self::parse(&text)
@@ -310,11 +324,14 @@ impl Settings {
             }
             Err(_) => Self {
                 sunrise,
+                sunrise_saved,
                 extras,
                 mods,
                 ..Self::default()
             },
         };
+        settings.render_distance_saved = settings.render_distance;
+        settings.render_overrides_active = true;
         // The loaded set is the active one: `keybind` text components show its keys.
         settings.keys.sync_action_bindings();
         // `Options.load`: `sharePresence` decides what the friends service posts.
@@ -425,6 +442,9 @@ impl Settings {
             quit_shortcuts: f.bool("quitShortcuts"),
             ctrl_click_emulates_right_click: f.bool("ctrlClickEmulatesRightClick"),
             sunrise: Default::default(),
+            sunrise_saved: Default::default(),
+            render_distance_saved: 12,
+            render_overrides_active: true,
             startup_api: Default::default(),
             video_modes: Vec::new(),
             extras: Default::default(),
@@ -484,7 +504,17 @@ impl Settings {
     pub fn to_file(&self) -> OptionsFile {
         let mut f = self.file.clone();
         put_i(&mut f, "fov", self.fov as i32);
-        put_i(&mut f, "renderDistance", self.render_distance);
+        let saved_rd = if !self.render_overrides_active
+            && self.render_distance
+                == self
+                    .render_distance_saved
+                    .clamp(2, crate::options_ui::VANILLA_MAX_RENDER_DISTANCE)
+        {
+            self.render_distance_saved
+        } else {
+            self.render_distance
+        };
+        put_i(&mut f, "renderDistance", saved_rd);
         put_i(&mut f, "simulationDistance", self.simulation_distance);
         put_d(&mut f, "mouseSensitivity", self.sensitivity);
         for (i, source) in SOUND_SOURCES.iter().enumerate() {
@@ -597,6 +627,9 @@ impl Settings {
         file.set_text(key, value)?;
         Ok(Self {
             sunrise: self.sunrise.clone(),
+            sunrise_saved: self.sunrise_saved.clone(),
+            render_distance_saved: self.render_distance_saved,
+            render_overrides_active: self.render_overrides_active,
             extras: self.extras.clone(),
             mods: self.mods.clone(),
             video_modes: self.video_modes.clone(),
@@ -607,13 +640,42 @@ impl Settings {
     pub fn serialize(&self) -> String {
         self.to_file().serialize()
     }
+    /// Apply the startup effective-mod gate for saved extended renderer overrides.
+    ///
+    /// When `active` is `true`, saved `sunrise-graphics.txt` values and extended render distance
+    /// become effective. When `false`, effective `sunrise` resets to vanilla-exact defaults
+    /// (preserving vanilla `preferredGraphicsBackend` and staying shader-pack settings) and
+    /// effective `render_distance` clamps to vanilla's `2..=32` without erasing saved values.
+    pub fn apply_render_override_gate(&mut self, active: bool) {
+        self.render_overrides_active = active;
+        if active {
+            self.sunrise = self.sunrise_saved.clone();
+            self.render_distance = self.render_distance_saved.clamp(2, 128);
+        } else {
+            self.sunrise = crate::graphics::Graphics::vanilla_effective(&self.sunrise_saved);
+            self.render_distance = self
+                .render_distance_saved
+                .clamp(2, crate::options_ui::VANILLA_MAX_RENDER_DISTANCE);
+        }
+        crate::mipmap::set_dither_cutouts(self.sunrise.dither_cutout_mips);
+    }
     pub fn save(&self, path: &Path) {
         self.describe_for_crashes();
         if let Err(e) = fs::write(path, self.serialize()) {
             log::warn!("Sunrise: options.txt is not saved: {e}");
         }
         if let Some(dir) = path.parent() {
-            self.sunrise.save(dir);
+            if self.render_overrides_active {
+                self.sunrise.save(dir);
+            } else {
+                let mut preserved = self.sunrise_saved.clone();
+                preserved.api = self.sunrise.api;
+                preserved.shader_pack = self.sunrise.shader_pack.clone();
+                preserved.iris_compat = self.sunrise.iris_compat.clone();
+                preserved.shadow_cache = self.sunrise.shadow_cache;
+                preserved.unclaimed = self.sunrise.unclaimed.clone();
+                preserved.save(dir);
+            }
             self.extras.save(dir);
             for (file, e) in sunrise_hooks::settings::engine::save_own(
                 dir,
@@ -1053,5 +1115,58 @@ mod tests {
         s.file
             .set("maxAnisotropyBit", crate::options_file::V::Int(0));
         assert_eq!(s.texture_atlas_settings(), (0, 2, 4));
+    }
+    #[test]
+    fn cold_start_on_off_on_preserves_saved_settings_and_gates_effective_overrides() {
+        use crate::graphics::{GraphicsApi, LeafCullingMode};
+        let dir = std::env::temp_dir().join(format!(
+            "sunrise-video-plus-on-off-on-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let options_path = dir.join("options.txt");
+
+        // 1. Cold start ON: save non-default Video+ settings, extended render distance (64),
+        //    vanilla graphics backend (Vulkan), and a staying shader pack.
+        let mut s_on1 = Settings::load(&options_path);
+        s_on1.apply_render_override_gate(true);
+        s_on1.render_distance = 64;
+        s_on1.render_distance_saved = 64;
+        s_on1.sunrise.resolution_scale = 75;
+        s_on1.sunrise.leaf_culling = LeafCullingMode::Solid;
+        s_on1.sunrise.translucent_batching = false;
+        s_on1.sunrise.workers = 4;
+        s_on1.sunrise.api = GraphicsApi::Vulkan;
+        s_on1.sunrise.shader_pack = "my_pack.zip".into();
+        s_on1.sunrise_saved = s_on1.sunrise.clone();
+        s_on1.save(&options_path);
+
+        // 2. Cold start OFF: non-vanilla overrides reset to vanilla defaults and render distance
+        //    clamps to 32, while vanilla `api` and staying `shader_pack` remain effective, and
+        //    saving does not erase the player's saved Video+ settings.
+        let mut s_off = Settings::load(&options_path);
+        s_off.apply_render_override_gate(false);
+        assert_eq!(s_off.render_distance, 32);
+        assert_eq!(s_off.sunrise.resolution_scale, 100);
+        assert_eq!(s_off.sunrise.leaf_culling, LeafCullingMode::Off);
+        assert!(s_off.sunrise.translucent_batching);
+        assert_eq!(s_off.sunrise.workers, 0);
+        assert_eq!(s_off.sunrise.api, GraphicsApi::Vulkan);
+        assert_eq!(s_off.sunrise.shader_pack, "my_pack.zip");
+        s_off.save(&options_path);
+
+        // 3. Cold start ON again: all saved non-default settings and render distance 64 return.
+        let mut s_on2 = Settings::load(&options_path);
+        s_on2.apply_render_override_gate(true);
+        assert_eq!(s_on2.render_distance, 64);
+        assert_eq!(s_on2.sunrise.resolution_scale, 75);
+        assert_eq!(s_on2.sunrise.leaf_culling, LeafCullingMode::Solid);
+        assert!(!s_on2.sunrise.translucent_batching);
+        assert_eq!(s_on2.sunrise.workers, 4);
+        assert_eq!(s_on2.sunrise.api, GraphicsApi::Vulkan);
+        assert_eq!(s_on2.sunrise.shader_pack, "my_pack.zip");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

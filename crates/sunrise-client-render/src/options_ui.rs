@@ -2313,6 +2313,10 @@ impl OptionsUi {
     pub fn hdr_output_active(&self) -> bool {
         self.output.encoding.is_some()
     }
+    /// Snapshot of the renderer's last observed display/HDR output capabilities.
+    pub fn effective_output(&self) -> crate::gfx::EffectiveOutput {
+        self.output
+    }
     /// Start the fullscreen HDR calibration wizard on top of the current options stack.
     /// Returns `false` and leaves the stack unchanged when HDR output is inactive.
     pub fn open_hdr_calibration(&mut self, s: &Settings) -> bool {

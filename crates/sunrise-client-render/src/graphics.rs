@@ -534,7 +534,7 @@ static TRANSLUCENT_BATCHING_OFFERED: std::sync::atomic::AtomicBool =
 pub(crate) fn offer_translucent_batching(on: bool) {
     TRANSLUCENT_BATCHING_OFFERED.store(on, std::sync::atomic::Ordering::Relaxed);
 }
-pub(crate) fn translucent_batching_offered() -> bool {
+pub fn translucent_batching_offered() -> bool {
     TRANSLUCENT_BATCHING_OFFERED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -936,6 +936,20 @@ fn bool_text(v: bool) -> &'static str {
     if v { "true" } else { "false" }
 }
 impl Graphics {
+    /// Effective graphics settings when no extended renderer-controls mod is active:
+    /// vanilla-exact defaults for every non-vanilla option, while preserving vanilla's
+    /// `preferredGraphicsBackend` (`api`), staying shader-pack settings (`shader_pack`,
+    /// `iris_compat`, `shadow_cache`), and unclaimed third-party lines.
+    pub fn vanilla_effective(saved: &Self) -> Self {
+        Self {
+            api: saved.api,
+            shader_pack: saved.shader_pack.clone(),
+            iris_compat: saved.iris_compat.clone(),
+            shadow_cache: saved.shadow_cache,
+            unclaimed: saved.unclaimed.clone(),
+            ..Self::default()
+        }
+    }
     pub fn load(dir: &Path) -> Self {
         let text = fs::read_to_string(dir.join(FILE)).unwrap_or_default();
         Self::load_text(dir, &text)

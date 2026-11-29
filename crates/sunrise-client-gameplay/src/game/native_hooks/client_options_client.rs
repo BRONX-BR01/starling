@@ -203,6 +203,406 @@ impl crate::game::ClientGame<'_> {
             mod_api::PackOverrideState::UnboundPack
         }
     }
+
+    /// Read-only snapshot of the current effective user-adjustable renderer controls.
+    pub(in crate::game) fn render_controls(&self) -> mod_api::RenderControlsState {
+        use mod_api::{
+            AntiAliasingMode, EntityCullingOption, FrameGenerationMode, FramePacingOption,
+            GpuCullingOption, HdrOutputOption, LeafCullingOption, ParticleCullingOption,
+            PresentModeOption, RenderControlsState, UpscalingMode,
+        };
+        use sunrise_client::graphics as g;
+
+        let s = &self.client.settings.sunrise;
+        let antialiasing = if s.taa {
+            AntiAliasingMode::Taa
+        } else if s.fxaa {
+            AntiAliasingMode::Fxaa
+        } else {
+            AntiAliasingMode::Off
+        };
+        let mut out = RenderControlsState::default();
+        out.sky = s.sky;
+        out.fog = s.fog;
+        out.weather = s.weather;
+        out.animated_textures = s.animated_textures;
+        out.dither_cutout_mips = s.dither_cutout_mips;
+        out.resolution_scale = s.resolution_scale.clamp(50, 200) as u16;
+        out.dynamic_resolution = s.dynamic_resolution;
+        out.target_fps = s.target_fps.clamp(30, 240) as u16;
+        out.antialiasing = antialiasing;
+        out.upscaling = match s.upscaling {
+            g::Upscaling::Native => UpscalingMode::Native,
+            g::Upscaling::Quality => UpscalingMode::Quality,
+            g::Upscaling::Balanced => UpscalingMode::Balanced,
+            g::Upscaling::Performance => UpscalingMode::Performance,
+            g::Upscaling::UltraPerformance => UpscalingMode::UltraPerformance,
+        };
+        out.upscaling_sharpness = s.upscaling_sharpness.clamp(0, 100) as u8;
+        out.screenshot_quality = s.screenshot_quality.clamp(1, 8) as u8;
+        out.frame_generation = match s.frame_generation {
+            g::FrameGeneration::Off => FrameGenerationMode::Off,
+            g::FrameGeneration::Fsr31 => FrameGenerationMode::Fsr31,
+        };
+        out.chunk_updates = s.chunk_updates as u16;
+        out.upload_budget_kib = s.upload_budget_kib;
+        out.workers = s.workers as u16;
+        out.cave_culling = s.cave_culling;
+        out.gpu_culling = match s.gpu_culling {
+            g::GpuCullingMode::Off => GpuCullingOption::Off,
+            g::GpuCullingMode::On => GpuCullingOption::On,
+            g::GpuCullingMode::Auto => GpuCullingOption::Auto,
+        };
+        out.entity_culling = match s.entity_culling {
+            g::EntityCullingMode::Off => EntityCullingOption::Off,
+            g::EntityCullingMode::Synchronous => EntityCullingOption::Synchronous,
+            g::EntityCullingMode::Asynchronous => EntityCullingOption::Asynchronous,
+        };
+        out.entity_culling_precheck = s.entity_culling_precheck as u16;
+        out.particle_culling = match s.particle_culling {
+            g::ParticleCullingMode::Off => ParticleCullingOption::Off,
+            g::ParticleCullingMode::Synchronous => ParticleCullingOption::Synchronous,
+            g::ParticleCullingMode::Asynchronous => ParticleCullingOption::Asynchronous,
+        };
+        out.leaf_culling = match s.leaf_culling {
+            g::LeafCullingMode::Off => LeafCullingOption::Off,
+            g::LeafCullingMode::Hidden => LeafCullingOption::Hidden,
+            g::LeafCullingMode::Solid => LeafCullingOption::Solid,
+            g::LeafCullingMode::SolidAggressive => LeafCullingOption::SolidAggressive,
+            g::LeafCullingMode::Hollow => LeafCullingOption::Hollow,
+        };
+        out.opaque_ice = s.opaque_ice;
+        out.cache_shulker_boxes = s.cache_shulker_boxes;
+        out.cache_signs = s.cache_signs;
+        out.cache_decorated_pots = s.cache_decorated_pots;
+        out.cache_bells = s.cache_bells;
+        out.cache_chests = s.cache_chests;
+        out.cache_banners = s.cache_banners;
+        out.cache_copper_golem_statues = s.cache_copper_golem_statues;
+        out.battery_mode = s.battery;
+        out.present_mode = match s.present_mode {
+            g::PresentMode::Auto => PresentModeOption::Auto,
+            g::PresentMode::Fifo => PresentModeOption::Fifo,
+            g::PresentMode::Mailbox => PresentModeOption::Mailbox,
+            g::PresentMode::Immediate => PresentModeOption::Immediate,
+        };
+        out.pacing = match s.pacing {
+            g::Pacing::Efficient => FramePacingOption::Efficient,
+            g::Pacing::Precise => FramePacingOption::Precise,
+        };
+        out.translucent_batching = s.translucent_batching;
+        out.hdr = match s.hdr {
+            g::HdrMode::Off => HdrOutputOption::Off,
+            g::HdrMode::On => HdrOutputOption::On,
+            g::HdrMode::Auto => HdrOutputOption::Auto,
+        };
+        out.hdr_smooth_gradients = s.hdr_smooth_gradients;
+        out.hdr_black_level = s.hdr_black_level;
+        out.hdr_peak = s.hdr_peak;
+        out.hdr_paper_white = s.hdr_paper_white;
+        out.hdr_ui_nits = s.hdr_ui_nits;
+        out.hdr_lighting = s.hdr_lighting;
+        out
+    }
+
+    /// Read-only snapshot of the active graphics device and display capabilities.
+    pub(in crate::game) fn render_control_capabilities(&self) -> mod_api::RenderControlCapabilities {
+        use mod_api::{GpuCullingSupport, RenderControlCapabilities};
+        use sunrise_client::graphics as g;
+
+        let output = self.client.chat_ui.options.effective_output();
+        let reported = output.reported_nits();
+        let mut caps = RenderControlCapabilities::default();
+        caps.gpu_culling = match g::gpu_culling_offer() {
+            g::GpuCullingOffer::Unsupported => GpuCullingSupport::Unsupported,
+            g::GpuCullingOffer::Software => GpuCullingSupport::Software,
+            g::GpuCullingOffer::OutOfMemory => GpuCullingSupport::OutOfMemory,
+            g::GpuCullingOffer::Dx12 => GpuCullingSupport::Dx12,
+            g::GpuCullingOffer::DeviceLost => GpuCullingSupport::DeviceLost,
+            g::GpuCullingOffer::Offered => GpuCullingSupport::Offered,
+        };
+        caps.translucent_batching_offered = g::translucent_batching_offered();
+        caps.hdr_offered = output.hdr_offered();
+        caps.hdr_active = output.hdr_on();
+        caps.system_hdr = output.system_hdr();
+        caps.wide_frame_supported = output.wide_frame_supported();
+        caps.hdr_held = output.hdr_held();
+        caps.hdr_pack_lights = output.pack_lights();
+        caps.hdr_reported_peak_nits = reported.map(|r| r.0);
+        caps.hdr_reported_paper_white_nits = reported.map(|r| r.1);
+        caps.hdr_reported_black_nits = None;
+        caps.render_overrides_active = self.client.settings.render_overrides_active;
+        caps
+    }
+
+    /// Apply a sparse update to user-adjustable renderer controls, persisting to
+    /// `sunrise-graphics.txt` and applying live effects without overwriting `None` fields.
+    pub(in crate::game) fn apply_render_controls(&mut self, change: &mod_api::RenderControlsChange) {
+        use mod_api::{
+            AntiAliasingMode, EntityCullingOption, FrameGenerationMode, FramePacingOption,
+            GpuCullingOption, HdrOutputOption, LeafCullingOption, ParticleCullingOption,
+            PresentModeOption, UpscalingMode,
+        };
+        use sunrise_client::graphics as g;
+
+        let mut dither_changed = false;
+        let s = &mut self.client.settings.sunrise;
+        if let Some(v) = change.sky {
+            s.sky = v;
+        }
+        if let Some(v) = change.fog {
+            s.fog = v;
+        }
+        if let Some(v) = change.weather {
+            s.weather = v;
+        }
+        if let Some(v) = change.animated_textures {
+            s.animated_textures = v;
+        }
+        if let Some(v) = change.dither_cutout_mips {
+            if s.dither_cutout_mips != v {
+                s.dither_cutout_mips = v;
+                dither_changed = true;
+            }
+        }
+        if let Some(v) = change.resolution_scale {
+            s.resolution_scale = u32::from(v.clamp(50, 200));
+        }
+        if let Some(v) = change.dynamic_resolution {
+            s.dynamic_resolution = v;
+        }
+        if let Some(v) = change.target_fps {
+            s.target_fps = u32::from(v.clamp(30, 240));
+        }
+        if let Some(aa) = change.antialiasing {
+            match aa {
+                AntiAliasingMode::Off => {
+                    s.fxaa = false;
+                    s.taa = false;
+                }
+                AntiAliasingMode::Fxaa => {
+                    s.fxaa = true;
+                    s.taa = false;
+                }
+                AntiAliasingMode::Taa => {
+                    s.fxaa = false;
+                    s.taa = true;
+                }
+            }
+        }
+        if let Some(v) = change.upscaling {
+            s.upscaling = match v {
+                UpscalingMode::Native => g::Upscaling::Native,
+                UpscalingMode::Quality => g::Upscaling::Quality,
+                UpscalingMode::Balanced => g::Upscaling::Balanced,
+                UpscalingMode::Performance => g::Upscaling::Performance,
+                UpscalingMode::UltraPerformance => g::Upscaling::UltraPerformance,
+            };
+        }
+        if let Some(v) = change.upscaling_sharpness {
+            s.upscaling_sharpness = u32::from(v.clamp(0, 100));
+        }
+        if let Some(v) = change.screenshot_quality {
+            s.screenshot_quality = match v {
+                0..=1 => 1,
+                2..=3 => 2,
+                4..=7 => 4,
+                _ => 8,
+            };
+        }
+        if let Some(v) = change.frame_generation {
+            s.frame_generation = match v {
+                FrameGenerationMode::Off => g::FrameGeneration::Off,
+                FrameGenerationMode::Fsr31 => g::FrameGeneration::Fsr31,
+            };
+        }
+        if let Some(v) = change.chunk_updates {
+            s.chunk_updates = u32::from(v);
+        }
+        if let Some(v) = change.upload_budget_kib {
+            s.upload_budget_kib = v;
+        }
+        if let Some(v) = change.workers {
+            s.workers = u32::from(v);
+        }
+        if let Some(v) = change.cave_culling {
+            s.cave_culling = v;
+        }
+        if let Some(v) = change.gpu_culling {
+            s.gpu_culling = match v {
+                GpuCullingOption::Off => g::GpuCullingMode::Off,
+                GpuCullingOption::On => g::GpuCullingMode::On,
+                GpuCullingOption::Auto => g::GpuCullingMode::Auto,
+            };
+        }
+        if let Some(v) = change.entity_culling {
+            s.entity_culling = match v {
+                EntityCullingOption::Off => g::EntityCullingMode::Off,
+                EntityCullingOption::Synchronous => g::EntityCullingMode::Synchronous,
+                EntityCullingOption::Asynchronous => g::EntityCullingMode::Asynchronous,
+            };
+        }
+        if let Some(v) = change.entity_culling_precheck {
+            s.entity_culling_precheck = u32::from(v);
+        }
+        if let Some(v) = change.particle_culling {
+            s.particle_culling = match v {
+                ParticleCullingOption::Off => g::ParticleCullingMode::Off,
+                ParticleCullingOption::Synchronous => g::ParticleCullingMode::Synchronous,
+                ParticleCullingOption::Asynchronous => g::ParticleCullingMode::Asynchronous,
+            };
+        }
+        if let Some(v) = change.leaf_culling {
+            s.leaf_culling = match v {
+                LeafCullingOption::Off => g::LeafCullingMode::Off,
+                LeafCullingOption::Hidden => g::LeafCullingMode::Hidden,
+                LeafCullingOption::Solid => g::LeafCullingMode::Solid,
+                LeafCullingOption::SolidAggressive => g::LeafCullingMode::SolidAggressive,
+                LeafCullingOption::Hollow => g::LeafCullingMode::Hollow,
+            };
+        }
+        if let Some(v) = change.opaque_ice {
+            s.opaque_ice = v;
+        }
+        if let Some(v) = change.cache_shulker_boxes {
+            s.cache_shulker_boxes = v;
+        }
+        if let Some(v) = change.cache_signs {
+            s.cache_signs = v;
+        }
+        if let Some(v) = change.cache_decorated_pots {
+            s.cache_decorated_pots = v;
+        }
+        if let Some(v) = change.cache_bells {
+            s.cache_bells = v;
+        }
+        if let Some(v) = change.cache_chests {
+            s.cache_chests = v;
+        }
+        if let Some(v) = change.cache_banners {
+            s.cache_banners = v;
+        }
+        if let Some(v) = change.cache_copper_golem_statues {
+            s.cache_copper_golem_statues = v;
+        }
+        if let Some(v) = change.battery_mode {
+            s.battery = v;
+        }
+        if let Some(v) = change.present_mode {
+            s.present_mode = match v {
+                PresentModeOption::Auto => g::PresentMode::Auto,
+                PresentModeOption::Fifo => g::PresentMode::Fifo,
+                PresentModeOption::Mailbox => g::PresentMode::Mailbox,
+                PresentModeOption::Immediate => g::PresentMode::Immediate,
+            };
+        }
+        if let Some(v) = change.pacing {
+            s.pacing = match v {
+                FramePacingOption::Efficient => g::Pacing::Efficient,
+                FramePacingOption::Precise => g::Pacing::Precise,
+            };
+        }
+        if let Some(v) = change.translucent_batching {
+            s.translucent_batching = v;
+        }
+        if let Some(v) = change.hdr {
+            s.hdr = match v {
+                HdrOutputOption::Off => g::HdrMode::Off,
+                HdrOutputOption::On => g::HdrMode::On,
+                HdrOutputOption::Auto => g::HdrMode::Auto,
+            };
+        }
+        if let Some(v) = change.hdr_smooth_gradients {
+            s.hdr_smooth_gradients = v;
+        }
+        if let Some(v) = change.hdr_black_level {
+            s.hdr_black_level = v;
+        }
+        if let Some(v) = change.hdr_peak {
+            s.hdr_peak = v;
+        }
+        if let Some(v) = change.hdr_paper_white {
+            s.hdr_paper_white = v;
+        }
+        if let Some(v) = change.hdr_ui_nits {
+            s.hdr_ui_nits = v;
+        }
+        if let Some(v) = change.hdr_lighting {
+            s.hdr_lighting = v;
+        }
+
+        if self.client.settings.render_overrides_active {
+            self.client.settings.sunrise_saved = self.client.settings.sunrise.clone();
+        }
+        if dither_changed {
+            sunrise_client::mipmap::set_dither_cutouts(self.client.settings.sunrise.dither_cutout_mips);
+        }
+        self.client
+            .settings
+            .save(&sunrise_gameplay_common::game::options_path());
+        self.apply_settings();
+        if dither_changed {
+            self.reload_packs();
+        }
+    }
+
+    /// Apply a sparse update to persistent vanilla video options through vanilla validation,
+    /// live effects, and `options.txt` persistence without touching `None` fields.
+    pub(in crate::game) fn apply_vanilla_video_options(
+        &mut self,
+        change: &mod_api::VanillaVideoOptionsChange,
+    ) {
+        let before_atlas = self.client.settings.texture_atlas_settings();
+        let max_rd = if self.client.settings.render_overrides_active {
+            128
+        } else {
+            32
+        };
+        let s = &mut self.client.settings;
+        if let Some(rd) = change.render_distance {
+            let clamped = i32::from(rd).clamp(2, max_rd);
+            s.render_distance = clamped;
+            s.render_distance_saved = clamped;
+        }
+        if let Some(sd) = change.simulation_distance {
+            s.simulation_distance = i32::from(sd).clamp(5, 32);
+        }
+        if let Some(clouds) = change.clouds {
+            s.clouds = match clouds {
+                mod_api::CloudStatus::Off => "false".into(),
+                mod_api::CloudStatus::Fast => "fast".into(),
+                mod_api::CloudStatus::Fancy => "true".into(),
+            };
+        }
+        if let Some(particles) = change.particles {
+            s.particles = particles.min(2);
+        }
+        if let Some(shadows) = change.entity_shadows {
+            s.entity_shadows = shadows;
+        }
+        if let Some(blend) = change.biome_blend {
+            s.biome_blend = i32::from(blend.min(7));
+        }
+        if let Some(mipmaps) = change.mipmap_levels {
+            s.mipmap_levels = i32::from(mipmaps.min(4));
+        }
+        if let Some(dist) = change.entity_distance_scaling
+            && dist.is_finite()
+        {
+            s.entity_distance = f64::from(dist.clamp(0.5, 5.0));
+        }
+        if let Some(cutout) = change.cutout_leaves {
+            s.cutout_leaves = cutout;
+        }
+        if let Some(wr) = change.weather_radius {
+            s.weather_radius = i32::from(wr.clamp(3, 10));
+        }
+        s.save(&sunrise_gameplay_common::game::options_path());
+        self.apply_settings();
+        if self.client.settings.texture_atlas_settings() != before_atlas {
+            self.reload_packs();
+        }
+    }
 }
 
 /// Pure lifecycle rule for [`ClientGame::shader_pack_state`]: the same as `shader_pack_in_use`'s.

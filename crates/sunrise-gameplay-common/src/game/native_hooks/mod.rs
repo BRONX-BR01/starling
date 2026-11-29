@@ -49,6 +49,7 @@ pub use mod_api::{
 };
 pub use mod_api::{
     BlockKey, DebugEntry, DebugRenderer, EffectKey, FrameModel, FrameModelEdit, MapDecorationType,
+    RenderControlsProvider,
     NameTagLine, SkullModel, TextureAtlasRegistration,
 };
 #[allow(unused_imports)]
@@ -536,6 +537,7 @@ pub mod register_cauldron_fluid_content;
 pub mod register_cauldron_interaction;
 pub mod register_color_resolvers;
 pub mod register_debug_entries;
+pub mod register_render_controls;
 pub mod register_debug_renderers;
 pub mod register_dimension_transition_screen;
 pub mod register_entity_renderers;
@@ -678,6 +680,7 @@ pub use register_cauldron_interaction::native_register_cauldron_interaction;
 pub use register_color_resolvers::native_register_color_resolvers;
 #[allow(unused_imports)]
 pub use register_debug_entries::native_register_debug_entries;
+pub use register_render_controls::native_register_render_controls;
 #[allow(unused_imports)]
 pub use register_debug_renderers::native_register_debug_renderers;
 #[allow(unused_imports)]

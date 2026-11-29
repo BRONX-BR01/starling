@@ -58,6 +58,7 @@ pub(crate) mod baked_models;
 pub mod music;
 pub(crate) mod narration;
 pub(crate) mod pack_finders;
+pub(crate) mod render_controls;
 pub(crate) mod particle_providers;
 pub(crate) mod particles;
 pub(crate) mod phase;
