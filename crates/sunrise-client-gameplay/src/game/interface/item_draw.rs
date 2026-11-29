@@ -1171,6 +1171,21 @@ impl crate::game::ClientGame<'_> {
             {
                 continue;
             }
+            if entity {
+                self.run_stock_render_state_modifiers("minecraft:item", item.id, || {
+                    super::native_render_state_modifiers::basic_entity_render_state(
+                        item.id,
+                        partial,
+                        item.age as f32 + partial,
+                        0.0,
+                        0.0,
+                        at,
+                        [0.25, 0.25],
+                        0.125,
+                        camera,
+                    )
+                });
+            }
             // `extractItemGroupRenderState`: GROUND, seeded by the entity id.
             let owner = owner_at([q.x, q.y, q.z], 0.0, "minecraft:item");
             let state = self.resolve_item(
