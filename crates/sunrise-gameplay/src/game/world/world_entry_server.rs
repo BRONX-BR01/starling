@@ -221,10 +221,14 @@ impl crate::game::ServerGame<'_> {
     /// the tables just opened: the block transformers, the trial spawner configs, the sulfur cube
     /// archetypes and the decorated pot patterns, replacing the last world's.
     pub(in crate::game) fn install_registry_snapshots(&self) {
+        if let Some(tables) = self.server.world_tables.0.as_ref() {
+            self.publish_registry_snapshots(tables);
+        }
+    }
+
+    /// [`Self::install_registry_snapshots`]'s publication, from `tables`.
+    fn publish_registry_snapshots(&self, tables: &WorldTables) {
         use sunrise_sim::mobs::{sulfur_cube, trial_spawner};
-        let Some(tables) = self.server.world_tables.0.as_ref() else {
-            return;
-        };
         let registries = &tables.packed_registries;
         self.common
             .res
@@ -248,36 +252,29 @@ impl crate::game::ServerGame<'_> {
         ));
     }
 
-    /// The resource root's own `block_transformer` files as the world's registry, for tests that
-    /// boot a game without opening a world.
+    /// For tests that boot a game without opening a world: the resource root's own data pack
+    /// staged as a world open stages a world's ([`Self::stage_world_tables`]), and its registry
+    /// snapshots published through the same step a world open takes
+    /// ([`Self::install_registry_snapshots`]): the block transformers, the trial spawner configs and
+    /// the sulfur cube archetypes. Nothing else of the world is opened.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn install_root_block_transformers(&self) {
-        let dir = self
-            .common
-            .options
-            .resources
-            .join("data/minecraft/block_transformer");
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            return;
-        };
-        let files: Vec<_> = entries
-            .filter_map(|entry| {
-                let path = entry.unwrap().path();
-                (path.extension().and_then(|e| e.to_str()) == Some("json")).then(|| {
-                    let id = format!("minecraft:{}", path.file_stem().unwrap().to_string_lossy());
-                    let value =
-                        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap())
-                            .unwrap();
-                    (id, value)
-                })
-            })
-            .collect();
-        let transformers = sunrise_sim::block_transform::Transformers::build(
-            files.iter().map(|(id, value)| (id.as_str(), value)),
-            self.common.pack.assets.registry,
-        )
-        .unwrap();
-        self.common.res.set_transformers(Arc::new(transformers));
+    pub fn install_root_registry_snapshots(&mut self) {
+        let root = self.common.options.resources.clone();
+        let stack = crate::game::server_side::functions::pack_stack(
+            &self.server.world_root,
+            &root,
+            &sunrise_assets::resource_source::ResourceSource::directory(root.clone()),
+            &Default::default(),
+            false,
+            &[],
+            &[],
+        );
+        let staged = self
+            .stage_world_tables(&stack, false, &root)
+            .expect("the resource root's data pack stages");
+        if let Some(tables) = staged.tables.as_ref() {
+            self.publish_registry_snapshots(tables);
+        }
     }
 
     /// Publishes every level's dimension type overrides and the world's `minecraft:timeline`
