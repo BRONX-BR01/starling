@@ -170,9 +170,7 @@ pub fn run_fresh_cases_with_env(
         });
         for (case, output) in group.iter().zip(outputs) {
             let stdout = String::from_utf8_lossy(&output.stdout);
-            // The child's log, captured with this test's own output.
-            print!("{stdout}");
-            eprint!("{}", String::from_utf8_lossy(&output.stderr));
+            print_child_output(&name, case, &output);
             assert!(output.status.success(), "{name}: {case}");
             assert!(
                 ran_one_test(&stdout),
@@ -225,6 +223,27 @@ pub fn output_within(
         stdout: out.join().unwrap(),
         stderr: err.join().unwrap(),
     }
+}
+
+/// Print one child's captured output under boundaries that name it: its libtest report, then the log it wrote to
+/// stderr (with `--nocapture`, the panic text). A wrapper that reruns this test binary prints its children into its
+/// own captured output, where the diagnostics that read it would otherwise take a child's panic for the wrapper's and
+/// a passing sibling's caught panic for the failure; the boundaries keep each child's transcript its own.
+pub fn print_child_output(name: &str, case: &str, output: &std::process::Output) {
+    println!("---- {name}: {case} child output ----");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    print!("{stdout}");
+    // A child killed mid-report leaves its last line open: finish it, or the stderr text glued onto it and the
+    // diagnostics that read these boundaries from the start of a line miss both.
+    if !stdout.is_empty() && !stdout.ends_with('\n') {
+        println!();
+    }
+    eprint!("{stderr}");
+    if !stderr.is_empty() && !stderr.ends_with('\n') {
+        eprintln!();
+    }
+    eprintln!("---- {name}: {case} child output end ----");
 }
 
 /// Whether libtest's summary says exactly one test passed: `--exact` with a name no test
