@@ -889,6 +889,13 @@ pub fn overlay(original: &Tag, loaded: &Tag, current: &Tag, items_are_payload: b
 
 fn overlay_value(original: &Tag, loaded: &Tag, current: &Tag) -> Tag {
     if current == loaded {
+        // A numeric field the game decoded from a tag of another type is written
+        // back in the field's own type, as vanilla's `saveAdditional` puts it:
+        // `TransferCooldown:23s` loads as 23 and saves as the int 23, and
+        // `TransferCooldown:"x"` loads as the default and saves it as an int.
+        if is_number(loaded) && std::mem::discriminant(original) != std::mem::discriminant(loaded) {
+            return current.clone();
+        }
         return original.clone();
     }
     match (original, loaded, current) {
@@ -923,6 +930,12 @@ fn overlay_value(original: &Tag, loaded: &Tag, current: &Tag) -> Tag {
         }
         _ => current.clone(),
     }
+}
+fn is_number(tag: &Tag) -> bool {
+    matches!(
+        tag,
+        Tag::Byte(_) | Tag::Short(_) | Tag::Int(_) | Tag::Long(_) | Tag::Float(_) | Tag::Double(_)
+    )
 }
 fn keyed_by_slot(list: &[Tag]) -> bool {
     list.iter().all(|t| t.get("Slot").is_some())
@@ -1167,6 +1180,27 @@ mod tests {
         assert_eq!(merged.get("front_text"), original.get("front_text"));
         assert_eq!(merged.get("back_text"), current.get("back_text"));
         assert_eq!(merged.get("extra"), original.get("extra"));
+    }
+
+    /// Vanilla 26.3 reads a hopper's `TransferCooldown` of any number type and saves it as an
+    /// int (`HopperBlockEntity.saveAdditional`); an unchanged cooldown must not keep the short.
+    #[test]
+    fn an_unchanged_number_is_saved_in_its_fields_type() {
+        let original = snbt(r#"{TransferCooldown:23s,Flag:1,Count:"wrong",note:7s}"#);
+        let loaded = snbt(r#"{TransferCooldown:23,Flag:1b,Count:-1}"#);
+        let merged = overlay(&original, &loaded, &loaded, false);
+        assert_eq!(merged.get("TransferCooldown"), Some(&Tag::Int(23)));
+        assert_eq!(merged.get("Flag"), Some(&Tag::Byte(1)));
+        assert_eq!(
+            merged.get("Count"),
+            Some(&Tag::Int(-1)),
+            "a non-number reads as the default"
+        );
+        assert_eq!(
+            merged.get("note"),
+            Some(&Tag::Short(7)),
+            "a key the game doesn't model stays as it was"
+        );
     }
 
     #[test]
