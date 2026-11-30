@@ -1862,6 +1862,63 @@ mod spell_ticks_nbt_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mob_fire_vanilla_save_keeps_the_low_short() {
+        use super::*;
+        use sunrise_core::nbt::{Limits, NamedTag, read_named, write_named};
+
+        let kind = crate::mobs::sensor_scan_tests::kind();
+        let types = [(kind.id.clone(), Arc::clone(&kind))].into();
+        let mut mob = Mob::new(1, kind, Vec3::ZERO, 0.0);
+        let raw = Tag::compound([("Fire", Tag::Int(1234))]);
+        let save = |mob: &Mob| {
+            mob_to_nbt(
+                mob,
+                [1, 2, 3, 4],
+                Some(&raw),
+                None,
+                |_| None,
+                &Default::default(),
+            )
+        };
+        let named = |tag| NamedTag {
+            name: "".into(),
+            tag,
+        };
+
+        mob.fire_ticks = 0;
+        let zero = save(&mob);
+        assert_eq!(zero.get("Fire"), Some(&Tag::Short(0)));
+        for (ticks, short) in [
+            (160, 160_i16),
+            (32_767, 32_767),
+            (-32_768, -32_768),
+            (32_768, -32_768),
+            (40_000, -25_536),
+            (-32_769, 32_767),
+        ] {
+            mob.fire_ticks = ticks;
+            let saved = save(&mob);
+            let expected_fire = Tag::Short(short);
+            assert_eq!(saved.get("Fire"), Some(&expected_fire), "{ticks}");
+
+            let mut expected = zero.clone();
+            put(&mut expected, "Fire", expected_fire);
+            let bytes = write_named(&named(saved), Limits::saved()).unwrap();
+            assert_eq!(
+                bytes,
+                write_named(&named(expected), Limits::saved()).unwrap(),
+                "{ticks}"
+            );
+            let restored = read_named(&bytes, Limits::saved()).unwrap().0.tag;
+            assert_eq!(
+                mob_from_nbt(&restored, &types, 2, None).unwrap().fire_ticks,
+                i32::from(short),
+                "{ticks}",
+            );
+        }
+    }
+
     /// `ItemEntity.readAdditionalSaveData` reads `Age` and `PickupDelay` with
     /// `getShortOr`: an int tag is narrowed (`IntTag.shortValue`,
     /// `(short)(value & 65535)`), so 40000 is -25536 and 65536 is 0.
