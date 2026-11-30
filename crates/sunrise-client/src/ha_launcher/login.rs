@@ -484,6 +484,11 @@ impl Login {
                 ),
             ]
             .into_iter()
+            // The online build (starling_account::OFFLINE off) has no Ely.by or offline choice.
+            .filter(|(_, _, action, _)| {
+                starling_account::OFFLINE
+                    || !matches!(action, Action::ElySignIn | Action::OfflineAccount)
+            })
             .enumerate()
             {
                 let cx = x + 20.0 + (i % 2) as f32 * (cw + gap);

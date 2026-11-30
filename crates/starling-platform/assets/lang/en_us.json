@@ -161,6 +161,7 @@
   "starling.account.files": "Game files",
   "starling.account.stop_files": "Stop download",
   "starling.account.error.name_error": "Use 1–16 letters, numbers or underscores.",
+  "starling.account.error.online_only": "This Starling plays with a Microsoft account that owns Minecraft: Java Edition.",
   "starling.account.error.cancelled": "Profile selection changed.",
   "starling.account.error.missing": "Profile not found.",
   "starling.account.error.signin_again": "Sign in to this profile again.",

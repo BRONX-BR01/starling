@@ -541,12 +541,23 @@ def main():
         help=f"Starling Preview ({APPLICATION_ID}{VARIANTS['preview'][0]}), the organisation's CI build",
     )
     parser.add_argument(
+        "--online", action="store_true",
+        help="the online-only Starling (the release under Sunrise): no offline profiles or Ely.by accounts, "
+             "its APK named starling[-preview]-online-...; Starling's own release plays offline too",
+    )
+    parser.add_argument(
         "--check", action="store_true",
         help="only `cargo check` the library's crates, as they build: no library, no APK",
     )
     parser.add_argument("--abi", choices=TARGETS, default=ABI, help="Android ABI (default: arm64-v8a)")
     args = parser.parse_args()
     triple, _, _ = TARGETS[args.abi]
+    # starling_account::OFFLINE reads it as the crate builds: an environment variable, not a Cargo feature,
+    # so the game's symbol names stay the same in both builds and a mod store library loads in either.
+    if args.online:
+        os.environ["STARLING_ONLINE"] = "1"
+    else:
+        os.environ.pop("STARLING_ONLINE", None)
 
     sdk = sdk_dir()
     ndk = Path(os.environ.get("ANDROID_NDK_HOME") or sdk / "ndk" / NDK)
@@ -602,7 +613,8 @@ def main():
     add_code(out / "base.apk", libraries, dex, out / "unsigned.apk", args.abi)
     aligned = out / "aligned.apk"
     run(tool(build_tools, "zipalign"), "-P", "16", "-f", "4", out / "unsigned.apk", aligned)
-    apk = out / f"starling{'-' + variant if variant else ''}-{VERSION_NAME}-{args.abi}.apk"
+    kind = ("-" + variant if variant else "") + ("-online" if args.online else "")
+    apk = out / f"starling{kind}-{VERSION_NAME}-{args.abi}.apk"
     sign(build_tools, aligned, apk, out)
     print(apk)
     if args.zip:

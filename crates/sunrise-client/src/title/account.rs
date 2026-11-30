@@ -276,6 +276,11 @@ impl Screen {
         }
         match self.page {
             Page::Signing => vec![b(50.0, h - 28.0, 200.0, tr("done"), true, 69)],
+            // The online build (starling_account::OFFLINE off): a Microsoft account only.
+            Page::Add if !starling_account::OFFLINE => vec![
+                b(50.0, 80.0, 200.0, "Microsoft".into(), true, 60),
+                b(50.0, h - 28.0, 200.0, tr("back"), true, 70),
+            ],
             Page::Add => vec![
                 b(50.0, 80.0, 200.0, "Microsoft".into(), true, 60),
                 b(50.0, 104.0, 200.0, "Ely.by".into(), true, 76),

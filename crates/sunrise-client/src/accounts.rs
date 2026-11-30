@@ -552,6 +552,11 @@ pub fn sign_out() -> Result<(), String> {
 /// file checked against its hash, into [`files_root`]. A second call resumes what an
 /// interrupted one left.
 pub fn download_files() {
+    // The online build (starling_account::OFFLINE off) fetches the game files for a signed-in
+    // Microsoft account only, the owner the sign-in checked.
+    if !starling_account::OFFLINE && !matches!(state(), State::SignedIn(_)) {
+        return;
+    }
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut s = shared();

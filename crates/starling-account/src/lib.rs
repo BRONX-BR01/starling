@@ -24,6 +24,21 @@ pub use profiles::{
     remove_profile_if, select_profile, select_profile_if, valid_offline_name,
 };
 
+/// Whether this build lets a player in without a Microsoft account that owns the game: offline
+/// profiles and Ely.by accounts. Starling's own release has them; the one under Sunrise plays
+/// online only, built with `STARLING_ONLINE=1` (build_apk.py `--online`). An environment variable
+/// and not a Cargo feature, so the game's crates keep their symbol names (`-C metadata`) and a mod
+/// store library built against one build loads in the other.
+pub const OFFLINE: bool = !matches!(option_env!("STARLING_ONLINE"), Some("1"));
+
+/// Why an offline profile or an Ely.by account is refused: the build plays online only.
+pub const ONLINE_ONLY: &str = "starling.account.error.online_only";
+
+/// Whether this build plays with `account`: in the online build, only a Microsoft account.
+pub fn allowed(account: &Account) -> bool {
+    OFFLINE || account.provider == Provider::Microsoft
+}
+
 static ACCOUNT_LOCK: Mutex<()> = Mutex::new(());
 fn account_lock() -> std::sync::MutexGuard<'static, ()> {
     ACCOUNT_LOCK
@@ -686,9 +701,14 @@ impl Accounts {
         std::fs::write(&part, text + "\n").map_err(|e| e.to_string())?;
         std::fs::rename(part, Self::path(dir)).map_err(|e| e.to_string())
     }
+    /// The account chosen, when this build plays with it ([`allowed`]): an Ely.by account chosen
+    /// in the offline build is not one in the online build.
     pub fn selected(&self) -> Option<&Account> {
         let uuid = self.selected.as_ref()?;
-        self.accounts.iter().find(|a| &a.key() == uuid)
+        self.accounts
+            .iter()
+            .find(|a| &a.key() == uuid)
+            .filter(|a| allowed(a))
     }
     /// Find an account by name (any case) or UUID (with or without dashes).
     pub fn find(&self, who: &str) -> Option<&Account> {

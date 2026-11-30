@@ -47,6 +47,10 @@ on:
         description: The game build the APK names to native mods (a full commit; empty, this one). A fix outside the mod API keeps the store's libraries of that build
         type: string
         default: ''
+      online:
+        description: The online-only Starling (the release under Sunrise; build_apk.py --online), APKs named starling[-preview]-online-...; off, Starling's own, which plays offline too
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
@@ -158,7 +162,7 @@ jobs:
           SUNRISE_ANDROID_KEY_PASSWORD: ${{ secrets.STARLING_KEY_PASSWORD }}
           MODS: ${{ inputs.native_mods }}
           PROFILE: ${{ (env.RELEASE_BUILD == 'true' || inputs.fast_profile) && 'fast' || 'quick' }}
-          VARIANT: ${{ env.PREVIEW == 'true' && '--preview' || '' }}
+          VARIANT: ${{ env.PREVIEW == 'true' && '--preview' || '' }} ${{ inputs.online && '--online' || '' }}
         # Releases with the fast profile (fewer codegen units: a little quicker in game). With native mods, the APK
         # native_build.sh makes, named after them.
         run: |

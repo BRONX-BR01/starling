@@ -8,6 +8,17 @@
 //! Horizon Android's releases (its APKs are named after it) and preview builds of Starling
 //! (`starling-preview-...`): only an APK named `starling-<version>-...` is an update.
 
+/// What this build's release APKs are named before their version (`<prefix>-<version>-<abi>.apk`):
+/// Starling's own release, which plays offline too, keeps `starling`; the online-only one (the
+/// release under Sunrise, built with `STARLING_ONLINE=1`) is `starling-online`. An install takes only
+/// an APK of its own kind, so one installed online never updates into the offline build, nor the
+/// other way round, wherever the two come out.
+pub const APK_PREFIX: &str = if starling_account::OFFLINE {
+    "starling"
+} else {
+    "starling-online"
+};
+
 /// The repositories, as GitHub's API names them, the organisation's first.
 pub const REPOSITORIES: [&str; 2] = ["starling-client/starling", "JuanLuci/starling"];
 
@@ -78,7 +89,7 @@ fn update_for_abi(latest: &serde_json::Value, current: &str, abi: &str) -> Optio
         return None;
     }
     let version = tag.trim_start_matches('v');
-    let name = format!("starling-{version}-{abi}.apk");
+    let name = format!("{APK_PREFIX}-{version}-{abi}.apk");
     let apk = latest["assets"]
         .as_array()?
         .iter()

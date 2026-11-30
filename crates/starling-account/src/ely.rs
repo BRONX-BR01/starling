@@ -78,6 +78,9 @@ pub fn authenticate(
     password: &str,
     otp: &str,
 ) -> Result<(Account, Secrets), String> {
+    if !crate::OFFLINE {
+        return Err(crate::ONLINE_ONLY.into());
+    }
     let (mut account, secrets) = authenticate_with(AUTH, username, password, otp)?;
     update_textures(&mut account);
     Ok((account, secrets))
