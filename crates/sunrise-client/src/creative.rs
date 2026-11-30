@@ -2192,6 +2192,55 @@ mod tests {
         assert_eq!(q("anvil", true), [0]);
     }
 
+    /// `Plan::creative_tabs` leaves a mod item's search `lines` empty, so the search names it
+    /// from the active asset stack: the overlay `packs::resources` builds, where a pack's `en_us`
+    /// beats the mod's, read as `Names` and as the language the client names stacks with.
+    #[test]
+    fn search_names_a_mod_item_from_the_active_language_not_prepared_lines() {
+        use std::collections::BTreeMap;
+        use sunrise_assets::resource_source::{Resource, ResourceSource};
+
+        let path = "assets/example/lang/en_us.json";
+        let sheet = |text: &'static str| {
+            ResourceSource::indexed(BTreeMap::from([(
+                path.to_owned(),
+                Resource::bytes(text.as_bytes().to_vec()),
+            )]))
+        };
+        let overlay = ResourceSource::indexed_with_layers(
+            BTreeMap::from([(
+                path.to_owned(),
+                Resource::bytes(br#"{"item.example.ruby":"Overridden Ruby"}"#.to_vec()),
+            )]),
+            BTreeMap::from([(
+                path.to_owned(),
+                vec![
+                    Resource::file(
+                        sheet(r#"{"item.example.ruby":"Mod Ruby"}"#),
+                        path.to_owned(),
+                    ),
+                    Resource::file(
+                        sheet(r#"{"item.example.ruby":"Overridden Ruby"}"#),
+                        path.to_owned(),
+                    ),
+                ],
+            )]),
+            None,
+        );
+        let names = Names::load(&overlay);
+        assert_eq!(names.item("example:ruby"), "Overridden Ruby");
+        let stack = r#"{count:1,id:"example:ruby"}"#;
+        let c = fixture(serde_json::json!([{
+            "id": "minecraft:search", "title": "Search Items", "type": "SEARCH", "build": [],
+            "search_metadata": [{"stack": stack, "lines": [], "ungrouped": true}],
+        }]));
+        let language = lang::Language::load(&[&overlay], lang::DEFAULT);
+        lang::scoped(language, || {
+            assert_eq!(c.search_results("overridden", &names), [0]);
+            assert!(c.search_results("mod ruby", &names).is_empty());
+        });
+    }
+
     #[test]
     fn creative_search_rerenders_retained_names_when_language_changes() {
         let mut creative = creative(0);

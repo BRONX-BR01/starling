@@ -38,7 +38,6 @@ use sunrise_core::{
     nbt,
     nbt::{Compound, JavaString, Limits, Tag},
 };
-use sunrise_game_data::lang;
 use sunrise_mod_package::content::{
     Block, BlockEntityType, BlockShapes, Content, ContextCollision, CreativeTab, EntityType,
     FluidLook, Item, LocalDeclaration, MenuType, MobEffect, Rarity, SpawnRule, StateProperty,

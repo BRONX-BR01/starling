@@ -827,7 +827,7 @@ impl Language {
 
     /// The English entries `sources` give, built by [`Language::load`]'s rules: pack order, `en_us`
     /// as the base, and the lenient reader for a malformed file. For the callers that only need
-    /// the strings (item names, the content plan) rather than a language to publish.
+    /// the strings (item names) rather than a language to publish.
     pub fn english(sources: &[&dyn ResourceSource]) -> HashMap<String, String> {
         Self::load(sources, DEFAULT).map
     }

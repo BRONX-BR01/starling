@@ -798,7 +798,6 @@ fn creative_tabs_keep_vanilla_items_missing_from_search() {
         defaults: BTreeMap::new(),
         sounds: BTreeMap::new(),
         tabs: vec![&tab],
-        names: BTreeMap::new(),
     };
     let mut doc: J = serde_json::from_str(
         r#"{"schema":4,"item_features":{},"potion_features":{},"tabs":[{"id":"minecraft:search","title":"Search Items","type":"SEARCH","build":[],"search_metadata":[]}]}"#,
@@ -7793,29 +7792,41 @@ fn spawn_rule_sets_the_valid_spawn_flags_of_every_declared_state() {
     }
 }
 
-/// The search tab's English comes from the language loader: a pack's `en_us` entry over a mod's
-/// wins, as it does in `Language`, and a value only the loader's lenient reader accepts is read.
+/// A mod item's search row carries no prepared name: the creative search resolves its display
+/// from the active asset stack (JAR layers, runtime mod order and selected packs), so the plan
+/// must not snapshot the mods' own `en_us` files.
 #[test]
-fn a_pack_over_a_mods_english_wins_in_the_plans_names() {
-    use sunrise_assets::resource_source::{Resource, ResourceSource};
-
-    let path = "assets/ruby/lang/en_us.json";
-    let sheet = |text: &'static str| {
-        ResourceSource::indexed(BTreeMap::from([(
-            path.to_owned(),
-            Resource::bytes(text.as_bytes().to_vec()),
-        )]))
-    };
-    let mod_sheet = sheet(r#"{"item.ruby.gem":"Ruby Gem","item.ruby.count":1.5}"#);
-    let pack_sheet = sheet(r#"{"item.ruby.gem":"Pack Gem"}"#);
-    let sources: [&dyn lang::ResourceSource; 2] = [&mod_sheet, &pack_sheet];
-    let names = english_names(&sources);
-    assert_eq!(
-        names.get("item.ruby.gem").map(String::as_str),
-        Some("Pack Gem")
+fn creative_search_leaves_mod_item_names_to_the_language_consumer() {
+    let (base, _) = block_base("plan-search-lines", &[]);
+    let m = folder_mod(
+        &base.parent().unwrap().join("example"),
+        &[
+            ("sunrise-mod.toml", &manifest("example", "")),
+            (
+                "data/example/sunrise/item/ruby.json",
+                r#"{"template":"minecraft:test"}"#,
+            ),
+            (
+                "assets/example/lang/en_us.json",
+                r#"{"item.example.ruby":"Mod Ruby"}"#,
+            ),
+        ],
     );
+    let mods = [m];
+    let plan = Plan::new(&base, &mods).unwrap();
+    let mut doc: J = serde_json::from_str(
+        r#"{"schema":4,"item_features":{},"potion_features":{},"tabs":[{"id":"minecraft:search","title":"Search Items","type":"SEARCH","build":[],"search_metadata":[]}]}"#,
+    )
+    .unwrap();
+    plan.creative_tabs(&mut doc).unwrap();
+    let doc = serde_json::to_value(doc).unwrap();
     assert_eq!(
-        names.get("item.ruby.count").map(String::as_str),
-        Some("1.5")
+        doc["tabs"][0]["search_metadata"],
+        serde_json::json!([{
+            "stack": r#"{count:1,id:"example:ruby"}"#,
+            "lines": [],
+            "ungrouped": true,
+        }])
     );
+    fs::remove_dir_all(base.parent().unwrap()).unwrap();
 }

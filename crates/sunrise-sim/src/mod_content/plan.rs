@@ -1,24 +1,5 @@
 // Included in mod_content.rs to retain its private scope.
 
-/// A content mod's files as the language loader reads them.
-struct ModFiles<'a>(&'a Content);
-
-impl lang::ResourceSource for ModFiles<'_> {
-    fn read(&self, path: &str) -> Option<Vec<u8>> {
-        self.0.file(path).ok()
-    }
-    fn namespaces(&self) -> Vec<String> {
-        self.0.namespaces.clone()
-    }
-}
-
-/// The English names the mods' items and blocks show in the search tab: the language loader's
-/// map over their content sources in load order, so a later mod (or a pack above it) wins a
-/// shared key, as every screen sees it.
-fn english_names(sources: &[&dyn lang::ResourceSource]) -> BTreeMap<String, String> {
-    lang::Language::english(sources).into_iter().collect()
-}
-
 impl<'a> Plan<'a> {
     fn new(base: &Path, mods: &'a [ContentMod]) -> Result<Self> {
         let vanilla_items = builtin_item_keys(base)?;
@@ -741,12 +722,6 @@ impl<'a> Plan<'a> {
         // them together by mod ID and entry name before assigning IDs.
         items.sort_by(|a, b| a.rename.to.cmp(&b.rename.to));
         let mut tabs = Vec::new();
-        let sources: Vec<ModFiles<'_>> = sorted.iter().map(|m| ModFiles(&m.content)).collect();
-        let sources: Vec<&dyn lang::ResourceSource> = sources
-            .iter()
-            .map(|s| s as &dyn lang::ResourceSource)
-            .collect();
-        let english = english_names(&sources);
         for m in &sorted {
             tabs.extend(m.content.creative_tabs.iter());
         }
@@ -767,7 +742,6 @@ impl<'a> Plan<'a> {
             defaults,
             sounds,
             tabs,
-            names: english,
         })
     }
 
@@ -1717,7 +1691,12 @@ impl<'a> Plan<'a> {
     /// The creative inventory (`creative-inventory.json`): each mod tab after
     /// vanilla's, ten to a page (the top row's first
     /// five columns, then the bottom row's), with only the items the game has;
-    /// the mods' new items join the search tab under their English names.
+    /// the mods' new items join the search tab with no prepared lines.
+    ///
+    /// A mod item's `search_metadata` leaves `lines` empty so the creative search resolves its
+    /// display name from the active `Names` / `Language::load` asset stack (JAR layers, runtime
+    /// mod order and selected resource packs) instead of a plan-time English snapshot that a
+    /// higher-priority asset can already override.
     fn creative_tabs(&self, doc: &mut J) -> Result<()> {
         let Some(J::Arr(tabs)) = doc.at("tabs") else {
             return Err("no tabs".into());
@@ -1760,24 +1739,16 @@ impl<'a> Plan<'a> {
             );
             tabs.push(row);
         }
-        if let Some(search) = search {
-            let name = |id: &str| {
-                let (ns, path) = id.split_once(':').unwrap_or(("", id));
-                ["item", "block"]
-                    .iter()
-                    .find_map(|kind| self.names.get(&format!("{kind}.{ns}.{path}")))
-                    .cloned()
-                    .unwrap_or_else(|| path.to_owned())
-            };
-            if let Some(J::Arr(metadata)) = tabs[search].get_mut("search_metadata") {
-                metadata.extend(new.into_iter().map(|id| {
-                    J::Obj(vec![
-                        ("stack".into(), stack(id)),
-                        ("lines".into(), J::Arr(vec![J::Str(name(id))])),
-                        ("ungrouped".into(), J::Bool(true)),
-                    ])
-                }));
-            }
+        if let Some(search) = search
+            && let Some(J::Arr(metadata)) = tabs[search].get_mut("search_metadata")
+        {
+            metadata.extend(new.into_iter().map(|id| {
+                J::Obj(vec![
+                    ("stack".into(), stack(id)),
+                    ("lines".into(), J::Arr(Vec::new())),
+                    ("ungrouped".into(), J::Bool(true)),
+                ])
+            }));
         }
         Ok(())
     }
