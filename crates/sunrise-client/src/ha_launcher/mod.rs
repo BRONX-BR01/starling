@@ -282,7 +282,10 @@ pub fn start(private: &Path, home: &Path) -> Start {
         }
     }
     display::migrate_preferences(&config, home);
-    if !open && (play || config.open_directly) {
+    // The online build starts the game only for an account that owns it: without one, the
+    // launcher opens, whose Play asks for it (`Launcher::action`), as Sunrise's does.
+    let owner = crate::accounts::has_owner_in(&private.join("accounts"));
+    if !open && owner && (play || config.open_directly) {
         let instance = config.profile_home(home);
         let _ = std::fs::create_dir_all(&instance);
         return Start::Game(instance);

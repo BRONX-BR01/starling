@@ -428,6 +428,21 @@ impl Launcher {
         if self.login.pending() {
             self.login.close();
         }
+        // The online build's owner gate, as Sunrise's launcher gates Play: without a Microsoft
+        // account that owns the game, Play opens the sign-in instead of the game.
+        if !crate::accounts::has_owner() {
+            self.error = Some(
+                "Sign in with a Microsoft account that owns Minecraft: Java Edition to play."
+                    .into(),
+            );
+            self.login.refresh_status();
+            self.login.providers = true;
+            self.login.choosing = false;
+            self.login.offline = false;
+            self.login.ely = false;
+            self.login.visible = true;
+            return Ok(());
+        }
         if !crate::ha_launcher::client::official_install::ready(&self.home)
             && matches!(
                 self.catalog.config.onboarding,

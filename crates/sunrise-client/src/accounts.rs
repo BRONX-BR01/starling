@@ -30,6 +30,19 @@ pub fn dir() -> PathBuf {
     crate::logging::private_home().join("accounts")
 }
 
+/// The online build's owner gate, as Sunrise's launcher gates Play (its docs/microsoft-account.md,
+/// "The owner gate"): a Microsoft account is chosen, one its sign-in found owning Minecraft: Java
+/// Edition (`starling_account::Accounts::selected` keeps only those there). Being offline doesn't
+/// block one who passed before. The build that plays offline too has no gate.
+pub fn has_owner() -> bool {
+    has_owner_in(&dir())
+}
+
+/// [`has_owner`] with the accounts in `dir`: before the app's folders are set (`ha_launcher::start`).
+pub fn has_owner_in(dir: &std::path::Path) -> bool {
+    starling_account::OFFLINE || starling_account::Accounts::load(dir).selected().is_some()
+}
+
 /// Where the official files go, in the official launcher's layout (`versions/`, `libraries/`,
 /// `assets/`): the private folder, never shared storage.
 pub fn files_root() -> PathBuf {
