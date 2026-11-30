@@ -101,21 +101,21 @@ ArmorStand.playBrokenSound	inline	crates/sunrise-gameplay/src/game/entities/armo
 ArmorStand.setYBodyRot	skip:other		client rotation setter from packets; a stand turns only with its yaw field
 ArmorStand.setYHeadRot	skip:other		client rotation setter from packets; a stand turns only with its yaw field
 ArmorStand.kill	inline	crates/sunrise-gameplay/src/game/entities/armor_stands.rs::Game::attack_armor_stand	removes the stand; no game event
-ArmorStand.setSmall	port	crates/sunrise-sim/src/entity_nbt.rs::armor_stand_from_nbt	Small tag
+ArmorStand.setSmall	port	crates/sunrise-sim/src/entity_nbt/armor_stand_nbt.rs::armor_stand_from_nbt	Small tag
 ArmorStand.isSmall	skip:other		accessor; reads the small field
-ArmorStand.setShowArms	port	crates/sunrise-sim/src/entity_nbt.rs::armor_stand_from_nbt	ShowArms tag
+ArmorStand.setShowArms	port	crates/sunrise-sim/src/entity_nbt/armor_stand_nbt.rs::armor_stand_from_nbt	ShowArms tag
 ArmorStand.showArms	skip:other		accessor; reads the show_arms field
-ArmorStand.setNoBasePlate	port	crates/sunrise-sim/src/entity_nbt.rs::armor_stand_from_nbt	NoBasePlate tag
+ArmorStand.setNoBasePlate	port	crates/sunrise-sim/src/entity_nbt/armor_stand_nbt.rs::armor_stand_from_nbt	NoBasePlate tag
 ArmorStand.showBasePlate	skip:other		accessor; reads the no_base_plate field
-ArmorStand.setMarker	port	crates/sunrise-sim/src/entity_nbt.rs::armor_stand_from_nbt	Marker tag
+ArmorStand.setMarker	port	crates/sunrise-sim/src/entity_nbt/armor_stand_nbt.rs::armor_stand_from_nbt	Marker tag
 ArmorStand.isMarker	skip:other		accessor; reads the marker field
 ArmorStand.setBit	skip:other		packed-flag helper; Sunrise keeps separate bools and packs them when sent
 ArmorStand.skipAttackInteraction	missing		minor: adventure-mode protection on stand hits is not checked
 ArmorStand.onSyncedDataUpdated	skip:other		client refresh when flags sync; bounds are computed on demand
 ArmorStand.getDimensionsMarker	inline	crates/sunrise-gameplay-common/src/game/entities/pick_ray.rs::Game::armor_stand_hit	marker stands are skipped, so they have no box
 ArmorStand.getLightProbePosition	port	crates/sunrise-sim/src/entities.rs::ArmorStand::light_probe	a marker walks the cells of its non-marker box (BlockPos.betweenClosed, x fastest) for a brightness-15 cell, else the brightest; any other stand is lit from its eye (eyeHeight 1.7775, 0.9875 small)
-ArmorStand.setArmorStandPose	port	crates/sunrise-sim/src/entity_nbt.rs::armor_stand_from_nbt	Pose tag read into the six pose parts
-ArmorStand.getArmorStandPose	port	crates/sunrise-sim/src/entity_nbt.rs::armor_stand_to_nbt	Pose tag written from the six pose parts
+ArmorStand.setArmorStandPose	port	crates/sunrise-sim/src/entity_nbt/armor_stand_nbt.rs::armor_stand_from_nbt	Pose tag read into the six pose parts
+ArmorStand.getArmorStandPose	port	crates/sunrise-sim/src/entity_nbt/armor_stand_nbt.rs::armor_stand_to_nbt	Pose tag written from the six pose parts
 BlockAttachedEntity.skipAttackInteraction	inline	crates/sunrise-gameplay/src/game/entities/cushions.rs::Game::attack_cushion	the mayInteract gate and the break; frames and paintings keep their own copies
 BlockAttachedEntity.kill	inline	crates/sunrise-gameplay/src/game/entities/cushions.rs::Game::break_cushion	removal and the break; no game event
 BlockAttachedEntity.ignoreExplosion	port	crates/sunrise-gameplay/src/game/entities/explosion.rs::blast_spares_decorations	a source in water spares paintings, item frames, cushions and armour stands, and so does a blast that keeps blocks without mob griefing; read when the blast picks its entities
