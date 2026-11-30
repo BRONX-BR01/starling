@@ -216,6 +216,10 @@ impl LevelHost for JournalLevelWrite<'_, '_> {
     fn attachment_read_scope(&self) -> mod_api::AttachmentReadScope<'_> {
         self.game.attachment_frame_borrow()
     }
+    #[inline]
+    fn dimension(&self) -> Option<mod_api::DimensionKey> {
+        Some(self.level.dimension())
+    }
     read_level! {
         fn block_entity(&self, pos: [i32; 3]) -> Option<BlockEntityRef>;
         fn has_item_capability(&self, pos: [i32; 3], side: Option<Direction>) -> Option<bool>;

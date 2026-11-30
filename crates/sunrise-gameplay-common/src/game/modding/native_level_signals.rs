@@ -498,6 +498,10 @@ impl<'g, G: crate::game::SideGame<'g>> LevelHost for ReadLevel<'_, 'g, G> {
         self.game.level_get_sky_darken(self.level)
     }
     #[inline]
+    fn dimension(&self) -> Option<mod_api::DimensionKey> {
+        Some(self.level.dimension())
+    }
+    #[inline]
     fn enabled_features(&self) -> mod_api::FeatureFlags {
         mod_api::FeatureFlags::new(self.game.enabled_feature_ids().clone())
     }
