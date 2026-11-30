@@ -658,14 +658,6 @@ impl<'a> Input<'a> {
         self.cells.iter().flatten().count()
     }
 }
-/// What recipes need to know about an item.
-#[derive(Clone, Debug)]
-struct Facts {
-    /// Index into the dye colours when the item has the `dye` component.
-    dye: Option<usize>,
-    info: crate::items::ItemInfo,
-    max_stack: u32,
-}
 /// The tables recipes consult.
 pub struct Context<'a> {
     recipes: &'a Recipes,
@@ -674,15 +666,18 @@ pub struct Context<'a> {
     pub map_scale: &'a dyn Fn(i32) -> Option<u8>,
 }
 impl Context<'_> {
-    fn facts(&self, stack: &ItemStack) -> Option<&Facts> {
-        self.recipes.facts.get(&stack.item)
+    fn item_info(&self, stack: &ItemStack) -> Option<&crate::items::ItemInfo> {
+        self.recipes.items.get(&stack.item)
     }
     /// `itemStack.has(DataComponents.DYE)`.
     fn dye(&self, stack: &ItemStack) -> Option<usize> {
         self.recipes.stack_dye(stack)
     }
     fn max_stack(&self, item: &str) -> u32 {
-        self.recipes.facts.get(item).map_or(64, |f| f.max_stack)
+        self.recipes
+            .items
+            .get(item)
+            .map_or(64, |info| info.max_stack)
     }
 }
 impl Special {
@@ -1313,7 +1308,10 @@ pub struct Recipes {
     registry_ids: BTreeSet<String>,
     /// `category` and `group` of each crafting recipe, by file name.
     pub meta: HashMap<String, (String, String)>,
-    facts: HashMap<Arc<str>, Facts>,
+    /// Shared immutable item definitions from the loaded [`crate::items::Items`] snapshot.
+    items: Arc<HashMap<Arc<str>, crate::items::ItemInfo>>,
+    /// Index into `sunrise_level::dyes::DYES` for items carrying a default `dye` component.
+    dyes: HashMap<Arc<str>, usize>,
     /// The `#minecraft:curse` enchantments.
     pub(crate) curses: HashSet<String>,
     /// The first cooking recipe of each kind taking each item, built at the
@@ -2426,7 +2424,8 @@ impl Recipes {
             by_type: HashMap::new(),
             registry_ids: BTreeSet::new(),
             meta: HashMap::new(),
-            facts: HashMap::new(),
+            items: Arc::default(),
+            dyes: HashMap::new(),
             curses: HashSet::new(),
             cook_index: std::sync::OnceLock::new(),
             property_additions: PropertyAdditions::default(),
@@ -2436,7 +2435,7 @@ impl Recipes {
     /// The item's default `dye` component as an index into
     /// `sunrise_level::dyes::DYES`.
     pub(crate) fn item_dye(&self, item: &str) -> Option<usize> {
-        self.facts.get(item).and_then(|f| f.dye)
+        self.dyes.get(item).copied()
     }
 
     /// A stack's effective `dye` component (`ItemStack.get(DataComponents.DYE)`):
@@ -2616,22 +2615,16 @@ impl Recipes {
                 DecodedRecipe::Ignored => {}
             }
         }
-        let facts = items
+        let dyes = items
             .items
             .iter()
-            .map(|(id, info)| {
-                (
-                    id.clone(),
-                    Facts {
-                        dye: info.dye.as_deref().and_then(|d| {
-                            sunrise_level::dyes::DYES
-                                .iter()
-                                .position(|(name, _)| *name == d)
-                        }),
-                        info: info.clone(),
-                        max_stack: info.max_stack,
-                    },
-                )
+            .filter_map(|(id, info)| {
+                let dye = info.dye.as_deref().and_then(|d| {
+                    sunrise_level::dyes::DYES
+                        .iter()
+                        .position(|(name, _)| *name == d)
+                })?;
+                Some((id.clone(), dye))
             })
             .collect();
         Self {
@@ -2650,7 +2643,8 @@ impl Recipes {
                 .map(|(kind, files)| (kind, files.into()))
                 .collect(),
             meta,
-            facts,
+            items: Arc::clone(&items.items),
+            dyes,
             curses,
             cook_index: Default::default(),
             property_additions: sources.property_additions.clone(),
@@ -3435,7 +3429,8 @@ mod tests {
             by_type: HashMap::new(),
             registry_ids: BTreeSet::new(),
             meta: HashMap::new(),
-            facts: HashMap::new(),
+            items: Arc::default(),
+            dyes: HashMap::new(),
             curses: HashSet::new(),
             cook_index: Default::default(),
             property_additions: PropertyAdditions::default(),
@@ -3880,7 +3875,8 @@ mod tests {
             by_type: HashMap::new(),
             registry_ids: BTreeSet::new(),
             meta: HashMap::new(),
-            facts: HashMap::new(),
+            items: Arc::default(),
+            dyes: HashMap::new(),
             curses: HashSet::new(),
             cook_index: Default::default(),
             property_additions: PropertyAdditions::default(),
@@ -4095,5 +4091,56 @@ mod crafting_remainder_tests {
             .unwrap();
         assert_eq!(written.generation, 1);
         assert_eq!(written.pages, ["page"]);
+    }
+
+    #[test]
+    fn recipes_share_item_rows_for_dye_max_stack_and_repair() {
+        let root = std::env::temp_dir().join(format!(
+            "sunrise-recipe-shared-items-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data/minecraft/loot_table")).unwrap();
+        let json = r#"{
+            "minecraft:red_dye": {"minecraft:dye": "red", "minecraft:max_stack_size": 64},
+            "minecraft:ender_pearl": {"minecraft:max_stack_size": 16},
+            "minecraft:iron_sword": {"minecraft:max_stack_size": 1, "minecraft:max_damage": 250, "minecraft:damage": 0}
+        }"#;
+        std::fs::write(root.join("items.json"), json).unwrap();
+        let defaults = sunrise_world::item_defaults::read(&root).unwrap();
+        let items = Items::catalog(&root, &PackOverlay::NONE, &defaults).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+
+        let sources = ResolvedSources {
+            recipes: Vec::new(),
+            property_additions: PropertyAdditions::default(),
+            failures: Vec::new(),
+        };
+        let recipes = Recipes::from_decoded(&items, HashSet::new(), &sources);
+        assert!(Arc::ptr_eq(&recipes.items, &items.items));
+        assert_eq!(recipes.dyes.len(), 1);
+        assert!(recipes.item_dye("minecraft:red_dye").is_some());
+        assert!(recipes.item_dye("minecraft:iron_sword").is_none());
+
+        let ctx = Context {
+            recipes: &recipes,
+            context: crate::test_resources::server_loop_context(),
+            map_scale: &|_| None,
+        };
+        assert_eq!(ctx.max_stack("minecraft:ender_pearl"), 16);
+        assert_eq!(ctx.max_stack("minecraft:unknown_item"), 64);
+
+        let mut a = ItemStack::new("minecraft:iron_sword", 1);
+        a.damage = 200;
+        let mut b = ItemStack::new("minecraft:iron_sword", 1);
+        b.damage = 150;
+        let grid = [Some(a), Some(b), None, None];
+        let input = Input::of(&grid, 2).unwrap();
+        let repaired = Special::RepairItem
+            .assemble(&ctx, &input)
+            .expect("shared item prototype enables repair_item assembly");
+        assert_eq!(&*repaired.item, "minecraft:iron_sword");
+        // remaining = (250-200) + (250-150) + 250*5/100 = 50 + 100 + 12 = 162 -> damage = 88.
+        assert_eq!(repaired.damage, 88);
     }
 }
