@@ -478,29 +478,13 @@ impl ModPipelines {
     /// Upload the frame's quads and vanilla uniform blocks (`vanilla` as `core_lines::uniforms`
     /// lays them out, or synthesized from `view_proj`/`viewport`/`batch.time` when `None`),
     /// returning the number of indices needed for its largest page.
-    pub fn prepare(
+    /// Push `batch.runs` as prepared runs, building the modifier variants they need.
+    fn prepare_runs(
         &mut self,
         device: &wgpu::Device,
-        upload: Upload<'_>,
         batch: &Batch<'_>,
-        view_proj: Mat4,
-        viewport: [u32; 2],
-        vanilla_blocks: Option<&[u8; 1024]>,
-    ) -> u32 {
-        self.runs.clear();
-        self.oit_runs.clear();
-        self.draws.clear();
-        self.oit_draws.clear();
-        if batch
-            .set
-            .is_none_or(|set| set.generation() != self.generation)
-        {
-            return 0;
-        }
-        let modifier_defs = match batch.modifier_defs {
-            Some(defs) => defs,
-            None => crate::mod_pipelines::registered_modifiers(),
-        };
+        modifier_defs: &[mod_api::PipelineModifier],
+    ) {
         let mut next = 0;
         for (submitted_index, run) in batch.runs.iter().enumerate() {
             let quads = next..next + run.quads;
@@ -537,6 +521,15 @@ impl ModPipelines {
                 modifier_stack: variant,
             });
         }
+    }
+
+    /// Push `batch.oit_runs` as prepared OIT runs, skipping ones without an OIT pipeline.
+    fn prepare_oit_runs(
+        &mut self,
+        device: &wgpu::Device,
+        batch: &Batch<'_>,
+        modifier_defs: &[mod_api::PipelineModifier],
+    ) {
         let mut oit_next = 0;
         for (submitted_index, run) in batch.oit_runs.iter().enumerate() {
             let quads = oit_next..oit_next + run.quads;
@@ -575,6 +568,15 @@ impl ModPipelines {
                 modifier_stack: variant,
             });
         }
+    }
+
+    /// Push `batch.draws` as prepared draws; returns the largest quad and fan index counts.
+    fn prepare_world_draws(
+        &mut self,
+        device: &wgpu::Device,
+        batch: &Batch<'_>,
+        modifier_defs: &[mod_api::PipelineModifier],
+    ) -> (u32, u32) {
         let mut max_index_quads = 0u32;
         let mut max_fan_verts = 0u32;
         for (submitted_index, cmd) in batch.draws.iter().enumerate() {
@@ -637,6 +639,18 @@ impl ModPipelines {
                 set1_bind_group: None,
             });
         }
+        (max_index_quads, max_fan_verts)
+    }
+
+    /// Push `batch.oit_draws` as prepared OIT draws; returns the largest quad and fan counts.
+    fn prepare_oit_draws(
+        &mut self,
+        device: &wgpu::Device,
+        batch: &Batch<'_>,
+        modifier_defs: &[mod_api::PipelineModifier],
+    ) -> (u32, u32) {
+        let mut max_index_quads = 0u32;
+        let mut max_fan_verts = 0u32;
         for (submitted_index, cmd) in batch.oit_draws.iter().enumerate() {
             if cmd.stage >= 3 {
                 continue;
@@ -703,6 +717,39 @@ impl ModPipelines {
                 set1_bind_group: None,
             });
         }
+        (max_index_quads, max_fan_verts)
+    }
+
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        upload: Upload<'_>,
+        batch: &Batch<'_>,
+        view_proj: Mat4,
+        viewport: [u32; 2],
+        vanilla_blocks: Option<&[u8; 1024]>,
+    ) -> u32 {
+        self.runs.clear();
+        self.oit_runs.clear();
+        self.draws.clear();
+        self.oit_draws.clear();
+        if batch
+            .set
+            .is_none_or(|set| set.generation() != self.generation)
+        {
+            return 0;
+        }
+        let modifier_defs = match batch.modifier_defs {
+            Some(defs) => defs,
+            None => crate::mod_pipelines::registered_modifiers(),
+        };
+        self.prepare_runs(device, batch, modifier_defs);
+        self.prepare_oit_runs(device, batch, modifier_defs);
+        let (mut max_index_quads, mut max_fan_verts) =
+            self.prepare_world_draws(device, batch, modifier_defs);
+        let (index_quads, fan_verts) = self.prepare_oit_draws(device, batch, modifier_defs);
+        max_index_quads = max_index_quads.max(index_quads);
+        max_fan_verts = max_fan_verts.max(fan_verts);
         if self.runs.is_empty()
             && self.oit_runs.is_empty()
             && self.draws.is_empty()
