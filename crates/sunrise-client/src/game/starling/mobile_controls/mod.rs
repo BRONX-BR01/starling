@@ -1179,6 +1179,9 @@ impl Game<'_> {
         if down && matches!(key, KeyCode::KeyT | KeyCode::Slash) && self.screen == Screen::Chat {
             self.android_show_keyboard();
         }
+        // After handling, as the window's and the socket's: the mods' key mappings hear the key.
+        // A native mod's (Sunrise zoom on C, Supercam on F4) never heard a touch button's (#1083).
+        self.socket_key_input(key, if down { "down" } else { "up" });
     }
 
     pub(super) fn android_touch_haptic(&self, millis: u32) {
@@ -1271,6 +1274,9 @@ impl Game<'_> {
             {
                 self.smooth_camera = !self.smooth_camera;
             }
+            // The mods' mappings hear the button, as the window's (Earshot's push to talk on
+            // mouse 4 never heard a touch button's, #1083).
+            self.mod_mappings_button(button, down);
             let mapped = self.settings.keys.translate_mouse_all(button);
             if mapped.is_empty() {
                 return self.play_mouse(button, down);
