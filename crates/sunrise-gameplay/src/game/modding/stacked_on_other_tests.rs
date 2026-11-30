@@ -210,7 +210,24 @@ fn with_local_furnace(
     use sunrise_sim::lan::menu::Slots;
 
     with_local(|game| {
+        use sunrise_level::containers::{BlockEntity, Furnace, FurnaceKind};
         let game_mode = if game.common.creative { 1 } else { 0 };
+        // Vanilla opens a furnace whose block entity already exists, so the menu's
+        // `stillValidBlockEntity` identity is captured here. A later `insert` of the
+        // same kind keeps that generation.
+        game.world.block_entities.insert(
+            pos,
+            BlockEntity::Furnace(Furnace {
+                kind: FurnaceKind::Furnace,
+                items: [None, None, None],
+                lit_remaining: 0,
+                lit_total: 0,
+                cooking_timer: 0,
+                cooking_total: 0,
+                speed: 1.0,
+                recipes_used: Default::default(),
+            }),
+        );
         let hub = &mut game.server.lan.as_mut().unwrap().hub;
         let inventory_menu = hub.guests[0].menu_before_replacement();
         let carried = hub.guests.update(0, |guest| {
