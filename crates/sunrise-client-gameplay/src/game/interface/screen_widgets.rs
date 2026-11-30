@@ -4332,6 +4332,9 @@ mod focused_rect_tests {
 
     #[test]
     fn a_panicking_custom_bounds_is_contained_and_poisons_its_owner() {
+        mod_platform::__private::test_platform::install();
+        mod_platform::__private::initialize()
+            .expect("engine test runtime initializes before mod dispatch");
         with_dispatch(
             vec![ModEntry::new("faulty_widget", Box::new(QuietMod))].into(),
             || {
