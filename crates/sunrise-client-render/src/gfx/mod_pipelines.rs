@@ -19,13 +19,13 @@ use crate::mod_pipelines::{
     Built, BuiltTexture, ModifierStacks, Pipelines, wgpu_compare, wgpu_depth_bias,
 };
 use glam::Mat4;
-#[cfg(test)]
-use mod_api::{IndexFormat, Sampler, SamplerAddress, SamplerFilter};
 use mod_api::{
     BindingKind, BlendFactor, BlendOp, ColorTargetState, ColorWrite, DrawRange, Identifier,
     MeshDraw, PipelineBlend, PipelineDrawError, PipelineState, PolygonMode, PrimitiveTopology,
     VertexAttributeFormat, VertexFormat, VertexStepMode,
 };
+#[cfg(test)]
+use mod_api::{IndexFormat, Sampler, SamplerAddress, SamplerFilter};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use sunrise_mod_pipeline::{
@@ -39,7 +39,7 @@ pub(crate) use types::FanIndices;
 pub use types::{IndirectSource, PipelineDrawSource, PipelineRun, PipelineVertex};
 
 use bindings::{
-    CompiledSet1Entry, GlobalsBindings, Set1CacheKey, Set1ResourceKey, storage_image_format,
+    CompiledSet1Entry, GlobalsBindings, Set1CacheKey, Set1ResourceKey, build_set1_layout,
 };
 pub use bindings::{ResolvedDrawBindings, ResolvedSet1Entry, SamplerLayout};
 #[cfg(test)]
@@ -527,8 +527,6 @@ struct CompiledOit {
     sprite: Option<(wgpu::TextureView, wgpu::Buffer)>,
 }
 
-/// One compiled entry in a pipeline's set-1 `BindGroupLayout`.
-
 /// Key of one render target mip level within a pass scope: `(scope, texture, mip level)`.
 type TargetLevel = (u32, u64, u32);
 
@@ -537,8 +535,6 @@ fn mips_conflict(conflicts: &HashSet<TargetLevel>, scope: u32, mips: &TargetMips
     mips.levels()
         .any(|level| conflicts.contains(&(scope, mips.texture, level)))
 }
-
-/// Cache key for one resource slot in a cached set-1 `wgpu::BindGroup`.
 
 /// GPU inputs shared by a pipeline's base and all its target / sampler variants.
 struct PipelineSource {
@@ -779,264 +775,6 @@ pub struct ModPipelines {
     oit_draws: Vec<PreparedDraw>,
     /// The compute pipelines of the same load (`mod_compute`).
     pub(super) compute: super::mod_compute::ModCompute,
-}
-
-/// The set-1 layout of `built`. Sampled textures selected by `sampler_layout` are declared
-/// unfilterable and read through a nearest sampler.
-fn build_set1_layout(
-    device: &wgpu::Device,
-    built: &Built,
-    sampler_layout: &SamplerLayout,
-) -> Result<
-    (
-        Option<wgpu::BindGroupLayout>,
-        Vec<CompiledSet1Entry>,
-        Option<(u32, u32)>,
-    ),
-    String,
-> {
-    if built.bind_group_layout.is_empty() && built.push_constant_size == 0 {
-        return Ok((None, Vec::new(), None));
-    }
-    let limits = device.limits();
-    let mut layout_entries = Vec::new();
-    let mut compiled_entries = Vec::new();
-    let mut next_binding = 0u32;
-    let mut uniform_count = 0u32;
-    let mut dynamic_uniform_count = 0u32;
-    let mut texture_count = 0u32;
-    let mut storage_count = 0u32;
-    let mut storage_image_count = 0u32;
-    for entry in &built.bind_group_layout.entries {
-        match entry.kind {
-            BindingKind::UniformBuffer { min_size } => {
-                if u64::from(min_size) > limits.max_uniform_buffer_binding_size {
-                    return Err(format!(
-                        "uniform buffer `{}` min_size ({min_size}) exceeds device max_uniform_buffer_binding_size ({})",
-                        entry.name, limits.max_uniform_buffer_binding_size
-                    ));
-                }
-                uniform_count += 1;
-                dynamic_uniform_count += 1;
-                layout_entries.push(wgpu::BindGroupLayoutEntry {
-                    binding: next_binding,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: true,
-                        min_binding_size: wgpu::BufferSize::new(u64::from(min_size)),
-                    },
-                    count: None,
-                });
-                compiled_entries.push(CompiledSet1Entry {
-                    binding: next_binding,
-                    kind: entry.kind,
-                    sampler: None,
-                    storage_format: None,
-                });
-                next_binding += 1;
-            }
-            BindingKind::CombinedImageSampler { sampler } => {
-                let nearest = sampler_layout.needs_nearest(texture_count);
-                texture_count += 1;
-                layout_entries.extend(sampled_layout_entries(
-                    next_binding,
-                    wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    &sampler,
-                    nearest,
-                ));
-                compiled_entries.push(CompiledSet1Entry {
-                    binding: next_binding,
-                    kind: entry.kind,
-                    sampler: Some(create_mod_sampler(device, &sampler, nearest)),
-                    storage_format: None,
-                });
-                next_binding += 2;
-            }
-            BindingKind::TexelBuffer { .. } => {
-                storage_count += 1;
-                layout_entries.push(wgpu::BindGroupLayoutEntry {
-                    binding: next_binding,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(4),
-                    },
-                    count: None,
-                });
-                compiled_entries.push(CompiledSet1Entry {
-                    binding: next_binding,
-                    kind: entry.kind,
-                    sampler: None,
-                    storage_format: None,
-                });
-                next_binding += 1;
-            }
-            BindingKind::StorageBuffer {
-                read_only,
-                min_size,
-            } => {
-                if u64::from(min_size) > limits.max_storage_buffer_binding_size {
-                    return Err(format!(
-                        "storage buffer `{}` min_size ({min_size}) exceeds device max_storage_buffer_binding_size ({})",
-                        entry.name, limits.max_storage_buffer_binding_size
-                    ));
-                }
-                storage_count += 1;
-                // wgpu's gate: a writable storage buffer is visible to the vertex stage only on
-                // a device with `VERTEX_WRITABLE_STORAGE`; a shader that writes one there is
-                // refused when the pipeline is created.
-                let visibility = if read_only
-                    || device
-                        .features()
-                        .contains(wgpu::Features::VERTEX_WRITABLE_STORAGE)
-                {
-                    wgpu::ShaderStages::VERTEX_FRAGMENT
-                } else {
-                    wgpu::ShaderStages::FRAGMENT
-                };
-                layout_entries.push(wgpu::BindGroupLayoutEntry {
-                    binding: next_binding,
-                    visibility,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only },
-                        has_dynamic_offset: false,
-                        // The declared minimum is what the draw path checks each range against
-                        // (`BufferError::BelowMinSize`), so wgpu's own check at draw time, a
-                        // validation error inside the pass, cannot fire.
-                        min_binding_size: wgpu::BufferSize::new(u64::from(min_size)),
-                    },
-                    count: None,
-                });
-                compiled_entries.push(CompiledSet1Entry {
-                    binding: next_binding,
-                    kind: entry.kind,
-                    sampler: None,
-                    storage_format: None,
-                });
-                next_binding += 1;
-            }
-            BindingKind::StorageImage { access } => {
-                storage_image_count += 1;
-                let Some(format) = storage_image_format(built, next_binding) else {
-                    return Err(format!(
-                        "storage image `{}` needs a `layout(rgba8)`, `layout(rgba16f)` or `layout(r32f)` declaration in its shader",
-                        entry.name
-                    ));
-                };
-                let (access, read_only) = match access {
-                    mod_api::StorageImageAccess::WriteOnly => {
-                        (wgpu::StorageTextureAccess::WriteOnly, false)
-                    }
-                    mod_api::StorageImageAccess::ReadOnly => {
-                        (wgpu::StorageTextureAccess::ReadOnly, true)
-                    }
-                    mod_api::StorageImageAccess::ReadWrite => {
-                        (wgpu::StorageTextureAccess::ReadWrite, false)
-                    }
-                    _ => {
-                        return Err(format!(
-                            "unsupported storage image access for `{}`",
-                            entry.name
-                        ));
-                    }
-                };
-                // As for storage buffers, wgpu lets only a device with
-                // `VERTEX_WRITABLE_STORAGE` write a storage texture in the vertex stage.
-                let visibility = if read_only
-                    || device
-                        .features()
-                        .contains(wgpu::Features::VERTEX_WRITABLE_STORAGE)
-                {
-                    wgpu::ShaderStages::VERTEX_FRAGMENT
-                } else {
-                    wgpu::ShaderStages::FRAGMENT
-                };
-                layout_entries.push(wgpu::BindGroupLayoutEntry {
-                    binding: next_binding,
-                    visibility,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access,
-                        format,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                    count: None,
-                });
-                compiled_entries.push(CompiledSet1Entry {
-                    binding: next_binding,
-                    kind: entry.kind,
-                    sampler: None,
-                    storage_format: Some(format),
-                });
-                next_binding += 1;
-            }
-            _ => {
-                return Err(format!(
-                    "unsupported bind-group entry kind for `{}`",
-                    entry.name
-                ));
-            }
-        }
-    }
-    let push_constant_slot = if built.push_constant_size > 0 {
-        uniform_count += 1;
-        dynamic_uniform_count += 1;
-        layout_entries.push(wgpu::BindGroupLayoutEntry {
-            binding: next_binding,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: true,
-                min_binding_size: wgpu::BufferSize::new(u64::from(built.push_constant_size)),
-            },
-            count: None,
-        });
-        Some((next_binding, built.push_constant_size))
-    } else {
-        None
-    };
-    if dynamic_uniform_count > limits.max_dynamic_uniform_buffers_per_pipeline_layout {
-        return Err(format!(
-            "set-1 uniform buffer count ({dynamic_uniform_count}) exceeds device max_dynamic_uniform_buffers_per_pipeline_layout ({})",
-            limits.max_dynamic_uniform_buffers_per_pipeline_layout
-        ));
-    }
-    if uniform_count > limits.max_uniform_buffers_per_shader_stage {
-        return Err(format!(
-            "set-1 uniform buffer count ({uniform_count}) exceeds device max_uniform_buffers_per_shader_stage ({})",
-            limits.max_uniform_buffers_per_shader_stage
-        ));
-    }
-    if texture_count > limits.max_sampled_textures_per_shader_stage {
-        return Err(format!(
-            "set-1 sampled texture count ({texture_count}) exceeds device max_sampled_textures_per_shader_stage ({})",
-            limits.max_sampled_textures_per_shader_stage
-        ));
-    }
-    if texture_count > limits.max_samplers_per_shader_stage {
-        return Err(format!(
-            "set-1 sampler count ({texture_count}) exceeds device max_samplers_per_shader_stage ({})",
-            limits.max_samplers_per_shader_stage
-        ));
-    }
-    if storage_count > limits.max_storage_buffers_per_shader_stage {
-        return Err(format!(
-            "set-1 storage/texel buffer count ({storage_count}) exceeds device max_storage_buffers_per_shader_stage ({})",
-            limits.max_storage_buffers_per_shader_stage
-        ));
-    }
-    if storage_image_count > limits.max_storage_textures_per_shader_stage {
-        return Err(format!(
-            "set-1 storage image count ({storage_image_count}) exceeds device max_storage_textures_per_shader_stage ({})",
-            limits.max_storage_textures_per_shader_stage
-        ));
-    }
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("Mod pipeline set-1"),
-        entries: &layout_entries,
-    });
-    Ok((Some(layout), compiled_entries, push_constant_slot))
 }
 
 /// A world pipeline with the submitted sampler layout.
@@ -1694,39 +1432,39 @@ impl ModPipelines {
         shared_layout: Option<&Compiled>,
     ) -> Result<Compiled, String> {
         let built = &source.recipe;
-        let (pipeline_layout, set1_layout, set1_entries, push_constant_slot) = if let Some(shared) =
-            shared_layout
-        {
-            (
-                shared.pipeline_layout.clone(),
-                shared.set1_layout.clone(),
-                shared.set1_entries.clone(),
-                shared.push_constant_slot,
-            )
-        } else {
-            let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-            let layout =
-                build_set1_layout(device, built, sampler_layout).map(|(set1, entries, push)| {
-                    let mut layouts = vec![Some(&source.globals_layout)];
-                    if let Some(layout) = &set1 {
-                        layouts.push(Some(layout));
-                    }
-                    let pipeline_layout =
-                        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                            label: Some("Mod pipeline"),
-                            bind_group_layouts: &layouts,
-                            ..Default::default()
-                        });
-                    (pipeline_layout, set1, entries, push)
-                });
-            let internal = pollster::block_on(internal.pop());
-            let validation = pollster::block_on(validation.pop());
-            if let Some(error) = internal.or(validation) {
-                return Err(error.to_string());
-            }
-            layout?
-        };
+        let (pipeline_layout, set1_layout, set1_entries, push_constant_slot) =
+            if let Some(shared) = shared_layout {
+                (
+                    shared.pipeline_layout.clone(),
+                    shared.set1_layout.clone(),
+                    shared.set1_entries.clone(),
+                    shared.push_constant_slot,
+                )
+            } else {
+                let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+                let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+                let layout = build_set1_layout(device, built, sampler_layout)
+                    .map_err(String::from)
+                    .map(|(set1, entries, push)| {
+                        let mut layouts = vec![Some(&source.globals_layout)];
+                        if let Some(layout) = &set1 {
+                            layouts.push(Some(layout));
+                        }
+                        let pipeline_layout =
+                            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                                label: Some("Mod pipeline"),
+                                bind_group_layouts: &layouts,
+                                ..Default::default()
+                            });
+                        (pipeline_layout, set1, entries, push)
+                    });
+                let internal = pollster::block_on(internal.pop());
+                let validation = pollster::block_on(validation.pop());
+                if let Some(error) = internal.or(validation) {
+                    return Err(error.to_string());
+                }
+                layout?
+            };
         let pipeline = Self::build_render_pipeline(
             device,
             &built.id.to_string(),
