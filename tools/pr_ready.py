@@ -452,8 +452,8 @@ RUST_PIN = ROOT / "tools/ci/rust-version"
 def ci_rust(pin=RUST_PIN):
     """The Rust CI runs, as (major, minor, patch), read from its pin; None when the pin is missing or unreadable."""
     try:
-        match = re.fullmatch(r"(\d+)\.(\d+)(?:\.(\d+))?", pin.read_text().strip())
-    except OSError:
+        match = re.fullmatch(r"(\d+)\.(\d+)(?:\.(\d+))?", pin.read_text(encoding="utf-8").strip())
+    except (OSError, UnicodeError):
         return None
     return tuple(int(part or 0) for part in match.groups()) if match else None
 
@@ -474,7 +474,8 @@ def old_rust(version, ci):
         return None
     pinned = ".".join(map(str, ci))
     return (f"{'.'.join(map(str, version))} is older than CI's pinned Rust ({pinned}, tools/ci/rust-version): clippy "
-            f"may flag lints CI doesn't, update with `rustup toolchain install {pinned}`")
+            f"may flag lints CI doesn't. Install with `rustup toolchain install {pinned}` and rerun with "
+            f"`RUSTUP_TOOLCHAIN={pinned} python3 tools/pr_ready.py --quick`")
 
 
 def mark_old_rust(steps, warning):

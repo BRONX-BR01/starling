@@ -1,6 +1,5 @@
 import argparse
 import contextlib
-import datetime
 import io
 import json
 import os
@@ -977,6 +976,8 @@ class PrReadyTests(unittest.TestCase):
             self.assertEqual(pr_ready.ci_rust(pin), (1, 100, 0))
             pin.write_text("stable\n")
             self.assertIsNone(pr_ready.ci_rust(pin))
+            pin.write_bytes(b"1.99.1\xff\n")
+            self.assertIsNone(pr_ready.ci_rust(pin))
             self.assertIsNone(pr_ready.ci_rust(Path(tmp) / "missing"))
 
     def test_an_older_rust_warns_without_failing(self):
@@ -989,6 +990,7 @@ class PrReadyTests(unittest.TestCase):
         warning = pr_ready.old_rust((1, 97, 0), ci)
         self.assertIn("1.97.0 is older than CI's pinned Rust (1.99.1, tools/ci/rust-version)", warning)
         self.assertIn("`rustup toolchain install 1.99.1`", warning)
+        self.assertIn("`RUSTUP_TOOLCHAIN=1.99.1 python3 tools/pr_ready.py --quick`", warning)
         steps = pr_ready.plan(args(quick=True), "origin/main", {"crates/sunrise-core/src/jmath.rs"}, PACKAGES, LIBRARIES,
                               DEPENDENCIES)
         by_name = {step.name: step for step in steps}
