@@ -34,15 +34,19 @@ pub(super) struct TargetState<'a> {
     pub(super) write_mask: wgpu::ColorWrites,
 }
 
+/// The persistent buffer and write cursor one staging range comes from.
+struct OffscreenSlot<'a> {
+    buffer: &'a mut Option<wgpu::Buffer>,
+    cursor: &'a mut u64,
+}
+
 /// Append `bytes` to the persistent offscreen buffer `slot` at the next `align`ed offset after
 /// `cursor`, growing the buffer (a power of two, capped at the device's legal buffer size) when
 /// it does not fit, and return that offset. Passes recorded earlier this frame keep the buffer
 /// they were written to alive. `None` when `bytes` is empty or the frame's passes exceed the
 /// device's largest legal buffer.
-#[allow(clippy::too_many_arguments)]
 fn stage_offscreen_bytes(
-    slot: &mut Option<wgpu::Buffer>,
-    cursor: &mut u64,
+    slot: &mut OffscreenSlot<'_>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     label: &'static str,
@@ -54,20 +58,24 @@ fn stage_offscreen_bytes(
         return None;
     }
     let limit = super::super::upload::legal_buffer_limit(device);
-    let base = cursor.next_multiple_of(align.max(4));
+    let base = slot.cursor.next_multiple_of(align.max(4));
     let end = base + (bytes.len() as u64).next_multiple_of(4);
     if end > limit {
         return None;
     }
-    if slot.as_ref().is_none_or(|buffer| buffer.size() < end) {
-        *slot = Some(device.create_buffer(&wgpu::BufferDescriptor {
+    if slot
+        .buffer
+        .as_ref()
+        .is_none_or(|buffer| buffer.size() < end)
+    {
+        *slot.buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size: end.next_power_of_two().clamp(4096, limit.max(4096)),
             usage: usage | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }));
     }
-    let buffer = slot.as_ref()?;
+    let buffer = slot.buffer.as_ref()?;
     if bytes.len().is_multiple_of(4) {
         queue.write_buffer(buffer, base, bytes);
     } else {
@@ -75,7 +83,7 @@ fn stage_offscreen_bytes(
         padded.resize(bytes.len().next_multiple_of(4), 0);
         queue.write_buffer(buffer, base, &padded);
     }
-    *cursor = end;
+    *slot.cursor = end;
     Some(base)
 }
 
@@ -181,8 +189,10 @@ impl ModPipelines {
         let [vertex_slot, index_slot, ..] = &mut self.offscreen_buffers;
         let [vertex_cursor, index_cursor, ..] = &mut self.offscreen_cursors;
         let vertex_base = stage_offscreen_bytes(
-            vertex_slot,
-            vertex_cursor,
+            &mut OffscreenSlot {
+                buffer: vertex_slot,
+                cursor: vertex_cursor,
+            },
             device,
             queue,
             "Mod offscreen transient vertices",
@@ -191,8 +201,10 @@ impl ModPipelines {
             data.transient_vertices,
         );
         let index_base = stage_offscreen_bytes(
-            index_slot,
-            index_cursor,
+            &mut OffscreenSlot {
+                buffer: index_slot,
+                cursor: index_cursor,
+            },
             device,
             queue,
             "Mod offscreen transient indices",
@@ -201,8 +213,10 @@ impl ModPipelines {
             data.transient_indices,
         );
         let inline_base = stage_offscreen_bytes(
-            &mut self.offscreen_buffers[2],
-            &mut self.offscreen_cursors[2],
+            &mut OffscreenSlot {
+                buffer: &mut self.offscreen_buffers[2],
+                cursor: &mut self.offscreen_cursors[2],
+            },
             device,
             queue,
             "Mod offscreen inline uniforms",
@@ -211,8 +225,10 @@ impl ModPipelines {
             &inline_staging,
         );
         let texel_base = stage_offscreen_bytes(
-            &mut self.offscreen_buffers[3],
-            &mut self.offscreen_cursors[3],
+            &mut OffscreenSlot {
+                buffer: &mut self.offscreen_buffers[3],
+                cursor: &mut self.offscreen_cursors[3],
+            },
             device,
             queue,
             "Mod offscreen texel buffers",
