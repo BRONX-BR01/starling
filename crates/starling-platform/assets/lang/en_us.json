@@ -14,6 +14,8 @@
   "Experimental: hardware ray tracing for shader packs that use it. Next start.": "Experimental: hardware ray tracing for shader packs that use it. Next start.",
   "Mali Fast Terrain (Experimental)": "Mali Fast Terrain (Experimental)",
   "Experimental: the cheaper terrain drawing Adreno gets, on Mali. Next start.": "Experimental: the cheaper terrain drawing Adreno gets, on Mali. Next start.",
+  "Submit Thread": "Submit Thread",
+  "Frames go to the GPU from their own thread. Off if it stutters. Next start.": "Frames go to the GPU from their own thread. Off if it stutters. Next start.",
   "Cutout Leaves is off: every leaf is already solid, so this changes nothing.": "Cutout Leaves is off: every leaf is already solid, so this changes nothing.",
   "GPU Drivers...": "GPU Drivers...",
   "A custom Vulkan driver, like Turnip, instead of the system's. Next start.": "A custom Vulkan driver, like Turnip, instead of the system's. Next start.",

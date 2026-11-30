@@ -597,7 +597,7 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         h(
                             H::SubmitThread,
                             None,
-                            "Frames go to the GPU from a thread of their own: a few more FPS. Turn it off if the game stutters or closes. Next start.",
+                            "Frames go to the GPU from their own thread. Off if it stutters. Next start.",
                         ),
                     ],
                 ),
