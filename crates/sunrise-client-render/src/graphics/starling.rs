@@ -11,6 +11,22 @@ use super::*;
 /// like the PowerVR GE8320's in `vkQueueSubmit`), so Auto and Vulkan become OpenGL ES.
 pub const RENDERER_MARKER: &str = "sunrise-renderer-pending";
 
+/// How Android says the process that left a start marker written at a time ended: `Some(true)` a
+/// crash or an ANR, `Some(false)` anything else (closed, swiped away, killed in the background),
+/// `None` when it can't say. The platform sets it at the start (`android::exit_after`).
+pub static EXIT_AFTER: std::sync::OnceLock<fn(std::time::SystemTime) -> Option<bool>> =
+    std::sync::OnceLock::new();
+
+/// Whether the process that left a start marker written at `written` ended otherwise than in a
+/// crash or an ANR, as far as Android says: a start the player closed before its first frame is
+/// not the driver's doing, and keeps the graphics API (a Mali-G57 went to OpenGL ES at 5 fps after
+/// such starts, 30/11). Unknown counts as a crash, as every marker did before.
+pub fn ended_without_crash(written: Option<std::time::SystemTime>) -> bool {
+    written
+        .and_then(|at| EXIT_AFTER.get().and_then(|exit_after| exit_after(at)))
+        .is_some_and(|crashed| !crashed)
+}
+
 /// The `RENDERER_MARKER`s this process wrote ([`note_start_marker`]).
 pub(super) static START_MARKERS: std::sync::Mutex<Vec<std::path::PathBuf>> =
     std::sync::Mutex::new(Vec::new());

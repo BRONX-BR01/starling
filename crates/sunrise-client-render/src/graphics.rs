@@ -1060,7 +1060,18 @@ impl Graphics {
                 "the last start ended before HDR output showed a frame; HDR output stays off with that graphics driver until the HDR mode is changed (graphics option hdrFailedStart, in {FILE})"
             );
         }
-        let driver_died = fs::remove_file(dir.join(RENDERER_MARKER)).is_ok();
+        // Starling: and only when the process that left it crashed or hung (`ended_without_crash`).
+        let marker = dir.join(RENDERER_MARKER);
+        let written = fs::metadata(&marker).and_then(|m| m.modified()).ok();
+        let mut driver_died = fs::remove_file(&marker).is_ok();
+        if driver_died && ended_without_crash(written) {
+            driver_died = false;
+            log::info!(
+                "the last start ended before its first frame, closed or killed but not in a crash: \
+                 the graphics API stays {}",
+                g.api.name()
+            );
+        }
         // The pipelines the driver compiled before (`gfx::vulkan_pipeline_cache`) go too: data a
         // driver dies reading would otherwise end every start that goes back to Vulkan.
         #[cfg(target_os = "android")]

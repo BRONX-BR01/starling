@@ -129,8 +129,13 @@ pub(crate) mod client {
             pub const MARKER: &str = "sunrise-launcher-renderer-pending";
             pub fn configure(_home: std::path::PathBuf) {}
             /// Whether the last start died before its first frame (the marker was still there).
+            /// A start closed or killed before its first frame, not in a crash or an ANR, is not
+            /// the driver's doing (`graphics::ended_without_crash`).
             pub fn recover(home: &std::path::Path) -> bool {
-                std::fs::remove_file(home.join(MARKER)).is_ok()
+                let marker = home.join(MARKER);
+                let written = std::fs::metadata(&marker).and_then(|m| m.modified()).ok();
+                std::fs::remove_file(&marker).is_ok()
+                    && !crate::ha_launcher::client::graphics::ended_without_crash(written)
             }
         }
     }
