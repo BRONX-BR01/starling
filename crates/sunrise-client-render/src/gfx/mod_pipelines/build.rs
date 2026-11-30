@@ -241,7 +241,7 @@ pub(super) struct PipelineSource {
 }
 
 /// A GPU pipeline built for one sampler layout and one set of attachments.
-pub(super) struct Compiled {
+pub(crate) struct Compiled {
     pub(super) source: Arc<PipelineSource>,
     pub(super) pipeline: wgpu::RenderPipeline,
     pub(super) pipeline_layout: wgpu::PipelineLayout,
