@@ -563,8 +563,8 @@ fn buttons(step: &Step) -> Vec<(String, Action)> {
             literal("Game", Action::FinishOnboarding(true)),
             literal("Launcher", Action::FinishOnboarding(false)),
         ],
-        // The online build (starling_account::OFFLINE off): a Microsoft account only.
-        Step::Start if !starling_account::OFFLINE => vec![
+        // The online build (accounts::OFFLINE off): a Microsoft account only.
+        Step::Start if !accounts::OFFLINE => vec![
             (tr("setup.microsoft"), Action::SignIn),
             (tr("setup.import"), Action::Pick),
         ],
@@ -601,7 +601,7 @@ fn buttons(step: &Step) -> Vec<(String, Action)> {
             "Start without native mods",
             Action::WithoutNativeMods,
         )],
-        Step::SignInFailed(_) if !starling_account::OFFLINE => vec![
+        Step::SignInFailed(_) if !accounts::OFFLINE => vec![
             literal("Try again", Action::Retry),
             (tr("back"), Action::AccountBack),
         ],

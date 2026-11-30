@@ -26,6 +26,10 @@ pub fn in_game() -> bool {
 }
 
 /// The private folder holding `accounts.json` and the sealed secrets.
+/// Whether this build plays offline too (`starling_account::OFFLINE`), for the game's modules, which
+/// have starling-account only on Android.
+pub const OFFLINE: bool = starling_account::OFFLINE;
+
 pub fn dir() -> PathBuf {
     crate::logging::private_home().join("accounts")
 }
