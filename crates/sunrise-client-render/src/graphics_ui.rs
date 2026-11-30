@@ -128,6 +128,8 @@ pub enum H {
     RayTracing,
     /// Starling: Mali Fast Terrain (experimental), Adreno's terrain paths on Mali.
     MaliFastTerrain,
+    /// Starling: Submit Thread, frames handed to the GPU from a thread of their own (`gfx::submit`).
+    SubmitThread,
     /// Starling: the performance overlay (`sunrise_perf_overlay`), on the Advanced page as
     /// Starling 0.9.0 had it.
     PerfOverlay,
@@ -592,6 +594,11 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                             None,
                             "Experimental: the cheaper terrain drawing Adreno gets, on Mali. Next start.",
                         ),
+                        h(
+                            H::SubmitThread,
+                            None,
+                            "Frames go to the GPU from a thread of their own: a few more FPS. Turn it off if the game stutters or closes. Next start.",
+                        ),
                     ],
                 ),
                 (
@@ -1053,6 +1060,7 @@ impl H {
                 "Mali Fast Terrain (Experimental)",
                 on_off(g.mali_fast_terrain && crate::graphics::mali_fast_terrain_offered()),
             ),
+            H::SubmitThread => labelled("Submit Thread", on_off(g.submit_thread)),
             H::HdrSmoothGradients => labelled(
                 "Smooth Gradients",
                 on_off(g.hdr_smooth_gradients && out.wide_frame_supported),
@@ -1183,6 +1191,7 @@ impl H {
             H::TranslucentBatching => g.translucent_batching = !g.translucent_batching,
             H::RayTracing => g.ray_tracing = !g.ray_tracing,
             H::MaliFastTerrain => g.mali_fast_terrain = !g.mali_fast_terrain,
+            H::SubmitThread => g.submit_thread = !g.submit_thread,
             H::PerfOverlay => sunrise_perf_overlay::step(back),
             H::HdrSmoothGradients => g.hdr_smooth_gradients = !g.hdr_smooth_gradients,
             H::Pacing => {
@@ -1318,6 +1327,7 @@ impl Item {
             Item::Sunrise(H::MaliFastTerrain) => {
                 g.mali_fast_terrain && crate::graphics::mali_fast_terrain_offered()
             }
+            Item::Sunrise(H::SubmitThread) => g.submit_thread,
             Item::Sunrise(H::HdrSmoothGradients) => {
                 g.hdr_smooth_gradients && out.wide_frame_supported
             }
@@ -1423,6 +1433,7 @@ impl Item {
                         | H::TranslucentBatching
                         | H::RayTracing
                         | H::MaliFastTerrain
+                        | H::SubmitThread
                         | H::GpuCulling
                         | H::HdrSmoothGradients
                 )

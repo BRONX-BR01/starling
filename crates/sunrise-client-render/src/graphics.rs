@@ -954,6 +954,9 @@ pub struct Graphics {
     /// on a Mali GPU behind Android's Vulkan (`gfx::adreno::adreno_vulkan`). Off by default; saved
     /// only when on.
     pub mali_fast_terrain: bool,
+    /// Starling: Submit Thread, the frame's commands finished, submitted and presented on a thread of
+    /// their own (`gfx::submit`). On by default; saved only when off. Applies at the next start.
+    pub submit_thread: bool,
     /// The native `sunrise:<manifest-id>` or classic filename picked in `shaderpacks/`; empty: none. Its key is
     /// not `shaderPack`, which versions before the clean-room rewrite saved and which stays
     /// ignored.
@@ -1020,6 +1023,7 @@ impl Default for Graphics {
             hdr_smooth_gradients: true,
             ray_tracing: false,
             mali_fast_terrain: false,
+            submit_thread: true,
             shader_pack: String::new(),
             shader_profile: String::new(),
         }
@@ -1082,6 +1086,7 @@ impl Graphics {
         // Ray Tracing (experimental, #470): the renderers this start makes read it.
         RAY_TRACING_WANTED.store(g.ray_tracing, std::sync::atomic::Ordering::Relaxed);
         MALI_FAST_TERRAIN_WANTED.store(g.mali_fast_terrain, std::sync::atomic::Ordering::Relaxed);
+        SUBMIT_THREAD_WANTED.store(g.submit_thread, std::sync::atomic::Ordering::Relaxed);
         g
     }
     /// Whether HDR output is held back on a window whose graphics driver is `driver`
@@ -1235,6 +1240,7 @@ impl Graphics {
                 "hdrSmoothGradients" => g.hdr_smooth_gradients = flag(g.hdr_smooth_gradients),
                 "rayTracing" => g.ray_tracing = flag(g.ray_tracing),
                 "maliFastTerrain" => g.mali_fast_terrain = flag(g.mali_fast_terrain),
+                "submitThread" => g.submit_thread = flag(g.submit_thread),
                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
                 "pickedShaderPack" => g.shader_pack = value.to_owned(),
                 // Starling's pick before it took this page's key (`off`: none).
@@ -1339,6 +1345,9 @@ impl Graphics {
         }
         if self.mali_fast_terrain {
             text += "maliFastTerrain:true\n";
+        }
+        if !self.submit_thread {
+            text += "submitThread:false\n";
         }
         text += &self.blue_map.serialize();
         text
@@ -1726,6 +1735,7 @@ mod tests {
             hdr_smooth_gradients: false,
             ray_tracing: true,
             mali_fast_terrain: true,
+            submit_thread: false,
             shader_pack: "Golden Hour".into(),
             shader_profile: "LOW".into(),
         };

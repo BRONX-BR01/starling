@@ -46,6 +46,16 @@ pub fn mali_fast_terrain_wanted() -> bool {
     MALI_FAST_TERRAIN_WANTED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+pub(super) static SUBMIT_THREAD_WANTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+/// The Submit Thread switch as `sunrise-graphics.txt` had it when it was read: whether the renderer
+/// a start opens may hand its frames to the submit thread (`gfx::submit::wanted`). A player whose
+/// game stutters or closes with it turns it off (a Mali-G57 closed going to the background, 30/11).
+pub fn submit_thread_wanted() -> bool {
+    SUBMIT_THREAD_WANTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(super) static MALI_FAST_TERRAIN_OFFERED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 

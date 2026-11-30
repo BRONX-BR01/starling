@@ -19,8 +19,12 @@ pub fn wanted() -> bool {
     match std::env::var("SUNRISE_SUBMIT_THREAD").as_deref() {
         Ok("0") => false,
         Ok("1") => true,
-        // Starling: and on Android, measured +5% on an Adreno 740 (superflat bench, 29/11: 314 fps against 299).
-        _ => cfg!(any(target_os = "linux", target_os = "android")),
+        // Starling: and on Android, measured +5% on an Adreno 740 (superflat bench, 29/11: 314 fps against 299),
+        // unless the player turned the Submit Thread switch off.
+        _ => {
+            cfg!(any(target_os = "linux", target_os = "android"))
+                && crate::graphics::submit_thread_wanted()
+        }
     }
 }
 
