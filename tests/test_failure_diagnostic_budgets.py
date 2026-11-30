@@ -192,6 +192,45 @@ class Budgets(unittest.TestCase):
         self.assertNotIn('payload withheld', log)
         self.assertEqual(locations, {'foo': 'crates/example.rs:2:1'})
 
+    def test_a_passing_childs_caught_panic_does_not_hide_the_next_childs_assertion(self):
+        # `run_fresh_cases` runs every case in its own process under the wrapper test's name. The passing case
+        # prints the panic it caught to stderr after its `ok` report; the failing case's own report follows, and the
+        # wrapper's message must not stand in for the child's assertion.
+        source = [
+            'assert_eq!(ones.vertices.len(), 0, "the formatter draws nothing");',
+            'panic!("the formatter fails");',
+            'assert_eq!(slots, 1, "child fixture failed");',
+            'panic!("the wrapper reports the child");',
+        ]
+        output = (
+            "     Running unittests src/lib.rs (target/debug/deps/example)\n"
+            "running 1 test\ntest foo ... FAILED\n\nfailures:\n\n---- foo stdout ----\n"
+            "running 1 test\ntest foo ... ok\n\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n"
+            "thread 'foo' panicked at crates/example.rs:2:1:\nthe formatter fails\n"
+            "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+            "running 1 test\ntest foo ... FAILED\n\nfailures:\n\n---- foo stdout ----\n"
+            "thread 'foo' panicked at crates/example.rs:3:1:\n"
+            "assertion `left == right` failed: child fixture failed\n  left: 0\n right: 1\n\n"
+            "failures:\n    foo\n\n"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.1s\n"
+            "thread 'foo' panicked at crates/example.rs:4:1:\nthe wrapper reports the child\n"
+        )
+        with patch.object(ci, 'tracked_rust_paths', return_value={'crates/example.rs'}), \
+                patch.object(ci, 'source_lines', return_value=source), \
+                patch.dict(ci._panic_locations, clear=True):
+            log = self.render(output)
+            locations = dict(ci._panic_locations)
+        self.assertIn('  panicked at crates/example.rs:3:1\n', log)
+        self.assertIn('  panic reason: assertion equality failed; message: child fixture failed\n', log)
+        self.assertIn('  panic source: assert_eq!(slots, 1, "child fixture failed");\n', log)
+        self.assertNotIn('crates/example.rs:2:1', log)
+        self.assertNotIn('crates/example.rs:4:1', log)
+        for withheld in ('the formatter fails', 'the wrapper reports the child'):
+            self.assertNotIn(withheld, log)
+        self.assertEqual(log.count('  failed test: foo\n'), 1)
+        self.assertEqual(locations, {'foo': 'crates/example.rs:3:1'})
+
     def test_a_childs_report_does_not_override_the_first_target_or_a_caught_panic(self):
         source = ['assert!(first);', 'panic!("a listener fails");', 'assert!(second);']
         first = ("     Running unittests src/lib.rs (a)\nrunning 1 test\ntest same ... FAILED\n\nfailures:\n\n"

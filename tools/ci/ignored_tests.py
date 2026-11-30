@@ -740,7 +740,9 @@ def failure_diagnostics(output, remaining=None):
     Panic contexts use libtest's name model. Within the first failed-test capture kept for a name (libtest's
     `---- <name> stdout ----` block), its last panic wins: the one the test failed on, after any it caught. Across
     targets the first kept context wins for every occurrence of the name, and so does the first panic of output
-    outside a failed test's capture (a fatal run's).
+    outside a failed test's capture (a fatal run's). A test that reruns its own executable prints each child's
+    libtest report inside that capture, so a passing child's caught panic is read as part of its run and the next
+    failing child's nested capture still replaces it.
     Beside the classified reason, a record shows the statement that panicked and any part of the payload (a
     message, an operand) that occurs verbatim in the tracked source around it (public_text): the checkout's own text,
     never a computed or prepared value.
@@ -756,17 +758,19 @@ def failure_diagnostics(output, remaining=None):
     compiler_codes = {}
     pending_codes = None
     # Which captured-output block a line is in (a result line or libtest's capture header starts the next), the test
-    # whose failed-test capture it is (None outside one), and the block each kept context came from.
+    # whose failed-test capture the output is inside (None outside one), and the block each kept context came from.
     block = 0
-    capture = None
+    outer = None
     kept_block = {}
     # A test that reruns its own executable prints the child's libtest report inside its own capture: its `running N
     # tests` after a capture began, then a failed result and capture header for that same name. `child_parent` is the
     # capture active at that `running`, `child_failed` the name the child reported failed, and `nested_block` the block
-    # of its nested capture, whose panic replaces the wrapper's. A summary or a new target ends the child run.
+    # of its nested capture, whose panic replaces the wrapper's. `in_child` is the child run being read: its summary
+    # ends the run while the enclosing capture stays, so the next child's report is read as a child too.
     child_parent = None
     child_failed = None
     nested_block = None
+    in_child = False
     # The tracked (path, line) of the current panic, and whether its `left:`/`right:` operand lines may follow.
     where = None
     operands_pending = False
@@ -794,9 +798,18 @@ def failure_diagnostics(output, remaining=None):
         if RESULT.match(line) or SUMMARY.match(line) or TARGET.match(line) or panic:
             panic_reason_pending = operands_pending = False
             pending_codes = None
-        if COUNT.match(line) and capture is not None:
-            child_parent, child_failed, nested_block = capture, None, None
-        elif SUMMARY.match(line) or TARGET.match(line):
+        summary = SUMMARY.match(line)
+        target = TARGET.match(line)
+        if COUNT.match(line) and outer is not None:
+            in_child = True
+            child_parent, child_failed, nested_block = outer, None, None
+        elif summary or target:
+            # A child's summary ends only its run: the enclosing capture is still being read, so a later child's
+            # `running N tests` (and its failed result) belong to the same wrapper. A summary outside a child run or
+            # a new target ends the capture itself.
+            if target or not in_child:
+                outer = None
+            in_child = False
             child_parent, child_failed, nested_block = None, None, None
         if pending_codes is not None and len(pending_codes) < 3 and (code := RUSTC_ERROR.match(line)):
             if code[1] not in pending_codes:
@@ -855,16 +868,16 @@ def failure_diagnostics(output, remaining=None):
                 else:
                     failures.append(found[1])
         header = CAPTURE.match(line)
-        # A summary or a new target ends the capture it follows: a child run's summary locks the panic kept for it.
-        if header or RESULT.match(line) or SUMMARY.match(line) or TARGET.match(line):
+        # A result line, a summary, a target or a capture header starts the next captured-output block.
+        if header or RESULT.match(line) or summary or target:
             block += 1
-            capture = header[1] if header else None
             if header:
+                outer = header[1]
                 nested_block = block if child_parent is not None and header[1] == child_parent == child_failed else None
         if panic:
             context = []
             thread_name = panic[1]
-            if (thread_name in contexts and capture == thread_name
+            if (thread_name in contexts and outer == thread_name
                     and block in (kept_block[thread_name], nested_block)):
                 # A test that catches a panic it raises on purpose (a listener's) fails on its last one: a later
                 # panic in the same failed-test capture replaces the earlier. So does a panic in a child's own
