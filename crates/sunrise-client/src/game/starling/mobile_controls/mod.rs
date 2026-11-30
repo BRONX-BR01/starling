@@ -961,6 +961,34 @@ impl Game<'_> {
                 // The wheel's direction, as MouseHandler.onScroll gives it: only its sign counts
                 // (up is the slot before), so the old 8-for-minus-one scrolled both ways up.
                 let delta = if name == "mouse.scroll.up" { 1.0 } else { -1.0 };
+                // On a screen the wheel scrolls it at the pointer, as a mouse's does: with
+                // GoyControl's mouse a page had no way down but its scrollbar (#1076). On the
+                // settings only the list moves, as under a finger: a wheel over a cycle button
+                // would step it.
+                if self.pad_in_menu() {
+                    if self.screen == Screen::Options {
+                        if let Some(b) = self.gui_batch() {
+                            self.ui.options.finger_scroll_at(
+                                &self.settings,
+                                (b.width, b.height),
+                                self.cursor,
+                                delta as f32,
+                            );
+                        }
+                    } else if let Some(id) = self.window.as_ref().map(|w| w.id()) {
+                        self.handle_window_event(
+                            &SyntheticLoop,
+                            id,
+                            WindowEvent::MouseWheel {
+                                device_id: DeviceId::dummy(),
+                                delta: MouseScrollDelta::LineDelta(0.0, delta as f32),
+                                phase: TouchPhase::Moved,
+                            },
+                            InputOrigin::User,
+                        );
+                    }
+                    return;
+                }
                 let next = sunrise_client::mouse::ScrollWheelHandler::next_selection(
                     delta,
                     self.selected as i32,
