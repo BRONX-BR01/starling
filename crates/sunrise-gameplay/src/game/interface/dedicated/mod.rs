@@ -2437,7 +2437,7 @@ impl crate::game::ServerGame<'_> {
 }
 
 /// `tools/test_dedicated_crash_save.py`'s fixture: with `SUNRISE_CRASH_FIXTURE` naming `point`
-/// (`guest`: during a placed guest's turn, `hub`: after a console line while a player is in),
+/// (`guest`: during a placed guest's turn, filtered by `SUNRISE_CRASH_FIXTURE_GUEST` when set; `hub`: after a console line while a player is in),
 /// the tick panics there, to see what crash teardown keeps.
 /// `armed` is asked only when the variable names `point`, so the tick pays one
 /// load of a `OnceLock` without it.
