@@ -214,6 +214,9 @@ pub enum Recipe {
         height: usize,
         cells: Vec<Option<Ingredient>>,
         result: Template,
+        /// `mirrored`: whether the horizontally mirrored grid matches as well;
+        /// a recipe with `"mirrored": false` matches only its written pattern.
+        mirrored: bool,
     },
     Shapeless {
         ingredients: Vec<Ingredient>,
@@ -1343,7 +1346,8 @@ fn bounds(v: Option<&Value>, default: (i64, i64), open: (i64, i64)) -> (i64, i64
         _ => default,
     }
 }
-/// `Util.isSymmetrical` is not needed: both orientations are tried.
+/// `Util.isSymmetrical` is not needed: both orientations are tried unless the
+/// recipe sets `"mirrored": false`.
 /// `ShapedRecipePattern.shrink`: the pattern without empty border rows and columns.
 pub(crate) fn shrink(pattern: &[Vec<char>]) -> Vec<Vec<char>> {
     let rows: Vec<&Vec<char>> = pattern
@@ -2245,6 +2249,7 @@ fn decode_vanilla_recipe(
                         keys.insert(ch, ingredient(value)?);
                     }
                     let pattern = shrink(&pattern);
+                    let mirrored = v["mirrored"].as_bool().unwrap_or(true);
                     let height = pattern.len();
                     let width = pattern.first().map_or(0, Vec::len);
                     let mut cells = Vec::with_capacity(width * height);
@@ -2284,6 +2289,7 @@ fn decode_vanilla_recipe(
                                 height,
                                 cells,
                                 result,
+                                mirrored,
                             })
                         }
                         _ => None,
@@ -2709,6 +2715,7 @@ impl Recipes {
                 height,
                 cells,
                 result,
+                mirrored,
             } => {
                 if *width != input.width
                     || *height != input.height
@@ -2728,7 +2735,7 @@ impl Recipes {
                         })
                     })
                 };
-                (matches(false) || matches(true)).then(|| Some(result.create()))
+                (matches(false) || (*mirrored && matches(true))).then(|| Some(result.create()))
             }
             Recipe::Shapeless {
                 ingredients,
@@ -4028,6 +4035,100 @@ mod tests {
             panic!("a dye recipe shows its target and dye");
         };
         assert!(slots[1].shown.as_ref().is_some_and(Vec::is_empty));
+    }
+
+    const MIRRORED_PATTERN: &str = r#"{
+        "type": "minecraft:crafting_shaped",
+        "pattern": ["AB", "A "],
+        "key": {
+            "A": "minecraft:oak_planks",
+            "B": "minecraft:stick"
+        },
+        "result": {"id": "minecraft:stick", "count": 2}
+    }"#;
+
+    fn shaped_recipe(json: &str, items: &Items) -> Recipes {
+        let sources = ResolvedSources::resolve(
+            vec![(
+                "mymod:shaped".to_owned(),
+                serde_json::from_str(json).unwrap(),
+            )],
+            items,
+            &crate::test_resources::server_load(),
+        )
+        .unwrap();
+        Recipes::from_resolved(&std::env::temp_dir(), items, &PackOverlay::NONE, &sources).unwrap()
+    }
+
+    /// A 3x3 grid with the given non-empty cells (slot, item).
+    fn shaped_grid(cells: &[(usize, &str)]) -> Vec<Option<ItemStack>> {
+        let mut grid = vec![None; 9];
+        for (slot, item) in cells {
+            grid[*slot] = Some(ItemStack::new(item, 1));
+        }
+        grid
+    }
+
+    fn written_grid() -> Vec<Option<ItemStack>> {
+        shaped_grid(&[
+            (0, "minecraft:oak_planks"),
+            (1, "minecraft:stick"),
+            (3, "minecraft:oak_planks"),
+        ])
+    }
+
+    fn mirrored_grid() -> Vec<Option<ItemStack>> {
+        shaped_grid(&[
+            (0, "minecraft:stick"),
+            (1, "minecraft:oak_planks"),
+            (4, "minecraft:oak_planks"),
+        ])
+    }
+
+    /// A shaped recipe matches its pattern mirrored as well unless it opts out.
+    #[test]
+    fn shaped_recipe_mirroring_defaults_to_true() {
+        let items = Items::for_tests(HashMap::new());
+        let recipes = shaped_recipe(MIRRORED_PATTERN, &items);
+        assert!(recipes.recipe_matches(lc(), "mymod:shaped", &written_grid(), 3));
+        assert!(recipes.recipe_matches(lc(), "mymod:shaped", &mirrored_grid(), 3));
+    }
+
+    /// `mirrored: false` keeps only the written orientation.
+    #[test]
+    fn shaped_recipe_can_opt_out_of_mirroring() {
+        let items = Items::for_tests(HashMap::new());
+        let json = MIRRORED_PATTERN.replace(r#""result""#, r#""mirrored": false, "result""#);
+        let recipes = shaped_recipe(&json, &items);
+        assert!(recipes.recipe_matches(lc(), "mymod:shaped", &written_grid(), 3));
+        assert!(
+            !recipes.recipe_matches(lc(), "mymod:shaped", &mirrored_grid(), 3),
+            "a mirrored grid must not match a recipe that opted out"
+        );
+    }
+
+    /// The content route omits the default and keeps `mirrored: false`, and the
+    /// client reparses both the same way.
+    #[test]
+    fn recipe_content_keeps_the_mirrored_flag() {
+        let items = Items::for_tests(HashMap::new());
+        let types = ["minecraft:crafting".to_owned()];
+        let opted_out = MIRRORED_PATTERN.replace(r#""result""#, r#""mirrored": false, "result""#);
+        for (json, sent) in [(MIRRORED_PATTERN, None), (opted_out.as_str(), Some(false))] {
+            let server = shaped_recipe(json, &items);
+            let content = server.recipe_content(&types);
+            assert_eq!(content.len(), 1);
+            assert_eq!(content[0].1.get("mirrored").and_then(Value::as_bool), sent);
+            let (client, _) = Recipes::empty()
+                .with_recipe_content(&items, content, &types)
+                .unwrap();
+            assert!(client.recipe_matches(lc(), "mymod:shaped", &written_grid(), 3));
+            assert_eq!(
+                client.recipe_matches(lc(), "mymod:shaped", &mirrored_grid(), 3),
+                sent.is_none(),
+                "the client keeps the server's answer for {json}"
+            );
+        }
     }
 }
 

@@ -362,6 +362,7 @@ impl Book {
                     height,
                     cells,
                     result,
+                    mirrored: _,
                 } => (
                     Display::Shaped {
                         width: *width,
