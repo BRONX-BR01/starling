@@ -25,6 +25,8 @@ pub use item_nbt::{item_entity_from_nbt, item_entity_to_nbt};
 #[path = "entities/orb_nbt.rs"]
 mod orb_nbt;
 pub use orb_nbt::{orb_to_nbt, orbs_from_nbt};
+mod falling_block_nbt;
+pub use falling_block_nbt::{falling_block_from_nbt, falling_block_to_nbt};
 mod tnt_nbt;
 pub use tnt_nbt::{tnt_owner, tnt_power, tnt_to_nbt};
 mod projectile_fields;
@@ -1013,53 +1015,6 @@ mod trident;
 pub use trident::{TRIDENT_HIT_GROUND, TridentNbt, TridentSave, trident_from_nbt, trident_to_nbt};
 mod hanging;
 pub use hanging::*;
-
-/// `FallingBlockEntity`: BlockState, Time, DropItem, HurtEntities.
-#[allow(clippy::too_many_arguments)]
-pub fn falling_block_to_nbt(
-    state: Tag,
-    position: Vec3,
-    motion: Vec3,
-    time: i32,
-    drop_item: bool,
-    damage: crate::falling_block::Damage,
-    fall_distance: f64,
-    on_ground: bool,
-    rotation: [f32; 2],
-    uuid: [i32; 4],
-) -> Tag {
-    let base = Base {
-        id: "minecraft:falling_block",
-        uuid,
-        position,
-        motion,
-        rotation,
-        on_ground,
-        fall_distance,
-    };
-    let mut tag = base.tag(None);
-    for (key, value) in [
-        ("BlockState", state),
-        ("Time", Tag::Int(time)),
-        ("DropItem", Tag::Byte(i8::from(drop_item))),
-    ] {
-        put(&mut tag, key, value);
-    }
-    damage.save(&mut tag);
-    tag
-}
-/// (block state tag, position, motion, time, fall distance)
-pub fn falling_block_from_nbt(tag: &Tag) -> Option<(Tag, Vec3, Vec3, i32, f64)> {
-    Some((
-        tag.get("BlockState")
-            .cloned()
-            .unwrap_or_else(|| string("minecraft:sand")),
-        position(tag)?,
-        motion(tag),
-        number(tag.get("Time")).unwrap_or(0) as i32,
-        float(tag.get("fall_distance")).unwrap_or(0.0),
-    ))
-}
 
 /// FallingBlockEntity.readAdditionalSaveData uses the modern state codec.
 pub fn falling_state_from_nbt(registry: &BlockRegistry, tag: &Tag) -> Option<BlockStateId> {
