@@ -1,10 +1,12 @@
+use std::cell::Cell;
 use std::hint::black_box;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use super::test_support::{
-    cpu_count, cpu_hz, cpu_ms_for_samples, ensure, first_passing_run, spin_share_permille,
+    CalibrationCache, attempt_read_rate, cpu_count, cpu_hz, cpu_ms_for_samples, ensure,
+    first_passing_run, first_passing_run_with, spin_share_permille,
 };
 use super::*;
 
@@ -103,8 +105,49 @@ fn sampled<T: Send + 'static>(
 }
 
 fn start_session(config: Config, name: &'static str) -> Session {
-    cpu_hz();
     start(config, |n| n == name).expect("start sampling")
+}
+
+/// Drives [`first_passing_run_with`] through the real [`start_session`] helper: starting a
+/// session must not mark the attempt as having read the CPU rate, so retries only calibrate when
+/// the attempt itself reads the rate (e.g. via `cpu_hz()`, `cpu_count()` or `cpu_ms_for_samples()`).
+/// `reads` marks the attempts that do; returns (attempts, calibrator runs).
+fn session_retries(cache: &CalibrationCache, reads: &[bool]) -> (usize, usize) {
+    let (attempt, measured) = (Cell::new(0usize), Cell::new(0usize));
+    let measure = || {
+        measured.set(measured.get() + 1);
+        Some(1000.0)
+    };
+    first_passing_run_with(cache, measure, || {
+        let _ = sampled("session-retry-check", Config::default(), || {});
+        assert!(
+            !attempt_read_rate(),
+            "start_session must not read the calibrated CPU rate"
+        );
+        let i = attempt.get();
+        attempt.set(i + 1);
+        if reads[i] {
+            assert_eq!(cache.hz(measure), 1000.0);
+        }
+        ensure(i + 1 == reads.len(), || format!("attempt {i} failed"))
+    })
+    .expect("every one of these retries passes on its last attempt");
+    (attempt.get(), measured.get())
+}
+
+#[test]
+fn a_session_retry_recalibrates_only_after_an_attempt_read_the_rate() {
+    // The sleeping and spinning wall-sample tests read no rate: their retries never calibrate.
+    assert_eq!(
+        session_retries(&CalibrationCache::new(), &[false, false]),
+        (2, 0)
+    );
+    // An attempt that read the rate and failed re-measures before the next attempt (the initial
+    // read plus the refresh), and that attempt's own read does not re-measure again.
+    assert_eq!(
+        session_retries(&CalibrationCache::new(), &[true, false]),
+        (2, 2)
+    );
 }
 
 fn cpu(records: &[Record]) -> Vec<&Record> {
