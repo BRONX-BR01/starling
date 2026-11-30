@@ -231,6 +231,16 @@ impl Game<'_> {
             if self.captured != was_grabbed {
                 crate::android::capture_pointer(self.captured);
             }
+            // Starling: MouseHandler.grabMouse and releaseMouse here too, as 0.9.0 did (the
+            // centring at the end is the desktop window's). A touch player's pointer is never
+            // grabbed, so leaving a screen asks for a grab it doesn't get and the cursor goes
+            // back to the middle, where the next screen opens with it: GoyControl's mouse
+            // stayed wherever the last screen left it, often in a corner far from the slots.
+            if capture != was_grabbed
+                && let Some(b) = self.gui_batch()
+            {
+                self.cursor = (b.width / 2.0, b.height / 2.0);
+            }
         }
         #[cfg(not(target_os = "android"))]
         let projection = self.pointer_projection(size);
