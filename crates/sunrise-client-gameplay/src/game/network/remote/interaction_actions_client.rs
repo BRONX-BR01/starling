@@ -251,10 +251,10 @@ impl crate::game::ClientGame<'_> {
     }
     pub(in crate::game) fn remote_continue_attack_inner(&mut self, down: bool) {
         if !down {
-            self.common.clicks.miss_time = 0;
+            self.client.clicks.miss_time = 0;
         }
         // A piercing weapon neither breaks blocks nor swings on its own.
-        if self.common.clicks.miss_time > 0
+        if self.client.clicks.miss_time > 0
             || self.common.using.is_some()
             || self.client.client_item_use.0.is_some()
             || self
@@ -328,8 +328,8 @@ impl crate::game::ClientGame<'_> {
             sunrise_client::interaction_input::tick(&mut RemoteInputWorld(self));
         }
         self.finish_agent_attack_input(ready);
-        if ready && self.common.clicks.miss_time > 0 {
-            self.common.clicks.miss_time -= 1;
+        if ready && self.client.clicks.miss_time > 0 {
+            self.client.clicks.miss_time -= 1;
         }
     }
     /// The server's death message; chat uses the shared ChatComponent.
@@ -386,7 +386,7 @@ impl crate::game::ClientGame<'_> {
         (self.common.yaw, self.common.pitch) = look_at_rotation(from, to);
     }
     pub(in crate::game) fn remote_start_attack_inner(&mut self) -> bool {
-        if self.common.clicks.miss_time > 0 || self.hands_busy() {
+        if self.client.clicks.miss_time > 0 || self.hands_busy() {
             return false;
         }
         if self.common.spectator() {
@@ -471,7 +471,7 @@ impl crate::game::ClientGame<'_> {
                 self.native_left_click_empty();
             }
             if self.common.has_miss_time() {
-                self.common.clicks.miss_time = 10;
+                self.client.clicks.miss_time = 10;
             }
             self.reset_attack_strength();
         }
