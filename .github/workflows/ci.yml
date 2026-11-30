@@ -121,6 +121,19 @@ jobs:
             sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
           fi
           rustup toolchain install stable --profile minimal
+      # Starling: sunrise-client's lib test is one rustc of ~14 GiB (Cargo.toml's note); built beside
+      # sunrise-client-lib's (~6 GiB) it filled the 16 GiB runner, which went silent ("lost communication", twice at
+      # 74f9de7cd37, 29/11). Swap on the runner's temporary disk lets that peak through; without it the step goes on.
+      - name: More swap for the biggest test builds
+        if: steps.rust.outputs.required != 'false' && runner.environment == 'github-hosted'
+        run: |
+          if sudo fallocate -l 12G /mnt/swap-ci && sudo chmod 600 /mnt/swap-ci && sudo mkswap /mnt/swap-ci \
+            && sudo swapon /mnt/swap-ci; then
+            echo "12 GiB more swap"
+          else
+            echo "::warning::no extra swap"
+          fi
+          free -g
       # Dependencies and the workspace's own build (see the jobs' note above).
       - uses: Swatinem/rust-cache@v2
         if: steps.rust.outputs.required != 'false' && runner.environment == 'github-hosted'
