@@ -1,9 +1,8 @@
 //! Mod-pipeline tests: shared fixtures and the test suites split across includes.
 
-    use super::*;
+use super::*;
 
-    mod pack_state;
-
+mod pack_state;
 
 include!("part1.rs");
 include!("part2.rs");
