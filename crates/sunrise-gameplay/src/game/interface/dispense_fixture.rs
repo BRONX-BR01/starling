@@ -808,6 +808,7 @@ impl crate::game::ServerGame<'_> {
             inside: false,
         });
         self.server.chat_capture = Some(Vec::new());
+        self.server.use_failed = false;
         // A case's `game_master`: the oracle's player is an operator at game master level, or none.
         let permission = self.common.ui.registries.permission;
         if let Some(game_master) = op["game_master"].as_bool() {
@@ -817,9 +818,30 @@ impl crate::game::ServerGame<'_> {
         self.common.ui.registries.permission = permission;
         self.server.forced_hit = None;
         let messages = self.server.chat_capture.take().unwrap_or_default();
-        used?;
+        // The hand whose click ended `startUseItem` and whether it failed, which the
+        // oracle prints when the case asks (`result`): the only trace of a block's
+        // SUCCESS against its PASS to an item whose `useOn` then fails.
+        let ended = match used? {
+            Some(hand) => format!(
+                "ended {} {}",
+                if matches!(hand, sunrise_sim::first_person_sim::Hand::Main) {
+                    "main"
+                } else {
+                    "off"
+                },
+                if self.server.use_failed {
+                    "fail"
+                } else {
+                    "success"
+                }
+            ),
+            None => "ended -".to_owned(),
+        };
         self.server_process_level_events()?;
         let mut out = Vec::new();
+        if op["result"].as_bool().unwrap_or(false) {
+            out.push(ended);
+        }
         for m in messages {
             let key = m.component()["translate"]
                 .as_str()

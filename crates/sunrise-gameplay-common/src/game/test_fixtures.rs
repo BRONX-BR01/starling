@@ -296,14 +296,46 @@ pub fn offline_profiles() -> Box<dyn sunrise_level::profile_lookup::ProfileResol
     Box::new(OfflineProfiles)
 }
 
-pub fn resolve_parts<'g>(game: &impl super::SideGame<'g>) -> Result<(), String> {
-    use super::tables::{GameItems as _, WorldTablesExt as _};
+/// Resolve the registry tables an installed fixture's Parts index against: block definitions,
+/// item keys, and the block entity types its mods declared. A fixture that stops before content
+/// loading never fills `sunrise_game_data::block_entity_types`, so its declarations are resolved
+/// directly; a loaded table names them too. Does nothing when no Parts are installed.
+pub fn resolve_fixture_key_tables<'g>(game: &impl super::SideGame<'g>) -> Result<(), String> {
+    use super::tables::GameItems as _;
+    if !mod_api::__private::parts_installation::parts_installed() {
+        return Ok(());
+    }
     super::api_values::resolve_block_definitions_for_role(
         game.pack.assets.registry,
         game.options.execution_role,
     )?;
     mod_api::__private::resolve_items(game.items().registry_order.iter().map(|id| &**id))
         .map_err(|errors| format!("fixture item keys refused: {errors:?}"))?;
+    let declared = mod_api::__private::block_entity_types();
+    if let Some(types) = sunrise_game_data::block_entity_types::current() {
+        mod_api::__private::resolve_block_entity_types(
+            types
+                .names()
+                .chain(declared.iter().map(|(_, kind)| kind.id.as_str())),
+            |id| {
+                (types.key(id).is_some() || declared.iter().any(|(_, kind)| kind.id == id))
+                    .then_some(())
+            },
+        )
+        .map_err(|errors| errors.join("\n"))?;
+    } else if !declared.is_empty() {
+        mod_api::__private::resolve_block_entity_types(
+            declared.iter().map(|(_, kind)| kind.id.as_str()),
+            |id| declared.iter().any(|(_, kind)| kind.id == id).then_some(()),
+        )
+        .map_err(|errors| errors.join("\n"))?;
+    }
+    Ok(())
+}
+
+pub fn resolve_parts<'g>(game: &impl super::SideGame<'g>) -> Result<(), String> {
+    use super::tables::WorldTablesExt as _;
+    resolve_fixture_key_tables(game)?;
     game.resolve_parts().map_err(|error| error.to_string())
 }
 

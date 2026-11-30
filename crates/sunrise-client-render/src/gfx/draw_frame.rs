@@ -3916,9 +3916,35 @@ impl Renderer {
             }
             if hand_in_world {
                 pass.stage(self.own_timing.as_mut(), "hand");
-                pass.set_pipeline(&self.depth_reset);
-                pass.set_bind_group(0, &self.group, &[]);
-                pass.draw(0..3, 0..1);
+                let depth_size = [
+                    world_depth.texture().width(),
+                    world_depth.texture().height(),
+                ];
+                let full_scissor = [0, 0, depth_size[0], depth_size[1]];
+                // When depth is discarded at the end of the world pass, nothing reads depth
+                // outside the hand's own footprint, so limit the depth clear to its projected
+                // screen bounds.
+                let reset_scissor = if keep_depth {
+                    Some(full_scissor)
+                } else {
+                    hand_depth_reset_scissor(
+                        &frame.hand[..hand_quads as usize * 4],
+                        hand_view_proj,
+                        depth_size,
+                    )
+                };
+                if let Some(scissor) = reset_scissor {
+                    let narrowed = scissor != full_scissor;
+                    if narrowed {
+                        pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
+                    }
+                    pass.set_pipeline(&self.depth_reset);
+                    pass.set_bind_group(0, &self.group, &[]);
+                    pass.draw(0..3, 0..1);
+                    if narrowed {
+                        pass.set_scissor_rect(0, 0, depth_size[0], depth_size[1]);
+                    }
+                }
                 self.draw_hand(
                     &mut pass,
                     frame.hand,
@@ -4102,6 +4128,57 @@ pub(super) fn classic_additive_runs(
 pub(super) fn entity_buffer_vertices(vertices: u64, max_buffer_size: u64) -> u64 {
     let most = max_buffer_size / std::mem::size_of::<Vertex>() as u64;
     vertices.next_power_of_two().min(most).max(vertices)
+}
+
+/// Conservative framebuffer scissor `[x, y, w, h]` covering every pixel the first-person hand
+/// vertices can rasterize under `hand_view_proj`, padded by 2 px on each side.
+///
+/// Returns `None` when the viewport is empty or the projected hand lies strictly outside it, and
+/// falls back to the full viewport `[0, 0, width, height]` if any vertex lies on or behind the
+/// camera plane (`clip.w <= 1e-5`) or projects to non-finite coordinates.
+pub(super) fn hand_depth_reset_scissor(
+    hand: &[Vertex],
+    hand_view_proj: Mat4,
+    size: [u32; 2],
+) -> Option<[u32; 4]> {
+    let [width, height] = size;
+    if width == 0 || height == 0 || hand.is_empty() {
+        return None;
+    }
+    let full = [0, 0, width, height];
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for v in hand {
+        let clip = hand_view_proj * glam::Vec4::new(v.pos[0], v.pos[1], v.pos[2], 1.0);
+        if !clip.w.is_finite() || clip.w <= 1e-5 {
+            return Some(full);
+        }
+        let inv_w = 1.0 / clip.w;
+        let ndc_x = clip.x * inv_w;
+        let ndc_y = clip.y * inv_w;
+        if !ndc_x.is_finite() || !ndc_y.is_finite() {
+            return Some(full);
+        }
+        min_x = min_x.min(ndc_x);
+        max_x = max_x.max(ndc_x);
+        min_y = min_y.min(ndc_y);
+        max_y = max_y.max(ndc_y);
+    }
+    let wf = width as f32;
+    let hf = height as f32;
+    let pad = 2.0f32;
+    // wgpu NDC maps x in [-1, 1] left-to-right and y in [1, -1] top-to-bottom.
+    let x0 = (((min_x * 0.5 + 0.5) * wf).floor() - pad).clamp(0.0, wf) as u32;
+    let x1 = (((max_x * 0.5 + 0.5) * wf).ceil() + pad).clamp(0.0, wf) as u32;
+    let y0 = (((0.5 - max_y * 0.5) * hf).floor() - pad).clamp(0.0, hf) as u32;
+    let y1 = (((0.5 - min_y * 0.5) * hf).ceil() + pad).clamp(0.0, hf) as u32;
+    if x0 >= x1 || y0 >= y1 {
+        None
+    } else {
+        Some([x0, y0, x1 - x0, y1 - y0])
+    }
 }
 
 /// A frame's re-sort rotation over the visible sections (`LevelRenderer`).
