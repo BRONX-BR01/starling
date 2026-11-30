@@ -15,12 +15,11 @@ import os
 from pathlib import Path
 import subprocess
 
-try:
-    from . import lab, test_rust_parity as base, test_server_knockback_parity as net
-except ImportError:
-    import lab
-    import test_rust_parity as base
-    import test_server_knockback_parity as net
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, test_rust_parity as base, test_server_knockback_parity as net
 
 NAME = 'item-use-order-parity'
 
@@ -66,7 +65,7 @@ def main():
     subprocess.run(['javac', '--release', str(lock['minecraft']['java_major']), '-proc:none', '-nowarn',
                     '-sourcepath', lab.ROOT / 'mods/sunrise/src/test/java', '-cp', dependencies,
                     '-d', classes, oracle], cwd=lab.ROOT, check=True, capture_output=True)
-    subprocess.run(['cargo', 'build', '--profile', 'fast', '-p', 'sunrise-game', '--bin', 'sunrise-client'],
+    subprocess.run(['cargo', 'build', '--profile', 'fast', '-p', 'sunrise-game', '--bin', 'sunrise-client', *lab.VANILLA_GAME],
                    cwd=lab.ROOT, check=True, capture_output=True)
     import json
     metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1'],

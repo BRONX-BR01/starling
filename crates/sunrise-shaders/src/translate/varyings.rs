@@ -73,11 +73,11 @@ pub(super) fn assign(
                     }
                     split.insert(var.name.clone(), (String::new(), copies));
                 }
-                Ok(None) => errors.push(Error {
-                    file: stage.pp.files.first().cloned().unwrap_or_default(),
-                    line: 0,
-                    message: format!("`{}`: this struct can't be a varying", var.name),
-                }),
+                Ok(None) => errors.push(Error::new(
+                    stage.pp.file(),
+                    0,
+                    format!("`{}`: this struct can't be a varying", var.name),
+                )),
                 Err(TooManyParts) => errors.push(too_many()),
             }
             continue;
@@ -220,12 +220,13 @@ pub(super) fn struct_parts(
     // `4 * room * depth` steps, so past them (elements without leaves) the varying takes more
     // parts than the room.
     let dimensions = |array: &str| array.matches('[').count();
-    let depth = 1
+    let depth = (1
         + structs.len()
         + dimensions(after)
         + (structs.values().flatten())
             .map(|(_, member)| dimensions(member))
-            .sum::<usize>();
+            .sum::<usize>())
+    .min(naga::front::glsl::MAX_RECURSION_DEPTH as usize);
     let mut budget = Budget {
         leaves: 4 * room,
         steps: (4 * room).saturating_mul(depth),

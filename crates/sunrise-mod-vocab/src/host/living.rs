@@ -216,9 +216,24 @@ pub trait LivingBackend {
         read: &mut dyn for<'a> FnMut(ItemStackView<'a>),
     ) -> Option<()>;
     /// Side: server.
+    /// The mob's drop chance for `slot` (`Mob.getDropChances().byEquipment`): the chance its
+    /// death roll starts from, before enchantments and the `get_equipment_drop_chance` hook.
+    /// The recorded chance once the mob's equipment, a spawn or a save set one, else the one
+    /// the game's spawn and equip paths give (0.085, 2.0 for a saddle, a body-slot species'
+    /// body armour and a raid captain's banner, 0 for a vex's sword). Above 1.0 the slot is
+    /// preserved (`DropChances.isPreserved`). None for a player, an armor stand, the dragon, a
+    /// stale handle or on a client.
+    fn living_equipment_drop_chance(&self, living: LivingRef, slot: EquipmentSlot) -> Option<f32>;
+    /// Side: server.
     /// `TamableAnimal.isTame`, `AbstractHorse.isTamed`: None for a kind that
     /// can't be tamed or a stale handle. API @API:living_refs@.
     fn living_is_tamed(&self, living: LivingRef) -> Option<bool>;
+    /// Side: server.
+    /// The living entity as a player (`instanceof Player`), with its UUID (`Entity.getUUID`):
+    /// the player in place or a guest. None for any other living entity, a stale handle or on
+    /// a client. A pure read of an id the player already has, so it answers under a read-only
+    /// host, as in `living_visibility`.
+    fn living_player(&self, living: LivingRef) -> Option<PlayerRef>;
     /// Side: server.
     /// The owner's UUID (`OwnableEntity.getOwnerReference`): None for a wild
     /// mob, a kind that can't be tamed, or a stale handle. API @API:living_refs@.
@@ -260,7 +275,7 @@ pub trait LivingBackend {
     /// skip it), a guest's the same rule over their body and vehicle, a
     /// mob's walk gate (`mob_can_use_portal`, 's read: not a boss that
     /// never travels, not a creaking bound to its heart, not asleep in its
-    /// bed, riding nothing, carrying no one this side holds back). None for
+    /// bed, and riding nothing). None for
     /// a stale handle, an armor stand or the dragon: the portal walk
     /// carries neither as its own traveller.
     fn living_can_use_portal(&self, living: LivingRef) -> Option<bool>;
@@ -663,13 +678,23 @@ pub trait LivingBackendMut {
     /// dragon, a stale handle and a client.
     fn living_set_waypoint_color(&mut self, living: LivingRef, rgb: Option<u32>) -> bool;
     /// Side: server.
-    /// `LivingEntity.startAutoSpinAttack(ticks, damage)`: the player spins
+    /// `Player.startAutoSpinAttack(ticks, damage, stack)`: the player spins
     /// like a Riptide launch for `ticks` ticks, hitting the first mob its box
     /// touches for `damage` (the damage Riptide uses is 8), and the players
     /// around see the spin. It moves the player not at all: a Riptide launch
-    /// adds its own velocity. A `ticks` of 0 or less ends a spin under way
-    /// and clears its damage. False for a mob, an armor stand and the dragon
-    /// (Sunrise runs no spin for them), a dead player, a non-finite `damage`,
-    /// a stale handle and a client.
-    fn living_set_riptiding(&mut self, living: LivingRef, ticks: i32, damage: f32) -> bool;
+    /// adds its own velocity. `stack` is the item that started the spin, as a
+    /// trident's release passes its own: a copy is recorded, and a kill made
+    /// during the spin is the death loot's weapon, as a trident's is. With
+    /// `None` nothing is recorded, and death loot reads the main hand. A
+    /// `ticks` of 0 or less ends a spin under way and clears its damage and
+    /// stack. False for a mob, an armor stand and the dragon (Sunrise runs no
+    /// spin for them), a dead player, a non-finite `damage`, a stack the game
+    /// cannot hold, a stale handle and a client.
+    fn living_set_riptiding(
+        &mut self,
+        living: LivingRef,
+        ticks: i32,
+        damage: f32,
+        stack: Option<&ItemStack>,
+    ) -> bool;
 }

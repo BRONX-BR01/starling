@@ -76,7 +76,6 @@ impl Renderer {
         let split = check_layers(&adapter, layers)?;
         let info = adapter.get_info();
         surface_setup::log_sprite_split(&info, split, layers);
-        crate::graphics::suggest_reduced_far_detail(crate::graphics::lod_capped(&info));
         let size = window.inner_size();
         let max_side = device.limits().max_texture_dimension_2d;
         let configured = match (&surface, configured) {
@@ -164,6 +163,7 @@ impl Renderer {
         // A renderer on the same device takes the previous one's shader
         // modules, layouts and pipelines where they come out the same.
         let reuse = previous.map_or_else(Default::default, |r| r.reuse.clone());
+        let device_id = previous.map_or_else(next_device_id, |r| r.device_id);
         let generation = reuse.begin();
         let kept = reuse.on(&device);
         let pipelines_step = crate::spans::startup::step("renderer.pipelines_textures");
@@ -479,9 +479,8 @@ impl Renderer {
             &terrain_buffers,
             wgpu::Face::Back,
         );
-        // The water mirror's camera sees the world from the other side of the plane, and a
-        // mirrored world view's picture is flipped (`world_views::Flipped`): each turns the
-        // winding round, so their terrain culls the front.
+        // A mirrored world view's picture is flipped (`world_views::Flipped`), which turns the
+        // winding round, so its terrain culls the front.
         let front = |label, fragment, blend| {
             pipeline(
                 label,
@@ -495,7 +494,6 @@ impl Renderer {
                 blend,
             )
         };
-        let solid_mirror = front("Terrain solid (mirrored)", "fs_solid_mirror", None);
         let flipped = solid_in(
             &layout,
             "Terrain solid (flipped)",
@@ -723,12 +721,6 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let mirror_globals = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Water mirror globals"),
-            size: std::mem::size_of::<Globals>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let prepared = match prepared {
             Some(prepared) => prepared.resplit(layers, split),
             None => PreparedTextures::with_split(
@@ -821,11 +813,7 @@ impl Renderer {
                 )
             })
             .collect();
-        let material_animations = animations
-            .iter()
-            .filter(|a| a.has_materials())
-            .cloned()
-            .collect();
+        let material_animations = material_animation::MaterialAnimations::new(animations);
         let animations = animate::SpriteAnimator::new(
             &device,
             animations,
@@ -925,17 +913,6 @@ impl Renderer {
             "Debug crosshair resources",
             &bindings,
             &crosshair_globals,
-            &sprite_views,
-            &sprite_sampler,
-            &lightmap_view,
-            &lightmap_sampler,
-            &emission_stats.view,
-        );
-        let mirror_group = terrain_group(
-            &device,
-            "Water mirror resources",
-            &bindings,
-            &mirror_globals,
             &sprite_views,
             &sprite_sampler,
             &lightmap_view,
@@ -1064,6 +1041,7 @@ impl Renderer {
             &atlas_view,
             &glint_view,
             &glint_armor_view,
+            &lightmap_view,
             &glint_sampler,
             hud_coverage,
             hud_pages.map_or_else(Vec::new, |atlas| {
@@ -1075,6 +1053,10 @@ impl Renderer {
             }),
         )?;
         hud.atlas_texture = Some(atlas.clone());
+        // On the same device the previous renderer's dynamic textures are still valid.
+        if let Some(previous) = previous {
+            hud.share_dynamic(previous.hud.dynamic().clone());
+        }
         let entity_step = crate::spans::startup::step("renderer.entity_pipelines");
         let entity_shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Sunrise entities"),
@@ -1152,6 +1134,14 @@ impl Renderer {
             })
         };
         let entity_group = entity_group_for(&atlas_view);
+        let dynamic_entity = dynamic_entity::DynamicEntity::new(
+            &device,
+            entity_bindings.clone(),
+            globals.clone(),
+            (lightmap_view.clone(), lightmap_sampler.clone()),
+            (glint_view.clone(), glint_sampler.clone()),
+            glint_armor_view.clone(),
+        );
         let screen_page_groups = hud
             .atlas_page_views()
             .map(|view| view.map(entity_group_for))
@@ -1366,15 +1356,18 @@ impl Renderer {
             alpha_blend,
             false,
         );
-        let cloud_pipeline = entity_pipeline(
-            "Clouds",
-            Some(wgpu::Face::Back),
-            true,
-            wgpu::CompareFunction::GreaterEqual,
-            Default::default(),
-            alpha_blend,
-            true,
-        );
+        let cloud_pipeline = entity_pipeline_with(EntityPipelineOptions {
+            label: "Clouds",
+            cull_mode: Some(wgpu::Face::Back),
+            depth_write: true,
+            compare: wgpu::CompareFunction::GreaterEqual,
+            bias: Default::default(),
+            blend: alpha_blend,
+            clouds: true,
+            vertex: "vs_cloud_plain",
+            fragment: "fs_cloud_plain",
+            write_mask: wgpu::ColorWrites::ALL,
+        });
         let hdr_cloud_mark_pipeline = entity_pipeline_with(EntityPipelineOptions {
             label: "HDR cloud mark",
             cull_mode: Some(wgpu::Face::Back),
@@ -1383,8 +1376,8 @@ impl Renderer {
             bias: Default::default(),
             blend: wgpu::BlendState::REPLACE,
             clouds: true,
-            vertex: "vs_entity",
-            fragment: "fs_hdr_cloud_mark",
+            vertex: "vs_cloud_plain",
+            fragment: "fs_hdr_cloud_mark_plain",
             write_mask: wgpu::ColorWrites::ALPHA,
         });
         // RenderPipelines.TEXT_SEE_THROUGH: translucent, no depth test or
@@ -1612,28 +1605,7 @@ impl Renderer {
                 multiview_mask: None,
                 cache: None,
             });
-        // RenderPipelines.ENERGY_SWIRL: BlendFunction.ADDITIVE (one, one), no culling; no depth
-        // writes either: vanilla sorts the quads far to near, so every face passes the test.
-        let one_one = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        };
-        let energy_swirl_pipeline = entity_pipeline_with(EntityPipelineOptions {
-            label: "Energy swirls",
-            cull_mode: None,
-            depth_write: false,
-            compare: wgpu::CompareFunction::GreaterEqual,
-            bias: Default::default(),
-            blend: wgpu::BlendState {
-                color: one_one,
-                alpha: one_one,
-            },
-            clouds: false,
-            vertex: "vs_entity",
-            fragment: "fs_energy_swirl",
-            write_mask: wgpu::ColorWrites::ALL,
-        });
+        let energy_swirl_pipeline = entity_pipeline_with(energy_swirl_options(false));
         // HDR output's mark on light-giving particles (entity.wgsl fs_hdr_mark).
         let hdr_mark_pipeline = entity_pipeline_with(EntityPipelineOptions {
             label: "HDR particle mark",
@@ -2133,7 +2105,7 @@ impl Renderer {
         // With flat draws' page groups the per-section solid draws read their vertices from
         // the page too (`Flat::page_group`), in either layout of the solid quads
         // (`mesher::packed`): only the origins stay a vertex buffer, at slot 1.
-        let (solid, solid_opaque, solid_cutout, solid_mirror, flipped) = match &flat {
+        let (solid, solid_opaque, solid_cutout, flipped) = match &flat {
             Some(f) => {
                 let pulled_layout = kept.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Sunrise terrain layout (pulled)"),
@@ -2159,22 +2131,10 @@ impl Renderer {
                         "fs_solid",
                         back,
                     ),
-                    pipeline_in(
-                        &pulled_layout,
-                        "Terrain solid (mirrored)",
-                        "vs_section",
-                        "fs_solid_mirror",
-                        &origins,
-                        tri,
-                        Some(front),
-                        true,
-                        true,
-                        None,
-                    ),
                     solid("Terrain solid (flipped)", "vs_section", "fs_solid", front),
                 )
             }
-            None => (solid, solid_opaque, solid_cutout, solid_mirror, flipped),
+            None => (solid, solid_opaque, solid_cutout, flipped),
         };
         // The solid quads in the compact layout where every pass reads it; the first world
         // frames settle it for the picked pack (`follow_packed_layout`).
@@ -2320,6 +2280,23 @@ impl Renderer {
         let core_particles =
             core_particles::CoreParticles::new(&device, &queue, (frame_format, linear_light));
         let views = world_views::Kept::new(flipped, translucent_flipped, entity_pipeline_with);
+        let mod_gpu = mod_gpu::ModGpuResources::new(
+            adapter.clone(),
+            device.clone(),
+            queue.clone(),
+            hud.dynamic().clone(),
+            mod_gpu::ModFrameState {
+                entity_atlas: atlas_view.clone(),
+                lightmap: lightmap_view.clone(),
+                entity_quad_capacity: EntityQuadCapacity::from_limits(
+                    &device.limits(),
+                    entity_skin.is_some(),
+                ),
+                pack_iris: false,
+            },
+            depth.clone(),
+            previous.map(|renderer| renderer.mod_gpu()),
+        );
         Ok(Self {
             display: None,
             reading: display,
@@ -2347,6 +2324,7 @@ impl Renderer {
             queue: submit::Queue::new(queue, submit::wanted()),
             deferred: None,
             device_lost,
+            device_id,
             config,
             solid,
             solid_opaque,
@@ -2359,8 +2337,6 @@ impl Renderer {
             cull_on: cull.is_some(),
             sides_on: true,
             gpu_culling: None,
-            sourced: Default::default(),
-            gpu_sourced_frame: false,
             gpu_culling_offer,
             gpu_frame: false,
             #[cfg(debug_assertions)]
@@ -2394,10 +2370,6 @@ impl Renderer {
             debug_line_capacity: 4096,
             crosshair_group,
             crosshair_globals,
-            solid_mirror,
-            mirror_globals,
-            mirror_group,
-            mirror: None,
             world_views: views,
             world_view_side: max_side,
             entity_pipeline,
@@ -2406,6 +2378,7 @@ impl Renderer {
             particle_pipelines,
             explicit_opaque_particles: Default::default(),
             explicit_translucent_particles: Default::default(),
+            explicit_additive_particles: Default::default(),
             static_entity_pipeline,
             hdr_mark_pipeline,
             hdr_entity_mark_pipeline,
@@ -2419,6 +2392,7 @@ impl Renderer {
             cloud_pipeline,
             hdr_cloud_mark_pipeline,
             cloud_mesh: Default::default(),
+            cloud_ranges: Vec::new(),
             cloud_buffer,
             cloud_capacity: 4,
             cloud_uniform,
@@ -2430,6 +2404,10 @@ impl Renderer {
             lightning: lightning::Renderer::new(),
             see_through_pipeline,
             world_primitives: Some(world_primitives),
+            mod_gpu,
+            transient_targets: std::sync::Mutex::new(
+                mod_frame_graph::TransientTargetPool::default(),
+            ),
             text_polygon_offset_pipeline,
             world_text_pipeline,
             text_mark_pipelines,
@@ -2441,6 +2419,9 @@ impl Renderer {
             stars,
             custom_sky,
             custom_sky_draws: Vec::new(),
+            custom_lightmap: None,
+            lightmap_weather: None,
+            lightmap_drawn: core_lightmap::Drawn::Native,
             entity_outline,
             panorama,
             border_pipeline,
@@ -2473,6 +2454,7 @@ impl Renderer {
             static_entity_indices,
             static_entity_index_quads,
             entity_batch: EntityBatch::default(),
+            dynamic_entity,
             entity_order: entity_skin::OrdinaryOrder::default(),
             entity_skin,
             group,
@@ -2516,18 +2498,7 @@ impl Renderer {
             outline,
             depth,
             sections: resident::Resident::default(),
-            lods: FxHashMap::default(),
-            lod_vertex_bytes: 0,
-            lod_cells: lod::TileGrid::default(),
-            lod_cull_free: Vec::new(),
-            lod_cull_next: 0,
-            lod_cutout: Default::default(),
-            lod_retiring: Default::default(),
-            lod_leaving: Vec::new(),
-            lod_pending: None,
-            lod_settled: None,
             detail_columns: Default::default(),
-            detail_revision: 0,
             arena,
             translucent_arena,
             translucent_batching,
@@ -2540,13 +2511,11 @@ impl Renderer {
             indirect_capacity: 1024,
             multi_draw,
             visible: Vec::new(),
-            visible_lods: Vec::new(),
             visible_renderable_sections: Vec::new(),
             visible_renderable_scratch: Vec::new(),
             hook_geometry: Default::default(),
             hook_entities_scratch: Vec::new(),
             hook_see_through_scratch: Vec::new(),
-            translucent_lods: Vec::new(),
             shadow_visible: Vec::new(),
             translucent_draws: Vec::new(),
             translucent_tests: Vec::new(),
@@ -2566,10 +2535,7 @@ impl Renderer {
             block_entity_membership_revisions: Default::default(),
             section_uploaded: Default::default(),
             newest_upload: None,
-            newest_lod_fade: None,
             block_entity_revision: next_block_entity_revision(),
-            light_blocks: Default::default(),
-            light_revision: 0,
             occlusion: occlusion::Occlusion::new(crate::chunk::MIN_Y, crate::chunk::HEIGHT / 16),
             layout: crate::chunk::ColumnLayout::VANILLA,
             world_post,
@@ -2583,17 +2549,22 @@ impl Renderer {
             auto_off_since: None,
             // Nothing is presented as HDR yet: `update_output` applies the settings.
             output: output::resolve_output(settings, output_caps, display, frame, false),
-            frame_kept_logged: false,
             hdr_marker: None,
             hdr_driver,
             pack_post: None,
+            pack_builds: 0,
             pack_loading: None,
-            native: None,
+            retired_pack_builds: Default::default(),
+            pack_generation: 0,
+            #[cfg(feature = "test-support")]
+            test_mark: 0,
             pass_timing: false,
             pass_detail: false,
             pass_timing_gap: std::time::Duration::ZERO,
             keep_timed_frames: false,
             own_timing: None,
+            #[cfg(feature = "test-support")]
+            test_hooks: Default::default(),
             pack_entity_rest: Vec::new(),
             cloud_bindings,
             pack_weather: None,
@@ -2608,11 +2579,12 @@ impl Renderer {
             arena_storage,
             separate_ao: false,
             pack_pages: Vec::new(),
+            pack_block_ids: None,
+            pack_sources_on: false,
             outline_edges_scratch: Vec::new(),
             outline_lines_scratch: Vec::new(),
             debug_lines_scratch: Vec::new(),
             screen_vertices_scratch: Vec::new(),
-            lod_leaving_scratch: crate::fast_hash::FxHashSet::default(),
             shadow_boxed_scratch: Vec::new(),
             shadow_seen_scratch: crate::fast_hash::FxHashSet::default(),
             shadow_translucent_scratch: Vec::new(),
@@ -2630,18 +2602,19 @@ impl Renderer {
             section_draw_calls: 0,
             frame_serial: 0,
             stats_frame: 0,
-            stats_halves: Default::default(),
             uploaded_bytes: 0,
             started: Instant::now(),
             screenshot: None,
             screenshot_result: None,
+            pack_hdr: None,
+            pack_hdr_pick: String::new(),
+            pack_served: None,
             screenshot_readbacks: screenshot_readback::Readbacks::default(),
             screenshot_quality: 1,
             screenshot_halvings: 0,
             gamma: 0.5,
             improved_transparency: false,
             oit: None,
-            fullbright: false,
             animated_textures: true,
             present_modes,
             capture_copies: std::env::var_os("SUNRISE_RENDER_CAPTURE")
@@ -2651,4 +2624,11 @@ impl Renderer {
             capture_result: None,
         })
     }
+}
+
+/// The number of a newly opened device: each `RendererDevice::New` or `Opened` (the start, a
+/// device recovery) takes one, never given twice in the process.
+fn next_device_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }

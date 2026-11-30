@@ -23,7 +23,7 @@ use crate::gfx::Frame;
 use crate::gfx::entity_skin::SkinFrame;
 use crate::gfx::pack_draw::EntitySpan;
 use sunrise_render_core::{SkyView, UniformFrameView};
-use sunrise_render_shaderpack::pack_uniforms::PackInputs;
+use sunrise_render_shaderpack::pack_uniforms::{Display, PackInputs};
 
 pub(crate) use super::external::ShadowView;
 
@@ -33,6 +33,8 @@ pub(crate) use super::external::ShadowView;
 pub trait PackPostExt: Sized {
     /// The shadow pass this frame wants, when the pack draws one.
     fn shadow_view(&self, frame: &Frame) -> Option<ShadowView>;
+    /// The shadow pass's size, distance and matrices as `frame` reads them, for mods.
+    fn mod_shadow_state(&self, frame: &Frame) -> Option<(u32, f32, [f32; 16], [f32; 16])>;
     /// The entities and block entities the pack draws this frame, into its own buffers.
     fn prepare_entities(
         &mut self,
@@ -46,9 +48,13 @@ pub trait PackPostExt: Sized {
         skin: Option<&SkinFrame>,
         motion: (&[(u32, u64)], &[u32]),
     );
+    /// After `prepare_entities`: the view and revision of each dynamic texture the pack's entity
+    /// draws bind as their texture.
+    fn resolve_entity_textures(&mut self, resolve: impl FnMut(u64) -> (wgpu::TextureView, u64));
     /// Runs the pack over the world drawn into `world` (colour) and `world_depth`, then draws
     /// the result onto `screen`. Notifies after the sky if the frame assigned the stage to this
-    /// pack, and after the last pack world pass, before composition. Fails once the device is lost (`lost`).
+    /// pack, and after the last pack world pass, before composition. `display`: the display the
+    /// frame is shown on (`EffectiveOutput::display`). Fails once the device is lost (`lost`).
     #[allow(clippy::too_many_arguments)]
     fn run(
         &mut self,
@@ -60,6 +66,7 @@ pub trait PackPostExt: Sized {
         screen: &wgpu::TextureView,
         frame: &Frame,
         inputs: &PackInputs,
+        display: Display,
         size: [u32; 2],
         window: [u32; 2],
         pages: &[TerrainPage],
@@ -139,6 +146,10 @@ impl PackPostExt for PackPost {
         )
     }
 
+    fn mod_shadow_state(&self, frame: &Frame) -> Option<(u32, f32, [f32; 16], [f32; 16])> {
+        self.shadow_state(&frame_view(frame))
+    }
+
     /// Splits `entities` (`Frame::entities`) between the pack and Sunrise by its runs
     /// (`spans`): the pack's part is uploaded for this frame's draw, Sunrise's goes to `rest`.
     fn prepare_entities(
@@ -176,6 +187,12 @@ impl PackPostExt for PackPost {
         );
     }
 
+    fn resolve_entity_textures(&mut self, resolve: impl FnMut(u64) -> (wgpu::TextureView, u64)) {
+        if let Some(e) = &mut self.entities {
+            e.geometry.resolve_textures(resolve);
+        }
+    }
+
     /// Runs the pack over the world drawn into `world` (colour) and `world_depth`, then draws
     /// the result onto `screen`.
     #[allow(clippy::too_many_arguments)]
@@ -189,6 +206,7 @@ impl PackPostExt for PackPost {
         screen: &wgpu::TextureView,
         frame: &Frame,
         inputs: &PackInputs,
+        display: Display,
         size: [u32; 2],
         window: [u32; 2],
         pages: &[TerrainPage],
@@ -237,6 +255,7 @@ impl PackPostExt for PackPost {
             &sky,
             &hand,
             inputs,
+            display,
             size,
             window,
             pages,
@@ -315,7 +334,13 @@ mod normalized_image_tests;
 mod work_group_fold_tests;
 
 #[cfg(test)]
+mod indirect_dispatch_tests;
+
+#[cfg(test)]
 mod forced_flip_tests;
+
+#[cfg(test)]
+mod frame_start_swap_tests;
 
 #[cfg(test)]
 mod flip_only_tests;
@@ -348,6 +373,9 @@ mod translucent_color_tests;
 mod water_blend_tests;
 
 #[cfg(test)]
+mod per_buffer_blending_tests;
+
+#[cfg(test)]
 mod noise_resolution_tests;
 
 #[cfg(test)]
@@ -376,6 +404,12 @@ mod depth_test;
 
 #[cfg(test)]
 mod destination_tests;
+
+#[cfg(test)]
+mod hdr_extension_tests;
+
+#[cfg(test)]
+mod display_uniform_tests;
 
 #[cfg(test)]
 #[path = "../pack_material_tests.rs"]

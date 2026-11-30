@@ -202,7 +202,9 @@ and a `rect`, `[x, y, width, height]` in GUI pixels from the window's top left, 
 
 A region that's hidden, folded or too narrow to show isn't in the list, and a screen with none has an empty list.
 The list is what was drawn: `screen_render_post` sees this frame's drawing (none when `screen_render_pre` cancelled
-it). Render Pre, Background and Foreground, like input hooks, see the last published draw for that screen.
+it). Gameplay overlay screens (`dialog`, `server_pack_prompt`, `command_prompt`, `link_prompt`, `code_of_conduct`,
+`book_view`, `book_edit`, `sign_editor`) also fire `screen_render_post` once a frame with the full window as `rect`,
+suppressing `screen_render_post` on any screen covered underneath. Render Pre, Background and Foreground, like input hooks, see the last published draw for that screen.
 The hooks that come before a screen's layout (`screen_opening`,
 `screen_closing`, `screen_init_post`, `screen_room`, `render_inventory_mob_effects`) see an empty list.
 A mod that lays out its own panel beside a screen (a recipe viewer's item list, an overlay) keeps clear of
@@ -265,13 +267,21 @@ assert_eq!(host.screen_slot(MENU, 3), Some([62.0, 18.0]));
 ```
 
 `menu` is the menu type whose screen is open, so a call made for another screen refuses. Any mod can
-read, move, activate, or hide slots of the open screen for `menu`. `slot` is the index into
-`MenuScreenLayout::slots` (including slots declared `None` at open, which start inactive and can be
-activated later with `Some([x, y])`). A position is GUI pixels from the screen's top-left corner and names the item's top-left
+read, move, activate, or hide slots of the open screen for `menu`. `slot` ranges over
+`0..(container_len + player_slots)`, where `container_len` is `MenuScreenLayout::slots.len()` and
+`player_slots` is what the menu declared (`MenuScreenOpen::player_slots`, 0 for a menu with no player
+inventory). `0..container_len` indexes `MenuScreenLayout::slots` (including slots declared `None` at open, which
+start inactive and can be activated later with `Some([x, y])`). The menu's player slots follow in menu order, the
+main inventory's three rows and then the hotbar, as the menu appends them
+(`AbstractContainerMenu.addStandardInventorySlots`); each starts at its place on the `inventory_x`/`inventory_y`
+grid. A menu type declaring `player_equipment` has 5 more after them: the armour column from head to feet,
+starting at `armor_x`/`armor_y` with each slot 18 below the last, then the off hand at `offhand_x`/`offhand_y`
+(`InventoryMenu`'s are `[8, 8]` and `[77, 62]`). An empty one shows vanilla's empty armour or shield sprite. A position is GUI pixels from the screen's top-left corner and names the item's top-left
 corner, as in `MenuScreenLayout::slots`; `None` hides the slot. The call takes `&self`, so a screen hook such as
 `screen_render_post` can move slots every frame; a call that repeats a slot's current place changes nothing and
-costs no layout work. The change lasts for that opening. A replacement starts from its declared layout,
-even when the server reuses the same window id without a close packet. `ClientHost::screen_slot(menu, slot)` reads where a slot will be from the next frame, `None` when it is
+costs no layout work. The change lasts for that opening, for container and player slots alike: closing the
+screen and opening it again, or a replacement even when the server reuses the same window id without a close
+packet, starts from the declared layout with every slot shown. `ClientHost::screen_slot(menu, slot)` reads where a slot will be from the next frame, `None` when it is
 hidden.
 
 From the next frame a moved slot is a vanilla slot at that position, which is what the screen reads live:
@@ -282,7 +292,7 @@ From the next frame a moved slot is a vanilla slot at that position, which is wh
 - its item, count and decorations, and its empty-slot icon, are drawn there;
 - the recipe book's ghost items are drawn there.
 
-A hidden slot is none of these: it is not hovered, drawn or listed until the mod puts it somewhere again. A move
+A hidden slot is none of these, and it is not a drag target or swapped by a number key either: it is not hovered, drawn or listed until the mod puts it somewhere again. A move
 or a hide never touches the recipe book: a bound book keeps its catalogue and its placement. The recipe book and
 `screen_room` still move the whole image, and every slot with it; a slot's own position never changes for them. A
 position outside the image is allowed and is not clamped, and a slot there takes the click instead of making it a
@@ -290,19 +300,21 @@ click outside the screen.
 
 The call is client-side only: nothing is sent, and server-side slot rules never change. A locally hidden
 slot keeps its item and a shift-click may still fill it, as a deactivated Java slot (`Slot.isActive()`)
-does. Slots declared `None` at open start inactive and can be activated later with `Some([x, y])`.
+does. The server never consults it, so a shift-click from another slot can still fill a hidden player or
+container slot: that is the menu's own quick-move answer, and the client adds no filter. Slots declared `None` at
+open start inactive and can be activated later with `Some([x, y])`.
 
 Each refusal changes nothing and is named by `ScreenSlotRefusal`:
 
 | Refusal | When |
 |---|---|
 | `NoScreen` | No mod screen is shown, or the shown one belongs to another menu type |
-| `NoSuchSlot` | `slot` is outside the menu's container backing |
+| `NoSuchSlot` | `slot` is past the menu's slots: `container_len + player_slots`, plus 5 for `player_equipment` (a menu with no player inventory has no player slots) |
 | `BadPosition` | An `x` or `y` that is NaN or infinite |
 | `Unavailable` | No game backend: screens are the client's |
 
-It moves only the slots a mod screen declares; the player's inventory stays under `inventory_x` and
-`inventory_y`.
+A hidden player slot keeps its item. The inventory label stays where the screen puts it; a screen that hides the
+player's inventory sets `own_labels` to draw its own.
 
 ## Menu slot icons
 
@@ -334,13 +346,25 @@ for a 133-high hopper layout. Chest layouts use `height - 94`; a shulker box's
 When building a complete `MenuScreenLayout` literal, include `title_label: None` and
 `inventory_label: None`, or use `..Default::default()`.
 
-## Mounting widgets on a screen
+## Mounting and editing widgets on a screen
 
 Mount buttons ([`Button`]), single-line text fields ([`TextField`]), and custom widgets
-([`ScreenWidget`]) inside `Hooks::screen_init_post` (`ScreenEvent.Init.Post`) through
-`event.widgets` (`ScreenWidgets`). This works on your own mod screen (`host.mod_screen() == Some(id)`)
-and on vanilla screens alike, matching vanilla's `Screen.addRenderableWidget` and NeoForge's
-`ScreenEvent.Init.Post`.
+([`ScreenWidget`]) — or inspect, edit, remove, and press existing widgets — through
+[`ScreenWidgets`]. This works on your own mod screen (`host.mod_screen() == Some(id)`) and on
+built-in screens alike, matching vanilla's `Screen.addRenderableWidget` and NeoForge's
+`ScreenEvent.Init.Pre` / `ScreenEvent.Init.Post`.
+
+- **`Hooks::screen_init_pre` (`ScreenEvent.Init.Pre`)**: fires before a screen builds its own
+  widgets. Return `Flow::Cancel` to suppress the screen's built-in widgets while leaving its
+  background, container slots, and pages intact; widgets mounted in `screen_init_pre` stay, and
+  `screen_init_post` still runs afterwards.
+- **`Hooks::screen_init_post` (`ScreenEvent.Init.Post`)**: fires once the screen's built-in
+  widgets and any `screen_init_pre` mounts are registered.
+- **Live access (`ClientHost::screen_widgets()`)**: returns `Some(&mut dyn ScreenWidgets)` for
+  the open screen from ticks, screen input hooks (which receive `&mut dyn ClientHost`), and
+  widget callbacks. Render hooks (`screen_render_*`) stay read-only while the frame reads the
+  override table: change widgets from a tick, input or widget callback; the effect shows on the
+  next frame.
 
 ```rust
 {{#include ../../../examples/src/widget_screen.rs:widget_screen}}
@@ -354,16 +378,25 @@ The engine owns drawing order (mounted widgets draw inside the screen's Pre-guar
 before `screen_render_foreground` and tooltips, so cancelling `screen_render_pre` skips them),
 hover, focus, unified Tab / Shift+Tab and arrow navigation across native and mounted controls,
 controller navigation, narration, and mouse/keyboard dispatch on screens, title screens, and
-overlays alike. Mounted widgets are cleared when the screen closes or rebuilds its children
-(for example on a resize that calls `Screen.rebuildWidgets`). A reposition-only resize preserves
-children and focus, and same-instance resizes preserve `MouseHandler` double-click timing. Keep
-text or selection that must survive a rebuild on your mod struct and seed the new widgets from it. Use
-`event.widgets.set_initial_focus(id)` to focus a widget mounted by your listener on open
-(`Screen.setInitialFocus`). Read `event.widgets.children()` for the ordered child list and
-use `event.widgets.remove(child.id)` to remove a listed child (`ScreenEvent.Init.removeListener`).
-The list includes earlier accepted mounts and the native controls on the pause menu. A later
-listener sees your edits only if your callback completes normally. There is no live focus setter
-or mutable lookup for built-in widgets.
+overlays alike. Mounted widgets and engine overrides are cleared when the screen closes or
+rebuilds its children (including resizes on screens that inherit `Screen.repositionElements`,
+which calls `rebuildWidgets` and re-fires `screen_init_pre` and `screen_init_post`). On screens
+whose vanilla counterpart overrides `repositionElements` to re-layout existing children, a resize
+clears only engine bounds overrides while keeping non-bounds overrides, mounted widgets (with
+their bounds), and focus; same-instance resizes preserve `MouseHandler` double-click timing. Keep
+text or selection that must survive a rebuild on your mod struct and seed the new widgets from it.
+
+Read `widgets.children()` for the ordered child list (`ScreenChild`) on any open screen, and use
+`ScreenWidgets` mutators (`set_bounds`, `set_position`, `set_size`, `set_message`, `set_active`,
+`set_visible`, `set_alpha`, `set_label_text_color`, `set_tooltip`, `set_tooltip_delay`,
+`set_tab_order_group`, `set_sprites`, `set_override_render_highlighted_sprite`, `remove`, `clear`,
+and `press`) to change or activate built-in and mounted widgets by `ScreenWidgetId`. Stale ids
+return `false`. Each `ScreenChild.message` carries vanilla's `AbstractWidget.getMessage()` (`None`
+when empty, such as unlabelled image or icon widgets; tooltips and internal identity keys are
+never placed in `message`). Use `widgets.set_initial_focus(id)` to focus a mounted widget on open
+(`Screen.setInitialFocus`). A later `screen_init_*` listener sees your edits only if your callback
+completes normally. See the rustdoc of `ScreenWidgets`, `ScreenChild`, and `ScreenWidget` for the
+full contract.
 A custom widget can track its own focus via `set_focused` and read or change the state it owns.
 
 ### Buttons with your own art
@@ -398,8 +431,9 @@ the custom normal sprite, then to the vanilla nine-slice for that state. `label_
 pixels and moves only the label, not the hitbox or overflow clip. Mounted buttons register for
 narration and controller focus automatically. They activate on left click, on Enter or Space with
 keyboard focus, and through controller activation with controller focus. Controller activation
-calls the widget without dispatching screen mouse hooks. Inside `on_press`, mutate `&mut ButtonState` (`rect`, `label`, `active`, `visible`,
-`sprites`) directly.
+calls the widget without dispatching screen mouse hooks. Inside `on_press`, mutate `&mut ButtonState` (`rect`, `message`, `active`, `visible`, `alpha`,
+`label_text_color`, `tooltip`, `tooltip_delay`, `tab_order_group`, `sprites`,
+`override_render_highlighted_sprite`) directly.
 
 ### Text fields, IME and double-click
 
@@ -408,6 +442,14 @@ Mount a single-line text field with `TextField::new(rect, max_length)` and confi
 `.bordered(bool)`, `.on_change(|text, host| ...)`, and `.on_submit(|text, host| ...)`.
 `max_length` counts UTF-16 code units, following vanilla `EditBox.setMaxLength` and
 `EditBox.insertText`. An emoji represented by a surrogate pair needs two units.
+
+`.formatter(|run, offset| ...)` (`EditBox.addFormatter`) changes how the value is drawn
+without changing it: it gets each visible run and the character offset where the run starts and
+returns the text drawn in its place, such as one `*` per character for a password. The stored
+value, `on_change`, `on_submit` and copying the selection keep the real text.
+
+Narration is not formatted: as in vanilla's `EditBox.updateWidgetNarration`, it reads the raw
+value.
 
 The engine owns the `EditBox` layout, horizontal scroll, cursor, selection, and blink state
 locally—mods never round-trip layout records or forward screen input hooks manually. Focused
@@ -426,14 +468,100 @@ mounted text fields support:
 
 Implement [`ScreenWidget`] for controls beyond vanilla buttons and text fields and mount them with
 `event.widgets.add_widget(Box::new(...))`. Implement `bounds(&self) -> [f32; 4]` and override only
-the callbacks you need (`visible`, `active`, `render`, `mouse_clicked`, `mouse_released`,
-`mouse_dragged`, `mouse_scrolled`, `key_pressed`, `key_released`, `char_typed`, `captures_input`,
+the callbacks you need (`visible`, `active`, `tab_order_group`, `render`, `mouse_moved`,
+`mouse_clicked`, `mouse_released`, `mouse_dragged`, `mouse_scrolled`, `key_pressed`,
+`key_released`, `char_typed`, `captures_input`, `should_take_focus_after_interaction`,
 `set_focused`). Every input callback defaults to `false` (unhandled). A pointer press goes only
 to the first hit child; if that child declines it, focus stays where it was. Return `true` from
 `captures_input()` when a focused custom
 widget consumes typing so screen hotkeys yield to it and IME stays enabled. A panic inside a
 mounted widget callback disables that mod's widget callbacks for the session and reports an error
 naming the mod without breaking other widgets or the screen.
+
+### Sliders and scrolling panels
+
+Mount [`Slider`] with `event.widgets.add_widget(Box::new(Slider::new(rect, min, max, step,
+value, label)))`; it is vanilla's `AbstractSliderButton` with NeoForge `ExtendedSlider`'s minimum,
+maximum and step. A click or drag sets the value from the track and snaps it to the nearest
+multiple of the step (its magnitude; zero means no snapping); while focused and editing, the arrow
+keys move by one step, Home and End jump to the bounds, and Enter or Space toggles keyboard editing.
+The label draws as `options.generic_value` of the label and value, sliding when too wide;
+`.label_format(|value| ...)` replaces it, and `.glyph_scale(scale)` on a `Button` scales its glyph
+label. Read `value()` or install `.on_change(|value, host| ...)`, which runs on every value step;
+`.on_release(|value, host| ...)` runs once with the final value when a mouse drag ends
+(at the moment vanilla's `AbstractSliderButton.onRelease` runs), the moment to commit a setting that is costly to apply.
+
+Mount [`ScrollPanel`] with `event.widgets.add_widget(Box::new(ScrollPanel::new(rect,
+content_height).content(|draw, viewport| { /* draw the content in viewport */ })))`. The panel owns
+the scroll from `0` to `max_scroll()`; the wheel, dragging the scrollbar, and the arrow, Page,
+Home and End keys move it, always clamped. The content callback draws inside the panel's clip, and
+`viewport` is already offset by the scroll. A panel shorter than the usual minimum thumb keeps an
+eight-pixel travel so the scroll stays visible.
+
+The drawing helpers those widgets use are available to a mod's own controls:
+`DrawContext::scrolling_text` centres a label or slides it on the GUI clock,
+`DrawContext::ellipsize` cuts styled text to a width with `...` (trimming without one when even the
+ellipsis does not fit), `DrawContext::wrap_text` splits styled text into lines at a width,
+`DrawContext::text_width_styled` measures a styled line, `DrawContext::sprite_inscribed` fits a
+sprite at its aspect ratio, `DrawContext::sprite_whole` draws a whole sprite at its
+`gui.scaling` (stretch, tile or nine-slice), `DrawContext::sprite_region` stretches a raw texture
+region, and `DrawContext::draw_menu_background_with_piping` draws the list background with vanilla's
+header and footer separators immediately above and below the panel.
+
+[`Slider`] and [`ScrollPanel`] own in-process callbacks (the change/content functions), so neither
+is a wire type; a mod mounts them rather than serialising them.
+
+For a scrollable list of rows that own interactive child widgets (vanilla
+`ContainerObjectSelectionList` / `OptionsList`), mount [`ContainerObjectSelectionList`] with
+`event.widgets.add_widget(Box::new(ContainerObjectSelectionList::new(rect, DEFAULT_OPTIONS_ROW_HEIGHT).entries(...)))`.
+Each [`ContainerListEntry`] owns child `ScreenWidget`s in row-local coordinates (`single`, `pair`,
+or `new`). The list shares the viewport, scrollbar, and thumb drag of [`ScrollPanel`] and
+[`SelectionList`] and scrolls half a row per wheel notch; it clips rendering and pointer
+hit-testing to the viewport; translates child drawing and mouse positions per row; forwards
+hovered/focused child tooltips; and steps Tab/arrow focus across active children, scrolling each
+focused row into view and returning focus to the screen past either end. A focused [`Slider`]
+edits with Up and Down, so Enter ends its keyboard editing before an arrow moves between rows.
+
+### Vanilla controls
+
+The remaining vanilla and NeoForge controls are mounted the same way, with
+`event.widgets.add_widget(Box::new(...))`:
+
+- [`Checkbox`] (`Checkbox::new(rect, label, checked)`) flips on a click or Space/Enter (including
+  the keypad Enter) and runs `.on_change(|checked, host| ...)`; `set_checked` edits it silently.
+- [`CycleButton`] (`CycleButton::new(rect, values)`) steps through its values on a click or
+  Space/Enter, wrapping at the end; Shift reverses the step and the wheel moves it one value per
+  notch. It runs `.on_change(|index, host| ...)`.
+- [`SelectionList`] (`SelectionList::new(rect, entries, row_height)`) is an
+  `ObjectSelectionList`: it owns the scrollbar (row-half-per-notch wheel, relative drag,
+  arrow/Page/Home/End), selects a visible row on click, activates it on a double click or
+  Enter/Space, and clips both its drawing and its hit-testing to the padded row area. Entering
+  focus selects the first row, and an arrow with no row left returns unhandled so focus can leave
+  the list. `.on_select(...)` and `.on_activate(...)` configure it; clicks in the scrollbar column
+  are not row hits.
+- [`ImageWidget`] draws a GUI sprite at its rectangle honouring `gui.scaling`
+  (`ImageWidget::new(rect, sprite)`), or a raw texture region stretched into it
+  (`ImageWidget::texture(rect, sprite, region)`). NeoForge's resizable texture image,
+  [`ResizableImageWidget`], stretches the whole sprite (`.region([x, y, w, h])` for a raw region)
+  and takes `.tint(argb)`. Both are decoration and take no focus.
+- [`SpriteIconButton`] (`SpriteIconButton::new(rect, icon, label, on_press)`, or `icon_only`) draws
+  nine-sliced button art, its sprite icon and its label, and presses on a click or Space/Enter.
+  `.icon_layout(IconLayout::Centered | IconLayout::TextAndIcon)` and `.icon_size(px)` place the
+  icon; `TextAndIcon` puts it at the right and centres the label in the space left.
+- [`StringWidget`] is one left-aligned line, clamped with `...` when it overflows
+  (`.scrolling(true)` opts into vanilla's sliding line, `.centered(true)` centres it); 
+  [`MultiLineTextWidget`] wraps styled text to its width, one line per row, ellipsizes a cut last
+  row, and `.centered(true)` centres the lines. Both take `.color(argb)` and no focus.
+- [`SolidColorWidget`] (`SolidColorWidget::new(rect, argb)`) is NeoForge's plain colour fill.
+
+All interactive controls narrate themselves (a button's label, a cycle button's current and next
+value, a checkbox's state, a list's selected and hovered rows), and the whole-sprite methods
+distinguish the metadata-aware `blitSprite` path (`sprite_whole`) from a raw stretched texture
+region (`sprite_region`).
+
+`Button` already covers NeoForge's `ExtendedButton` (vanilla sprites nine-sliced at any size) and
+`UnicodeGlyphButton` (`.glyph_scale(scale)` on its label); `Slider` and `ScrollPanel` above cover
+`AbstractSliderButton`/`ExtendedSlider` and NeoForge's `ScrollPanel`.
 
 ### Opening a mod screen and synchronous transitions
 
@@ -445,8 +573,23 @@ menus and clearing any overlay), switches to `Screen::Mod` owned by `mod_id`, an
 `screen_init_post`. It returns `false` when cancelled or redirected by `screen_opening`, while a
 world or connection is loading, or without a client window.
 
-The Mods screen's **Config** button opens your screen the same way when you register a config screen factory
-([settings](../mod-settings.md#your-own-config-screen)); closing it then returns to the Mods screen.
+The Mods screen's **Config** button opens your screen as a child screen when you register a config
+screen factory ([settings](../mod-settings.md#your-own-config-screen)); closing it returns to its
+parent screen.
+
+### Vanilla Options subscreen IDs and child screens
+
+Vanilla Options subscreens announce distinct `ScreenView.id` values through `screen_opening`,
+`screen_closing`, `screen_init_pre`, and `screen_init_post`: `options`, `video_settings`,
+`sound_options`, `controls`, `key_binds`, `mouse_settings`, `chat_options`,
+`accessibility_options`, `language_select`, `font_options`, `resource_packs`,
+`skin_customization`, `online_options`, `credits_and_attribution`, and `hdr_calibration`.
+
+To open a screen as a child of the currently open screen so Done/Escape returns to the actual
+parent screen (rather than replacing it), use `ClientHost::mod_screen_open_child(mod_id)` or
+`ClientHost::open_vanilla_screen_child(target)` (supporting `ScreenTarget::VideoSettings` and
+`ScreenTarget::HdrCalibration`). Refusal or `screen_opening` cancellation leaves the calling
+screen intact. See the rustdoc on `ScreensClientHost` for the full contract.
 
 Widget callbacks (`Button` `on_press`, `TextField` `on_change` / `on_submit`, and `ScreenWidget`
 input handlers) receive `&mut dyn ClientHost` and execute screen transitions synchronously: calling
@@ -591,26 +734,25 @@ draw.model_3d(Gui3dSubject::Model(self.mirror), Gui3dView::new([120.0, 60.0], 40
 
 ## Room beside a container
 
-`Hooks::screen_room` lets a client mod reserve room for a panel to the right of an open container.
+`Hooks::screen_room` lets a client mod reserve room for a panel to the left or right of an open container.
 This is a layout query, not a drawing or cancellation hook. It does not add recipe properties,
 slot membership or ghost-placement APIs.
-
-The API is right-only because the existing recipe book occupies the left of the container; mod panels reserve the right. Left reservations are not part of this API.
 
 ```rust,ignore
 fn screen_room(&self, _: &dyn ClientHost, event: &mut ScreenRoomEvent<'_>) {
     let panel_width_with_gap = 149.0;
     event.right = event.right.max(panel_width_with_gap);
+    // A panel on the other side writes `event.left` the same way.
 }
 ```
 
 Import `ClientHost`, `Hooks` and `ScreenRoomEvent` from `mod_api` and implement the method in your subscribed `Hooks` implementation. Keep the query pure and cheap: do not draw, mutate game state or do expensive work here.
 
-The answer starts at zero. Later listeners see earlier answers and keep the maximum, not a sum. Panels asking for 80 and 149 GUI pixels reserve 149 pixels together, not 229. They share the reservation and must coordinate their own contents; the engine does not stack panels or assign per-mod offsets.
+Each side's answer starts at zero. Later listeners see earlier answers and keep the maximum, not a sum. Panels asking for 80 and 149 GUI pixels reserve 149 pixels together, not 229. They share the reservation and must coordinate their own contents; the engine does not stack panels or assign per-mod offsets.
 
 The query's `event.screen.rect` is the **pre-reservation** container rectangle. Later drawing and input `ScreenView` values expose the shifted rectangle. Do not subtract the shift yourself from those later views.
 
-When the window, the open recipe book (including its category tabs), and the requested right room all fit, the window and book move left by half the requested room, rounded down. Slots, hit boxes and effect panels follow in the same frame. Otherwise nothing moves. A panel should check the later window rectangle's right edge plus its required room against the viewport before drawing there. A request is not a guarantee of space.
+Left room is measured from the open recipe book's left edge, including its selected category tab, and right room from the window's right edge. When the left room, the book, the window and the right room all fit, the window and book move right by half the left room less half the right room, each half rounded down. Slots, hit boxes and effect panels follow in the same frame. Otherwise, or when a mod menu's recipe book toggle would leave the screen, nothing moves on either side. A panel should check the later window rectangle (and the book's left edge, for a left panel) plus its required room against the viewport before drawing there. A request is not a guarantee of space.
 
 A negative or non-finite final answer counts as zero. Zero and absent listeners preserve the original layout. A finite request too large to fit also preserves it. The hook runs for the inventory, containers and custom menus, but not Creative, Merchant or Beacon screens, or a narrow screen where the recipe book covers the menu.
 
@@ -649,3 +791,23 @@ fn render_gui_post(&self, _: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>
 For a fallible, transactional group of GUI primitives [on a canvas](gui-paint.md#drawing-directly-with-a-canvas),
 pass `Some(rect)` to `canvas.scope`. That scissor uses the child scope's pose at entry; later
 pose changes do not move it.
+
+## Hover and pointer grab
+
+A mod screen hears every pointer move through `screen_mouse_moved_pre` (vanilla's
+`Screen.mouseMoved`; it fires before `screen_mouse_dragged_pre` when a button is held). For a
+screen that wants relative motion with the cursor held (a virtual machine's display, a 3D
+preview), call `host.set_pointer_grab(true)` from your click hook and read
+`screen_pointer_motion`; `host.pointer_grabbed()` tells whether you hold it, and
+`host.set_pointer_grab(false)` releases it. The grab also ends when the screen closes, the window
+loses focus or your mod unloads, and refocusing does not bring it back: grab again. Escape reaches
+your screen like any key, so handle it yourself. The rustdoc of the hooks and `set_pointer_grab` has the contract.
+
+## Dropped files
+
+`screen_files_dropped(screen, paths)` tells a mod that files were dropped on the window while a
+screen is open, a vanilla screen or yours (vanilla's `Screen.onFilesDrop`). It fires once per drop
+with every path in the order the operating system gave them; a path that is not valid UTF-8 comes
+through unchanged, so open it as a `Path`. The game reads no file, so read the ones you want
+yourself. The hook only observes: it cannot cancel the drop, and the game's own handling of it (a
+dropped resource pack) still runs. Nothing is sent over the network.

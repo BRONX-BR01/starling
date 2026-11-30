@@ -30,7 +30,17 @@ impl SpriteAnimation {
     /// Material categories follow the selected colour frame, without colour interpolation.
     pub(crate) fn material_pixels(&self, kind: usize, tick: u64) -> Option<&[u8]> {
         let frames = self.materials[kind].as_ref()?;
-        Some(&frames[self.frame(tick) % frames.len()])
+        Some(&frames[self.material_frame(kind, tick)?])
+    }
+    /// Which frame of its map of `kind` (0 normals, 1 specular) [`Self::material_pixels`] gives
+    /// at `tick`: always the first of a map with one frame.
+    pub(crate) fn material_frame(&self, kind: usize, tick: u64) -> Option<usize> {
+        let frames = self.materials[kind].as_ref()?;
+        Some(self.frame(tick) % frames.len())
+    }
+    #[cfg(test)]
+    pub(crate) fn set_materials(&mut self, materials: [Option<Vec<Vec<u8>>>; 2]) {
+        self.materials = materials.map(|m| m.map(Arc::new));
     }
     /// Polytone's `mode` on this animation, when it has one.
     pub fn mode(&self) -> Option<&sunrise_assets::animation::ClipMode> {
@@ -82,13 +92,42 @@ impl SpriteAnimation {
         let mut out = Vec::new();
         out.try_reserve_exact(len)?;
         let (width, height) = (width as usize, height as usize);
-        // The source is a validated square RGBA buffer. Computing the scaled coordinate in
-        // u64 also works on 32-bit hosts, before using it as an index into that buffer.
+        if width == 0 || height == 0 {
+            return Ok(out);
+        }
+        // Native-size copy (common for HUD atlas sprites).
+        if side == width && side == height {
+            out.extend_from_slice(source);
+            return Ok(out);
+        }
+        // Exact integer upscale (e.g. 16 -> 64 or 32 -> 64): avoid per-pixel
+        // divisions and duplicate finished scanlines with memcpy.
+        if side > 0 && width.is_multiple_of(side) && height.is_multiple_of(side) {
+            let scale_x = width / side;
+            let scale_y = height / side;
+            let dst_row_bytes = width * 4;
+            for sy in 0..side {
+                let src_row = &source[sy * side * 4..(sy + 1) * side * 4];
+                let row_start = out.len();
+                for px in src_row.as_chunks::<4>().0 {
+                    for _ in 0..scale_x {
+                        out.extend_from_slice(px);
+                    }
+                }
+                for _ in 1..scale_y {
+                    out.extend_from_within(row_start..row_start + dst_row_bytes);
+                }
+            }
+            return Ok(out);
+        }
+        // General nearest-neighbor resample: precompute source X byte offsets
+        // once so the inner loop performs no divisions.
         let sample = |v: usize, dst: usize| (v as u64 * side as u64 / dst as u64) as usize;
+        let x_offsets: Vec<usize> = (0..width).map(|x| sample(x, width) * 4).collect();
         for y in 0..height {
             let row = sample(y, height) * side * 4;
-            for x in 0..width {
-                let offset = row + sample(x, width) * 4;
+            for &dx in &x_offsets {
+                let offset = row + dx;
                 out.extend_from_slice(&source[offset..offset + 4]);
             }
         }
@@ -135,6 +174,10 @@ pub struct Sprites {
     /// Each layer's frames at the texture's own resolution (square), and the
     /// frame shown first.
     native: Vec<(u32, Arc<Vec<Vec<u8>>>, usize)>,
+    /// The first frame, at its own side, of each layer larger than the array's edge, set by
+    /// [`Sprites::finish`]: `RenderAssets::atlas_sprite_pixels` returns it unscaled, where the
+    /// array holds it shrunk to the edge.
+    pub(crate) oversized: std::collections::BTreeMap<u32, (u32, Vec<u8>)>,
     /// Each layer's LabPBR maps (`_n` normals, `_s` specular) beside its texture: their
     /// frames at their own resolution (square).
     pbr: Vec<[Option<(u32, Vec<Vec<u8>>)>; 2]>,
@@ -342,6 +385,7 @@ impl Sprites {
         );
         let mut resized = Vec::with_capacity(self.native.len());
         self.pixels.clear();
+        self.oversized = oversized_frames(&self.native, size);
         for (from, frames, initial) in &self.native {
             // Native frames already match the atlas size: share the immutable
             // buffers with animations rather than copying every frame again.
@@ -1149,6 +1193,20 @@ pub(crate) fn sprite_mipmap_limit(requested: u32, size: u32, minimum: u32, avail
     requested.saturating_add(upscale).min(available - 1)
 }
 
+/// The frame each layer of `native` larger than the array's edge `size` starts on, at its own
+/// side, by layer: what [`Sprites::finish`] keeps in [`Sprites::oversized`].
+pub(crate) fn oversized_frames(
+    native: &[(u32, Arc<Vec<Vec<u8>>>, usize)],
+    size: u32,
+) -> std::collections::BTreeMap<u32, (u32, Vec<u8>)> {
+    native
+        .iter()
+        .enumerate()
+        .filter(|(_, (from, _, _))| *from > size)
+        .map(|(layer, (from, frames, initial))| (layer as u32, (*from, frames[*initial].clone())))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1824,6 +1882,39 @@ mod tests {
             let last = (15 * size / 16) as u8;
             assert_eq!(&resized[15 * 4..16 * 4], &[last, 0, 99, 255]);
             assert_eq!(&resized[255 * 4..256 * 4], &[last, last, 99, 255]);
+        }
+    }
+
+    #[test]
+    fn resized_pixels_fast_paths_match_nearest_neighbor_reference() {
+        let reference = |src: &[u8], width: usize, height: usize| {
+            let side = (src.len() / 4).isqrt();
+            let mut out = Vec::with_capacity(width * height * 4);
+            for y in 0..height {
+                let sy = (y as u64 * side as u64 / height as u64) as usize;
+                for x in 0..width {
+                    let sx = (x as u64 * side as u64 / width as u64) as usize;
+                    let off = (sy * side + sx) * 4;
+                    out.extend_from_slice(&src[off..off + 4]);
+                }
+            }
+            out
+        };
+        for (src_side, dst_w, dst_h) in [
+            (1, 1, 1),
+            (1, 5, 7),
+            (3, 5, 7),
+            (8, 4, 16),
+            (16, 16, 16),
+            (16, 64, 64),
+            (16, 10, 24),
+            (4, 8, 12),
+            (4, 6, 10),
+        ] {
+            let animation = test_animation(src_side, 0);
+            let got = animation.resized_pixels(1, dst_w, dst_h).unwrap();
+            let expected = reference(animation.pixels(1), dst_w as usize, dst_h as usize);
+            assert_eq!(got, expected, "size {src_side} -> {dst_w}x{dst_h}");
         }
     }
 

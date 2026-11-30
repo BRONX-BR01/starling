@@ -84,6 +84,9 @@ impl<'a> Reader<'a> {
         self.names
             .is_some_and(|names| names.contains_entry(registry, name))
     }
+    pub(crate) fn block_state_count(&self) -> Option<usize> {
+        self.names?.block_state_count()
+    }
 
     pub fn subreader(&mut self, size: usize) -> Result<Self> {
         Ok(Self {
@@ -312,10 +315,12 @@ pub trait Codec<T> {
     fn read(r: &mut Reader) -> Result<T>;
     fn write(v: &T, w: &mut Writer);
     /// Validate a value before allocating its encoded body.
+    #[inline]
     fn validate(_v: &T) -> Result<()> {
         Ok(())
     }
     /// Validate using this connection's frozen custom-payload codecs.
+    #[inline]
     fn validate_with_payload_codecs(
         v: &T,
         _codecs: &crate::packets::custom_payload::PayloadCodecs,
@@ -327,9 +332,11 @@ macro_rules! primitive {
     ($name:ident, $ty:ty, $read:ident, $write:ident) => {
         pub struct $name;
         impl Codec<$ty> for $name {
+            #[inline]
             fn read(r: &mut Reader) -> Result<$ty> {
                 r.$read()
             }
+            #[inline]
             fn write(v: &$ty, w: &mut Writer) {
                 w.$write(*v)
             }
@@ -383,19 +390,36 @@ impl<const N: usize> Codec<String> for StrN<N> {
 /// Identifier.STREAM_CODEC: a validated resource location, with the default namespace.
 pub struct Ident;
 impl Ident {
+    const MAX: usize = 32767;
+    /// The wire text, not yet validated as an identifier.
+    fn read_text<'a>(r: &mut Reader<'a>) -> Result<&'a str> {
+        let len = r.count(Self::MAX * 3)?;
+        let value = r.bytes(len)?;
+        std::str::from_utf8(value).map_err(|_| Error::new("invalid resource identifier"))
+    }
+    /// All valid identifiers are ASCII, so byte and UTF-16 unit counts agree.
+    fn check_length(value: &str) -> Result<()> {
+        if value.len() > Self::MAX {
+            return Err(Error::new(format!(
+                "string longer than {} chars",
+                Self::MAX
+            )));
+        }
+        Ok(())
+    }
     /// Borrow the validated spelling on the wire. An empty namespace still denotes `minecraft`.
     pub(crate) fn read_borrowed<'a>(r: &mut Reader<'a>) -> Result<&'a str> {
-        const MAX: usize = 32767;
-        let len = r.count(MAX * 3)?;
-        let value = r.bytes(len)?;
-        // All valid identifiers are ASCII, so byte and UTF-16 unit counts agree.
-        let value =
-            std::str::from_utf8(value).map_err(|_| Error::new("invalid resource identifier"))?;
+        let value = Self::read_text(r)?;
         identifier::validate(value).map_err(|_| Error::new("invalid resource identifier"))?;
-        if value.len() > MAX {
-            return Err(Error::new(format!("string longer than {MAX} chars")));
-        }
+        Self::check_length(value)?;
         Ok(value)
+    }
+    /// Identifier.STREAM_CODEC straight into a typed [`identifier::Identifier`]: the text is
+    /// validated once, by the parse that builds it, with the same default namespace.
+    pub fn read_identifier(r: &mut Reader) -> Result<identifier::Identifier> {
+        let value = Self::read_text(r)?;
+        Self::check_length(value)?;
+        identifier::Identifier::parse(value).map_err(|_| Error::new("invalid resource identifier"))
     }
 }
 impl Codec<String> for Ident {
@@ -541,6 +565,13 @@ impl Codec<Tag> for TrustedCompound {
         TrustedNbt::write(v, w)
     }
 }
+/// Whether `id` is a registered mod data component type: the client and server both register
+/// them (`Hooks::component_types`), so text carrying an item with one (a `show_item` hover)
+/// decodes as vanilla's `DataComponentPatch.CODEC` does through the full component registry.
+fn native_component(id: &str) -> bool {
+    crate::item::custom::id(id).is_some()
+}
+
 /// `ComponentSerialization.TRUSTED_STREAM_CODEC` and `TRUSTED_CONTEXT_FREE_STREAM_CODEC`:
 /// read unlimited-heap NBT, then decode it as a component.
 pub struct TrustedComponent;
@@ -550,7 +581,7 @@ impl TrustedComponent {
         if *tag == Tag::End {
             return Err(Error::new("Expected non-null compound tag"));
         }
-        sunrise_world::component_value::source::text_from_tag(tag, &|item| {
+        sunrise_world::component_value::source::text_from_tag(tag, &native_component, &|item| {
             r.contains_registry_entry("minecraft:item", item)
         })
         .map_err(|e| Error::new(format!("Failed to decode: {e}")))?;
@@ -572,11 +603,11 @@ pub struct TrustedStyle;
 impl Codec<Tag> for TrustedStyle {
     fn read(r: &mut Reader) -> Result<Tag> {
         let tag = TrustedNbt::read(r)?;
-        if let Err(error) =
-            sunrise_world::component_value::source::validate_text_style(&tag, &|item| {
-                r.contains_registry_entry("minecraft:item", item)
-            })
-        {
+        if let Err(error) = sunrise_world::component_value::source::validate_text_style(
+            &tag,
+            &native_component,
+            &|item| r.contains_registry_entry("minecraft:item", item),
+        ) {
             nbt::discard_tag(tag);
             return Err(Error::new(format!("Failed to decode: {error}")));
         }
@@ -845,18 +876,22 @@ macro_rules! packet {
             $(pub $field: $ty),*
         }
         impl $crate::retained::OwnedHeap for $name {
+            #[inline]
             fn owned_heap_bytes(&self) -> usize { 0usize $(.saturating_add($crate::retained::OwnedHeap::owned_heap_bytes(&self.$field)))* }
         }
         impl $crate::buf::Codec<$name> for $name {
+            #[inline]
             #[allow(unused_variables)]
             fn read(r: &mut $crate::buf::Reader) -> $crate::Result<$name> {
                 Ok($name { $($field: <$codec as $crate::buf::Codec<$ty>>::read(r)?),* })
             }
+            #[inline]
             #[allow(unused_variables)]
             fn validate(v: &$name) -> $crate::Result<()> {
                 $(<$codec as $crate::buf::Codec<$ty>>::validate(&v.$field)?;)*
                 Ok(())
             }
+            #[inline]
             #[allow(unused_variables)]
             fn validate_with_payload_codecs(
                 v: &$name,
@@ -865,6 +900,7 @@ macro_rules! packet {
                 $(<$codec as $crate::buf::Codec<$ty>>::validate_with_payload_codecs(&v.$field, codecs)?;)*
                 Ok(())
             }
+            #[inline]
             #[allow(unused_variables)]
             fn write(v: &$name, w: &mut ::sunrise_core::vanilla_bytes::Writer) {
                 $(<$codec as $crate::buf::Codec<$ty>>::write(&v.$field, w);)*
@@ -929,6 +965,33 @@ mod tests {
         assert_eq!(read(".:stone").unwrap(), ".:stone");
         assert_eq!(read("minecraft:..").unwrap(), "minecraft:..");
         assert_eq!(read("stone").unwrap(), "minecraft:stone");
+    }
+
+    /// `Ident::read_identifier` decodes identifiers with the default namespace, straight into a
+    /// typed identifier (#6064), and refuses past the wire limit like `Ident::read`.
+    #[test]
+    fn a_typed_identifier_reads_with_the_default_namespace() {
+        let wire = |text: &str| {
+            let mut w = Writer::new();
+            w.string(text);
+            w.data
+        };
+        let read = |text: &str| Ident::read_identifier(&mut Reader::new(&wire(text)));
+        for (text, expected) in [
+            ("stone", "minecraft:stone"),
+            (":stone", "minecraft:stone"),
+            ("mod:flag_1", "mod:flag_1"),
+            (".:stone", ".:stone"),
+            ("minecraft:..", "minecraft:.."),
+        ] {
+            assert_eq!(read(text).unwrap().as_str(), expected, "{text}");
+        }
+        for text in ["Bad Style!", "..:stone", "mod:a b"] {
+            assert!(read(text).is_err(), "{text}");
+        }
+        let at_the_limit = format!("a:{}", "a".repeat(32767 - 2));
+        assert_eq!(read(&at_the_limit).unwrap().as_str(), at_the_limit);
+        assert!(read(&format!("{at_the_limit}a")).is_err());
     }
 
     #[test]

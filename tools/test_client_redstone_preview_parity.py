@@ -6,11 +6,12 @@ window. The Rust tests run placement and neighbor updates through DryLevel,
 with server-side controls. This does not replay a flying machine.
 """
 import os
-try:
-    from . import lab, test_rust_parity as base
-except ImportError:
-    import lab
-    import test_rust_parity as base
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, test_rust_parity as base
 
 
 def main():
@@ -28,7 +29,7 @@ def main():
               'dev.sunriselab.parity.VanillaClientRedstonePreviewOracle'])
     for case in ('placement_preview_checks_obstruction_without_changing_the_level',
                  'redstone_updates_respect_the_preview_level_side'):
-        test = f'game::remote::tests::placement_preview_tests::{case}'
+        test = f'cut_layout::game::remote::tests::placement_preview_tests::{case}'
         recording = work / f'{case}.log'
         with recording.open('w', encoding='utf-8') as output:
             base.run([lab.parity_fixtures(),

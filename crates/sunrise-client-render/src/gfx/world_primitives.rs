@@ -90,10 +90,13 @@ impl OitBatch<'_> {
 }
 
 /// Batch ranges in the shared frame upload, relative to each stream. Plain primitive ranges
-/// are in quads/lines, not bytes.
+/// are in quads/lines, not bytes. `pipeline_runs` is a range of run indices in `ModPipelines`
+/// (standard or OIT runs, matching the batch's stage).
 #[derive(Clone, Debug, Default)]
 pub struct DrawRanges {
     pub primitives: [std::ops::Range<u32>; 4],
+    pub pipeline_runs: std::ops::Range<u32>,
+    pub pipeline_draws: std::ops::Range<u32>,
 }
 
 /// Extra frame data produced by `submit_custom_geometry`, debug renderers, and
@@ -118,6 +121,13 @@ pub trait FrameHooks {
         true
     }
     fn on_custom_geometry(&mut self, sections: &[mod_api::RenderableSection], oit_on: bool);
+    /// Fire `Hooks::frame_graph_setup` at the start of level rendering to record data-driven
+    /// offscreen passes and transient per-frame targets.
+    fn on_frame_graph_setup(&mut self, _sections: &[mod_api::RenderableSection], _oit_on: bool) {}
+    /// Take the recorded frame graph for compilation and execution during this world frame.
+    fn take_frame_graph(&mut self) -> Option<super::mod_frame_graph::RecordedFrameGraph> {
+        None
+    }
     fn on_after_sky(&mut self, sections: &[mod_api::RenderableSection], oit_on: bool);
     fn on_prepare_render_buffers(
         &mut self,
@@ -160,6 +170,9 @@ pub struct Batch<'a> {
 impl Batch<'_> {
     pub fn is_empty(&self) -> bool {
         self.pipelines.runs.is_empty()
+            && self.pipelines.oit_runs.is_empty()
+            && self.pipelines.draws.is_empty()
+            && self.pipelines.oit_draws.is_empty()
             && self.quads.is_empty()
             && self.quads_through.is_empty()
             && self.lines.is_empty()
@@ -175,10 +188,29 @@ struct Globals {
     viewport: [f32; 4],
 }
 
-struct PrimitivePipelines {
+pub(super) struct PrimitivePipelines {
     /// Depth tested, then seen through walls.
     quad_pipelines: [wgpu::RenderPipeline; 2],
     line_pipelines: [wgpu::RenderPipeline; 2],
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PreparedPass<'a> {
+    World,
+    Oit(super::oit::Stage),
+    Pack {
+        pipelines: &'a PrimitivePipelines,
+        bound_slots: &'a [usize],
+    },
+}
+
+impl<'a> PreparedPass<'a> {
+    pub(super) fn skip_slots(self) -> &'a [usize] {
+        match self {
+            Self::Pack { bound_slots, .. } => bound_slots,
+            Self::World | Self::Oit(_) => &[],
+        }
+    }
 }
 
 /// The pipelines and buffers that draw a [`Batch`].
@@ -279,7 +311,7 @@ impl VertexPages {
         first_page: usize,
     ) -> usize {
         self.records = Self::limit(super::upload::legal_buffer_limit(device), stride);
-        if bytes.is_empty() {
+        if bytes.is_empty() || self.records == 0 {
             return first_page;
         }
         let page_bytes = self.records as usize * stride as usize;
@@ -402,7 +434,7 @@ impl WorldPrimitives {
             stage_ends: [[0; 4]; STAGES - 1],
             oit_counts: [0; 4],
             oit_stage_ends: [[0; 4]; OIT_STAGES - 1],
-            pipelines: super::mod_pipelines::ModPipelines::new(device, color_format),
+            pipelines: super::mod_pipelines::ModPipelines::new(device, (color_format, linear)),
             pack_uniforms: Vec::new(),
             bound_mod_slots: Vec::new(),
         }
@@ -749,10 +781,25 @@ impl WorldPrimitives {
         }
     }
 
+    /// Drop cached bind groups of released mod storage buffers (see
+    /// [`mod_pipelines::ModPipelines::forget_storage`]).
+    pub fn forget_storage(&mut self, released: &[u64]) {
+        self.pipelines.forget_storage(released);
+    }
+
+    /// Forget the warnings about released mod render target textures (see
+    /// [`mod_pipelines::ModPipelines::forget_render_targets`]).
+    pub fn forget_render_targets(&mut self, released: &[u64]) {
+        self.pipelines.forget_render_targets(released);
+    }
+
     /// Uploads this frame's `batch`, drawn with `view_proj` (camera-relative world to clip,
-    /// jittered as the world is) into a frame `viewport` pixels big, sampling `atlas`. Whether
-    /// there is anything to draw. CPU and GPU storage grows at its high-water mark; subsequent
-    /// frames within that capacity reuse it. Bindings are rebuilt only when the atlas view changes.
+    /// jittered as the world is) into a frame `viewport` pixels big, sampling `atlas`. When
+    /// `vanilla_blocks` is `Some`, mod GLSL pipelines bind those `core_lines::uniforms` blocks
+    /// (`Globals`, `Projection`, `DynamicTransforms`, `Fog`); when `None`, fallback blocks are
+    /// synthesized from `(view_proj, viewport, batch.pipelines.time)`. Whether there is anything
+    /// to draw. CPU and GPU storage grows at its high-water mark; subsequent frames within that
+    /// capacity reuse it. Bindings are rebuilt only when the atlas view changes.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -761,6 +808,7 @@ impl WorldPrimitives {
         view_proj: Mat4,
         viewport: [u32; 2],
         atlas: &wgpu::TextureView,
+        vanilla_blocks: Option<&[u8; 1024]>,
     ) -> bool {
         let quads = [batch.quads, batch.quads_through].map(|q| (q.len() / 4) as u32);
         let lines = [batch.lines, batch.lines_through].map(|l| l.len() as u32);
@@ -774,9 +822,14 @@ impl WorldPrimitives {
         self.pack_uniforms.extend_from_slice(batch.pack_uniforms);
         // Before the empty check, which counts the pipeline runs this queues; the pipelines
         // themselves were built with the renderer (`Renderer::build_mod_pipelines`).
-        let pipeline_quads =
-            self.pipelines
-                .prepare(device, upload, &batch.pipelines, view_proj, viewport);
+        let pipeline_quads = self.pipelines.prepare(
+            device,
+            upload,
+            &batch.pipelines,
+            view_proj,
+            viewport,
+            vanilla_blocks,
+        );
         if batch.is_empty() {
             return false;
         }
@@ -867,6 +920,16 @@ impl WorldPrimitives {
         true
     }
 
+    /// Refresh OIT mod-pipeline bind groups (`DepthBoundsSampler`, `Coeff0`, `Coeff1`) when OIT
+    /// targets change generation.
+    pub(super) fn prepare_oit_mod_pipelines(
+        &mut self,
+        device: &wgpu::Device,
+        samples: Option<super::oit::CloudSamples<'_>>,
+    ) {
+        self.pipelines.prepare_oit_groups(device, samples);
+    }
+
     /// Encode a prepared command. No buffer allocation or upload is possible from this path.
     pub(super) fn draw_prepared(
         &self,
@@ -874,12 +937,11 @@ impl WorldPrimitives {
         oit: Option<super::oit::Stage>,
         draws: &[DrawRanges],
     ) -> bool {
-        match oit {
-            Some(stage) => self.oit_pipelines.as_ref().is_some_and(|pipelines| {
-                self.draw_prepared_ranges(pass, &pipelines[stage as usize], true, draws)
-            }),
-            None => self.draw_prepared_ranges(pass, &self.pipelines_standard, false, draws),
-        }
+        self.draw_prepared_ranges(
+            pass,
+            oit.map_or(PreparedPass::World, PreparedPass::Oit),
+            draws,
+        )
     }
 
     pub(super) fn draw_pack_prepared(
@@ -892,7 +954,17 @@ impl WorldPrimitives {
         let Some((_, pipelines)) = &self.pack_pipelines else {
             return false;
         };
-        if draws.is_empty() || self.group.is_none() {
+        let bound_slots = self.bound_mod_slots.as_slice();
+        if self.group.is_none()
+            || !draws.iter().any(|draw| {
+                draw.primitives.iter().any(|range| !range.is_empty())
+                    || self.pipelines.has_unbound_prepared(
+                        draw.pipeline_runs.clone(),
+                        draw.pipeline_draws.clone(),
+                        bound_slots,
+                    )
+            })
+        {
             return false;
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -916,7 +988,14 @@ impl WorldPrimitives {
             }),
             ..Default::default()
         });
-        self.draw_prepared_ranges(&mut pass, pipelines, false, draws)
+        self.draw_prepared_ranges(
+            &mut pass,
+            PreparedPass::Pack {
+                pipelines,
+                bound_slots,
+            },
+            draws,
+        )
     }
 
     /// Per-frame shader-pack uniform values uploaded from the latest [`Batch`].
@@ -948,27 +1027,40 @@ impl WorldPrimitives {
         color: &wgpu::TextureView,
         depth: &wgpu::TextureView,
     ) -> bool {
+        self.draw_pack_stages(
+            encoder,
+            color,
+            depth,
+            STAGE_CUSTOM_GEOMETRY,
+            STAGE_CUSTOM_GEOMETRY,
+        )
+    }
+
+    /// Draws prepared primitive and unbound `ModPipelines` runs in `first..=last` into a
+    /// classic shader pack's active `colortex0` + `depthtex0` attachments.
+    pub(super) fn draw_pack_stages(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        first: usize,
+        last: usize,
+    ) -> bool {
         let Some((_, pipelines)) = &self.pack_pipelines else {
             return false;
         };
         let Some(AtlasGroup { group, .. }) = &self.group else {
             return false;
         };
-        let [quads, quads_through, lines, lines_through] = spans(
-            self.counts,
-            &self.stage_ends,
-            STAGE_CUSTOM_GEOMETRY,
-            STAGE_CUSTOM_GEOMETRY,
-        );
+        let [quads, quads_through, lines, lines_through] =
+            spans(self.counts, &self.stage_ends, first, last);
         let has_primitives = !(quads.is_empty()
             && quads_through.is_empty()
             && lines.is_empty()
             && lines_through.is_empty());
-        let has_pipelines = self.pipelines.has_unbound_runs(
-            STAGE_CUSTOM_GEOMETRY,
-            STAGE_CUSTOM_GEOMETRY,
-            &self.bound_mod_slots,
-        );
+        let has_pipelines = self
+            .pipelines
+            .has_unbound_runs(first, last, &self.bound_mod_slots);
         if !has_primitives && !has_pipelines {
             return false;
         }
@@ -1013,18 +1105,51 @@ impl WorldPrimitives {
             }
         }
         if has_pipelines {
-            self.pipelines.draw_pack(
-                &mut pass,
-                &self.indices,
-                STAGE_CUSTOM_GEOMETRY,
-                STAGE_CUSTOM_GEOMETRY,
-                &self.bound_mod_slots,
-            );
+            self.pipelines
+                .draw_pack(&mut pass, &self.indices, first, last, &self.bound_mod_slots);
         }
         true
     }
 
     fn draw_prepared_ranges(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        target: PreparedPass<'_>,
+        draws: &[DrawRanges],
+    ) -> bool {
+        let primitives = match target {
+            PreparedPass::World => Some(&self.pipelines_standard),
+            PreparedPass::Oit(stage) => self.oit_pipelines.as_ref().map(|p| &p[stage as usize]),
+            PreparedPass::Pack { pipelines, .. } => Some(pipelines),
+        };
+        let mut drew = primitives.is_some_and(|pipelines| {
+            let oit = matches!(target, PreparedPass::Oit(_));
+            self.draw_prepared_primitives(pass, pipelines, oit, draws)
+        });
+        let mut runs = draws
+            .iter()
+            .map(|draw| draw.pipeline_runs.clone())
+            .filter(|range| !range.is_empty())
+            .peekable();
+        if runs.peek().is_some() {
+            self.pipelines
+                .draw_prepared_runs(pass, &self.indices, runs, target);
+            drew = true;
+        }
+        let mut commands = draws
+            .iter()
+            .map(|draw| draw.pipeline_draws.clone())
+            .filter(|range| !range.is_empty())
+            .peekable();
+        if commands.peek().is_some() {
+            self.pipelines
+                .draw_prepared_draws(pass, &self.indices, commands, target);
+            drew = true;
+        }
+        drew
+    }
+
+    fn draw_prepared_primitives(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipelines: &PrimitivePipelines,
@@ -1072,46 +1197,46 @@ impl WorldPrimitives {
         drew
     }
 
-    /// Draws the OIT primitives for `stage` into the active OIT pass (group 2 is already bound
-    /// by `oit::Oit::run`). Leaves the pass with its own pipeline, bind group 0 and buffers.
+    /// Draws the OIT primitives and OIT mod-pipeline quads for `stage` into the active OIT pass
+    /// (group 2 is already bound by `oit::Oit::run`). Leaves the pass with its own pipeline, bind
+    /// group 0 and buffers.
     pub(super) fn draw_oit(&self, pass: &mut wgpu::RenderPass<'_>, stage: super::oit::Stage) {
-        let Some(oit_pipelines) = &self.oit_pipelines else {
-            return;
-        };
-        let Some(AtlasGroup { group, .. }) = &self.group else {
-            return;
-        };
-        let stage_index = stage as usize;
-        let [quads, quads_through, lines, lines_through] = spans(
-            self.oit_counts,
-            &self.oit_stage_ends,
-            stage_index,
-            stage_index,
-        );
-        if quads.is_empty()
-            && quads_through.is_empty()
-            && lines.is_empty()
-            && lines_through.is_empty()
+        if let (Some(oit_pipelines), Some(AtlasGroup { group, .. })) =
+            (&self.oit_pipelines, &self.group)
         {
-            return;
-        }
-        let stage_pipelines = &oit_pipelines[stage_index];
-        pass.set_bind_group(0, group, &[]);
-        for (through, (quad_range, line_range)) in [(quads, lines), (quads_through, lines_through)]
-            .into_iter()
-            .enumerate()
-        {
-            Self::draw_pages(
-                pass,
-                &self.indices,
-                (
-                    &stage_pipelines.quad_pipelines[through],
-                    &stage_pipelines.line_pipelines[through],
-                ),
-                (&self.oit_quads, 0, quad_range),
-                (&self.oit_lines, 0, line_range),
+            let stage_index = stage as usize;
+            let [quads, quads_through, lines, lines_through] = spans(
+                self.oit_counts,
+                &self.oit_stage_ends,
+                stage_index,
+                stage_index,
             );
+            if !(quads.is_empty()
+                && quads_through.is_empty()
+                && lines.is_empty()
+                && lines_through.is_empty())
+            {
+                let stage_pipelines = &oit_pipelines[stage_index];
+                pass.set_bind_group(0, group, &[]);
+                for (through, (quad_range, line_range)) in
+                    [(quads, lines), (quads_through, lines_through)]
+                        .into_iter()
+                        .enumerate()
+                {
+                    Self::draw_pages(
+                        pass,
+                        &self.indices,
+                        (
+                            &stage_pipelines.quad_pipelines[through],
+                            &stage_pipelines.line_pipelines[through],
+                        ),
+                        (&self.oit_quads, 0, quad_range),
+                        (&self.oit_lines, 0, line_range),
+                    );
+                }
+            }
         }
+        self.pipelines.draw_oit(pass, stage, &self.indices);
     }
 
     /// Draws the stages from `*next` to `stage` that [`Self::prepare`] uploaded into a pass
@@ -1155,6 +1280,23 @@ impl WorldPrimitives {
         }
         self.pipelines
             .draw_excluding(pass, &self.indices, first, last, &self.bound_mod_slots);
+    }
+
+    /// Execute one mod-owned offscreen render pass (`OffscreenPass`) into `data.target`.
+    pub fn execute_offscreen_pass(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        data: &super::mod_pipelines::OffscreenPassData<'_>,
+    ) {
+        let upload: Upload<'_> = &mut |buffer, bytes| queue.write_buffer(buffer, 0, bytes);
+        let needed_quads = self.pipelines.offscreen_needed_quads(data.draws);
+        if needed_quads > 0 {
+            self.reserve_indices(device, upload, needed_quads);
+        }
+        self.pipelines
+            .execute_offscreen_pass(device, queue, encoder, &self.indices, data);
     }
 }
 
@@ -1445,6 +1587,7 @@ mod tests {
             view_proj,
             [SIZE, SIZE],
             &atlas_view,
+            None,
         ));
         assert!(primitives.group.is_none());
         let mut writes = Vec::new();
@@ -1481,6 +1624,7 @@ mod tests {
             view_proj,
             [SIZE, SIZE],
             &atlas_view,
+            None,
         ));
         assert_eq!(primitives.counts, [1, 1, 1, 1]);
         assert_eq!(writes.len(), 4);
@@ -1532,6 +1676,7 @@ mod tests {
                 view_proj,
                 [SIZE, SIZE],
                 &atlas_view.clone(),
+                None,
             );
             assert_eq!(active, !batch.is_empty());
             let expected_uploads = if batch.is_empty() {
@@ -1574,6 +1719,7 @@ mod tests {
             view_proj,
             [SIZE, SIZE],
             &atlas_view,
+            None,
         );
         assert_ne!(primitives.indices, old_indices);
         assert_eq!(
@@ -1683,6 +1829,7 @@ mod tests {
             view_proj,
             [SIZE, SIZE],
             &atlas_view,
+            None,
         ));
         let original_group = primitives.group.as_ref().unwrap().group.clone();
         // A resource reload replaces the atlas, even at the same dimensions. Blue is now
@@ -1710,6 +1857,7 @@ mod tests {
             view_proj,
             [SIZE, SIZE],
             &replacement_view,
+            None,
         );
         let replacement_group = primitives.group.as_ref().unwrap().group.clone();
         assert_ne!(replacement_group, original_group);
@@ -1720,6 +1868,7 @@ mod tests {
             view_proj,
             [SIZE, SIZE],
             &replacement_view.clone(),
+            None,
         );
         assert_eq!(primitives.group.as_ref().unwrap().group, replacement_group);
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -1752,6 +1901,7 @@ mod tests {
                 None,
                 &[DrawRanges {
                     primitives: [0..2, 0..1, 0..2, 0..2],
+                    ..Default::default()
                 }]
             ));
         }
@@ -1892,6 +2042,7 @@ mod tests {
             view_proj,
             [SIZE, SIZE],
             &atlas_view,
+            None,
         ));
         assert_eq!(primitives.quads.buffers.len(), 1);
 
@@ -1929,6 +2080,7 @@ mod tests {
             view_proj,
             [SIZE, SIZE],
             &atlas_view,
+            None,
         ));
         assert_eq!(primitives.quads.buffers.len(), 3);
         assert!(primitives.indices.size() <= limit);

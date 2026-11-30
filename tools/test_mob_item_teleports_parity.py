@@ -11,12 +11,11 @@ import re
 import subprocess
 import tempfile
 
-try:
-    from . import integration_env, lab, test_rust_parity as base
-except ImportError:
-    import integration_env
-    import lab
-    import test_rust_parity as base
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import integration_env, lab, test_rust_parity as base
 
 
 CASES = (
@@ -38,7 +37,7 @@ def main():
                lab.ROOT / 'tools/oracle_harness.py', lab.ROOT / 'tools/test_rust_parity.py']
     sources += sorted((lab.ROOT / 'crates').rglob('*.rs'))
     hashes = base.source_hashes(sources)
-    executable = lab.parity_fixtures(default_features=False)
+    executable = lab.parity_fixtures(client=False)
     listed = subprocess.check_output([executable, '--list', '--ignored'], text=True)
     passed = []
     for case in CASES:

@@ -82,6 +82,19 @@ impl NoBackend for AddToastError {
     }
 }
 
+/// How clouds are drawn (vanilla's `CloudStatus`, the Clouds option).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// exhaustive: vanilla's three values, which the game matches without a wildcard
+// no wire: a local client option for this session.
+pub enum CloudStatus {
+    /// No clouds (`OFF`, `renderClouds:false`).
+    Off,
+    /// Flat clouds (`FAST`, `renderClouds:fast`).
+    Fast,
+    /// Volumetric clouds (`FANCY`, `renderClouds:true`).
+    Fancy,
+}
+
 /// What a key did in an `input_key` event (GLFW's `action`: release 0, press 1, repeat 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 // exhaustive: a closed set the game matches without a wildcard
@@ -207,6 +220,57 @@ impl std::error::Error for MappingError {
     }
 }
 
+/// Why [`confirm_link`](crate::prelude::ClientInputClientHost::confirm_link) opened no prompt.
+/// Nothing is opened or changed when it is returned.
+// no wire: refusal of a process-local client operation
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OpenLinkError {
+    /// The text is not an http or https URI (`Util.parseAndValidateUntrustedUri`): another
+    /// scheme (`file:`, `javascript:`, `ftp:`), no scheme, or a malformed URI such as one with
+    /// a space. The scheme is matched without regard to case.
+    Invalid,
+    /// This host has no native window (a server or a headless host).
+    Unavailable,
+}
+
+impl std::fmt::Display for OpenLinkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Invalid => "the link is not a valid http or https URI",
+            Self::Unavailable => "there is no window to show the link in",
+        })
+    }
+}
+
+impl std::error::Error for OpenLinkError {}
+
+/// Why [`open_path`](crate::prelude::ClientInputClientHost::open_path) opened nothing.
+// no wire: refusal of a process-local client operation
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OpenPathError {
+    /// The path does not exist. No process was started.
+    NotFound,
+    /// The operating system could not hand the path to the desktop's handler; the text is the
+    /// system's own error.
+    Failed(String),
+    /// This host has no native window (a server or a headless host).
+    Unavailable,
+}
+
+impl std::fmt::Display for OpenPathError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => f.write_str("the path does not exist"),
+            Self::Failed(error) => write!(f, "the desktop could not open the path: {error}"),
+            Self::Unavailable => f.write_str("there is no desktop to open the path in"),
+        }
+    }
+}
+
+impl std::error::Error for OpenPathError {}
+
 /// A read-only view of a play packet in `Hooks::client_packet` or `Hooks::client_packet_send`.
 ///
 /// The view is valid only during the hook. Only custom payloads expose more
@@ -300,6 +364,68 @@ pub struct ClientInputOptions {
     pub toggle_sprint: bool,
     /// Whether automatic jumping is enabled.
     pub auto_jump: bool,
+    /// Whether cinematic smooth camera is active (`Options.smoothCamera`).
+    pub smooth_camera: bool,
+}
+
+/// Snapshot of the open screen's vanilla recipe book (`RecipeBookComponent.isVisible`,
+/// `RecipeBookPage.hoveredButton`). Returned by `ClientHost::recipe_book`; `None` when the
+/// open screen has no recipe book.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+// no wire: local client recipe-book snapshot.
+pub struct RecipeBookView {
+    /// Whether the recipe book panel is open (`RecipeBookComponent.isVisible`).
+    pub visible: bool,
+    /// The recipe button currently under the pointer (`RecipeBookPage.hoveredButton`),
+    /// or `None` when the book is hidden or no recipe button is hovered.
+    pub hovered: Option<RecipeEntry>,
+}
+
+impl RecipeBookView {
+    /// Construct a recipe-book view snapshot.
+    pub fn new(visible: bool, hovered: Option<RecipeEntry>) -> Self {
+        Self { visible, hovered }
+    }
+}
+
+/// The hovered recipe button's active entry (`RecipeButton.getCollection` / `getCurrentRecipe`).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+// no wire: local client recipe-book entry snapshot.
+pub struct RecipeEntry {
+    /// The recipe identifier (`minecraft:oak_planks`), or empty if the server sent a display
+    /// with no matching local recipe id.
+    pub id: String,
+    /// The book's display id (`RecipeButton.getCurrentRecipe`, `RecipeDisplayId`), accepted by
+    /// `ClientHost::place_recipe`.
+    pub book_id: i32,
+    /// Whether this entry can be crafted from the open menu's items (`RecipeCollection.isCraftable`).
+    pub craftable: bool,
+    /// How many recipes share this button (`RecipeButton.isOnlyOption` is `alternatives <= 1`;
+    /// 1 for an individual entry in the alternatives overlay).
+    pub alternatives: usize,
+    /// Stacks the recipe's result display cycles through.
+    pub results: Vec<ItemStack>,
+}
+
+impl RecipeEntry {
+    /// Construct a hovered recipe-entry snapshot.
+    pub fn new(
+        id: String,
+        book_id: i32,
+        craftable: bool,
+        alternatives: usize,
+        results: Vec<ItemStack>,
+    ) -> Self {
+        Self {
+            id,
+            book_id,
+            craftable,
+            alternatives,
+            results,
+        }
+    }
 }
 
 /// A snapshot of the client's graphics preferences.
@@ -357,6 +483,10 @@ pub struct ClientGuiOptions {
     pub notification_display_time: f32,
     /// Opacity of the background behind text, 0 to 1.
     pub text_background_opacity: f32,
+    /// The "Text Background: Chat only" switch (`backgroundForChatOnly`, on by default): only
+    /// chat takes [`Self::text_background_opacity`]; every other backdrop keeps its caller's
+    /// default. [`Self::background_opacity`] and [`Self::background_color`] resolve it.
+    pub background_for_chat_only: bool,
     /// Menu background blur radius.
     pub menu_blur: i32,
     /// Distortion / screen effect intensity scale (`Options.screenEffectScale`, 0 to 1).
@@ -365,6 +495,27 @@ pub struct ClientGuiOptions {
     /// the Damage Tilt accessibility option): the factor of vanilla's own hurt tilt, so a mod's
     /// camera shake can scale with it as that tilt does.
     pub damage_tilt_strength: f64,
+}
+
+impl ClientGuiOptions {
+    /// `Options.getBackgroundOpacity(default)`: the opacity of a text backdrop whose own default
+    /// is `default_opacity` (0.0 for titles, 0.3 and 0.4 for the scoreboard and tab list):
+    /// that default while [`Self::background_for_chat_only`] is on, the player's
+    /// [`Self::text_background_opacity`] otherwise.
+    pub fn background_opacity(&self, default_opacity: f32) -> f32 {
+        if self.background_for_chat_only {
+            default_opacity
+        } else {
+            self.text_background_opacity
+        }
+    }
+    /// `Options.getBackgroundColor(default)`: black ARGB with [`Self::background_opacity`]'s
+    /// alpha (`ARGB.colorFromFloat`, the opacity times 255 rounded down), the colour vanilla
+    /// draws behind its own text.
+    pub fn background_color(&self, default_opacity: f32) -> u32 {
+        let alpha = (self.background_opacity(default_opacity) * 255.0).floor() as i32 as u32;
+        (alpha & 255) << 24
+    }
 }
 
 /// A snapshot of the client's chat preferences.
@@ -424,6 +575,10 @@ pub struct HumanoidRenderState<'a> {
     pub ticks_using_item: i32,
     /// Animation of the item currently being used.
     pub use_animation: UseAnimation,
+    /// Whether the entity is swinging an arm (`LivingEntity.isSwinging`, the swing state
+    /// itself, not the interpolated animation progress), as extracted for this draw. Both
+    /// hands see the same flag, from the first tick of a swing. False for armor stands.
+    pub is_swinging: bool,
     /// Selected main-hand pose before any hook answers.
     pub main_arm_pose: ArmPose,
     /// Selected off-hand pose before any hook answers.
@@ -462,201 +617,6 @@ pub struct HandRender<'a> {
     pub rotation: [f32; 3],
     /// A mod-set uniform scale; 1 leaves the size alone.
     pub scale: f32,
-}
-
-/// Context for a player tuning a note block.
-#[derive(Clone, Copy, Debug)]
-// exhaustive: the game builds it with a literal; mods only read it
-// no wire: local hook context for note block tuning.
-pub struct NoteBlockChange {
-    /// The level the note block is in.
-    pub dimension: LevelDimension,
-    /// The note block's position.
-    pub pos: BlockPos,
-    /// The block's instrument before tuning.
-    pub instrument: NoteInstrument,
-    /// The note before tuning, in the range 0 through 24.
-    pub old_note: i32,
-}
-
-/// A note block's instrument (`NoteBlockInstrument`), for `note_block_play`,
-/// in the `instrument` property's order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-#[derive(sunrise_mod_api_macros::Wire)]
-pub enum NoteInstrument {
-    /// The harp, over most blocks.
-    Harp,
-    /// The bass drum, over stone.
-    Basedrum,
-    /// The snare drum, over sand and gravel.
-    Snare,
-    /// The clicks, over glass.
-    Hat,
-    /// The double bass, over wood.
-    Bass,
-    /// The flute, over clay.
-    Flute,
-    /// The bell, over a gold block.
-    Bell,
-    /// The guitar, over wool.
-    Guitar,
-    /// The chime, over packed ice.
-    Chime,
-    /// The xylophone, over a bone block.
-    Xylophone,
-    /// The iron xylophone, over an iron block.
-    IronXylophone,
-    /// The cow bell, over soul sand.
-    CowBell,
-    /// The didgeridoo, over a pumpkin.
-    Didgeridoo,
-    /// The bit, over an emerald block.
-    Bit,
-    /// The banjo, over hay.
-    Banjo,
-    /// The pling, over glowstone.
-    Pling,
-    /// The trumpet, over a copper block.
-    Trumpet,
-    /// The trumpet, over an exposed copper block.
-    TrumpetExposed,
-    /// The trumpet, over an oxidized copper block.
-    TrumpetOxidized,
-    /// The trumpet, over a weathered copper block.
-    TrumpetWeathered,
-    /// A zombie's sound, over a zombie head.
-    Zombie,
-    /// A skeleton's sound, over a skeleton skull.
-    Skeleton,
-    /// A creeper's sound, over a creeper head.
-    Creeper,
-    /// The ender dragon's sound, over a dragon head.
-    Dragon,
-    /// A wither skeleton's sound, over its skull.
-    WitherSkeleton,
-    /// A piglin's sound, over a piglin head.
-    Piglin,
-    /// The sound set by a player head's own note block sound.
-    CustomHead,
-}
-
-impl NoteInstrument {
-    /// Every instrument, in the `instrument` property's order.
-    pub const ALL: [Self; 27] = {
-        use NoteInstrument::*;
-        [
-            Harp,
-            Basedrum,
-            Snare,
-            Hat,
-            Bass,
-            Flute,
-            Bell,
-            Guitar,
-            Chime,
-            Xylophone,
-            IronXylophone,
-            CowBell,
-            Didgeridoo,
-            Bit,
-            Banjo,
-            Pling,
-            Trumpet,
-            TrumpetExposed,
-            TrumpetOxidized,
-            TrumpetWeathered,
-            Zombie,
-            Skeleton,
-            Creeper,
-            Dragon,
-            WitherSkeleton,
-            Piglin,
-            CustomHead,
-        ]
-    };
-    /// The `instrument` property's value (`harp`, `cow_bell`).
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Harp => "harp",
-            Self::Basedrum => "basedrum",
-            Self::Snare => "snare",
-            Self::Hat => "hat",
-            Self::Bass => "bass",
-            Self::Flute => "flute",
-            Self::Bell => "bell",
-            Self::Guitar => "guitar",
-            Self::Chime => "chime",
-            Self::Xylophone => "xylophone",
-            Self::IronXylophone => "iron_xylophone",
-            Self::CowBell => "cow_bell",
-            Self::Didgeridoo => "didgeridoo",
-            Self::Bit => "bit",
-            Self::Banjo => "banjo",
-            Self::Pling => "pling",
-            Self::Trumpet => "trumpet",
-            Self::TrumpetExposed => "trumpet_exposed",
-            Self::TrumpetOxidized => "trumpet_oxidized",
-            Self::TrumpetWeathered => "trumpet_weathered",
-            Self::Zombie => "zombie",
-            Self::Skeleton => "skeleton",
-            Self::Creeper => "creeper",
-            Self::Dragon => "dragon",
-            Self::WitherSkeleton => "wither_skeleton",
-            Self::Piglin => "piglin",
-            Self::CustomHead => "custom_head",
-        }
-    }
-}
-
-/// The mixer group a sound plays on (`SoundSource`), in vanilla's order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-// no wire: local sound mixer category.
-pub enum SoundSource {
-    /// The master volume, which scales every other source.
-    Master,
-    /// Music discs aside, the game's music.
-    Music,
-    /// Jukeboxes and music discs.
-    Records,
-    /// Rain and thunder.
-    Weather,
-    /// Sounds blocks make.
-    Blocks,
-    /// Hostile creatures.
-    Hostile,
-    /// Friendly and neutral creatures.
-    Neutral,
-    /// Players.
-    Players,
-    /// Ambient and cave sounds.
-    Ambient,
-    /// Voice sounds.
-    Voice,
-    /// Interface sounds, such as a button click.
-    Ui,
-}
-
-impl SoundSource {
-    /// Its position in vanilla's `SoundSource` order, as the network sends it.
-    pub fn index(self) -> usize {
-        self as usize
-    }
-    /// Every source, in vanilla's order (`SoundSource.values()`).
-    pub const ALL: [SoundSource; 11] = [
-        Self::Master,
-        Self::Music,
-        Self::Records,
-        Self::Weather,
-        Self::Blocks,
-        Self::Hostile,
-        Self::Neutral,
-        Self::Players,
-        Self::Ambient,
-        Self::Voice,
-        Self::Ui,
-    ];
 }
 
 /// How a sound fades with distance (`SoundInstance.Attenuation`).
@@ -707,6 +667,17 @@ pub struct SoundPlay {
     /// with until it ends: nothing changes them after it starts. A value out of range refuses
     /// the play or the edit ([`SoundEffects::valid`]).
     pub effects: SoundEffects,
+    /// Optional seed for choosing the sound variant (`RandomSource.create(seed)`).
+    ///
+    /// `Some(seed)` seeds the sound instance's random with `seed` (`LegacyRandomSource(seed)`)
+    /// without drawing from the client level's random stream. `None` (the default of
+    /// [`SoundPlay::ui`] and [`SoundPlay::at`]) lets the engine supply the random: positioned
+    /// plays (`!relative`) draw `ClientLevel.random.nextLong()` at the `play_local_sound` call
+    /// while a client level is loaded (matching `ClientLevel.playLocalSound`), and relative
+    /// plays (`relative`, such as [`SoundPlay::ui`]) use an unseeded random (matching
+    /// `SimpleSoundInstance.forUI`) without advancing `ClientLevel.random`. With no client
+    /// level loaded, a positioned play is unseeded too and draws from no stream.
+    pub seed: Option<i64>,
 }
 
 /// How the mixer shapes one sound ([`SoundPlay::effects`]): a gain, a low-pass and a high-pass on
@@ -820,6 +791,7 @@ impl SoundPlay {
             attenuation: SoundAttenuation::None,
             relative: true,
             effects: SoundEffects::NONE,
+            seed: None,
         }
     }
     /// Sound event `identifier` at `position` on `source`, fading with distance, at volume
@@ -836,6 +808,7 @@ impl SoundPlay {
             attenuation: SoundAttenuation::Linear,
             relative: false,
             effects: SoundEffects::NONE,
+            seed: None,
         }
     }
     /// The same sound at `volume`.
@@ -849,6 +822,14 @@ impl SoundPlay {
     /// The same sound shaped by `effects`.
     pub fn with_effects(self, effects: SoundEffects) -> Self {
         Self { effects, ..self }
+    }
+    /// The same sound with an explicit variant-selection seed (`RandomSource.create(seed)`).
+    /// Playing a seeded `SoundPlay` draws nothing from `ClientLevel.random`.
+    pub fn with_seed(self, seed: i64) -> Self {
+        Self {
+            seed: Some(seed),
+            ..self
+        }
     }
     /// The same sound looping, with a pause of `delay` ticks between repeats if positive.
     pub fn looping(self, delay: i32) -> Self {
@@ -888,18 +869,6 @@ pub enum SoundState {
     Playing,
     /// Over: it ended, was stopped, faded out or was cleared. It never plays again.
     Stopped,
-}
-
-// no wire: dispatch result retains a static owning-mod identity; not an owned transport record.
-/// A replace hook's answer, or a collect hook's entry, with the mod that gave it: the dispatch
-/// fills in `mod_id` (the answering mod's `[mod] id`), so no mod can answer for another.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Answered<T> {
-    /// The replace hook's answer, or the collect hook's entry.
-    pub answer: T,
-    /// The `[mod] id` of the mod that answered.
-    pub mod_id: &'static str,
 }
 
 /// What a mod answers to `screen_opening` (`ScreenEvent.Opening`): the screen
@@ -956,6 +925,11 @@ pub enum ScreenTarget {
     /// On the title: Add Server (`EditServerScreen` for a new server),
     /// `add_server`; it returns to the server list.
     AddServer,
+    /// In a world or on the title: Video Settings (`VideoSettingsScreen`), `video_settings`.
+    VideoSettings,
+    /// When HDR output is active on the current renderer: the fullscreen HDR calibration wizard,
+    /// `hdr_calibration`. Refused when HDR output is inactive.
+    HdrCalibration,
     /// On the title: Direct Connection (`DirectJoinServerScreen`),
     /// `direct_connect`; it returns to the server list.
     DirectConnect,
@@ -1163,6 +1137,17 @@ pub struct MenuScreenLayout {
     pub inventory_y: f32,
     /// The inventory's left column (vanilla's is 8).
     pub inventory_x: f32,
+    /// Top left of the armour column, head first with each slot 18 below the last, when the
+    /// menu type declares `player_equipment` (`InventoryMenu`'s is `[8, 8]`); unused otherwise.
+    /// An empty armour slot shows vanilla's empty-slot sprite for its piece.
+    pub armor_x: f32,
+    /// See [`Self::armor_x`].
+    pub armor_y: f32,
+    /// Top left of the off-hand slot when the menu type declares `player_equipment`
+    /// (`InventoryMenu`'s is `[77, 62]`); unused otherwise. Empty, it shows the shield sprite.
+    pub offhand_x: f32,
+    /// See [`Self::offhand_x`].
+    pub offhand_y: f32,
     /// Title label position in GUI pixels from the screen's top-left corner.
     /// `None` uses vanilla's `[8, 6]`. Ignored when `own_labels` is true.
     pub title_label: Option<[f32; 2]>,
@@ -1325,19 +1310,6 @@ pub enum PanelEvent {
     },
 }
 
-/// `ParticleStatus`: how many particles a client shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-#[derive(sunrise_mod_api_macros::Wire)]
-pub enum ParticleStatus {
-    /// All particles.
-    All,
-    /// Fewer particles.
-    Decreased,
-    /// Only the essential particles.
-    Minimal,
-}
-
 /// The client's ordinary crosshair hit (`Minecraft.hitResult`), within the
 /// current interaction ranges. Entity handles belong to the current client
 /// level's epoch, including dragon parts; a replacement level invalidates them.
@@ -1361,112 +1333,6 @@ pub enum CrosshairTarget {
         /// The hit point in blocks.
         point: [f64; 3],
     },
-}
-
-/// A custom boss bar (vanilla's `CustomBossEvent`, the `/bossbar` ones) of an
-/// open server world. It holds the world's epoch and the bar's UUID, so a bar
-/// that was removed (even if its id was added again) or a handle from an
-/// earlier open reads as `None` and changes nothing. Mob and raid bars are not
-/// custom boss events and have no handle.
-#[derive(sunrise_mod_api_macros::Wire, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-// exhaustive: its fields are private, so mods cannot build or destructure it
-pub struct BossBarRef {
-    pub(crate) epoch: WorldEpoch,
-    pub(crate) uuid: u128,
-}
-
-/// `BossEvent.BossBarColor`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-#[derive(sunrise_mod_api_macros::Wire)]
-pub enum BossBarColor {
-    /// A pink bar.
-    Pink,
-    /// A blue bar.
-    Blue,
-    /// A red bar.
-    Red,
-    /// A green bar.
-    Green,
-    /// A yellow bar.
-    Yellow,
-    /// A purple bar.
-    Purple,
-    /// A white bar.
-    White,
-}
-
-impl BossBarColor {
-    /// Every color, in ordinal order.
-    pub const ALL: [Self; 7] = [
-        Self::Pink,
-        Self::Blue,
-        Self::Red,
-        Self::Green,
-        Self::Yellow,
-        Self::Purple,
-        Self::White,
-    ];
-    /// `BossBarColor.getName`: `pink`, `blue`, `red`, `green`, `yellow`,
-    /// `purple` or `white`.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Pink => "pink",
-            Self::Blue => "blue",
-            Self::Red => "red",
-            Self::Green => "green",
-            Self::Yellow => "yellow",
-            Self::Purple => "purple",
-            Self::White => "white",
-        }
-    }
-    /// The color with that name, or None for one vanilla doesn't have.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|color| color.name() == name)
-    }
-}
-
-/// `BossEvent.BossBarOverlay`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-#[derive(sunrise_mod_api_macros::Wire)]
-pub enum BossBarOverlay {
-    /// Progress.
-    Progress,
-    /// Notched6.
-    Notched6,
-    /// Notched10.
-    Notched10,
-    /// Notched12.
-    Notched12,
-    /// Notched20.
-    Notched20,
-}
-
-impl BossBarOverlay {
-    /// Every overlay, in ordinal order.
-    pub const ALL: [Self; 5] = [
-        Self::Progress,
-        Self::Notched6,
-        Self::Notched10,
-        Self::Notched12,
-        Self::Notched20,
-    ];
-    /// `BossBarOverlay.getName`: `progress`, `notched_6`, `notched_10`,
-    /// `notched_12` or `notched_20`.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Progress => "progress",
-            Self::Notched6 => "notched_6",
-            Self::Notched10 => "notched_10",
-            Self::Notched12 => "notched_12",
-            Self::Notched20 => "notched_20",
-        }
-    }
-    /// The overlay with that name, or None for one vanilla doesn't have.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|overlay| overlay.name() == name)
-    }
 }
 
 /// One boss bar the client shows (vanilla's `LerpingBossEvent`), as
@@ -1495,26 +1361,106 @@ pub struct ClientBossBar {
     pub create_world_fog: bool,
 }
 
-/// One player's open menu, invalidated on close, replacement or reconnect.
-/// Client menu handles are also invalidated on respawn.
-///
-/// Clicks require a mutable client host, not a server or a read-only hook:
-/// ```compile_fail
-/// use mod_api::{MenuRef, ServerHost};
-/// fn wrong(menu: MenuRef, host: &mut dyn ServerHost) {
-///     menu.click(host, &[]);
-/// }
-/// ```
-/// ```compile_fail
-/// use mod_api::{MenuRef, ClientHost};
-/// fn wrong(menu: MenuRef, host: &dyn ClientHost) {
-///     menu.click(host, &[]);
-/// }
-/// ```
-#[derive(sunrise_mod_api_macros::Wire, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-// exhaustive: its fields are private, so mods cannot build or destructure it
-pub struct MenuRef {
-    pub(crate) player: PlayerRef,
-    pub(crate) window: i32,
-    pub(crate) generation: u64,
+/// What the player used last to navigate a screen (`net.minecraft.client.InputType`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+// no wire: local client UI input-type state.
+pub enum InputType {
+    /// No input recorded yet.
+    #[default]
+    None,
+    /// Mouse click (`MouseHandler.onButton`).
+    Mouse,
+    /// Arrow-key navigation (`Screen.keyPressed`).
+    KeyboardArrow,
+    /// Tab / Shift+Tab navigation (`Screen.keyPressed`).
+    KeyboardTab,
+}
+
+impl InputType {
+    /// Whether the last input type was mouse (`InputType.isMouse`).
+    pub fn is_mouse(self) -> bool {
+        self == Self::Mouse
+    }
+    /// Whether the last input type was keyboard navigation (`InputType.isKeyboard`).
+    pub fn is_keyboard(self) -> bool {
+        matches!(self, Self::KeyboardArrow | Self::KeyboardTab)
+    }
+}
+
+/// The currently focused widget on the open screen
+/// (`ContainerEventHandler.getCurrentFocusPath()` + `AbstractSliderButton.canChangeValue`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+// no wire: local client UI focus snapshot.
+pub struct ScreenFocus {
+    /// Bounding rectangle `[x, y, width, height]` in GUI pixels (`ScreenRectangle`).
+    pub rect: [f32; 4],
+    /// Whether the focused widget is a slider currently taking horizontal arrow edits
+    /// (`AbstractSliderButton.canChangeValue`).
+    pub slider_editing: bool,
+}
+
+impl ScreenFocus {
+    /// Construct a focus snapshot from its GUI rectangle and slider-edit state.
+    pub fn new(rect: [f32; 4], slider_editing: bool) -> Self {
+        Self {
+            rect,
+            slider_editing,
+        }
+    }
+}
+
+/// One scrollable area drawn on the open screen (`AbstractScrollArea`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+// no wire: local client UI scroll-area geometry.
+pub struct ScreenScrollArea {
+    /// Bounding rectangle `[x, y, width, height]` in GUI pixels (`getRectangle`).
+    pub rect: [f32; 4],
+    /// Current vertical scroll offset in GUI pixels (`scrollAmount`).
+    pub scroll_amount: f32,
+    /// Maximum vertical scroll offset in GUI pixels (`maxScrollAmount`).
+    pub max_scroll_amount: f32,
+}
+
+impl ScreenScrollArea {
+    /// Construct a scroll-area snapshot.
+    pub fn new(rect: [f32; 4], scroll_amount: f32, max_scroll_amount: f32) -> Self {
+        Self {
+            rect,
+            scroll_amount,
+            max_scroll_amount,
+        }
+    }
+    /// Whether this area can still scroll upward toward `0.0` (`AbstractScrollArea.scrollAmount`).
+    pub fn can_scroll_up(&self) -> bool {
+        self.scroll_amount > 0.0
+    }
+    /// Whether this area can still scroll downward toward `max_scroll_amount` (`AbstractScrollArea`).
+    pub fn can_scroll_down(&self) -> bool {
+        self.scroll_amount < self.max_scroll_amount
+    }
+}
+
+/// Container slots (`AbstractContainerMenu.slots`) and scrollable regions
+/// (`AbstractScrollArea`) drawn on the open screen.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+// no wire: local client UI target geometry.
+pub struct ScreenTargets {
+    /// Container or creative inventory slot rectangles `[x, y, width, height]` in GUI pixels.
+    pub slots: Vec<[f32; 4]>,
+    /// Scrollable regions on the current screen.
+    pub scroll_areas: Vec<ScreenScrollArea>,
+}
+
+impl ScreenTargets {
+    /// Construct a targets snapshot.
+    pub fn new(slots: Vec<[f32; 4]>, scroll_areas: Vec<ScreenScrollArea>) -> Self {
+        Self {
+            slots,
+            scroll_areas,
+        }
+    }
 }

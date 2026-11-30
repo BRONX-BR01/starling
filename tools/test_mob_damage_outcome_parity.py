@@ -7,16 +7,13 @@ from pathlib import Path
 import struct
 import subprocess
 
-try:
-    from . import lab, oracle_harness, test_rust_parity as base
-    from .integration_env import run_game
-    from .test_command_exec_parity import install_datapack_fixtures
-except ImportError:
-    import lab
-    import oracle_harness
-    import test_rust_parity as base
-    from integration_env import run_game
-    from test_command_exec_parity import install_datapack_fixtures
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, oracle_harness, test_rust_parity as base
+from tools.integration_env import run_game
+from tools.test_command_exec_parity import install_datapack_fixtures
 
 RECORDING = 'mob_damage_outcome'
 
@@ -218,8 +215,10 @@ def main():
     install_pack(work / 'universe/harness', jars['server'])
     classes = work / 'classes'
     oracle = lab.ROOT / 'mods/sunrise/src/test/java/dev/sunriselab/parity/VanillaCommandExecOracle.java'
-    oracle_harness.run_logged(['javac', '--release', lock['minecraft']['java_major'], '-proc:none',
-                               '-cp', dependencies, '-d', classes, oracle], work, 'javac')
+    oracle_harness.run_logged(
+        oracle_harness.javac_test_command(lock['minecraft']['java_major'], dependencies, classes, oracle),
+        work, 'javac',
+    )
     vanilla = work / 'vanilla.jsonl'
     oracle_harness.java_run(work, classes, dependencies, 'VanillaCommandExecOracle',
                             [work / 'universe', script, vanilla, '1'], 'java',
@@ -241,7 +240,7 @@ def main():
     binary = args.binary
     if binary is None:
         oracle_harness.run_logged(['cargo', 'build', '--locked', '--profile', 'fast',
-                                   '-p', 'sunrise-game', '--bin', 'sunrise-client'], work, 'build')
+                                   '-p', 'sunrise-game', '--bin', 'sunrise-client', *lab.VANILLA_GAME], work, 'build')
         binary = lab.binary(lab.cargo_target() / 'fast', 'sunrise-client')
     scratch = work / 'native'
     install_pack(scratch / 'saves/harness', jars['server'])

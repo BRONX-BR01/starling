@@ -1,7 +1,8 @@
-// The GPU tests' `wgpu::Instance` and adapters. The shader pack crate's `test_gpu` keeps its
-// own copy of the helpers its tests call, with the same missing-adapter policy.
+//! The renderer GPU tests' instances and adapters, with the shared GPU skip policy.
 
 use std::sync::{Mutex, MutexGuard};
+
+pub use sunrise_render_shaderpack::test_gpu::skip_or_fail;
 
 static GPU_TEST: Mutex<()> = Mutex::new(());
 
@@ -10,7 +11,7 @@ static GPU_TEST: Mutex<()> = Mutex::new(());
 /// Bind this guard before creating any GPU objects, in the test itself rather
 /// than a helper returning those objects. Locals then drop before the guard,
 /// including during unwinding; one guard also covers tests opening several devices.
-pub(crate) fn lock() -> MutexGuard<'static, ()> {
+pub fn lock() -> MutexGuard<'static, ()> {
     GPU_TEST.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
@@ -46,14 +47,8 @@ pub(crate) fn request_adapter(
 }
 
 #[cfg(test)]
-fn require_adapter() -> bool {
-    std::env::var_os("SUNRISE_GPU_TESTS_REQUIRE_ADAPTER").is_some_and(|value| value == "1")
-}
-
-#[cfg(test)]
 pub(crate) fn missing_adapter(reason: impl std::fmt::Display) {
-    assert!(!require_adapter(), "no GPU adapter: {reason}");
-    eprintln!("skipped: no adapter: {reason}");
+    skip_or_fail(format_args!("no GPU adapter: {reason}"));
 }
 
 #[cfg(test)]
@@ -65,14 +60,32 @@ pub(crate) fn optional_device_with(
     match pollster::block_on(adapter.request_device(descriptor)) {
         Ok(pair) => Some(pair),
         Err(error) => {
-            assert!(
-                !require_adapter(),
-                "GPU test device creation failed: {error}"
-            );
-            eprintln!("skipped: no GPU device: {error}");
+            skip_or_fail(format_args!("GPU test device creation failed: {error}"));
             None
         }
     }
+}
+
+#[cfg(test)]
+/// A device with Improved Transparency (`oit::features`), or none (said on stderr).
+pub(crate) fn oit_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+    let adapter = adapter()?;
+    let features = crate::gfx::oit::features(&adapter);
+    if !features.contains(wgpu::Features::FLOAT32_BLENDABLE) {
+        skip_or_fail(format_args!(
+            "Improved Transparency needs FLOAT32_BLENDABLE and blendable Rgba32Float on {:?}",
+            adapter.get_info()
+        ));
+        return None;
+    }
+    eprintln!("adapter {:?}", adapter.get_info());
+    optional_device_with(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_features: features,
+            ..Default::default()
+        },
+    )
 }
 
 #[cfg(test)]
@@ -90,24 +103,10 @@ pub(crate) fn supports_texture_usage(
         return true;
     }
     let info = adapter.get_info();
-    eprintln!(
-        "skipped: {} / {:?} lacks {format:?} {usage:?}",
+    skip_or_fail(format_args!(
+        "{} / {:?} lacks {format:?} {usage:?}",
         info.name, info.backend
-    );
-    false
-}
-
-#[cfg(test)]
-/// Naga's GLSL writer cannot lower depth textureLoad (no downlevel flag describes it).
-pub(crate) fn supports_depth_load(adapter: &wgpu::Adapter) -> bool {
-    let info = adapter.get_info();
-    if info.backend != wgpu::Backend::Gl {
-        return true;
-    }
-    eprintln!(
-        "skipped: {} / {:?} lacks depth textureLoad in GLSL",
-        info.name, info.backend
-    );
+    ));
     false
 }
 

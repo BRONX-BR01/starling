@@ -12,7 +12,7 @@ pub trait EntityPhysicsBackend {
     /// entity Sunrise doesn't simulate (a display, a painting) has none, so
     /// zero. On a client, another entity's is the motion the server last
     /// sent it (`Entity.lerpMotion`). API 379.
-    fn entity_velocity(&self, entity: EntityRef) -> Option<[f64; 3]>;
+    fn entity_delta_movement(&self, entity: EntityRef) -> Option<[f64; 3]>;
     /// Side: server.
     /// The server's accumulated `Entity.fallDistance`, in blocks. For a player this is
     /// the distance tracked from accepted moves. Zero for a kind that does not keep a fall
@@ -50,7 +50,8 @@ pub trait EntityPhysicsBackend {
     fn entity_dimensions(&self, entity: EntityRef) -> Option<[f64; 2]>;
     /// Side: server.
     /// `Entity.noPhysics`: a player's is whether it spectates (`Player.tick`
-    /// sets it from `isSpectator`); a mob's is false (a vex sets it only for
+    /// sets it from `isSpectator`); a mob's or a general entity row's is false until written (a
+    /// vex sets it only for
     /// the length of its own tick); an arrow's or a trident's is its
     /// `AbstractArrow.noPhysics`, set once a loyal trident turns back. The
     /// ender dragon, an area-effect cloud, an ominous item spawner and a
@@ -67,22 +68,32 @@ pub trait EntityPhysicsBackend {
 #[sunrise_mod_api_macros::host_area]
 pub trait EntityPhysicsBackendMut {
     /// Side: server.
-    /// `Entity.resetFallDistance`: how far the entity has fallen is forgotten, so its next
-    /// landing hurts it as a step does (a fan's or a launcher's push, a mod's soft block).
-    /// Players too, the acting one and guests. False for a stale handle or an entity not in
-    /// the level in place; true for a kind that keeps no fall distance, which has none to forget.
-    fn entity_reset_fall_distance(&mut self, entity: EntityRef) -> bool;
+    /// Server arm of [`EntityRef::reset_fall_distance`]: forgets accumulated fall distance.
+    #[manual_handle]
+    fn entity_reset_fall_distance(&mut self, entity: EntityRef) -> Result<(), MoveWriteError>;
     /// Side: server.
-    /// Replaces the entity's velocity in blocks per tick (`Entity.setDeltaMovement`).
-    /// A player's own client receives a motion packet and replaces its velocity too.
-    /// False without changing motion for an unavailable body (including a player whose turn
-    /// is suspended), a stale handle, an entity Sunrise doesn't simulate, or a non-finite value.
-    fn entity_set_velocity(&mut self, entity: EntityRef, velocity: [f64; 3]) -> bool;
+    /// Server arm of [`EntityRef::set_delta_movement`]: replaces the entity's velocity in blocks per tick (`Entity.setDeltaMovement`).
+    #[manual_handle]
+    fn entity_set_delta_movement(
+        &mut self,
+        entity: EntityRef,
+        velocity: [f64; 3],
+    ) -> Result<(), MoveWriteError>;
     /// Side: server.
-    /// Adds `delta` to the entity's velocity (`Entity.push`,
-    /// `addDeltaMovement`). False for an unavailable player, an entity
-    /// Sunrise doesn't simulate, or a value that isn't finite.
-    fn entity_push(&mut self, entity: EntityRef, delta: [f64; 3]) -> bool;
+    /// Server arm of [`EntityRef::push`]: adds `delta` to the entity's velocity (`Entity.push(double, double, double)`).
+    #[manual_handle]
+    fn entity_push(&mut self, entity: EntityRef, delta: [f64; 3]) -> Result<(), MoveWriteError>;
+    /// Side: server.
+    /// Marks the entity's velocity for synchronisation (`Entity.syncVelocity`, vanilla's
+    /// `hurtMarked` sync flag): on the next entity-tracking tick (`ServerEntity.sendChanges`),
+    /// the server sends `ClientboundSetEntityMotionPacket` to every player tracking the entity
+    /// **and** to the entity itself when it is a player. Call this after
+    /// [`EntityRef::set_delta_movement`] or [`EntityRef::push`] when a player's own client
+    /// must feel the velocity change.
+    ///
+    /// Refuses stale handles with [`MoveWriteError::Stale`] and unavailable entities or hosts
+    /// without a live level with [`MoveWriteError::Unavailable`].
+    fn entity_sync_velocity(&mut self, entity: EntityRef) -> Result<(), MoveWriteError>;
     /// Side: server.
     /// Sets the player's collision exclusions, boxes of its own level
     /// (`[min_x, min_y, min_z, max_x, max_y, max_z]`) in which that level's blocks don't stop it:
@@ -102,33 +113,33 @@ pub trait EntityPhysicsBackendMut {
     ) -> Result<(), CollisionExclusionsError>;
     /// Side: server.
     /// Gives the entity boxes that every other entity collides with, or removes them with None.
-    /// The boxes are in the entity's frame (its position is the origin), turned by the
-    /// collider's rotation; see [`Collider`] for what collides, who is exempt, the limits and
-    /// that a vanilla client does not see them. Contact effects (step sounds, sprint particles,
-    /// friction, bounce) are not applied yet: a box is solid ground and walls only
-    /// (sunrise-org/sunrise#1909). The collider is saved with the entity, sent to
-    /// the Sunrise clients that track it when they start to (and then only what changed), and
-    /// dropped with the entity. Replacing a collider sends the boxes that were added or removed
-    /// by index. A shape edit does not directly displace an overlapping body. On its movement
-    /// tick, a Sunrise local player checks solid boxes in the sampled collision scene for the
-    /// normal closest-space velocity nudge. Refused by name, with the old collider kept, when
-    /// the handle is stale, a value is not finite, the rotation is not a unit quaternion,
-    /// there are too many boxes, or a box lies too far from the entity (see
-    /// [`ColliderError`]).
+    /// The boxes are in the entity's frame, positioned and turned by [`ColliderPose`]
+    /// (`entity_position + pivot + rotation * (local - pivot)`); see [`Collider`] for what
+    /// collides, who is exempt, the payload limit and that a vanilla client does not see them.
+    /// Contact effects (step sounds, sprint particles, friction, bounce) are not applied yet: a
+    /// box is solid ground and walls only (sunrise-org/sunrise#1909). The collider is saved with
+    /// the entity, sent to the Sunrise clients that track it when they start to (and then only
+    /// what changed), and dropped with the entity. Replacing a collider sends the boxes that were
+    /// added or removed by index. A body the boxes overlap is not pushed out: vanilla pushes a
+    /// player only out of suffocating blocks (`LocalPlayer.suffocatesAt`), never out of another
+    /// entity's box. Refused by name, with the old collider kept, when the handle is stale, a box
+    /// or pivot coordinate is not finite, the rotation is zero, NaN or infinite, or the collider's
+    /// wire encoding exceeds one clientbound custom payload
+    /// (`ClientboundCustomPayloadPacket.MAX_PAYLOAD_SIZE`, 1,048,576 bytes; see [`ColliderError`]).
     fn entity_set_collider(
         &mut self,
         entity: EntityRef,
         collider: Option<Collider>,
     ) -> Result<(), ColliderError>;
     /// Side: server.
-    /// Turns the entity's collider (a unit quaternion `[x, y, z, w]`) without sending its boxes
-    /// again: only the rotation reaches the clients that track it. Refused by name for a stale
-    /// handle, a rotation that is not finite or not a unit quaternion, or an entity with no
-    /// collider.
-    fn entity_set_collider_transform(
+    /// Updates the entity's collider pose (rotation quaternion `[x, y, z, w]` normalized when set,
+    /// and local pivot `[x, y, z]` in blocks from the entity's position) without sending its boxes
+    /// again: only the pose reaches the clients that track it. Refused by name for a stale handle,
+    /// a non-finite pivot, a zero, NaN or infinite rotation, or an entity with no collider.
+    fn entity_set_collider_pose(
         &mut self,
         entity: EntityRef,
-        rotation: [f32; 4],
+        pose: ColliderPose,
     ) -> Result<(), ColliderError>;
     /// Side: server.
     /// Sets the entity's no-physics flag (`Entity.noPhysics`), the value
@@ -145,4 +156,27 @@ pub trait EntityPhysicsBackendMut {
     /// unsimulated keeps the flag in its saved compound. False for those three
     /// kinds, a kind with no writable flag, a stale handle, or on a client.
     fn entity_set_no_physics(&mut self, entity: EntityRef, no_physics: bool) -> bool;
+}
+
+/// The handles' client writes of the `entity_physics` area, implemented by the game and reached through [`ClientBackendMut`].
+// hidden: a handle's backend, reached through `ClientBackendMut`; mods call the handle, never this trait
+#[doc(hidden)]
+#[sunrise_mod_api_macros::host_area]
+pub trait EntityPhysicsClientBackendMut {
+    /// Side: client.
+    /// Client arm of [`EntityRef::reset_fall_distance`].
+    #[manual_handle]
+    fn entity_reset_fall_distance(&mut self, entity: EntityRef) -> Result<(), MoveWriteError>;
+    /// Side: client.
+    /// Client arm of [`EntityRef::set_delta_movement`].
+    #[manual_handle]
+    fn entity_set_delta_movement(
+        &mut self,
+        entity: EntityRef,
+        velocity: [f64; 3],
+    ) -> Result<(), MoveWriteError>;
+    /// Side: client.
+    /// Client arm of [`EntityRef::push`].
+    #[manual_handle]
+    fn entity_push(&mut self, entity: EntityRef, delta: [f64; 3]) -> Result<(), MoveWriteError>;
 }

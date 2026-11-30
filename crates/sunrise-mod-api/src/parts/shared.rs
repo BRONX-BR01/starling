@@ -86,6 +86,11 @@ pub struct PartRegistrar {
     pub(crate) biome_modifiers: Vec<BiomeModifierDeclaration>,
     pub(crate) biome_regions: Vec<BiomeRegionDeclaration>,
     pub(crate) datapack_registries: Vec<crate::DatapackRegistryDeclaration>,
+    pub(crate) custom_registries: Vec<PendingCustomRegistry>,
+    pub(crate) data_maps: Vec<Arc<mod_vocab::__private::RegisteredDataMap>>,
+    pub(crate) load_conditions: Vec<mod_vocab::__private::RegisteredLoadCondition>,
+    pub(crate) holder_set_types: Vec<mod_vocab::__private::RegisteredHolderSetKind>,
+    pub(crate) type_identities: TypeIdentityTable,
     pub(crate) configs: Vec<mod_vocab::__private::RegisteredConfig>,
     pub(crate) consume_effects: Vec<RegisteredConsumeEffect>,
     pub(crate) menu_screen_factories: HashMap<String, MenuScreenRegistration>,
@@ -105,8 +110,11 @@ pub struct PartRegistrar {
         HashMap<&'static str, HashMap<&'static str, crate::RegisteredAttachment>>,
     pub(crate) custom_stats: Vec<String>,
     pub(crate) custom_stat_owners: Vec<&'static str>,
+    pub(crate) enchanting_table_offsets: Vec<[i32; 3]>,
     pub(crate) mod_id: &'static str,
     pub(crate) mod_index: usize,
+    /// The Rust type of the registering mod's `Hooks`: its listeners must be its own methods.
+    pub(crate) mod_type: Option<std::any::TypeId>,
     /// Parts registered so far, by every mod: the next part's `order`.
     pub(crate) registered: usize,
     pub(crate) parts: Parts,
@@ -151,6 +159,7 @@ pub struct PartRegistrar {
 impl PartRegistrar {
     pub(crate) fn new(mod_id: &'static str) -> Self {
         let _ = crate::__private::initialize();
+        let (parts, type_identities) = Self::capability_parts();
         Self {
             menu_screen_factories: HashMap::new(),
             menu_recipe_books: HashMap::new(),
@@ -160,6 +169,11 @@ impl PartRegistrar {
             biome_modifiers: Vec::new(),
             biome_regions: Vec::new(),
             datapack_registries: Vec::new(),
+            custom_registries: Vec::new(),
+            data_maps: Vec::new(),
+            load_conditions: Vec::new(),
+            holder_set_types: Vec::new(),
+            type_identities,
             configs: Vec::new(),
             consume_effects: Vec::new(),
             recipe_book_types: HashMap::new(),
@@ -170,10 +184,12 @@ impl PartRegistrar {
             attachment_types: HashMap::new(),
             custom_stats: Vec::new(),
             custom_stat_owners: Vec::new(),
+            enchanting_table_offsets: Vec::new(),
             mod_id,
             mod_index: 0,
+            mod_type: None,
             registered: 0,
-            parts: Self::capability_parts(),
+            parts,
             tags: TagParts::default(),
             block_entity_types: Vec::new(),
             block_entity_ticker_selectors: Vec::new(),
@@ -306,6 +322,7 @@ pub(crate) fn register_all(
     for (index, hooks) in mod_vocab::__private::entered_registration(mods, "register").enumerate() {
         registrar.mod_id = mod_vocab::__private::parts_installation::mod_entry_id(&mods[index]);
         registrar.mod_index = index;
+        registrar.mod_type = Some((hooks as &dyn std::any::Any).type_id());
         registrar.current_warnings.clear();
         let first_refusal = registrar.refused.len();
         let rollback = registrar.registration_checkpoint();
@@ -339,6 +356,11 @@ pub(crate) fn register_all(
     }
     registrar.expand_block_entity_parts();
     registrar.refuse_unknown_generators_and_biome_sources();
+    registrar.refuse_single_registrant_conflicts(crate::HookId::RiderPosition, "rider_position");
+    registrar.refuse_single_registrant_conflicts(
+        crate::HookId::GeneralEntityHurt,
+        "general_entity_hurt",
+    );
     registrar
 }
 
@@ -373,11 +395,33 @@ pub(crate) fn install_registrar(
     registrar.validate_recipe_types();
     registrar.skip_absent_effect_parts();
     registrar.order_tooltip_appenders();
+    registrar.validate_data_maps();
+    let custom_registries = registrar.validate_and_freeze_custom_registries();
     if !registrar.refused.is_empty() {
-        return Err(registrar.refused);
+        let refused = std::mem::take(&mut registrar.refused);
+        super::registration_refusal::discard_data_maps(std::mem::take(&mut registrar.data_maps));
+        super::registration_refusal::discard_load_conditions(std::mem::take(
+            &mut registrar.load_conditions,
+        ));
+        super::registration_refusal::discard_holder_set_types(std::mem::take(
+            &mut registrar.holder_set_types,
+        ));
+        return Err(refused);
     }
-    registrar.validate_attachment_admission()?;
+    if let Err(refused) = registrar.validate_attachment_admission() {
+        super::registration_refusal::discard_data_maps(std::mem::take(&mut registrar.data_maps));
+        super::registration_refusal::discard_load_conditions(std::mem::take(
+            &mut registrar.load_conditions,
+        ));
+        super::registration_refusal::discard_holder_set_types(std::mem::take(
+            &mut registrar.holder_set_types,
+        ));
+        return Err(refused);
+    }
     let game_rule_slots = slots.expect("every schema refusal was collected");
+    let holder_set_type_directory: Arc<dyn mod_vocab::__private::RegistryDirectory> = Arc::new(
+        mod_vocab::__private::HolderSetTypeDirectory::new(&registrar.holder_set_types),
+    );
     let installed = Installed {
         dependencies: crate::load_state::effective_dependencies(),
         effect_ticks: Default::default(),
@@ -388,6 +432,11 @@ pub(crate) fn install_registrar(
             regions
         },
         datapack_registries: registrar.datapack_registries,
+        custom_registries,
+        data_maps: registrar.data_maps,
+        load_conditions: registrar.load_conditions,
+        holder_set_types: registrar.holder_set_types,
+        holder_set_type_directory: Some(holder_set_type_directory),
         configs: registrar.configs,
         consume_effects: registrar.consume_effects,
         menu_screen_factories: registrar.menu_screen_factories,
@@ -409,6 +458,7 @@ pub(crate) fn install_registrar(
         attachment_types: registrar.attachment_types,
         custom_stats: registrar.custom_stats,
         custom_stat_owners: registrar.custom_stat_owners,
+        enchanting_table_offsets: registrar.enchanting_table_offsets,
         keys: registrar.parts,
         tags: registrar.tags,
         block_entity_types: registrar.block_entity_types,

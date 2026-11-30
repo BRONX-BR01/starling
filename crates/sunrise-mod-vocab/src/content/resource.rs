@@ -3,7 +3,7 @@
 //! only inside a transaction.
 use crate::{
     Backend, BackendRef, Capability, Host, HostTransaction, ItemStack, ItemStackView, ServerHost,
-    Tag, TransactionContext, TransactionError, backend_of,
+    StorageSlot, Tag, TransactionContext, TransactionError, backend_of,
 };
 use std::{fmt, ops::Range};
 use sunrise_core::nbt::JavaString;
@@ -206,8 +206,10 @@ impl ItemResource {
             && self.0.damage_component() == stack.damage_component()
             && stack.project().is_some_and(|stack| self.matches(&stack))
     }
-    /// This item's own value of component `id` in its patch, as saved (`minecraft:damage` on a
-    /// worn sword); none where it keeps the item's default or has the component removed.
+    /// This item's own value of component `id` in its patch as an API tag; none where it keeps
+    /// the item's default or has the component removed. A live patch can include unsaved
+    /// components, such as a pending `minecraft:map_post_processing` (`Tag::Int(0)` for lock,
+    /// `Tag::Int(1)` for scale).
     pub fn component(&self, id: &ComponentId) -> Option<Tag> {
         if id.as_str() == "minecraft:damage" {
             return self
@@ -345,6 +347,37 @@ impl ItemResource {
         base_damage: f32,
     ) -> Option<f32> {
         backend_of(host)?.item_resource_attack_damage_bonus(&self.0, attacker, target, base_damage)
+    }
+    /// `EnchantmentHelper.modifyKnockback(level, stack, victim, source, base)`: the knockback
+    /// `base` after this stack's `minecraft:knockback` enchantment effects, as the stack's
+    /// Knockback enchantment adds to an attack on `victim`. The damage source is built the way
+    /// [`EntityRef::hurt`] builds one from a type id and its two entities: `damage_type` is a
+    /// registered id, `direct` dealt the hit and `causing` is responsible for it (a stale handle
+    /// counts as absent, and `causing` falls back to `direct`). As in vanilla, an effect's
+    /// requirements are checked on the level's random and its value is applied on the victim's
+    /// own (`victim.getRandom()`); the read runs on a copy of each, so neither stream moves
+    /// and a later attack draws what the read drew. The victim's, the attacker's and the
+    /// direct entity's fall distance and flying state are read as the attack path reads them.
+    /// The stack is never equipped. Server only: None on a client, for an unknown item, a
+    /// stale victim, an unregistered damage type, and for a victim, `direct` or `causing`
+    /// that is in another level than the one in place.
+    pub fn modify_knockback(
+        &self,
+        host: &dyn Host,
+        victim: crate::EntityRef,
+        damage_type: &str,
+        direct: Option<crate::EntityRef>,
+        causing: Option<crate::EntityRef>,
+        base: f32,
+    ) -> Option<f32> {
+        backend_of(host)?.item_resource_modify_knockback(
+            &self.0,
+            victim,
+            damage_type,
+            direct,
+            causing,
+            base,
+        )
     }
     /// `ItemStack.getTooltipLines` with the client's current viewer context and explicit
     /// advanced and creative flags. Includes item parts, component appenders and edits from
@@ -617,6 +650,17 @@ pub trait ResourceHandler<R> {
     /// a handler with separate acceptance rules overrides this and enforces them in `insert_at`.
     fn is_valid(&self, host: &mut dyn ServerHost, index: usize, resource: &R) -> bool {
         self.capacity(host, index, Some(resource)) > 0
+    }
+    /// The block container slot index `index` is backed by, if this handler addresses one: two
+    /// indices of one handler, or of handlers reached from different positions or sides, that
+    /// report an equal [`StorageSlot`] hold the same stack (a double chest's halves, a
+    /// multiblock's blocks and a furnace's sides each report the slot they share). The game's own
+    /// block `ITEMS` handler reports it for each slot its side reaches; a mod's handler that
+    /// fronts a container reports the container's own position and slot. Default `None`: a
+    /// handler not backed by a block container slot, or one that does not say, is never given
+    /// an identity made up from the position it was asked at.
+    fn backing(&self, _host: &mut dyn ServerHost, _index: usize) -> Option<StorageSlot> {
+        None
     }
     /// Puts up to `amount` of `resource` into index `index`: how much went in.
     /// A mismatched `tx` returns `Err(TransactionError::InvalidContext)` without consulting the

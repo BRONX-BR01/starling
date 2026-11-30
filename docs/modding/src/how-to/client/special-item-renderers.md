@@ -18,7 +18,7 @@ the stack contains more than one item. Keep your `mod_api` dependency and add se
 use mod_api::{
     ClientHost, Hooks, Identifier, RegisterSpecialModelRendererEvent, RegistrationContext,
     SpecialModelCollector, SpecialModelContext, SpecialModelFactory, SpecialModelGeometry,
-    SpecialModelRenderer, SpecialModelStack, SpecialModelTints,
+    SpecialModelRenderer, SpecialModelStack, SpecialModelSubmitOptions, SpecialModelTints,
 };
 
 #[derive(serde::Deserialize)]
@@ -38,7 +38,12 @@ struct Skillet {
 impl SpecialModelRenderer for Skillet {
     type Argument = bool;
 
-    fn extract_argument(&self, _host: &dyn ClientHost, stack: &SpecialModelStack<'_>) -> bool {
+    fn extract_argument(
+        &self,
+        _host: &dyn ClientHost,
+        stack: &SpecialModelStack<'_>,
+        _context: &SpecialModelContext,
+    ) -> bool {
         stack.count() > 1
     }
 
@@ -48,7 +53,11 @@ impl SpecialModelRenderer for Skillet {
         _context: &SpecialModelContext,
         collector: &mut SpecialModelCollector<'_>,
     ) -> Result<(), String> {
-        collector.submit_geometry(&self.pan, SpecialModelTints::Untinted)?;
+        collector.submit_model(
+            &self.pan,
+            SpecialModelTints::Untinted,
+            SpecialModelSubmitOptions::default(),
+        )?;
         if *show_food {
             let pose = [
                 1.0, 0.0, 0.0, 0.0,
@@ -56,7 +65,11 @@ impl SpecialModelRenderer for Skillet {
                 0.0, 0.0, 1.0, 0.0,
             ];
             collector.with_pose(pose, |child| {
-                child.submit_geometry(&self.food, SpecialModelTints::Untinted)
+                child.submit_model(
+                    &self.food,
+                    SpecialModelTints::Untinted,
+                    SpecialModelSubmitOptions::default(),
+                )
             })?;
         }
         Ok(())
@@ -116,19 +129,35 @@ substitutes the missing texture sprite when a sprite is absent while preserving
 tint indices and light emissions over 15 still fail the bake. Keep the resulting geometry leases
 on the renderer. Do not look up or rebake models during `submit`.
 
-`extract_argument` runs for each draw, even for an unchanged stack. It gets a `ClientHost` and a
-borrowed `SpecialModelStack`: `item()`, `count()` and `get(&descriptor)` read only what you need.
+`extract_argument` runs for each draw, even for an unchanged stack. It gets a `ClientHost`, a
+borrowed `SpecialModelStack` (`item()`, `count()` and `get(&descriptor)` read only what you need),
+and `&SpecialModelContext` (the display context, optional level game time, partial tick, and
+optional typed `holder: Option<EntityRef>`, which is `None` for GUI and other ownerless previews).
 Component reads include item defaults unless the stack overrides or removes them. If a bundle
 selects the item, this is the selected stack, not the bundle. `submit` receives the argument and
-the actual `SpecialModelContext`, with the display context, optional level game time and partial
-tick. The game does not cache the renderer's draw output.
+the same `SpecialModelContext`. The game does not cache the renderer's draw output.
 
 ## Submit geometry and nested stacks
 
-- `submit_geometry(&lease, tints)` submits baked geometry under the current pose. Use
+- `submit_model(&lease, tints, options)` submits baked geometry under the current pose. Use
   `SpecialModelTints::Untinted`, `Uniform(argb)` for every quad, or `Indexed(palette)` with a
   shared `Arc<[u32]>` indexed by quad tint index. Colors are packed ARGB. With an indexed
-  palette, an unindexed quad or a missing entry draws white before lighting.
+  palette, an unindexed quad or a missing entry draws white before lighting. Pass
+  `SpecialModelSubmitOptions::default()` to inherit draw light, baked render type, and diffuse
+  shading, or override `packed_light` (vanilla `LightCoordsUtil` bit layout), `render_type`
+  (`Baked`, `ItemCutout`, `ItemTranslucent`, or `Custom(RenderTypeRef)`), and `lighting`
+  (`Diffuse` or `LightmapOnly`) per submission.
+- A `Custom(RenderTypeRef)` render type applies its `RenderSetup` to the submitted quads, as
+  vanilla's `RenderType.draw` does. `layering` offsets the quads in view space.
+  `texture_transform` `Offset` moves the atlas UVs. `Glint`, `EntityGlint` and
+  `ArmorEntityGlint` draw a glint-only pass, with the glint texture scrolling over the model's own
+  UVs. Without `use_lightmap` no lightmap is bound and the quads are not lit by it, so call
+  `.use_lightmap(true)` for quads lit by the world. A glowing dropped item or item display draws
+  an `OutlineProperty::IsOutline` layer only into its outline, never as colour. It outlines an
+  `OutlineProperty::AffectsOutline` layer when the setup binds the named outline texture
+  (`Sampler0` unless named) to an atlas sprite, and an `OutlineProperty::None` layer (the
+  `RenderSetup::new` default) not at all. The setup's other texture bindings and its `pipeline`
+  are not used by item draws yet: the quads sample the item atlas with the item shaders.
 - `with_pose(transform, |child| ...)` lends a collector at a child pose. The transform is a
   row-major 3×4 affine; the current pose multiplies it on the left, and the composed pose must
   be finite. Model space is in blocks from the model's corner (element coordinates divided by

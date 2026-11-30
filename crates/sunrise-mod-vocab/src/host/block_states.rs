@@ -77,6 +77,15 @@ pub trait BlockStatesBackend {
         name: &str,
     ) -> Result<Option<&str>, BlockStateError>;
     /// Side: both.
+    /// Visit each property of this `BlockState` with its serialized value, in name order, from
+    /// immutable block metadata.
+    #[forward_api_inputs]
+    fn block_metadata_visit_properties(
+        &self,
+        state: BlockState,
+        visit: &mut dyn FnMut(&str, &str),
+    ) -> Result<(), BlockStateError>;
+    /// Side: both.
     /// Return a `BlockState` with one property changed, without a world write.
     #[forward_api_inputs]
     #[forward_api_output]
@@ -95,6 +104,18 @@ pub trait BlockStatesBackend {
         properties: &[StateConstraint],
     ) -> Result<BlockState, BlockStateError>;
     /// Side: both.
+    /// The key of the block registered as `id`, read by `BlockMetadata::key`.
+    fn block_metadata_key(&self, id: &str) -> Option<BlockKey>;
+    /// Side: both.
+    /// The properties of `block`, read by `BlockMetadata::state_definition`.
+    fn block_metadata_state_definition(
+        &self,
+        block: BlockKey,
+    ) -> Result<StateProperties<'_>, BlockStateError>;
+    /// Side: both.
+    /// The owned metadata read by `BlockStates::metadata`.
+    fn block_metadata_snapshot(&self) -> Option<std::sync::Arc<dyn BlockMetadata + Send + Sync>>;
+    /// Side: both.
     /// `BlockState.canBeReplaced()`: whether placing a block where this state stands
     /// replaces it (air, grass, water, snow layers). None for an unknown state.
     fn block_state_replaceable(&self, state: BlockState) -> Option<bool>;
@@ -107,7 +128,10 @@ pub trait BlockStatesBackend {
     /// rule that sets `correct_for_drops` and names the block of `state`, and the first such rule
     /// says yes. A stack with no tool component, or no matching rule, is not the correct tool. Only
     /// the stack is asked: not whether the block requires a tool, the player, the position or any
-    /// mod's hooks (`PlayerRef::has_correct_tool_for_drops` asks those). None for an unknown state.
+    /// mod's hooks (`PlayerRef::has_correct_tool_for_drops` asks those). A rule's block tags are
+    /// the side's: on the server the open world's, as its data packs bind them, the ones the
+    /// game's own harvest reads; on the client the game's built-in tags until the client
+    /// receives the world's tables (#6597). None for an unknown state.
     fn block_state_correct_tool_for_drops(
         &self,
         stack: &ItemStack,
@@ -163,10 +187,42 @@ pub trait BlockStatesBackend {
     /// declared value, not what the block's parts answer in a level. None for an unknown state.
     fn block_state_jump_factor(&self, state: BlockState) -> Option<f32>;
     /// Side: both.
+    /// The state's collision boxes with an empty collision context, in block-local
+    /// coordinates (`[min_x, min_y, min_z, max_x, max_y, max_z]`; a box may leave the cell, as a
+    /// fence's reaches y 1.5), and whether they hold at every position ([`StateCollision`]).
+    /// None for an unknown state.
+    fn block_state_collision(&self, state: BlockState) -> Option<StateCollision>;
+    /// Side: both.
+    /// The bounce restitution and fall-distance reduction the state's block declares
+    /// (`BlockBehaviour.Properties.bounceRestitution`, `fallDistanceReduction`): 0.75 and 0.5 for
+    /// beds and the shelf mushroom, a bounce of 1.0 for slime, 0 for most blocks. The static
+    /// properties only: neither a block part's `bounce_restitution` nor a custom `fallOn` (hay's
+    /// 0.2 fall damage multiplier). None for an unknown state.
+    fn block_state_landing(&self, state: BlockState) -> Option<BlockLanding>;
+    /// Side: both.
+    /// The state's walking path type (`WalkNodeEvaluator.getPathTypeFromState`) after the block
+    /// parts' `isPathfindable` answers: `Blocked`, `Open`, `Fire`, `Damaging`, `Lava`, `Water`,
+    /// `StickyHoney`, `PowderSnow`, `Fence`, doors, trapdoors, leaves. The state alone: neither the
+    /// per-position `block_path_type` hook nor the neighbour rules (`checkNeighbourBlocks`:
+    /// `FireInNeighbor`, `DamagingInNeighbor`) apply. None for an unknown state.
+    fn block_state_path_type(&self, state: BlockState) -> Option<PathType>;
+    /// Side: both.
     /// `BlockState.isSolidRender()`: whether the state is a full, occluding cube for rendering
     /// and light (stone yes; glass, leaves and slabs no). Not `isSolid` and not full collision.
     /// None for an unknown state.
     fn block_state_is_solid_render(&self, state: BlockState) -> Option<bool>;
+    /// Side: both.
+    /// `BlockState.isSolid()`, the cached `legacySolid`, read by `BlockStates::is_solid`.
+    fn block_state_is_solid(&self, state: BlockState) -> Option<bool>;
+    /// Side: both.
+    /// The cached `isCollisionShapeFullBlock`, read by `BlockStates::collision_is_full_block`.
+    fn block_state_collision_is_full_block(&self, state: BlockState) -> Option<bool>;
+    /// Side: both.
+    /// `PoiTypes.forState`: the point of interest type the state belongs to (`minecraft:home`
+    /// for a bed's head, `minecraft:librarian` for a lectern, `minecraft:meeting` for a bell),
+    /// the states mods add with `extend_poi_types` included. None for a state that is in no
+    /// POI type and for an unknown state.
+    fn block_state_poi_type(&self, state: BlockState) -> Option<Identifier>;
     /// Side: both.
     /// `BlockState.propagatesSkylightDown()`: whether sky light passes down through the state
     /// unchanged, the block's own answer included (glass, barriers and vegetation override the
@@ -177,9 +233,39 @@ pub trait BlockStatesBackend {
     /// the `#minecraft:air` tag a data pack may change. None for an unknown state.
     fn block_state_is_air(&self, state: BlockState) -> Option<bool>;
     /// Side: both.
+    /// Whether the state's block is in `#minecraft:fire` (`BlockTags.FIRE`).
+    /// None for an unknown state, or when the tag tables are unavailable.
+    fn block_state_is_fire(&self, state: BlockState) -> Option<bool>;
+    /// Side: both.
     /// `BlockState.isRedstoneConductor` for a state alone. None if the state is unknown
     /// or the predicate needs a level and position.
     fn block_state_is_redstone_conductor(&self, state: BlockState) -> Option<bool>;
+    /// Side: both.
+    /// `BlockStateBase.getLightDampening()`: how much light the state stops, 0 to 15 (stone 15,
+    /// water and leaves 1, air and glass 0), the value light propagation subtracts when light
+    /// passes through it. None for an unknown state.
+    fn block_state_light_dampening(&self, state: BlockState) -> Option<u8>;
+    /// Side: both.
+    /// `BlockState.isSuffocating(level, pos)` for a state alone: the block's own predicate
+    /// (`BlockBehaviour.Properties.isSuffocating`, default `blocksMotion` with a full collision
+    /// shape: stone yes, glass and leaves no, a piston unless extended, a shulker box
+    /// when closed) as the level's suffocation rules bind it, the same rules
+    /// `level_state_is_suffocating` reads: on the server the open world's, with its data packs'
+    /// `#minecraft:causes_suffocation`; on the client the game's built-in rules until the client
+    /// receives the world's tables (#6597). None for an unknown state, and for one
+    /// whose answer depends on the position or its block entity (a shulker box, a shape that a
+    /// block entity publishes or that a declared offset moves); `level_state_is_suffocating`
+    /// answers those at a position.
+    fn block_state_is_suffocating(&self, state: BlockState) -> Option<bool>;
+    /// Side: both.
+    /// `BlockState.isValidSpawn(level, pos, entityType)`: whether a mob of `entity_type` may
+    /// spawn on top of the state, from the same table natural spawning reads (a state with a
+    /// sturdy top face and a light emission below 14 by default, a block's declared
+    /// `spawn_rule` over it; leaves for ocelots and parrots, ice for polar bears, magma for fire
+    /// immune types). The state alone, not its neighbours or a position: natural spawning reads
+    /// none for it, so the answer holds at every position. None for an unknown
+    /// state and for an entity type the game has no spawn species for.
+    fn block_state_is_valid_spawn(&self, state: BlockState, entity_type: &str) -> Option<bool>;
     /// Side: both.
     /// The read of `BlockStates::block_class`: `Ok(None)` for an unknown state.
     fn block_state_class(
@@ -187,6 +273,12 @@ pub trait BlockStatesBackend {
         state: BlockState,
         class: BlockClass,
     ) -> Result<Option<bool>, LevelReadError>;
+    /// Side: both.
+    /// The read of `BlockStates::is_liquid_block_container`.
+    fn block_state_is_liquid_block_container(&self, state: BlockState) -> Option<bool>;
+    /// Side: both.
+    /// The read of `BlockStates::is_simple_waterlogged`.
+    fn block_state_is_simple_waterlogged(&self, state: BlockState) -> Option<bool>;
     /// Side: both.
     /// The resolved reaction read by `BlockStates::piston_push_reaction`.
     #[forward_api_inputs]

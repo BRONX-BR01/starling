@@ -20,7 +20,7 @@ pub struct Requests {
 /// The slots and identities of one registry's keys. Cloning shares the tables until one side
 /// changes them, so a test process can hold equal tables of its many installations once.
 #[derive(Clone, Default, PartialEq)]
-pub struct Names(pub std::sync::Arc<Table>);
+pub struct Names(std::sync::Arc<Table>);
 
 /// The shared payload of [`Names`]: a registry's requested keys and their resolved slots.
 #[derive(Clone, Default, PartialEq)]
@@ -264,6 +264,14 @@ pub fn tag_slot(id: &sunrise_core::identifier::Identifier) -> Option<u32> {
         .ok()?
         .request_identifier("sunrise", id)
         .ok()
+}
+
+/// Intern a canonical tag identifier string (`"c:ingots"`), returning its retained slot.
+pub fn tag_slot_str(id: &str) -> Option<u32> {
+    if let Some(slot) = TAG_NAMES.read().ok()?.slots.get(id) {
+        return Some(*slot);
+    }
+    TAG_NAMES.write().ok()?.request("sunrise", id).ok()
 }
 
 /// Borrow a retained tag name while its table is read-locked. No string is allocated.

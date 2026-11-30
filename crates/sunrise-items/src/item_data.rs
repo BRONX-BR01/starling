@@ -15,7 +15,7 @@ pub mod ingredient_components;
 mod persistence;
 use crate::banner_layer::BannerLayer;
 use crate::items::{ItemInfo, ItemStack};
-use persistence::encode_stack_components;
+use persistence::encode_persistent_components;
 use sunrise_core::nbt::{Compound, JavaString, Tag};
 
 /// One item attribute modifier, as `ItemAttributeModifiers.Entry` holds it.
@@ -47,7 +47,7 @@ impl ModifierRow {
 /// list (`type`, `id`, `amount`, `operation`, `slot` defaulting to `any`).
 /// An entry missing a field is skipped.
 pub fn modifier_rows(tag: &Tag) -> Vec<ModifierRow> {
-    use sunrise_client_core::nbt_value::{float, text};
+    use sunrise_game_data::nbt_value::{float, text};
     let Tag::List(entries) = tag else {
         return Vec::new();
     };
@@ -165,12 +165,15 @@ pub struct StackData {
 impl StackData {
     /// `PartialEq` with `overlay_enchantments` (when non-empty) and
     /// `overlay_trim` (when `Some`) substituted for `self`'s fields without
-    /// cloning. Exhaustive: adding a component must also choose its equality here.
+    /// cloning. When `skip_instance_identity` is true, components registered with
+    /// `per_stack_instance_identity` are ignored (used for stack merging).
+    /// Exhaustive: adding a component must also choose its equality here.
     fn eq_with_overlay(
         &self,
         other: &Self,
         overlay_enchantments: &[(Arc<str>, u32)],
         overlay_trim: Option<&Trim>,
+        skip_instance_identity: bool,
     ) -> bool {
         // The two ItemEnchantments fields use map equality; all other fields
         // retain their existing equality, including ordered list components.
@@ -221,6 +224,11 @@ impl StackData {
             overlay_enchantments
         };
         let effective_trim = overlay_trim.or(trim.as_ref());
+        let preserved_eq = if skip_instance_identity {
+            preserved_eq_ignoring_instance_identity(preserved, &other.other)
+        } else {
+            preserved == &other.other && wire == &other.wire
+        };
         damage_set == &other.damage_set
             && banner_patterns_set == &other.banner_patterns_set
             && enchantments_equal(effective_enchantments, &other.enchantments)
@@ -253,17 +261,11 @@ impl StackData {
             && bundle_selected == &other.bundle_selected
             && stew_effects == &other.stew_effects
             && map_post_processing == &other.map_post_processing
-            && preserved == &other.other
-            && wire == &other.wire
+            && preserved_eq
     }
-}
-impl PartialEq for StackData {
-    fn eq(&self, other: &Self) -> bool {
-        self.eq_with_overlay(other, &[], None)
-    }
-}
-impl std::hash::Hash for StackData {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+
+    fn hash_with_options<H: std::hash::Hasher>(&self, state: &mut H, skip_instance_identity: bool) {
+        use std::hash::Hash;
         // Exhaustive like `eq`: whatever `eq` ignores or compares loosely is hashed to match.
         let Self {
             damage_set,
@@ -344,7 +346,99 @@ impl std::hash::Hash for StackData {
         bundle_contents.hash(state);
         stew_effects.hash(state);
         map_post_processing.hash(state);
-        preserved.hash(state);
+        if skip_instance_identity {
+            let count = preserved
+                .iter()
+                .filter(|(k, _)| !is_instance_identity_component(k))
+                .count();
+            count.hash(state);
+            for entry in preserved
+                .iter()
+                .filter(|(k, _)| !is_instance_identity_component(k))
+            {
+                entry.hash(state);
+            }
+        } else {
+            preserved.hash(state);
+        }
+    }
+}
+impl PartialEq for StackData {
+    fn eq(&self, other: &Self) -> bool {
+        self.eq_with_overlay(other, &[], None, false)
+    }
+}
+impl std::hash::Hash for StackData {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.hash_with_options(state, false);
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! {
+    static TEST_INSTANCE_IDENTITY: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Freeze the sorted list of custom component IDs carrying per-stack instance identity semantics.
+///
+/// Installed once at startup by `register_components` into `mod_vocab`'s single
+/// process-wide set; unit tests use [`with_instance_identity_components_for_tests`] instead of
+/// mutating process-global state.
+pub fn install_instance_identity_components(ids: Vec<String>) {
+    mod_vocab::__private::install_instance_identity_components(ids);
+}
+
+/// Scope a temporary set of per-stack instance identity component IDs to the current test thread.
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_instance_identity_components_for_tests<R>(ids: &[&str], f: impl FnOnce() -> R) -> R {
+    let mut sorted: Vec<String> = ids.iter().map(|s| (*s).to_owned()).collect();
+    sorted.sort();
+    sorted.dedup();
+    let previous = TEST_INSTANCE_IDENTITY.with(|slot| slot.borrow_mut().replace(sorted));
+    struct Restore(Option<Vec<String>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_INSTANCE_IDENTITY.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore = Restore(previous);
+    f()
+}
+
+fn has_instance_identity_components() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    if TEST_INSTANCE_IDENTITY.with(|slot| slot.borrow().as_ref().is_some_and(|v| !v.is_empty())) {
+        return true;
+    }
+    mod_vocab::__private::has_instance_identity_components()
+}
+
+/// Whether `id` (or a `!id` removal entry) is registered with per-stack instance identity.
+pub fn is_instance_identity_component(id: &str) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        let key = id.strip_prefix('!').unwrap_or(id);
+        if let Some(found) = TEST_INSTANCE_IDENTITY.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .map(|ids| ids.binary_search_by(|s| s.as_str().cmp(key)).is_ok())
+        }) {
+            return found;
+        }
+    }
+    mod_vocab::__private::is_instance_identity_component(id)
+}
+
+fn preserved_eq_ignoring_instance_identity(a: &[(String, Tag)], b: &[(String, Tag)]) -> bool {
+    let mut ai = a.iter().filter(|(k, _)| !is_instance_identity_component(k));
+    let mut bi = b.iter().filter(|(k, _)| !is_instance_identity_component(k));
+    loop {
+        match (ai.next(), bi.next()) {
+            (Some(x), Some(y)) if x == y => continue,
+            (None, None) => return true,
+            _ => return false,
+        }
     }
 }
 
@@ -659,6 +753,12 @@ impl StackData {
             .flatten()
     }
 
+    /// Whether the stack's own changes remove component `id` (a `!id` entry).
+    pub fn removes_component(&self, id: &str) -> bool {
+        self.other
+            .iter()
+            .any(|(key, _)| key.strip_prefix('!') == Some(id))
+    }
     /// Whether the stack's own data sets component `id`, read from the live fields: the same
     /// components `components_tag` saves, plus the transient ones it leaves out
     /// (`map_post_processing`), without encoding anything.
@@ -702,7 +802,7 @@ impl StackData {
     }
     /// `SetNameFunction.run`: retain a loot name as its original component.
     pub fn set_loot_name(&mut self, id: &str, text: &serde_json::Value) {
-        let tag = sunrise_client_core::scoreboard::json_to_tag(text);
+        let tag = sunrise_game_data::scoreboard::json_to_tag(text);
         self.set_other(id, Some(tag));
     }
     /// Apply an ordered loot component patch without changing its NBT type.
@@ -1090,6 +1190,18 @@ pub fn destroyed_container(stack: &mut ItemStack) -> Vec<ItemStack> {
     held.into_iter().map(|(_, stack)| stack).collect()
 }
 
+/// [`component_bool`] for a component held as JSON, as the item table reads its defaults: a
+/// mod's declared patch reaches them from NBT, where a boolean is a byte, so a number is a
+/// boolean too (`NbtOps.getBooleanValue`: true unless its double value is zero).
+pub(crate) trait CodecBool {
+    fn codec_bool(&self) -> Option<bool>;
+}
+impl CodecBool for serde_json::Value {
+    fn codec_bool(&self) -> Option<bool> {
+        self.as_bool().or_else(|| self.as_f64().map(|d| d != 0.0))
+    }
+}
+
 /// `NbtOps.getBooleanValue`, used by boolean component codecs: every numeric tag
 /// is true unless its double value is zero. In particular, fractions stay true.
 pub fn component_bool(value: &Tag) -> Option<bool> {
@@ -1159,6 +1271,34 @@ impl ItemStack {
     pub fn data(&self) -> Option<&StackData> {
         self.extra.as_deref()
     }
+    /// The data `ItemStack.get(id)` reads component `id` from: the stack's own when its changes
+    /// set it, none when they remove it (a `!id` entry), else the item's prototype when that has
+    /// it (`PatchedDataComponentMap.get`). Read the component's field from the returned data;
+    /// for a component kept as its raw value, [`Self::component`] does both.
+    pub fn component_data<'a>(
+        &'a self,
+        info: Option<&'a ItemInfo>,
+        id: &str,
+    ) -> Option<&'a StackData> {
+        if let Some(data) = self.data() {
+            if data.sets_component(id) {
+                return Some(data);
+            }
+            if data.removes_component(id) {
+                return None;
+            }
+        }
+        info?
+            .component_prototype
+            .data()
+            .filter(|prototype| prototype.sets_component(id))
+    }
+    /// `ItemStack.get(id)` for a component kept as its raw value ([`StackData::other`]): the
+    /// stack's own value, or the item's default unless the stack removes it
+    /// ([`Self::component_data`]).
+    pub fn component<'a>(&'a self, info: Option<&'a ItemInfo>, id: &str) -> Option<&'a Tag> {
+        self.component_data(info, id)?.other(id)
+    }
     /// Whether the stack carries component `id`: its own data sets it, or its item has it by
     /// default and the stack's changes don't remove it (a `!id` entry). Reads the live
     /// components, so nothing is encoded.
@@ -1172,7 +1312,7 @@ impl ItemStack {
         if own {
             return true;
         }
-        if data.is_some_and(|d| d.other.iter().any(|(k, _)| k.strip_prefix('!') == Some(id))) {
+        if data.is_some_and(|d| d.removes_component(id)) {
             return false;
         }
         info.is_some_and(|info| info.components.iter().any(|c| c == id))
@@ -1484,13 +1624,15 @@ impl ItemStack {
     /// by `ominous_banner` instead.
     pub fn item_name(&self) -> Option<String> {
         let name = self.data()?.other("minecraft:item_name")?;
-        Some(sunrise_client_core::component::name_text(name).plain())
+        Some(sunrise_game_data::component::name_text(name).plain())
     }
     pub fn potion(&self) -> Option<&str> {
         self.data().and_then(|d| d.potion.as_deref())
     }
     /// `PotionContents.customEffects` as saved: (id, duration, amplifier). Both
-    /// default to 0 like `MobEffectInstance.CODEC`.
+    /// default to 0 like `MobEffectInstance.CODEC`. The amplifier is
+    /// `ExtraCodecs.UNSIGNED_BYTE`: a saved number narrows to a byte and reads
+    /// back unsigned (`-56b` and `-56` are 200, `256` is 0), not clamped (#6850).
     pub fn custom_potion_effects(&self) -> Vec<(String, i32, i32)> {
         let Some((_, Tag::List(list))) = self
             .data()
@@ -1503,7 +1645,7 @@ impl ItemStack {
                 Some((
                     string(e.get("id")?)?,
                     e.get("duration").and_then(int).unwrap_or(0) as i32,
-                    e.get("amplifier").and_then(int).unwrap_or(0).clamp(0, 255) as i32,
+                    e.get("amplifier").and_then(unsigned_byte).unwrap_or(0),
                 ))
             })
             .collect()
@@ -1529,9 +1671,81 @@ impl ItemStack {
         self.data_mut().potion = Some(Arc::from(potion));
         self
     }
-    /// `ItemStack.isSameItemSameComponents`.
+    /// `ItemStack.isSameItemSameComponents`. Ignores components registered with
+    /// `ComponentType::per_stack_instance_identity`.
     pub fn same_item_same_components(&self, other: &Self) -> bool {
-        self.item == other.item && self.damage == other.damage && self.data() == other.data()
+        if self.item != other.item || self.damage != other.damage {
+            return false;
+        }
+        if !has_instance_identity_components() {
+            return self.data() == other.data();
+        }
+        match (self.data(), other.data()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.eq_with_overlay(b, &[], None, true),
+            (Some(d), None) | (None, Some(d)) => {
+                d.eq_with_overlay(&StackData::default(), &[], None, true)
+            }
+        }
+    }
+    /// A hash equal for stacks that are [`Self::same_item_same_components`], whatever their counts.
+    pub fn merge_kind(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (&*self.item, self.damage).hash(&mut hasher);
+        if !has_instance_identity_components() {
+            self.data().hash(&mut hasher);
+        } else {
+            let default = StackData::default();
+            let effective = self
+                .data()
+                .filter(|d| !d.eq_with_overlay(&default, &[], None, true));
+            effective.is_some().hash(&mut hasher);
+            if let Some(d) = effective {
+                d.hash_with_options(&mut hasher, true);
+            }
+        }
+        hasher.finish()
+    }
+    /// Vanilla `ItemStack.split`: take up to `amount` items from `self`, stripping any
+    /// `per_stack_instance_identity` components from the newly created stack on a partial split.
+    pub fn split_off(&mut self, amount: u32) -> Self {
+        let real = amount.min(self.count);
+        let partial = real < self.count;
+        let mut out = self.clone();
+        out.count = real;
+        self.count -= real;
+        if partial {
+            out.strip_instance_identity();
+        }
+        out
+    }
+    /// Vanilla `Slot.safeClone` / creative pick: clone this stack with `count`, stripping any
+    /// `per_stack_instance_identity` components so the duplicate gets its own identity.
+    pub fn clone_with_count(&self, count: u32) -> Self {
+        let mut out = self.clone();
+        out.count = count;
+        out.strip_instance_identity();
+        out
+    }
+    /// Strip any `per_stack_instance_identity` components from this stack (used on the newly
+    /// created stack during partial `ItemStack.split` and `Slot.safeClone`).
+    pub fn strip_instance_identity(&mut self) {
+        if !has_instance_identity_components() {
+            return;
+        }
+        let Some(data) = self.extra.as_deref_mut() else {
+            return;
+        };
+        let before = data.other.len();
+        data.other
+            .retain(|(k, _)| !is_instance_identity_component(k));
+        if data.other.len() != before {
+            data.wire = Wire::default();
+            if *data == StackData::default() {
+                self.extra = None;
+            }
+        }
     }
     /// Compare live component identity as `PatchedDataComponentMap.fromPatch` does:
     /// ignore sets equal to the prototype and removals of absent defaults. This
@@ -1547,11 +1761,28 @@ impl ItemStack {
         if self.same_item_same_components(other) {
             return true;
         }
+        let prototype = items
+            .get(&self.item)
+            .filter(|_| items.component_defaults.contains_key(self.item.as_ref()));
         let matches_patch = |stack: &Self, other: &Self| {
-            let keep = component_patch_filter(stack, items);
+            let keep = |id: &str, removed| {
+                prototype.is_none_or(|info| {
+                    keep_component_patch_entry(
+                        removed,
+                        info.components.iter().any(|key| key == id),
+                        || {
+                            ingredient_components::component_equal(
+                                id,
+                                stack,
+                                &info.component_prototype,
+                            )
+                        },
+                    )
+                })
+            };
             let mut matches = true;
             ingredient_components::visit_components(stack, |id| {
-                if matches && keep(&JavaString::from(id), false) {
+                if matches && keep(id, false) {
                     matches = other.carries_component(None, id)
                         && ingredient_components::component_equal(id, stack, other);
                 }
@@ -1562,10 +1793,7 @@ impl ItemStack {
                     .into_iter()
                     .flat_map(StackData::preserved_components)
                     .filter_map(|(id, _)| id.strip_prefix('!'))
-                    .all(|id| {
-                        !keep(&JavaString::from(id), true)
-                            || ingredient_components::removed(other, id)
-                    })
+                    .all(|id| !keep(id, true) || ingredient_components::removed(other, id))
         };
         matches_patch(self, other) && matches_patch(other, self)
     }
@@ -1591,8 +1819,8 @@ impl ItemStack {
             return false;
         };
         match self.data() {
-            Some(self_data) => self_data.eq_with_overlay(other_data, enchantments, trim),
-            None => StackData::default().eq_with_overlay(other_data, enchantments, trim),
+            Some(self_data) => self_data.eq_with_overlay(other_data, enchantments, trim, false),
+            None => StackData::default().eq_with_overlay(other_data, enchantments, trim, false),
         }
     }
     /// `getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS)`: the stack's own
@@ -1661,6 +1889,13 @@ pub fn set_level(list: &mut Levels, id: &str, level: u32) {
 fn levels_tag(levels: &Levels) -> Tag {
     Tag::compound(levels.iter().map(|(id, l)| (&**id, Tag::Int(*l as i32))))
 }
+/// `ExtraCodecs.UNSIGNED_BYTE`: any numeric tag narrows to a byte first, then
+/// reads as unsigned (`-56b` and `-56` are 200, `256` is 0, `-1.75d` is 255). Shared with the
+/// brewing colour/tooltip path so both read a custom amplifier the same way.
+pub fn unsigned_byte(t: &Tag) -> Option<i32> {
+    sunrise_world::datafix::dynamic::as_number(t).map(|n| i32::from(n.byte_value() as u8))
+}
+
 fn int(t: &Tag) -> Option<i64> {
     match t {
         Tag::Byte(v) => Some(i64::from(*v)),
@@ -1808,7 +2043,7 @@ impl WrittenBook {
         let mut tags = Vec::with_capacity(self.page_tags.len());
         for tag in &self.page_tags {
             let resolved = resolve_page_tag(tag, &mut text);
-            let plain = sunrise_client_core::component::name_text(&resolved).plain();
+            let plain = sunrise_game_data::component::name_text(&resolved).plain();
             if plain.chars().count() > 32767 {
                 return false;
             }
@@ -1860,9 +2095,7 @@ fn read_text(t: &Tag) -> Option<String> {
         // this), so flatten the whole component instead of reading one key.
         // ComponentSerialization.CODEC also takes a list (its first element
         // styling the rest), as servers behind ViaVersion send book pages.
-        Tag::Compound(_) | Tag::List(_) => {
-            Some(sunrise_client_core::component::name_text(t).plain())
-        }
+        Tag::Compound(_) | Tag::List(_) => Some(sunrise_game_data::component::name_text(t).plain()),
         _ => None,
     }
 }
@@ -1974,7 +2207,7 @@ fn template_from_with(tag: &Tag, effects: Option<&Arc<[Admitted]>>) -> Option<It
 /// The stack a `show_item` hover event holds (`HoverEvent.ShowItem`): its
 /// `{id, count?, components?}` object.
 pub fn stack_from_hover(event: &serde_json::Value) -> Option<ItemStack> {
-    template_from(&sunrise_client_core::scoreboard::json_to_tag(event))
+    template_from(&sunrise_game_data::scoreboard::json_to_tag(event))
 }
 /// Sorted-key, type-annotated text of a tag (the differential harnesses
 /// print the same form from the vanilla side).
@@ -2073,26 +2306,61 @@ fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
     }
     value
 }
-/// An explicit component snapshot, preserving live presence even at an item's default.
-/// Persistent stacks use [`encode_components`] with the loaded catalog instead.
-pub fn component_snapshot(stack: &ItemStack) -> Option<Tag> {
-    encode_stack_components(stack, true, &|_| true, &raw_template_tag)
+/// The live component patch, including transient components and explicit defaults.
+/// Omit the top-level damage field when the caller already carries it as a scalar.
+pub fn live_component_patch(stack: &ItemStack, include_damage: bool) -> Option<Tag> {
+    live_component_patch_matching(stack, include_damage, |_| true)
 }
 
-/// Encode the extra patch for a snapshot whose typed scalar already carries damage.
-/// This uses the same component codec and canonicalization as persistent stacks.
+/// Select live component IDs without the `!` on removals. Nested stacks keep their full live patches.
+pub fn live_component_patch_matching(
+    stack: &ItemStack,
+    include_damage: bool,
+    selector: impl Fn(&str) -> bool,
+) -> Option<Tag> {
+    let mut components = components_tag_inner(
+        stack.damage,
+        stack.data(),
+        include_damage,
+        true,
+        &selector,
+        &|nested| template_tag(nested, live_component_patch(nested, true)),
+    )?;
+    canonicalize_component_patch(&mut components);
+    Some(components)
+}
+
+/// An explicit snapshot of persistable components, including overrides equal to the item's default.
+/// Persistent stacks use [`encode_components`] with the loaded catalog instead.
+pub fn component_snapshot(stack: &ItemStack) -> Option<Tag> {
+    encode_persistent_components(stack, true, &|_| true)
+}
+
+/// Encode the persistable extra patch for a snapshot whose typed scalar already carries damage.
 pub fn encode_extra_components(stack: &ItemStack) -> Option<Tag> {
     encode_extra_components_matching(stack, |_| true)
 }
 
-/// Engine-only projection of the extra patch, excluding the typed damage scalar.
+/// Engine-only projection of the persistable extra patch, excluding the typed damage scalar.
 /// The selector sees the component ID without `!` for removals. Selected nested
-/// stacks keep their full patches.
+/// stacks keep their full persistable patches.
 pub fn encode_extra_components_matching(
     stack: &ItemStack,
     selector: impl Fn(&str) -> bool,
 ) -> Option<Tag> {
-    encode_stack_components(stack, false, &selector, &raw_template_tag)
+    encode_persistent_components(stack, false, &selector)
+}
+
+fn keep_component_patch_entry(
+    removed: bool,
+    present_by_default: bool,
+    equals_default: impl FnOnce() -> bool,
+) -> bool {
+    if removed {
+        present_by_default
+    } else {
+        !present_by_default || !equals_default()
+    }
 }
 
 /// `PatchedDataComponentMap`: retain sets that differ from the item's prototype and
@@ -2109,25 +2377,20 @@ pub fn component_patch_filter<'a>(
         let Some((keys, info)) = prototype else {
             return true;
         };
-        let present = keys.contains_key(id);
-        if removed {
-            present
-        } else {
-            // Equality belongs to the component codec, not its saved NBT numeric width.
-            !present
-                || !ingredient_components::component_equal(
-                    &id.to_string_lossy(),
-                    stack,
-                    &info.component_prototype,
-                )
-        }
+        keep_component_patch_entry(removed, keys.contains_key(id), || {
+            ingredient_components::component_equal(
+                &id.to_string_lossy(),
+                stack,
+                &info.component_prototype,
+            )
+        })
     }
 }
 
 /// The saved `DataComponentPatch.CODEC`, compared against the loaded prototype.
 /// Nested templates retain their raw patches, including redundant entries and removals.
 pub fn encode_components(stack: &ItemStack, items: &crate::items::Items) -> Option<Tag> {
-    let mut components = encode_stack_components(stack, true, &|_| true, &raw_template_tag)?;
+    let mut components = encode_persistent_components(stack, true, &|_| true)?;
     if let Tag::Compound(entries) = &mut components {
         let keep = component_patch_filter(stack, items);
         entries.retain(|id, _| {
@@ -2143,15 +2406,17 @@ pub fn encode_components(stack: &ItemStack, items: &crate::items::Items) -> Opti
     }
     Some(components)
 }
-/// Live component fields from damage and extras, without item-prototype elision.
+/// Component fields from damage and extras, without item-prototype elision or the
+/// typed map post-processing directive.
 pub fn components_tag(damage: u32, data: Option<&StackData>) -> Option<Tag> {
-    components_tag_inner(damage, data, true, &|_| true, &raw_template_tag)
+    components_tag_inner(damage, data, true, false, &|_| true, &raw_template_tag)
 }
 
 fn components_tag_inner(
     damage: u32,
     data: Option<&StackData>,
     include_damage: bool,
+    include_map_post_processing: bool,
     selector: &impl Fn(&str) -> bool,
     template_tag: &impl Fn(&ItemStack) -> Tag,
 ) -> Option<Tag> {
@@ -2322,8 +2587,16 @@ fn components_tag_inner(
                 ),
             ));
         }
-        // minecraft:map_post_processing is transient: ItemStack.CODEC never
-        // saves it (only the network carries it).
+        // MapPostProcessing.id: this is part of the live patch, not ItemStack.CODEC.
+        if include_map_post_processing
+            && let Some(directive) = d.map_post_processing
+            && selector("minecraft:map_post_processing")
+        {
+            entries.push((
+                "minecraft:map_post_processing",
+                Tag::Int(i32::from(directive)),
+            ));
+        }
         if !d.charged.is_empty() && selector("minecraft:charged_projectiles") {
             entries.push((
                 "minecraft:charged_projectiles",
@@ -2364,6 +2637,31 @@ fn components_tag_inner(
     }
     (!out.is_empty()).then_some(Tag::Compound(out))
 }
+
+fn canonicalize_component_patch(components: &mut Tag) {
+    // MobEffectInstance.Details' codec always saves the resolved icon flag.
+    // An omitted icon follows show_particles, whose default is true.
+    if let Some(Tag::List(effects)) = components
+        .get_mut("minecraft:potion_contents")
+        .and_then(|potion| potion.get_mut("custom_effects"))
+    {
+        for effect in effects {
+            let shown = effect.get("show_particles").and_then(int).unwrap_or(1) != 0;
+            if let Tag::Compound(fields) = effect {
+                fields
+                    .entry(JavaString::from("show_icon"))
+                    .or_insert(Tag::Byte(i8::from(shown)));
+            }
+        }
+    }
+    // LodestoneTracker.CODEC: optionalFieldOf("tracked", true).
+    if let Some(Tag::Compound(tracker)) = components.get_mut("minecraft:lodestone_tracker")
+        && tracker.get(&JavaString::from("tracked")) == Some(&Tag::Byte(1))
+    {
+        tracker.remove(&JavaString::from("tracked"));
+    }
+}
+
 /// Borrow an ASCII component key in `buf` without allocating. Every modeled ID
 /// is ASCII and fits; other spellings are preserved in the raw patch.
 fn ascii_key<'a>(key: &JavaString, buf: &'a mut [u8; 64]) -> Option<&'a str> {
@@ -2458,6 +2756,11 @@ pub fn decode_components(components: Option<&Tag>) -> (u32, Option<Box<StackData
     decode_components_inner(components, true, None)
 }
 
+/// [`decode_components`] directly from a borrowed [`Compound`], avoiding a clone into `Tag::Compound`.
+pub fn decode_components_compound(map: &Compound) -> (u32, Option<Box<StackData>>) {
+    decode_components_map(map, true, None)
+}
+
 /// Install the typed effects already projected from this packet's stack and its templates.
 pub fn decode_network_components(
     components: Option<&Tag>,
@@ -2474,6 +2777,14 @@ fn decode_components_inner(
     let Some(Tag::Compound(map)) = components else {
         return (0, None);
     };
+    decode_components_map(map, compact_banner, received_effects)
+}
+
+fn decode_components_map(
+    map: &Compound,
+    compact_banner: bool,
+    received_effects: Option<&Arc<[Admitted]>>,
+) -> (u32, Option<Box<StackData>>) {
     let seen = Seen::read(map);
     // NbtOps.getNumberValue supplies a boxed number; Codec.INT truncates its value.
     let damage = sunrise_world::datafix::dynamic::as_int(seen.damage, 0).max(0) as u32;
@@ -2549,9 +2860,11 @@ fn decode_components_inner(
         writable_pages: writable_raw(seen.writable_book_content),
         writable_filtered: writable_filtered(seen.writable_book_content),
         written: seen.written_book_content.map(written_book_from_tag),
+        // Fireworks.CODEC decodes an empty explosion list regardless of the item's prototype.
         fireworks: seen
             .fireworks
-            .map(|f| {
+            .filter(|f| matches!(f, Tag::Compound(_)))
+            .and_then(|f| {
                 let flight = f
                     .get("flight_duration")
                     .and_then(int)
@@ -2559,11 +2872,11 @@ fn decode_components_inner(
                     .clamp(0, 255) as u8;
                 let explosions = match f.get("explosions") {
                     Some(Tag::List(list)) => list.iter().map(explosion_from).collect(),
-                    _ => Vec::new(),
+                    None => Vec::new(),
+                    Some(_) => return None,
                 };
-                (flight, explosions)
-            })
-            .filter(|(flight, explosions)| !(*flight == 1 && explosions.is_empty())),
+                Some((flight, explosions))
+            }),
         firework_explosion: seen.firework_explosion.map(explosion_from),
         dyed_color: seen
             .dyed_color
@@ -2857,6 +3170,34 @@ mod tests {
         let mut other = half.clone();
         other.fireworks = Some((3, Vec::new()));
         assert_ne!(hasher.hash_one(full), hasher.hash_one(&other));
+    }
+
+    #[test]
+    fn prototype_match_uses_decoded_fireworks() {
+        let paper = |count, fields| {
+            let patch = Tag::compound([("minecraft:fireworks", Tag::compound(fields))]);
+            let (damage, extra) = decode_components(Some(&patch));
+            ItemStack {
+                damage,
+                extra,
+                ..ItemStack::new("minecraft:paper", count)
+            }
+        };
+        let implicit = paper(1, vec![("flight_duration", Tag::Byte(1))]);
+        let explicit = paper(
+            2,
+            vec![
+                ("flight_duration", Tag::Byte(1)),
+                ("explosions", Tag::List(Vec::new())),
+            ],
+        );
+        let different = paper(1, vec![("flight_duration", Tag::Byte(2))]);
+        let absent = ItemStack::new("minecraft:paper", 1);
+        let items = crate::items::Items::empty();
+        assert!(implicit.same_item_same_components_with_prototype(&explicit, &items));
+        assert!(explicit.same_item_same_components_with_prototype(&implicit, &items));
+        assert!(!implicit.same_item_same_components_with_prototype(&different, &items));
+        assert!(!implicit.same_item_same_components_with_prototype(&absent, &items));
     }
 
     #[test]
@@ -3894,7 +4235,55 @@ mod tests {
             encode_components(&stack, prototype_items())
                 .unwrap()
                 .get("minecraft:custom_name"),
-            Some(&sunrise_client_core::scoreboard::json_to_tag(&styled))
+            Some(&sunrise_game_data::scoreboard::json_to_tag(&styled))
+        );
+    }
+
+    /// `ExtraCodecs.UNSIGNED_BYTE`: an amplifier narrows to a byte first, then reads
+    /// unsigned. `-56b`/`-56` are 200 (not clamped to 0); `256` is 0 (not clamped to
+    /// 255), matching vanilla 26.3 (#6850).
+    #[test]
+    fn issue_6850_potion_amplifier_decodes_an_unsigned_byte() {
+        let decode = |amplifier: Tag| {
+            let effects = Tag::compound([(
+                "custom_effects",
+                Tag::List(vec![Tag::compound([
+                    ("id", Tag::String("minecraft:speed".into())),
+                    ("duration", Tag::Int(100)),
+                    ("amplifier", amplifier),
+                ])]),
+            )]);
+            let mut stack = ItemStack::new("minecraft:potion", 1);
+            stack
+                .data_mut()
+                .set_loot_component("minecraft:potion_contents", &Some(effects));
+            stack.custom_potion_effects()
+        };
+        assert_eq!(
+            decode(Tag::Byte(-56)),
+            [("minecraft:speed".to_owned(), 100, 200)]
+        );
+        assert_eq!(
+            decode(Tag::Int(-56)),
+            [("minecraft:speed".to_owned(), 100, 200)]
+        );
+        assert_eq!(
+            decode(Tag::Int(256)),
+            [("minecraft:speed".to_owned(), 100, 0)]
+        );
+        assert_eq!(
+            decode(Tag::Int(200)),
+            [("minecraft:speed".to_owned(), 100, 200)]
+        );
+        // `Number.byteValue` of a float or double truncates to an int first:
+        // 1.75 is 1 and -1.75 is -1, which reads as 255.
+        assert_eq!(
+            decode(Tag::Float(1.75f32.to_bits())),
+            [("minecraft:speed".to_owned(), 100, 1)]
+        );
+        assert_eq!(
+            decode(Tag::Double((-1.75f64).to_bits())),
+            [("minecraft:speed".to_owned(), 100, 255)]
         );
     }
 
@@ -3907,7 +4296,7 @@ mod tests {
             &Some(sunrise_core::json_nbt::json_to_tag(&name).unwrap()),
         );
         assert_eq!(stack.custom_name().as_deref(), Some("Prize"));
-        let expected = sunrise_client_core::scoreboard::json_to_tag(&name);
+        let expected = sunrise_game_data::scoreboard::json_to_tag(&name);
         assert_eq!(
             encode_components(&stack, prototype_items())
                 .unwrap()
@@ -4932,5 +5321,62 @@ mod custom_data_boundary_tests {
         let mut different_damage = projected.clone();
         different_damage.damage = 5;
         assert!(!base.matches_with_overlay(&different_damage, &enchants, Some(&trim)));
+    }
+
+    #[test]
+    fn per_stack_instance_identity_stacking_stripping_and_sync_rules() {
+        const ID: &str = "example:instance_id";
+        const OTHER: &str = "example:charge";
+        with_instance_identity_components_for_tests(&[ID], || {
+            let bare = ItemStack::new("minecraft:stick", 1);
+            let mut with_id_1 = bare.clone();
+            with_id_1.data_mut().set_other(ID, Some(Tag::Long(101)));
+            let mut with_id_2 = bare.clone();
+            with_id_2.data_mut().set_other(ID, Some(Tag::Long(202)));
+
+            // Rule 1: stack with an ID merges with an otherwise identical stack with or without one.
+            assert!(with_id_1.same_item_same_components(&bare));
+            assert!(bare.same_item_same_components(&with_id_1));
+            assert!(with_id_1.same_item_same_components(&with_id_2));
+            assert_eq!(with_id_1.merge_kind(), bare.merge_kind());
+            assert_eq!(with_id_1.merge_kind(), with_id_2.merge_kind());
+            // `matches` stays count + same_item_same_components.
+            assert!(with_id_1.matches(&bare));
+            assert!(with_id_1.matches(&with_id_2));
+
+            // Damage or an ordinary component difference still prevents merging.
+            let mut damaged = with_id_1.clone();
+            damaged.damage = 3;
+            assert!(!with_id_1.same_item_same_components(&damaged));
+
+            let mut charged = with_id_1.clone();
+            charged.data_mut().set_other(OTHER, Some(Tag::Int(5)));
+            assert!(!with_id_1.same_item_same_components(&charged));
+            assert!(!bare.same_item_same_components(&charged));
+
+            // Rule 2: ordinary copy keeps the ID; strip_instance_identity strips only the marked one.
+            let whole_copy = charged.clone();
+            assert_eq!(
+                whole_copy.data().and_then(|d| d.other(ID)),
+                Some(&Tag::Long(101))
+            );
+            let mut stripped = charged.clone();
+            stripped.strip_instance_identity();
+            assert_eq!(stripped.data().and_then(|d| d.other(ID)), None);
+            assert_eq!(
+                stripped.data().and_then(|d| d.other(OTHER)),
+                Some(&Tag::Int(5))
+            );
+            // Original still keeps its ID.
+            assert_eq!(
+                charged.data().and_then(|d| d.other(ID)),
+                Some(&Tag::Long(101))
+            );
+
+            // Rule 3: PartialEq detects an ID assigned or changed without a count change.
+            assert_ne!(with_id_1, bare);
+            assert_ne!(with_id_1, with_id_2);
+            assert_eq!(with_id_1, with_id_1.clone());
+        });
     }
 }

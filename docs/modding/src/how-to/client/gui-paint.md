@@ -39,9 +39,35 @@ building a replay list. If a scaled offset or dimension is not finite, the call
 returns `GuiDrawError::TextLayout(TextLayoutError::GeometryNotFinite)` without drawing, even
 for a blank or fully transparent label.
 
+## Shapes a rectangle can't make
+
+Call `canvas.triangles` with your own corners for rounded panels, discs and rings, line icons
+or arrows. Each `GuiVertex` is a point in the scope's local pixels and an ARGB colour, blended
+across its triangle. The triangles take the scope's pose and scissor like the other draws.
+A disc, as a fan of triangles about its centre:
+
+```rust,ignore
+use mod_api::GuiVertex;
+use std::f32::consts::TAU;
+
+const SEGMENTS: usize = 32;
+let at = |i: usize| {
+    let angle = TAU * i as f32 / SEGMENTS as f32;
+    GuiVertex { pos: [cx + r * angle.cos(), cy + r * angle.sin()], argb: 0xFF2E_7D32 }
+};
+let centre = GuiVertex { pos: [cx, cy], argb: 0xFF2E_7D32 };
+let fan: Vec<[GuiVertex; 3]> = (0..SEGMENTS).map(|i| [centre, at(i), at(i + 1)]).collect();
+draw.draw_gui(&mut |canvas| canvas.triangles(&fan))?;
+```
+
+Build the corners once and keep them while the shape doesn't change. A corner that isn't
+finite, before or after the pose, refuses the whole call with `GuiDrawError::NotFinite`.
+
 ## Items
 
 Call `canvas.item(&stack, at, seed)` to draw a stack's model in a 16-pixel slot, passing the seed to
+
+Use `canvas.item_tinted` to multiply the item and its glint by an ARGB colour tint.
 its model resolver. Call `canvas.item_decorations(&stack, at, None)` to add its bar, cooldown,
 count and custom decoration, in that order. An optional `Some(label)` replaces the count text.
 An `item_bar` override supplies a signed width in pixels. As in vanilla, the bar's foreground
@@ -89,7 +115,26 @@ decorator returns `()`, so use `event.draw.scope` to roll back its own primitive
 failure. Move any widgets, focus, narration or live scenes to ordinary
 HUD or screen draw hooks.
 
+A decorator draws a mob over its icon with `event.draw.entity(&entity, view)`, the box
+`view.rect` in the same local pixels (`[event.x, event.y, event.x + 16.0, event.y + 16.0]` for the
+slot). It is drawn as `DrawContext::entity` draws it, cut at that box (which turns with a
+rotated pose) and at the canvas's scissor.
+
 For replacing or wrapping a HUD status layer, see [HUD drawing](hud-drawing.md).
+
+## Fluids
+
+Call `canvas.fluid(&fluid_stack, [x, y, w, h])` to fill a rectangle with a fluid, as a tank gauge
+or a recipe viewer's fluid slot does. It draws the still sprite and tint the fluid has as an
+item's fluid layer and in the world: a registered fluid model's still sprite, else the sprite its
+look (`data/<mod>/sunrise/fluid/<name>.json`) names, else water's, times the look's tint made
+opaque (white for a sprite with no tint). Vanilla water draws `block/water_still` times
+`0xFF3F76E4`, lava `block/lava_still` untinted. The sprite tiles at its own pixel size from the
+top left and the last column and row are cut. The fill is one draw over the part the scissor
+(else the screen) can show, the shader repeating the sprite, so a rectangle far larger than the
+screen, or one under a tiny scale, costs one quad. A fluid no model knows draws the missing sprite, the empty fluid nothing, and a
+fluid that is not registered is refused with `UnknownFluid`. The stack's amount does not change
+the drawing: scale `h` yourself for a gauge.
 
 ## Blits
 
@@ -98,8 +143,10 @@ For replacing or wrapping a HUD status layer, see [HUD drawing](hud-drawing.md).
   whole sprite's logical size and the source offset in its pixels. Only `Textured` and `Crosshair`
   work on this path. A removed GUI sprite is refused, not drawn as a missing texture.
 - `canvas.atlas_sprite` looks up the exact packed atlas name, independently of the GUI lookup.
-- `canvas.blit` draws part of a raw texture (a path under `textures/`, without `.png`, or a live
-  or registered texture id). `GuiBlitRegion { uv, src, tex }` gives the source offset, signed source
+- `canvas.blit` draws part of a texture packed in the GUI atlas (a path under `textures/`,
+  without `.png`, or a registered atlas's sprite such as `mymod:gui/atlases/icons/mymod/heart`).
+  A live dynamic texture or a standalone resource-pack texture is refused with `UnknownTexture`:
+  draw those with `canvas.texture`. `GuiBlitRegion { uv, src, tex }` gives the source offset, signed source
   extents and texture-axis divisors in pixels. A negative source extent mirrors that axis; a zero
   divisor is refused. `Textured` blends normally, `Vignette` darkens what is under
   it (`dst * (1 - src)`), `Nausea` is additive and `Crosshair` inverts it.
@@ -113,7 +160,7 @@ For replacing or wrapping a HUD status layer, see [HUD drawing](hud-drawing.md).
 `GuiDrawError` belongs to the call that returned it. Geometry or pose arithmetic that isn't finite
 returns `NotFinite`; text and stack conversion failures carry `Text` or `Stack` errors. The blit
 methods distinguish `UnknownSprite`, `UnknownTexture`, `BadSpriteRegion`, `BadBlitRegion` and
-`UnsupportedSpriteBlend`. Return a refusal from the callback to discard its whole group, or
+`UnsupportedSpriteBlend`, and `fluid` returns `UnknownFluid`. Return a refusal from the callback to discard its whole group, or
 handle it there and keep the successful draws.
 
 ## Turning what a GUI canvas draws

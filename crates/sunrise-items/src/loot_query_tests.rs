@@ -95,7 +95,9 @@ fn every_root_splits_after_outer_functions_with_one_random_draw() {
         let mut random = LegacyRandom::new(0);
         let drops = query::with_query(query.clone(), || match adapter {
             0 => data.loot_table(id, false, None, &mut random),
-            1 => data.roll_loot_table(id, None, None, &mut random).unwrap(),
+            1 => data
+                .roll_loot_table(id, None, None, None, &mut random)
+                .unwrap(),
             2 => data.inline_loot_table(&root, &mut random),
             3 => data.entity_drops("zombie", false, None, &mut random),
             4 => data.loot_table_from(id, false, None, &mut random),
@@ -640,7 +642,7 @@ fn root_modifiers_chain_before_unsigned_caller_consumption() {
         let drops = match adapter {
             0 => items.loot_table("minecraft:entities/zombie", false, None, &mut random),
             1 => items
-                .roll_loot_table("minecraft:entities/zombie", None, None, &mut random)
+                .roll_loot_table("minecraft:entities/zombie", None, None, None, &mut random)
                 .unwrap(),
             2 => items.inline_loot_table(&root, &mut random),
             3 => items.entity_drops("zombie", false, None, &mut random),
@@ -829,6 +831,7 @@ fn roll_as_caller(
                 "test:caller",
                 held.as_ref(),
                 entity.as_ref().map(|e| (e, matcher)),
+                None,
                 &mut LegacyRandom::new(5),
             )
             .unwrap()
@@ -951,6 +954,47 @@ fn an_interaction_drop_selects_the_interacting_entity() {
     assert_eq!(roll("test:interacting", Some(&zombie)), 0);
     assert_eq!(roll("test:interacting", None), 0);
     assert_eq!(roll("test:this", Some(&player)), 0);
+}
+
+#[test]
+fn an_entity_interact_drop_selects_target_and_interacting_entities() {
+    let items = data(vec![
+        (
+            "test:target",
+            entity_guarded_table("target_entity", "minecraft:armadillo"),
+        ),
+        (
+            "test:interacting",
+            entity_guarded_table("interacting_entity", "minecraft:player"),
+        ),
+        (
+            "test:this",
+            entity_guarded_table("this", "minecraft:armadillo"),
+        ),
+    ]);
+    let armadillo = sunrise_world::loot::LootEntity::new("minecraft:armadillo");
+    let player = sunrise_world::loot::LootEntity::new("minecraft:player");
+    let zombie = sunrise_world::loot::LootEntity::new("minecraft:zombie");
+    let matcher: &EntityMatcher = &matches_entity_type;
+    let roll = |id: &str,
+                target: &sunrise_world::loot::LootEntity,
+                actor: Option<&sunrise_world::loot::LootEntity>| {
+        items
+            .entity_interact_loot(
+                id,
+                (target, matcher),
+                actor.map(|a| (a, matcher)),
+                None,
+                &mut LegacyRandom::new(0),
+            )
+            .len()
+    };
+    assert_eq!(roll("test:target", &armadillo, None), 1);
+    assert_eq!(roll("test:target", &zombie, None), 0);
+    assert_eq!(roll("test:interacting", &armadillo, Some(&player)), 1);
+    assert_eq!(roll("test:interacting", &armadillo, None), 0);
+    assert_eq!(roll("test:interacting", &armadillo, Some(&zombie)), 0);
+    assert_eq!(roll("test:this", &armadillo, Some(&player)), 0);
 }
 
 /// `copy_components` names its source as a `LootContext.EntityTarget`: the
@@ -1229,7 +1273,7 @@ fn interact_loot_exposes_block_origin_block_entity_level_interacting_entity_and_
         }
     }
     let table = json!({"pools":[{"rolls":1,
-        "conditions":[{"type":"neoforge:can_item_perform_ability","ability":"shears_harvest"}],
+        "condition":{"type":"neoforge:can_item_perform_ability","ability":"shears_harvest"},
         "entries":[{"type":"minecraft:item","name":"minecraft:honeycomb"}]}]});
     let mut items = data(vec![("minecraft:harvest/beehive", table)]);
     let seen = Arc::new(Mutex::new(None));

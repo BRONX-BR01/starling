@@ -178,17 +178,6 @@ pub enum Outcome {
     Open(Box<Screen>),
 }
 
-/// The job of [`Screen::buttons`]'s button `id`, for the controller.
-pub fn button_action(id: u8) -> Option<crate::widgets::Action> {
-    use crate::widgets::Action;
-    match id {
-        46 => Some(Action::Back),
-        50 => Some(Action::Done),
-        51 | 53 | 57 | 59 => Some(Action::Cancel),
-        _ => None,
-    }
-}
-
 impl Screen {
     /// The id native mods see for this screen (`ScreenView.id`, the
     /// screen hooks): one per variant, a hook's contract, so it stays the
@@ -622,12 +611,17 @@ impl Screen {
         let pings: Pings = Arc::default();
         let icons: Icons = Arc::default();
         ping_all(&servers, &pings, &icons, &servers_file(saves));
+        // The LAN scanner lives in a dependency, where cfg(test) does not apply.
+        #[cfg(test)]
+        let lan = Scanner::for_tests(Vec::new());
+        #[cfg(not(test))]
+        let lan = Scanner::start();
         Self::List {
             servers,
             selected: None,
             pings,
             icons,
-            lan: Scanner::start(),
+            lan,
             scroll: crate::ui::Scroll::default(),
             held: None,
         }
@@ -1960,6 +1954,16 @@ impl Screen {
                 Text::translate("multiplayer.lan.server_found", &[lan_narration(&game.motd)])
             })
             .collect()
+    }
+    /// Whether a text field currently has focus on this screen.
+    pub fn has_focused_text(&self) -> bool {
+        match self {
+            Self::Page(form) => form.has_focused_text(),
+            Self::Edit { focus, .. } => matches!(*focus, 0 | 1),
+            Self::Direct { .. } => true,
+            Self::Friend { focus, .. } => matches!(*focus, 0 | 1),
+            _ => false,
+        }
     }
     /// The focused text field, its id and maximum length (copy and paste).
     pub fn focused_text(&mut self) -> Option<(crate::clipboard::FieldId, &mut String, usize)> {

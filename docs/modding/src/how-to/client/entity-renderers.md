@@ -40,6 +40,10 @@ impl EntityRenderer for Bolt {
 | `partial` | The frame's partial tick, 0 to 1. |
 | `age` | Ticks lived plus the partial tick (`ageInTicks`). |
 | `yaw`, `pitch` | The way it faces, in degrees, interpolated to the frame, except for primed TNT and experience orbs, which supply their current rotation (0 is south, positive pitch looks down). |
+| `position` | The world-space position interpolated to the frame (`EntityRenderState.x/y/z`). |
+| `size` | The bounding box's width and height, in blocks. |
+| `eye_height` | The eye height above `position[1]`, in blocks. |
+| `distance_to_camera_sq` | The squared distance from `position` to the active view's camera. |
 | `living` | A living entity's own frame (`LivingRenderState`, below); none for any other entity. |
 | `tnt_fuse` | Primed TNT's remaining fuse, in ticks, as vanilla draws it (`fuse - partial + 1`); none for any other entity. |
 | `orb_value` | An experience orb's value (`ExperienceOrb.DATA_VALUE`); none for any other entity. |
@@ -50,10 +54,15 @@ impl EntityRenderer for Bolt {
 The pose stack starts at the entity's interpolated position, in blocks, and is not turned. `draw`
 also has the partial tick, the game time and the entity's light. What `submit` draws replaces the
 type's own drawing; the glowing outline draws around it. Every entity of the type shares the
-one renderer, so keep per-entity values out of it: read them from the state. `submit` has no
-`Host`; a renderer that needs the world reads it in a hook and keeps what it read. A general entity
-type's renderer is the exception (below). A frame is drawn afresh, so `draw.keep()` does nothing
-here.
+one renderer, so keep per-entity values out of it: read them from the state. `submit` has no `Host`; to pass world or entity data from extraction into host-less `submit`,
+register a render-state modifier in `Hooks::register_render_state_modifiers` with a shared
+`RenderDataKey<T>`, attach owned values via `state.set_render_data(&key, value)` inside
+`EntityRenderStateModifier::modify(host, entity, state)`, and read them back with
+`entity.render_data(&key)` during `submit`. Modifiers run once per entity draw right after
+vanilla extraction (shared by both replacement renderers and entity layers), and unmodified
+entity kinds stay on the cached projection with zero extra work. Native-only (not on wasm). A
+general entity type's renderer also receives frozen synced attachments (below). A frame is drawn
+afresh, so `draw.keep()` does nothing here.
 
 ### A general entity's frame
 
@@ -63,7 +72,8 @@ row's identity, age, pose and a frozen snapshot of its synced attachments
 the server simulation, but its rows are not sent to clients for rendering.
 
 ```rust,ignore
-// Registered in Hooks::register with AttachmentDescriptor::new("example:fuel", || 0i32).sync(FUEL_CODEC)
+// Registered in Hooks::register with AttachmentDescriptor::new("example:fuel", || 0i32).sync(FUEL_SYNC_CODEC)
+// where `FUEL_SYNC_CODEC` is an `AttachmentSyncCodec<i32>`.
 struct Missile {
     fuel: AttachmentKey<i32>,
 }

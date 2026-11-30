@@ -1,3 +1,10 @@
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
 """Command scripts for tools/test_command_exec_parity.py.
 
 Each group is a list of operations: `cmd` runs a command as the player and
@@ -56,21 +63,12 @@ def inline_predicate_constants():
 def predicate_selector_fixtures(group_names):
     fixtures = {}
     if 'mob custom name components' in group_names:
-        try:
-            from .mob_name_predicate_corpus import predicates as name_predicates
-        except ImportError:
-            from mob_name_predicate_corpus import predicates as name_predicates
+        from tools.mob_name_predicate_corpus import predicates as name_predicates
         fixtures.update(name_predicates())
     if 'mob effect predicate view' in group_names:
-        try:
-            from .mob_effect_predicate_corpus import predicates as effect_predicates
-        except ImportError:
-            from mob_effect_predicate_corpus import predicates as effect_predicates
+        from tools.mob_effect_predicate_corpus import predicates as effect_predicates
         fixtures.update(effect_predicates())
-    try:
-        from . import player_food_predicate_corpus as player_food
-    except ImportError:
-        import player_food_predicate_corpus as player_food
+    from tools import player_food_predicate_corpus as player_food
     if player_food.GROUP in group_names:
         fixtures.update(player_food.predicates())
     if 'named smoke predicates' in group_names:
@@ -2864,22 +2862,13 @@ def advancement_reward_fixtures(group_names):
 def function_return_fixtures(group_names):
     functions = {}
     if 'fork function feedback' in group_names:
-        try:
-            from .fork_function_feedback_corpus import functions as fork_functions
-        except ImportError:
-            from fork_function_feedback_corpus import functions as fork_functions
+        from tools.fork_function_feedback_corpus import functions as fork_functions
         functions.update(fork_functions())
     if 'function condition fallthrough' in group_names:
-        try:
-            from .function_condition_corpus import functions as condition_functions
-        except ImportError:
-            from function_condition_corpus import functions as condition_functions
+        from tools.function_condition_corpus import functions as condition_functions
         functions.update(condition_functions())
     if any(name.startswith('wolf anger ') for name in group_names):
-        try:
-            from .wolf_anger_corpus import functions as anger_functions
-        except ImportError:
-            from wolf_anger_corpus import functions as anger_functions
+        from tools.wolf_anger_corpus import functions as anger_functions
         functions.update(anger_functions())
     if 'macro source type error' in group_names:
         functions.update({'command_macro:apply': '$scoreboard players add #hits macro_error $(amount)\n',
@@ -2986,18 +2975,12 @@ def function_return_feedback():
 
 
 def fork_function_feedback_cases():
-    try:
-        from .fork_function_feedback_corpus import cases
-    except ImportError:
-        from fork_function_feedback_corpus import cases
+    from tools.fork_function_feedback_corpus import cases
     return cases(cmd)
 
 
 def function_condition_fallthrough():
-    try:
-        from .function_condition_corpus import conditions
-    except ImportError:
-        from function_condition_corpus import conditions
+    from tools.function_condition_corpus import conditions
     return conditions()
 
 
@@ -3675,10 +3658,7 @@ def shulker_box_empty_items():
 
 
 def shulker_lock_drop_cases():
-    try:
-        from .shulker_lock_drop_corpus import cases
-    except ImportError:
-        from shulker_lock_drop_corpus import cases
+    from tools.shulker_lock_drop_corpus import cases
     return cases(cmd)
 
 
@@ -6567,6 +6547,93 @@ def nautilus_saved_sitting():
 
 
 
+def item_equipment_slot_access():
+    """LivingEntity.createEquipmentSlotAccess: /item refuses a stack in a chest,
+    legs, feet, body or saddle slot unless getEquipmentSlotForItem names that
+    slot, and that is the item's equippable slot only where canUseSlot allows
+    it; the item's allowed_entities are not asked. Pigs and striders take a
+    saddle grown, AbstractHorse grown and tamed (Horse, SkeletonHorse,
+    ZombieHorse and Llama allow every slot, a camel is always tamed), a
+    nautilus grown and tamed, happy ghasts and sulfur cubes a body item grown;
+    a sulfur cube puts a swallowable item in its body whatever its age and
+    its equippable. A player (getSlot 105 and 106) allows every slot (#349)."""
+    owner = 'Owner:[I;1,2,3,4]'
+    # Swallowable stone whose equippable names the saddle.
+    saddle_stone = 'stone[minecraft:equippable={slot:"saddle"}]'
+    cases = [
+        ('pig', 'Age:-24000', 'saddle', 'saddle'),
+        ('pig', '', 'saddle', 'saddle'),
+        ('strider', 'Age:-24000', 'saddle', 'saddle'),
+        ('strider', '', 'saddle', 'saddle'),
+        ('donkey', '', 'saddle', 'saddle'),
+        ('donkey', 'Tame:1b,Age:-24000', 'saddle', 'saddle'),
+        ('donkey', 'Tame:1b', 'saddle', 'saddle'),
+        ('mule', '', 'saddle', 'saddle'),
+        ('camel', '', 'saddle', 'saddle'),
+        ('camel', 'Age:-24000', 'saddle', 'saddle'),
+        ('horse', '', 'saddle', 'saddle'),
+        ('horse', 'Age:-24000', 'saddle', 'saddle'),
+        # getEquipmentSlotForItem asks canUseSlot only, not the saddle's allowed_entities
+        # (#can_equip_saddle, which isEquippableInSlot asks for a click or a dispenser).
+        ('skeleton_horse', 'Age:-24000', 'saddle', 'saddle'),
+        ('zombie_horse', '', 'saddle', 'saddle'),
+        ('llama', '', 'saddle', 'saddle'),
+        ('trader_llama', 'Age:-24000', 'saddle', 'saddle'),
+        ('llama', 'Age:-24000', 'armor.body', 'white_carpet'),
+        ('nautilus', '', 'saddle', 'saddle'),
+        ('nautilus', owner, 'saddle', 'saddle'),
+        ('nautilus', owner, 'armor.body', 'iron_nautilus_armor'),
+        ('happy_ghast', 'Age:-24000', 'armor.body', 'white_harness'),
+        ('happy_ghast', '', 'armor.body', 'white_harness'),
+        ('sulfur_cube', 'Age:-24000', 'armor.body', 'wolf_armor'),
+        ('sulfur_cube', '', 'armor.body', 'wolf_armor'),
+        ('sulfur_cube', 'Age:-24000', 'armor.body', 'stone'),
+        ('sulfur_cube', '', 'saddle', 'stone'),
+        ('sulfur_cube', '', 'saddle', 'saddle'),
+        ('zombie', '', 'armor.chest', 'stone'),
+        ('zombie', '', 'armor.chest', 'iron_chestplate'),
+        ('zombie', '', 'saddle', 'saddle'),
+        ('sulfur_cube', '', 'saddle', saddle_stone),
+        ('zombie', '', 'saddle', saddle_stone),
+    ]
+    ops = [*setup('/gamemode creative', '/clear @s')]
+    for n, (kind, nbt, slot, item) in enumerate(cases):
+        tag = f'slot_access_{n}'
+        extra = f',{nbt}' if nbt else ''
+        # Ten to a row, all within the chunks both servers load.
+        ops += setup(f'/summon minecraft:{kind} {4.5 + 3 * (n % 10)} 210 {40.5 + 3 * (n // 10)} '
+                     f'{{NoAI:1b,NoGravity:1b,Silent:1b,Tags:["{tag}"]{extra}}}')
+        ops += [
+            cmd(f'/item replace entity @e[tag={tag},limit=1] {slot} with minecraft:{item}'),
+            cmd(f'/execute if items entity @e[tag={tag},limit=1] {slot} *'),
+        ]
+    # A copy from a source asks the same predicate.
+    ops += [
+        cmd('/item replace entity @s weapon.mainhand with minecraft:saddle'),
+        cmd('/item replace entity @e[tag=slot_access_0,limit=1] saddle from entity @s weapon.mainhand'),
+        cmd('/item replace entity @e[tag=slot_access_1,limit=1] saddle from entity @s weapon.mainhand'),
+        cmd('/execute if items entity @e[tag=slot_access_0,limit=1] saddle *'),
+    ]
+    for slot, item in [('armor.body', 'stone'), ('saddle', 'stone'), ('armor.body', 'saddle'),
+                       ('saddle', 'wolf_armor'), ('armor.body', 'wolf_armor'),
+                       ('saddle', 'saddle'), ('armor.body', 'stone')]:
+        ops += [
+            cmd(f'/item replace entity @s {slot} with minecraft:{item}'),
+            cmd(f'/execute if items entity @s {slot} minecraft:{item}'),
+        ]
+    ops += [
+        # The refused stone left the wolf armour in place.
+        cmd('/execute if items entity @s armor.body minecraft:wolf_armor'),
+        cmd('/item replace entity @s armor.body with minecraft:air'),
+        cmd('/item replace entity @s saddle with minecraft:air'),
+        *setup('/clear @s',
+               *[SHRINK_SULFUR_CUBES.format(f'@e[tag=slot_access_{n},type=minecraft:sulfur_cube]')
+                 for n, case in enumerate(cases) if case[0] == 'sulfur_cube'],
+               *[f'/kill @e[tag=slot_access_{n}]' for n in range(len(cases))]),
+    ]
+    return ops
+
+
 def zombie_nautilus_ignored_age():
     """Ignored zombie-nautilus age keys must not survive raw NBT (#9082).
 
@@ -6647,34 +6714,22 @@ def zombie_nautilus_ignored_age():
 
 
 def boat_passenger_tree_cases(original_full=False):
-    try:
-        from .boat_passenger_tree_corpus import cases
-    except ImportError:
-        from boat_passenger_tree_corpus import cases
+    from tools.boat_passenger_tree_corpus import cases
     return cases(cmd, original_full)
 
 
 def effective_component_presence_cases():
-    try:
-        from .effective_component_presence_corpus import cases
-    except ImportError:
-        from effective_component_presence_corpus import cases
+    from tools.effective_component_presence_corpus import cases
     return cases(cmd)
 
 
 def jukebox_saved_clock_cases():
-    try:
-        from .jukebox_saved_clock_corpus import cases
-    except ImportError:
-        from jukebox_saved_clock_corpus import cases
+    from tools.jukebox_saved_clock_corpus import cases
     return cases(cmd)
 
 
 def item_count_predicate_cases():
-    try:
-        from .item_count_predicate_corpus import cases
-    except ImportError:
-        from item_count_predicate_corpus import cases
+    from tools.item_count_predicate_corpus import cases
     return cases(cmd)
 
 
@@ -7042,10 +7097,7 @@ def advancement_loot_fixtures(group_names):
         tables['parity:pack_loot'] = {'type': 'minecraft:chest', 'pools': [{'rolls': 1, 'entries': [
             {'type': 'minecraft:item', 'name': 'minecraft:emerald',
              'modifier': {'type': 'minecraft:set_count', 'count': 3}}]}]}
-    try:
-        from . import player_food_predicate_corpus as player_food
-    except ImportError:
-        import player_food_predicate_corpus as player_food
+    from tools import player_food_predicate_corpus as player_food
     if player_food.GROUP in group_names:
         advancements.update(player_food.advancements())
     return advancements, tables
@@ -7372,18 +7424,12 @@ def advancement_reward_functions():
 
 
 def moving_piston_presentation_diagnostic():
-    try:
-        from .moving_piston_data_corpus import moving_piston_presentation
-    except ImportError:
-        from moving_piston_data_corpus import moving_piston_presentation
+    from tools.moving_piston_data_corpus import moving_piston_presentation
     return moving_piston_presentation(cmd, setup)
 
 
 def piston_mob_bounce():
-    try:
-        from .piston_bounce_corpus import piston_bounce
-    except ImportError:
-        from piston_bounce_corpus import piston_bounce
+    from tools.piston_bounce_corpus import piston_bounce
     return piston_bounce(cmd, setup)
 
 
@@ -9396,106 +9442,38 @@ def summon_lightning_bolt_nbt():
 
 
 def groups():
-    try:
-        from .spectral_duration_corpus import cases as spectral_saved_duration
-    except ImportError:
-        from spectral_duration_corpus import cases as spectral_saved_duration
-    try:
-        from .item_health_load_corpus import cases as item_health_load
-    except ImportError:
-        from item_health_load_corpus import cases as item_health_load
-    try:
-        from .vehicle_kill_corpus import vehicle_kill_contents
-    except ImportError:
-        from vehicle_kill_corpus import vehicle_kill_contents
-    try:
-        from .vehicle_container_corpus import vehicle_containers
-        from .boat_loot_corpus import boat_loot
-    except ImportError:
-        from vehicle_container_corpus import vehicle_containers
-        from boat_loot_corpus import boat_loot
-    try:
-        from .vehicle_boolean_corpus import other_entity_boolean_flags, vehicle_boolean_flags
-    except ImportError:
-        from vehicle_boolean_corpus import other_entity_boolean_flags, vehicle_boolean_flags
-    try:
-        from .data_literal_corpus import storage_literals
-    except ImportError:
-        from data_literal_corpus import storage_literals
-    try:
-        from .craft_map_take_corpus import cases as craft_map_takes
-    except ImportError:
-        from craft_map_take_corpus import cases as craft_map_takes
-    try:
-        from .potion_effect_icon_corpus import cases as potion_effect_icons
-    except ImportError:
-        from potion_effect_icon_corpus import cases as potion_effect_icons
-    try:
-        from .trader_llama_delay_corpus import llama_delay
-    except ImportError:
-        from trader_llama_delay_corpus import llama_delay
-    try:
-        from .guest_close_event_corpus import cases as guest_close_events
-    except ImportError:
-        from guest_close_event_corpus import cases as guest_close_events
-    try:
-        from .pot_hopper_corpus import cases as pot_hopper_cases
-    except ImportError:
-        from pot_hopper_corpus import cases as pot_hopper_cases
-    try:
-        from .transmute_patch_corpus import cases as transmute_patches
-    except ImportError:
-        from transmute_patch_corpus import cases as transmute_patches
-    try:
-        from .mob_effect_predicate_corpus import cases as mob_effect_predicates
-    except ImportError:
-        from mob_effect_predicate_corpus import cases as mob_effect_predicates
-    try:
-        from .fill_block_nbt_corpus import fill_block_nbt
-    except ImportError:
-        from fill_block_nbt_corpus import fill_block_nbt
-    try:
-        from .seed_sync_corpus import cases as seed_sync_proof
-    except ImportError:
-        from seed_sync_corpus import cases as seed_sync_proof
-    try:
-        from .mob_name_predicate_corpus import cases as mob_name_predicates
-    except ImportError:
-        from mob_name_predicate_corpus import cases as mob_name_predicates
-    try:
-        from . import player_food_predicate_corpus as player_food
-    except ImportError:
-        import player_food_predicate_corpus as player_food
-    try:
-        from .frame_map_corpus import frame_maps, treasure_map_copies
-        from .allay_damage_corpus import allay_player_damage
-        from .wolf_anger_corpus import groups as wolf_anger_groups
-        from .allay_healing_corpus import allay_healing
-        from .loaded_cloud_corpus import loaded_clouds
-        from .moving_piston_data_corpus import moving_piston_data
-        from .carpet_farm_corpus import carpet_farms
-        from .passenger_teleport_corpus import passenger_teleports
-        from .gateway_passenger_corpus import gateway_passengers
-        from .gateway_item_motion_corpus import gateway_item_motion
-        from .item_honey_bounce_corpus import item_honey_bounce
-        from .item_merge_corpus import stack_limit_merges
-        from .conduit_table_entity_corpus import conduit_table_entities
-        from .first_tick_lava_burn_corpus import GROUP as FIRST_TICK_LAVA_BURN, first_tick_lava_burn
-    except ImportError:
-        from frame_map_corpus import frame_maps, treasure_map_copies
-        from allay_damage_corpus import allay_player_damage
-        from wolf_anger_corpus import groups as wolf_anger_groups
-        from allay_healing_corpus import allay_healing
-        from loaded_cloud_corpus import loaded_clouds
-        from moving_piston_data_corpus import moving_piston_data
-        from carpet_farm_corpus import carpet_farms
-        from passenger_teleport_corpus import passenger_teleports
-        from gateway_passenger_corpus import gateway_passengers
-        from gateway_item_motion_corpus import gateway_item_motion
-        from item_honey_bounce_corpus import item_honey_bounce
-        from item_merge_corpus import stack_limit_merges
-        from conduit_table_entity_corpus import conduit_table_entities
-        from first_tick_lava_burn_corpus import GROUP as FIRST_TICK_LAVA_BURN, first_tick_lava_burn
+    from tools.spectral_duration_corpus import cases as spectral_saved_duration
+    from tools.item_health_load_corpus import cases as item_health_load
+    from tools.vehicle_kill_corpus import vehicle_kill_contents
+    from tools.vehicle_container_corpus import vehicle_containers
+    from tools.boat_loot_corpus import boat_loot
+    from tools.vehicle_boolean_corpus import other_entity_boolean_flags, vehicle_boolean_flags
+    from tools.data_literal_corpus import storage_literals
+    from tools.craft_map_take_corpus import cases as craft_map_takes
+    from tools.potion_effect_icon_corpus import cases as potion_effect_icons
+    from tools.trader_llama_delay_corpus import llama_delay
+    from tools.guest_close_event_corpus import cases as guest_close_events
+    from tools.pot_hopper_corpus import cases as pot_hopper_cases
+    from tools.transmute_patch_corpus import cases as transmute_patches
+    from tools.mob_effect_predicate_corpus import cases as mob_effect_predicates
+    from tools.fill_block_nbt_corpus import fill_block_nbt
+    from tools.seed_sync_corpus import cases as seed_sync_proof
+    from tools.mob_name_predicate_corpus import cases as mob_name_predicates
+    from tools import player_food_predicate_corpus as player_food
+    from tools.frame_map_corpus import frame_maps, treasure_map_copies
+    from tools.allay_damage_corpus import allay_player_damage
+    from tools.wolf_anger_corpus import groups as wolf_anger_groups
+    from tools.allay_healing_corpus import allay_healing
+    from tools.loaded_cloud_corpus import loaded_clouds
+    from tools.moving_piston_data_corpus import moving_piston_data
+    from tools.carpet_farm_corpus import carpet_farms
+    from tools.passenger_teleport_corpus import passenger_teleports
+    from tools.gateway_passenger_corpus import gateway_passengers
+    from tools.gateway_item_motion_corpus import gateway_item_motion
+    from tools.item_honey_bounce_corpus import item_honey_bounce
+    from tools.item_merge_corpus import stack_limit_merges
+    from tools.conduit_table_entity_corpus import conduit_table_entities
+    from tools.first_tick_lava_burn_corpus import GROUP as FIRST_TICK_LAVA_BURN, first_tick_lava_burn
     result = [
         ('setup', group_setup()),
         ('guest container close event', guest_close_events()),
@@ -9558,6 +9536,7 @@ def groups():
         ('client commands', client_commands()),
         ('game state', game_state()),
         ('player state', player_state()),
+        ('item equipment slot access', item_equipment_slot_access()),
         ('experience level boundaries', experience_level_boundaries()),
         ('blocks and border', world_blocks()),
         ('setblock destroy air', setblock_destroy_air()),

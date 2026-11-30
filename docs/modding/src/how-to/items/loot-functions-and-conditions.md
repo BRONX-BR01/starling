@@ -195,9 +195,11 @@ standard operation; `copy_components`, `copy_custom_data`, `copy_state` and
 ## Reading tags
 
 `LootTypeContext::tags() -> &dyn Tags` gives either codec a read-only view of the
-current evaluator's merged tags. Resolve a tag's `Identifier` with `context.tags().key(&id)`
-and use the resulting `TagKey` with `is_in_tag(item, tag)` to check item membership.
-A retained key keeps its identity across reloads; its members come from the current tables.
+current evaluator's merged tags. Resolve a tag's `Identifier` with `context.tags().key(&id)`,
+bind it to the target registry with `.typed()`, and pass the resulting typed `TagKey<K>`
+to `is_in_tag(item, tag)` or the typed membership methods below (or pass a built-in
+constant from `mod_api::tags::c::*` directly). A retained key keeps its identity across
+reloads; its members come from the current tables.
 
 ```rust,ignore
 fn test(&self, context: &mut dyn mod_api::LootTypeContext) -> Result<bool, String> {
@@ -221,6 +223,9 @@ fn test(&self, context: &mut dyn mod_api::LootTypeContext) -> Result<bool, Strin
   item tags, including empty tags. Both return identifiers without resolving keys. Each call
   scans every bound item tag and builds a new list, so keep them out of per-tick and
   per-entity hooks; for one known tag, `is_in_tag` is a single lookup.
+- `registry_tag_names(&registry)` lists every bound tag name of any registry
+  (`listTagIds`); in a loot callback only `minecraft:item` has names, and any other registry
+  returns `None`. On a host it covers the vanilla, client-synced and custom registries.
 
 Neither callback can edit tags or access a mutable host. Evaluating a type without a
 registered codec does not copy a tag snapshot.

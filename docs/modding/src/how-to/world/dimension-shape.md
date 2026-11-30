@@ -124,7 +124,7 @@ There is no portal to a registered level. A mod sends an entity there with
 as `Entity.teleport` with a portal's transition. It works for a player, a mob, a boat, a minecart
 (a vehicle takes its passengers along), an item, a primed TNT, an experience orb, an arrow, a
 trident, a firework and the thrown items and fireballs a chunk saves. The entity keeps its motion;
-set it first with `entity.set_velocity` to stop or turn it.
+set it first with `entity.set_delta_movement` to stop or turn it.
 
 Bind a [server command](../entities/server-commands.md) in `Hooks::register_commands`.
 This executor accepts a player source and returns `Ok(1)` when the move is queued:
@@ -151,14 +151,18 @@ ground first, or place one.
 
 ## Sea level
 
-`level.sea_level(host)` reads `Level.getSeaLevel`: 63 in the Overworld, 32 in the Nether, 0 in the End. For a level of
-the noise generator it is the `sea_level` of its noise settings, a data pack's too when it replaces them. A level
-of a chunk generator the mod wrote has no noise settings to read: set `DimensionSettings::sea_level` to give it one
-(a level of the noise generator keeps its noise settings'), else it is 63 (-63 for a superflat generator). It is the sea
-level the game uses for the level: mob spawning and behaviour (drowned, turtles, phantoms), rain and snow, and maps.
-Terrain and aquifers are built with the generator's own sea level, which for a noise level is the noise settings' and
-which `DimensionSettings::sea_level` never changes: it only gives `level.sea_level(host)` a value for a generator that has
-none, so it does not move where the water is.
+`level.sea_level(host)` reads `Level.getSeaLevel`: 63 in the Overworld, 32 in the Nether, 0 in the End. The winning
+generator decides it. For a level of the noise generator it is the `sea_level` of its noise settings, a data pack's
+too when it replaces them. A superflat generator's sea level is -63 (`FlatLevelSource.getSeaLevel`), whatever noise
+settings the stem names or a pack replaces: those do not apply to a flat stem. A level of a chunk generator the mod
+wrote has no noise settings to read: set `DimensionSettings::sea_level` to give it one (a level of the noise
+generator keeps its noise settings'), else it is 63. `DimensionSettings::sea_level` also wins for a superflat level,
+where it changes the value the level reports; the flat generator still fills its configured layers.
+
+The reported value is the one the game uses for the level: mob spawning and behaviour (drowned, turtles, phantoms),
+rain and snow, and maps. Terrain and aquifers are built with the generator's own sea level: the noise settings' for a
+noise level, and -63 for superflat even when `DimensionSettings::sea_level` reports another value, so it does not move
+where the water is.
 
 ## Day clocks
 
@@ -189,6 +193,12 @@ clock moves to the morning instead; `new_time` is that morning, read only.
 Before any of that, `sleep_skip_night` is asked once each tick that enough players have slept, with the
 `players_sleeping_percentage` rule and how many players sleep and count. Canceling it keeps the night for that tick:
 the clock does not move, nobody is woken and the rain goes on, and `sleep_finished_time` is not asked.
+
+How many is enough is `sleepers_needed`'s: it arrives with vanilla's count (the rule's share of the players that
+count, rounded up, at least 1) and a listener may set its own for the level and tick. The night-skip check and the
+"n/m players sleeping" line both use the answer; below 1 counts as 1.
+
+`sleep_status_announce` is asked when the game is about to show everyone the action-bar line "n/m players sleeping" or "Sleeping through this night". It sees the counts and the needed number, may replace `line`, and canceling it sends nobody the line; who sleeps and when the night skips do not change.
 
 ## Which level a hook is in
 
@@ -428,6 +438,18 @@ the level's `min_y` and `height`, and borrowed immutable `metadata()`. Resolve `
 `state_with` to construct API-owned `BlockState`s before the terrain-writing loop, never once per
 placed block. `set_block` skips a position outside the chunk or build height and answers whether
 it wrote. The chunk starts as air; invalid state ordinals are refused rather than written.
+
+`set_block_entity_nbt(nbt)` is vanilla's `ChunkAccess.setBlockEntityNbt`: a block entity's data
+from generation on, such as a chest's `LootTable` and `LootTableSeed`, at the block the tag's `x`,
+`y` and `z` name. It waits as the chunk's pending data and becomes the block's block entity before
+the chunk first loads, as a structure's chest does; data with no `id`, or for a block that has no
+block entity by then, is dropped.
+
+`create_biomes(chunk)` is vanilla's `ChunkGenerator.createBiomes`, run at the biome step before the
+terrain: `chunk.fill_biomes_from_noise(&mut |[qx, qy, qz]| ...)` gives each 4×4×4 cell the
+`BiomeKey` its quart position resolves to, as `ChunkAccess.fillBiomesFromNoise` does. The chunk
+keeps those biomes; structure placement and carvers still ask the level stem's biome source, as in
+vanilla. A generator that does not answer keeps the source's biomes.
 
 By default the generator gives terrain only: the level has no surface, carvers, structures or
 features, and its biomes come from the level stem's biome source. It does not need

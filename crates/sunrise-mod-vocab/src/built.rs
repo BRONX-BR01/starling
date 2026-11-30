@@ -4,7 +4,7 @@ use super::*;
 #[derive(sunrise_mod_api_macros::Wire)]
 pub struct ToolUse {
     pub player: Option<u32>,
-    pub hand: crate::client::first_person::Hand,
+    pub hand: crate::Hand,
     pub pos: [i32; 3],
     pub face: [i32; 3],
     pub click: [f64; 3],
@@ -384,6 +384,7 @@ pub struct SoundPlay {
     pub attenuation: super::SoundAttenuation,
     pub relative: bool,
     pub effects: super::SoundEffects,
+    pub seed: Option<i64>,
 }
 impl From<SoundPlay> for super::SoundPlay {
     fn from(v: SoundPlay) -> Self {
@@ -398,6 +399,7 @@ impl From<SoundPlay> for super::SoundPlay {
             attenuation,
             relative,
             effects,
+            seed,
         } = v;
         Self {
             identifier,
@@ -410,6 +412,7 @@ impl From<SoundPlay> for super::SoundPlay {
             attenuation,
             relative,
             effects,
+            seed,
         }
     }
 }
@@ -445,12 +448,17 @@ pub struct EntityRenderState {
     pub age: f32,
     pub yaw: f32,
     pub pitch: f32,
+    pub position: [f64; 3],
+    pub size: [f32; 2],
+    pub eye_height: f32,
+    pub distance_to_camera_sq: f64,
     pub living: Option<super::LivingRenderState>,
     pub tnt_fuse: Option<f32>,
     pub orb_value: Option<i32>,
     pub painting: Option<PaintingRenderState>,
     pub item_frame: Option<ItemFrameRenderState>,
     pub attachments: Option<super::EntityRenderAttachments>,
+    pub equipment: Option<Box<[Option<crate::ItemStack>; 4]>>,
 }
 impl From<EntityRenderState> for super::EntityRenderState {
     fn from(v: EntityRenderState) -> Self {
@@ -460,12 +468,17 @@ impl From<EntityRenderState> for super::EntityRenderState {
             age,
             yaw,
             pitch,
+            position,
+            size,
+            eye_height,
+            distance_to_camera_sq,
             living,
             tnt_fuse,
             orb_value,
             painting,
             item_frame,
             attachments,
+            equipment,
         } = v;
         Self {
             id,
@@ -473,12 +486,18 @@ impl From<EntityRenderState> for super::EntityRenderState {
             age,
             yaw,
             pitch,
+            position,
+            size,
+            eye_height,
+            distance_to_camera_sq,
             living,
             tnt_fuse,
             orb_value,
             painting: painting.map(Into::into),
             item_frame: item_frame.map(Into::into),
             attachments,
+            render_data: crate::RenderStateData::default(),
+            equipment,
         }
     }
 }

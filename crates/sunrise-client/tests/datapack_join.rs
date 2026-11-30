@@ -74,6 +74,7 @@ fn candidate(power: i64) -> DatapackCandidate {
             "data/addon/example/spell/fire.json".to_owned(),
             vec![("pack".to_owned(), file)],
         )],
+        &mut mod_api::__private::NoVanillaValueDecoder,
     )
     .unwrap()
 }
@@ -169,6 +170,7 @@ impl Host {
             collision: None,
             border: &sunrise_client::worldborder::WorldBorder::default(),
             streaming: None,
+            ticking: None,
         };
         for event in self.hub.tick(&mut ctx) {
             if let HostEvent::Joined(conn, _) = event {
@@ -217,6 +219,7 @@ fn connect(port: u16, name: &str, data: &Arc<ItemData>) -> Session {
         Arc::new(Default::default()),
         Arc::clone(data),
         Arc::default(),
+        Default::default(),
     )
 }
 
@@ -503,6 +506,7 @@ fn an_incomplete_configuration_snapshot_refuses_finish_after_earlier_replies() {
         Arc::new(sunrise_protocol::text::Language::new()),
         data,
         Arc::default(),
+        Default::default(),
     );
     let mut server = Connection::local(server);
     server

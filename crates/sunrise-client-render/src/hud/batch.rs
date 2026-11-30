@@ -11,6 +11,10 @@ pub struct HudVertex {
     /// The `GLINT_TEXTURING` UV into the repeating glint texture, unused
     /// unless `uv.x >= 2`.
     pub glint_uv: [f32; 2],
+    /// Optional explicit packed lightmap coordinates and alpha-cutoff flags for special item
+    /// submissions (`0` for normal HUD draws): bit 24 enables frame lightmap sampling (bits
+    /// `0..8` = block byte, bits `8..16` = sky byte), bit 25 selects `0.1` item alpha cutoff.
+    pub light: u32,
     /// 1 for the GUI's text (`RenderPipelines.GUI_TEXT`), which a resource
     /// pack's text shader draws when it has one.
     pub text: u32,
@@ -98,9 +102,9 @@ pub struct HudBatch {
     viewport: [u32; 2],
     /// Glyph pixels to upload into the atlas before drawing.
     pub patches: Vec<crate::font::Patch>,
-    /// Client mods' dynamic textures to upload into their atlas slots before drawing, sharing
-    /// the pixels the game keeps of them.
-    pub image_patches: Vec<dynamic_textures::ImagePatch>,
+    /// The changes to client mods' dynamic textures, applied in order before drawing. Never
+    /// rolled back: a change a refused draw would have followed was still made.
+    pub dynamic_commands: Vec<dynamic_textures::Command>,
     /// Vertex ranges with another blend or depth/scissor state, in order.
     pub blends: Vec<(Range<u32>, Blend)>,
     /// Disjoint, ordered vertex ranges with a screen-space scissor in GUI pixels.
@@ -109,8 +113,6 @@ pub struct HudBatch {
     pub end_portal: EndPortalFill,
     /// `options.glintStrength` for the glint pass (`GlintAlpha`).
     pub glint_alpha: f32,
-    /// PvP & HUD's glint colour (`pvp::Tweaks::glint_texel`), 0 for vanilla's.
-    pub glint_colour: u32,
     /// A resource pack text shader's `GameTime`: the day's fraction
     /// (`gameTime % 24000` and the partial tick, over 24000).
     pub game_time: f32,
@@ -123,7 +125,6 @@ struct HudTail {
     vertices: usize,
     pictures: usize,
     patches: usize,
-    image_patches: usize,
     inline_profiles: usize,
     blends: usize,
     last_blend: Option<(std::ops::Range<u32>, Blend)>,
@@ -143,7 +144,6 @@ impl Drop for HudDrawRollback<'_> {
         self.batch.truncate_vertices(tail.vertices);
         self.batch.pictures.truncate(tail.pictures);
         self.batch.patches.truncate(tail.patches);
-        self.batch.image_patches.truncate(tail.image_patches);
         self.batch.inline_profiles.truncate(tail.inline_profiles);
         self.batch.blends.truncate(tail.blends);
         // `blend_since` can extend the preceding run instead of appending a new one.
@@ -189,6 +189,8 @@ impl HudPaintCheckpoint {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Blend {
     Picture(u64),
+    /// A run sampling the dynamic texture with this handle (`dynamic_textures::Command`).
+    Dynamic(u64),
     /// A run sampling a separately stitched registered atlas page.
     AtlasPage(usize, AtlasBlend),
     /// `BlendFunction.TRANSLUCENT`.
@@ -212,6 +214,9 @@ pub enum Blend {
     /// An OptiFine CIT glint layer (`cit_glint`), blended as entry `n` of
     /// `GlintTextures::blends` says.
     CitGlint(u8),
+    /// Alpha blending of [`HudBatch::quad_tiled`] quads: one sprite of the atlas repeated across
+    /// each quad by the shader, so the geometry doesn't grow with the repeats.
+    Tiled,
 }
 impl Blend {
     pub(super) fn scissor(self) -> Option<[u32; 4]> {
@@ -222,14 +227,6 @@ impl Blend {
     }
 }
 
-/// The backend scissor, intersected with its viewport in device pixels.
-pub(super) fn hud_scissor(clip: [u32; 4], size: [u32; 2], zoom: f32) -> Option<[u32; 4]> {
-    let [x, y, w, h] = clip.map(|v| (v as f32 * zoom) as u32);
-    let (x, y) = (x.min(size[0]), y.min(size[1]));
-    let (w, h) = (w.min(size[0] - x), h.min(size[1] - y));
-    (w != 0 && h != 0).then_some([x, y, w, h])
-}
-
 /// The 2D sampling pipelines that can draw a registered atlas's sprite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AtlasBlend {
@@ -237,6 +234,8 @@ pub enum AtlasBlend {
     Invert,
     Additive,
     Vignette,
+    /// [`Blend::Tiled`] on the page.
+    Tiled,
 }
 
 /// What a `Blend::EndPortal` fill samples: the atlas rects (u0, v0, width,
@@ -263,12 +262,11 @@ impl HudBatch {
             height: gui.size[1] as f32,
             viewport: window,
             patches: Vec::new(),
-            image_patches: Vec::new(),
+            dynamic_commands: Vec::new(),
             blends: Vec::new(),
             scissors: SmallVec::new(),
             end_portal: EndPortalFill::default(),
             glint_alpha: 0.75,
-            glint_colour: 0,
             game_time: 0.0,
             blur_at: 0,
             inline_profiles: Vec::new(),
@@ -305,7 +303,6 @@ impl HudBatch {
             vertices: self.vertices.len(),
             pictures: self.pictures.len(),
             patches: self.patches.len(),
-            image_patches: self.image_patches.len(),
             inline_profiles: self.inline_profiles.len(),
             blends: self.blends.len(),
             last_blend: self.blends.last().cloned(),
@@ -418,6 +415,10 @@ impl HudBatch {
         )
     }
     pub fn quad(&mut self, p: [[f32; 2]; 4], uv: [[f32; 2]; 4], color: u32) {
+        self.quad_lit(p, uv, color, 0);
+    }
+    /// [`Self::quad`] carrying an explicit [`HudVertex::light`] word for lightmapped GUI items.
+    pub fn quad_lit(&mut self, p: [[f32; 2]; 4], uv: [[f32; 2]; 4], color: u32, light: u32) {
         for i in [0, 1, 2, 0, 2, 3] {
             self.vertices.push(HudVertex {
                 pos: p[i],
@@ -425,6 +426,35 @@ impl HudBatch {
                 color,
                 depth: 0.0,
                 glint_uv: [0.0, 0.0],
+                light,
+                text: 0,
+            });
+        }
+    }
+    /// A quad over which the shader repeats `sprite` (drawn by [`Blend::Tiled`] or
+    /// [`AtlasBlend::Tiled`]): `repeats` is each corner's place on the repeating grid, in
+    /// repeats of the sprite (`[1.5, 0.0]` is half way across the second), and every pixel
+    /// samples the sprite's texel at that place of its own centre, as one quad per repeat would.
+    /// The quad's vertices carry the sprite's atlas origin in `glint_uv` and its atlas extent in
+    /// `light` (two non-negative `f16`, width in the low half), which the shader's wrap decodes
+    /// with integer arithmetic, as GLSL 330 has no `unpackHalf2x16`.
+    pub fn quad_tiled(
+        &mut self,
+        p: [[f32; 2]; 4],
+        repeats: [[f32; 2]; 4],
+        sprite: &Rect,
+        color: u32,
+    ) {
+        let bits = |v: f32| u32::from(half::f16::from_f32(v).to_bits());
+        let extent = bits(sprite.u1 - sprite.u0) | (bits(sprite.v1 - sprite.v0) << 16);
+        for i in [0, 1, 2, 0, 2, 3] {
+            self.vertices.push(HudVertex {
+                pos: p[i],
+                uv: repeats[i],
+                color,
+                depth: 0.0,
+                glint_uv: [sprite.u0, sprite.v0],
+                light: extent,
                 text: 0,
             });
         }
@@ -445,11 +475,16 @@ impl HudBatch {
                 color,
                 depth: 0.0,
                 glint_uv: glint_uv[i],
+                light: 0,
                 text: 0,
             });
         }
     }
     pub fn quad_3d(&mut self, p: [[f32; 3]; 4], uv: [[f32; 2]; 4], color: u32) {
+        self.quad_3d_lit(p, uv, color, 0);
+    }
+    /// [`Self::quad_3d`] carrying an explicit [`HudVertex::light`] word for lightmapped GUI items.
+    pub fn quad_3d_lit(&mut self, p: [[f32; 3]; 4], uv: [[f32; 2]; 4], color: u32, light: u32) {
         for i in [0, 1, 2, 0, 2, 3] {
             self.vertices.push(HudVertex {
                 pos: [p[i][0], p[i][1]],
@@ -457,6 +492,7 @@ impl HudBatch {
                 color,
                 depth: p[i][2],
                 glint_uv: [0.0, 0.0],
+                light,
                 text: 0,
             });
         }
@@ -481,6 +517,7 @@ impl HudBatch {
                 color: u32::MAX,
                 depth: p[i][2],
                 glint_uv: glint_uv[i],
+                light: 0,
                 text: 0,
             });
         }
@@ -662,6 +699,50 @@ impl HudBatch {
         }
     }
 
+    /// Cut the triangles drawn since `start` to `[x0, y0, x1, y1]` (GUI pixels): a triangle
+    /// inside stays as it is, one outside goes, one across an edge is clipped with every
+    /// attribute interpolated. Unlike [`Self::clip_since`] it changes the geometry, so a pose
+    /// applied afterwards (a rotated canvas) carries the crop with it. The draw runs that
+    /// begin at or after `start` follow their triangles; call it before any scissor covers
+    /// them.
+    pub fn crop_since(&mut self, start: usize, rect: [f32; 4]) {
+        let [x0, y0, x1, y1] = rect;
+        let tail = self.vertices.split_off(start);
+        let (triangles, rest) = tail.as_chunks::<3>();
+        // The vertex count after each source triangle.
+        let mut after = Vec::with_capacity(triangles.len() + 1);
+        after.push(start as u32);
+        for triangle in triangles {
+            let inside = triangle.iter().all(|v| {
+                let [x, y] = v.pos;
+                x >= x0 && x <= x1 && y >= y0 && y <= y1
+            });
+            if inside {
+                self.vertices.extend_from_slice(triangle);
+            } else {
+                let poly = clip_triangle(triangle, rect);
+                for i in 1..poly.len().saturating_sub(1) {
+                    let piece = [poly[0], poly[i], poly[i + 1]];
+                    if triangle_area(&piece) != 0.0 {
+                        self.vertices.extend_from_slice(&piece);
+                    }
+                }
+            }
+            after.push(self.vertices.len() as u32);
+        }
+        self.vertices.extend_from_slice(rest);
+        let moved = |old: u32| {
+            let offset = old as usize - start;
+            let whole = (offset / 3).min(triangles.len());
+            after[whole] + (offset - whole * 3) as u32
+        };
+        for (range, _) in &mut self.blends {
+            if range.start as usize >= start {
+                *range = moved(range.start)..moved(range.end);
+            }
+        }
+    }
+
     /// The intervals of a draw run in order, including any unscissored gaps.
     pub fn scissors_in(
         &self,
@@ -687,6 +768,35 @@ impl HudBatch {
             let range = at..end;
             at = end;
             Some((range, clip))
+        })
+    }
+
+    /// The nonempty draws within one blend run, with their physical `[x, y, w, h]` scissors.
+    pub(super) fn scissored_intervals(
+        &self,
+        vertices: Range<u32>,
+        blend: Blend,
+        size: [u32; 2],
+        zoom: f32,
+    ) -> impl Iterator<Item = (Range<u32>, [u32; 4])> + '_ {
+        let [x0, y0, x1, y1] = blend.scissor().map_or([0, 0, size[0], size[1]], |clip| {
+            let [x, y, w, h] = clip.map(|v| (v as f32 * zoom) as u32);
+            [
+                x.min(size[0]),
+                y.min(size[1]),
+                x.saturating_add(w).min(size[0]),
+                y.saturating_add(h).min(size[1]),
+            ]
+        });
+        let scale = self.scale * zoom;
+        self.scissors_in(vertices).filter_map(move |(range, clip)| {
+            let [l, t, r, b] = clip.map_or([x0, y0, x1, y1], |rect| {
+                // Fractional clips select pixels by their centres; integer GUI edges
+                // at vanilla's integer scale already fall on device pixel boundaries.
+                let [l, t, r, b] = rect.map(|v| (v * scale - 0.5).ceil() as u32);
+                [l.max(x0), t.max(y0), r.min(x1), b.min(y1)]
+            });
+            (l < r && t < b).then(|| (range, [l, t, r - l, b - t]))
         })
     }
 
@@ -788,6 +898,7 @@ impl HudBatch {
                 color: c[i],
                 depth: 0.0,
                 glint_uv: [0.0, 0.0],
+                light: 0,
                 text: 0,
             });
         }
@@ -804,7 +915,7 @@ impl HudBatch {
         use crate::text::InlineObject;
         match object {
             InlineObject::Player { profile, hat, .. } => {
-                let id = crate::skins::parse_profile(profile).id;
+                let id = crate::skins::partial_profile_id(profile);
                 let name = inline_profile_name(profile);
                 let by_id = atlas.object_skins.get(&format!("id:{id:032x}"));
                 let by_name = name.and_then(|name| {
@@ -843,6 +954,17 @@ impl HudBatch {
                         tint,
                     );
                 }
+            }
+            InlineObject::Dynamic { handle, size, .. } => {
+                let side = crate::font::INLINE_OBJECT_SIZE;
+                self.dynamic_texture(
+                    *handle,
+                    *size,
+                    [x, y, side, side],
+                    [0.0, 0.0],
+                    [[1, 1], [1, 1]],
+                    tint,
+                );
             }
             InlineObject::Atlas { .. } => {
                 if let Some(rect) = atlas.inline_object_sprite(object) {
@@ -907,15 +1029,10 @@ impl HudBatch {
             bounds[2] = bounds[2].max(x);
             bounds[3] = bounds[3].max(y);
         };
-        for (range, blend) in self.runs_in(start as u32..self.vertices.len() as u32) {
-            let [x, y, w, h] = if let Some(clip) = blend.scissor() {
-                let Some(scissor) = hud_scissor(clip, self.viewport, 1.0) else {
-                    continue;
-                };
-                scissor
-            } else {
-                [0, 0, self.viewport[0], self.viewport[1]]
-            };
+        let intervals = self
+            .runs_in(start as u32..self.vertices.len() as u32)
+            .flat_map(|(range, blend)| self.scissored_intervals(range, blend, self.viewport, 1.0));
+        for (range, [x, y, w, h]) in intervals {
             let [x0, y0, x1, y1] = [x, y, x + w, y + h].map(|v| v as f32 / self.scale);
             let vertices = &self.vertices[range.start as usize..range.end as usize];
             for triangle in vertices.as_chunks::<3>().0 {
@@ -968,19 +1085,13 @@ pub(super) struct HudUniform {
     end_portal: [[f32; 4]; 3],
 }
 impl HudUniform {
-    pub(super) fn new(size: [f32; 4], fill: EndPortalFill, glint_colour: u32) -> Self {
-        let [r, g, b, _] = glint_colour.to_le_bytes().map(|c| f32::from(c) / 255.0);
-        let tint = if glint_colour == 0 {
-            [-1.0, 0.0, 0.0]
-        } else {
-            [r, g, b]
-        };
+    pub(super) fn new(size: [f32; 4], fill: EndPortalFill) -> Self {
         Self {
             size,
             end_portal: [
                 fill.sprites[0],
                 fill.sprites[1],
-                [fill.game_time, tint[0], tint[1], tint[2]],
+                [fill.game_time, 0.0, 0.0, 0.0],
             ],
         }
     }
@@ -989,6 +1100,60 @@ impl HudUniform {
 #[cfg(test)]
 mod bounds_tests {
     use super::*;
+
+    #[test]
+    fn crop_since_cuts_geometry_to_the_box_and_keeps_its_run() {
+        let mut batch = HudBatch::scratch([320, 240]);
+        batch.quad_3d(
+            [
+                [-8.0, -8.0, 0.0],
+                [24.0, -8.0, 0.0],
+                [24.0, 24.0, 1.0],
+                [-8.0, 24.0, 1.0],
+            ],
+            [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            u32::MAX,
+        );
+        batch.depth_since(0, [0.0, 0.0, 16.0, 16.0]);
+        batch.crop_since(0, [0.0, 0.0, 16.0, 16.0]);
+        assert!(batch.vertices.len() >= 6);
+        assert!(
+            batch
+                .vertices
+                .iter()
+                .all(|v| { (0.0..=16.0).contains(&v.pos[0]) && (0.0..=16.0).contains(&v.pos[1]) })
+        );
+        // The box's corner is a quarter of the way along each texture axis.
+        let corner = batch
+            .vertices
+            .iter()
+            .find(|v| v.pos[0].abs() < 1e-4 && v.pos[1].abs() < 1e-4)
+            .expect("the box's corner is drawn");
+        assert!((corner.uv[0] - 0.25).abs() < 1e-5 && (corner.uv[1] - 0.25).abs() < 1e-5);
+        assert_eq!(batch.blends.len(), 1);
+        assert_eq!(batch.blends[0].0, 0..batch.vertices.len() as u32);
+        assert!(matches!(batch.blends[0].1, Blend::Depth(_)));
+
+        // A quad wholly outside the box goes; one wholly inside stays as it is.
+        let before = batch.vertices.len();
+        batch.rect_uv(
+            40.0,
+            40.0,
+            4.0,
+            4.0,
+            Rect {
+                u0: 0.0,
+                v0: 0.0,
+                u1: 1.0,
+                v1: 1.0,
+                w: 1,
+                h: 1,
+            },
+            u32::MAX,
+        );
+        batch.crop_since(before, [0.0, 0.0, 16.0, 16.0]);
+        assert_eq!(batch.vertices.len(), before);
+    }
 
     #[test]
     fn visible_vertex_bounds_tracks_drawn_slice_and_ignores_empty_geometry() {

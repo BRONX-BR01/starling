@@ -6,10 +6,11 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-try:
-    from . import lab, oracle_harness as harness, test_rust_parity as base, integration_env
-except ImportError:
-    import lab, oracle_harness as harness, test_rust_parity as base, integration_env
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, oracle_harness as harness, test_rust_parity as base, integration_env
 
 
 def read_rows(path):
@@ -62,7 +63,7 @@ def main():
         if expected is not None:
             assert values == expected, 'Vanilla client/server outcomes differ'
         expected = values
-    executable = lab.parity_fixtures(default_features=False)
+    executable = lab.parity_fixtures(client=False)
     with tempfile.TemporaryDirectory(prefix='sunrise-level-reads-') as scratch:
         env = integration_env.game_environment(os.environ, scratch)
         for key in ('XDG_CACHE_HOME', 'SUNRISE_LAUNCHER_TRASH', 'SUNRISE_LAUNCHER_CLIPBOARD',

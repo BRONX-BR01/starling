@@ -38,12 +38,14 @@ pub trait PlayerSessionBackend {
     /// Displaced online players keep their profile. An offline-mode player has no
     /// properties. None for a stale or unavailable player.
     fn player_profile(&self, player: PlayerRef) -> Option<GameProfile<'_>>;
-    /// Side: server.
+    /// Side: both.
     /// The player's permission level, 0 to 4 (`Player.permissions()`,
     /// `PlayerList.getProfilePermissions`): an op's level, the
     /// single-player owner's 4 with commands allowed. A displaced connected
     /// player keeps their permission level even while their body is unavailable.
-    /// None for a stale or unavailable player.
+    /// On a client, the local player's level as the server last sent it (entity events 24 to
+    /// 28, `LocalPlayer.setPermissions`), so a mod can tell whether a command it would send
+    /// is allowed; None there for any other player. None for a stale or unavailable player.
     fn player_permission_level(&self, player: PlayerRef) -> Option<u8>;
     /// Side: server.
     /// `MinecraftServer.isSingleplayerOwner`: whether the player is the integrated server's
@@ -72,6 +74,18 @@ pub trait PlayerSessionBackend {
     /// no known connection has an empty one. None for a stale or unavailable player.
     /// The brand borrows the host.
     fn player_client_brand(&self, player: PlayerRef) -> Option<&str>;
+    /// Side: server.
+    /// Whether the player's connection completed Sunrise's `sunrise:payloads` negotiation
+    /// (`ConnectionType::Sunrise`) or did not (`ConnectionType::Other`), mirroring NeoForge's
+    /// `ICommonPacketListener.getConnectionType()`.
+    ///
+    /// `Sunrise` is returned only when Sunrise's negotiation ran and matched — never from the
+    /// self-declared `minecraft:brand` string ([`PlayerRef::client_brand`]). Kept across
+    /// reconfiguration until a new negotiation completes, kept for disconnect callbacks
+    /// (`player_logged_out`), and displaced online players keep theirs. Returns `None` on a
+    /// client, before the first negotiation finishes, for a stale or offline player, or for a
+    /// connectionless fake player.
+    fn player_connection_type(&self, player: PlayerRef) -> Option<ConnectionType>;
     /// Side: server.
     /// A shared snapshot, in announcement order, of the plugin channels the client announced
     /// with `minecraft:register` and has not withdrawn with `minecraft:unregister`, during

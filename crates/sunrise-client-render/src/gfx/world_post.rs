@@ -392,23 +392,6 @@ impl Post {
         )
     }
 
-    /// The next world target's possible input sizes, including existing allocation fallbacks.
-    pub(super) fn render_sizes(
-        &self,
-        window: [u32; 2],
-        scale: f32,
-        taa: bool,
-    ) -> impl Iterator<Item = [u32; 2]> + Clone + use<> {
-        let upscale = if taa && self.taa && self.taa_resources.is_some() {
-            self.upscale
-        } else {
-            1.0
-        };
-        std::iter::successors(Some(scale), |&scale| reduced_scale(scale))
-            .map(move |scale| Self::sizes_with_upscale(window, scale, upscale).0)
-            .chain(std::iter::once(window))
-    }
-
     /// The next TAA frame's input size, even before its first jitter or resize.
     pub(super) fn taa_render_size(&self, window: [u32; 2]) -> [u32; 2] {
         Self::sizes_with_upscale(window, self.scale, self.upscale).0
@@ -455,6 +438,13 @@ impl Post {
         };
         let j = self.taa_this_frame.jitter;
         [j[0] * size[0] as f32 * 0.5, -j[1] * size[1] as f32 * 0.5]
+    }
+
+    /// Tests: no target, as `prepare`'s out-of-memory fallback leaves it
+    /// (`TestHooks::fail_scaled_targets`).
+    #[cfg(feature = "test-support")]
+    pub(super) fn drop_target(&mut self) {
+        self.target = None;
     }
 
     /// The world's colour and depth targets this frame, or `None` to draw
@@ -857,7 +847,7 @@ mod tests {
         let mut post = Post::new(&device, wgpu::TextureFormat::Rgba16Float);
         post.taa = true;
         if !post.supports_taa() {
-            eprintln!("TAA baked-light GPU skipped: TAA unsupported");
+            crate::gfx::test_gpu::skip_or_fail("baked-light history fixture needs TAA support");
             return;
         }
         let key = (

@@ -73,8 +73,9 @@ pub trait PlayerMenusBackendMut {
     /// Opens content mod menu type `menu` for a connected player from anywhere, with no
     /// block (`ServerPlayer.openMenu(provider, extraDataWriter)`): an item's use, an entity,
     /// a command. The menu replaces the one they had open. Its container slots show empty
-    /// and their clicks reach `menu_clicked`. `extra` (at most 1,048,555 bytes, fitting within
-    /// vanilla's 1 MiB clientbound custom payload limit) is available only during construction in
+    /// and their clicks reach `menu_clicked`. `extra` fits within vanilla's 1 MiB
+    /// clientbound custom payload limit after the negotiated envelope (at most 29 bytes)
+    /// and is available only during construction in
     /// [`crate::MenuScreenOpen::extra`]. `pos`, when given, is offered to the factory and
     /// available later through `screen_pos`. `data` has exactly the menu type's `data_slots`
     /// signed `i32` values. The negotiated blockless payload sends indices `0..=u16::MAX` after
@@ -91,7 +92,8 @@ pub trait PlayerMenusBackendMut {
     /// the client keeps its screen and mouse until the new screen replaces it. Returns
     /// `Ok(Some(MenuRef))` for the opened menu, or `Ok(None)` when a mod cancelled the open or a
     /// registered exclusion is out of range. Errors: `NotModMenu`, `OwnedSlotsWithCrafting`,
-    /// `ClickInProgress` (an active speculative quick move or trade action cannot open a new screen),
+    /// `PlayerEquipmentWithoutBlock` (a type declaring `player_equipment` opens only from its
+    /// block), `ClickInProgress` (an active speculative quick move or trade action cannot open a new screen),
     /// `PlayerUnavailable` (including a client that does not support the blockless layout, a
     /// disconnect in progress or a turn unavailable for the veto), `TooLarge`,
     /// `DataCountMismatch`, `Title` or `TitleNotEncodable`. A cancelled or refused open
@@ -144,4 +146,29 @@ pub trait PlayerMenusBackendMut {
         player: PlayerRef,
         title: Text,
     ) -> Result<bool, OpenMenuError>;
+    /// Side: server.
+    /// The server's implementation of [`PlayerRef::anvil_update`].
+    #[manual_handle]
+    fn player_anvil_update(
+        &mut self,
+        player: PlayerRef,
+        pos: [i32; 3],
+        inputs: &mod_api::item::menu::AnvilUpdateInputs<'_>,
+    ) -> Option<mod_api::item::menu::AnvilUpdateEdits>;
+}
+
+/// The client implementation of the player menu write backend.
+// hidden: client handles reach the engine through ClientBackendMut.
+#[doc(hidden)]
+#[sunrise_mod_api_macros::host_area]
+pub trait PlayerMenusClientBackendMut {
+    /// Side: client.
+    /// The client's implementation of [`PlayerRef::anvil_update`].
+    #[manual_handle]
+    fn player_anvil_update(
+        &mut self,
+        player: PlayerRef,
+        pos: [i32; 3],
+        inputs: &mod_api::item::menu::AnvilUpdateInputs<'_>,
+    ) -> Option<mod_api::item::menu::AnvilUpdateEdits>;
 }

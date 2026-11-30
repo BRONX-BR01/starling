@@ -4,6 +4,17 @@ use crate::gfx::hud_coverage::{self, Pipeline};
 pub struct HudRenderer {
     pub(super) atlas_pages: Vec<Option<AtlasPageGpu>>,
     pub(super) pictures: HashMap<u64, (Arc<pictures::Picture>, wgpu::BindGroup)>,
+    /// Client mods' dynamic textures, shared with the renderers that follow this one on the
+    /// same device, and the bind groups of those this renderer draws, with the revision of the
+    /// texture each was made for.
+    pub(super) dynamic: dynamic_textures::Store,
+    pub(super) dynamic_groups: HashMap<u64, (u64, wgpu::BindGroup)>,
+    /// Reused by every frame's `prepare_dynamic`.
+    pub(super) dynamic_drawn: Vec<u64>,
+    pub(super) dynamic_changed: Vec<(u64, Option<(wgpu::TextureView, u64)>)>,
+    /// What a dynamic texture released after its draw was submitted draws as: vanilla's missing
+    /// texture, made when first needed.
+    pub(super) dynamic_missing: Option<wgpu::BindGroup>,
     pub sprite_animations: Vec<(
         AnimatedPlacement,
         crate::sprites::SpriteAnimation,
@@ -22,6 +33,8 @@ pub struct HudRenderer {
     depth_glint_pipeline: Pipeline,
     vignette_pipeline: Pipeline,
     end_portal_pipeline: Pipeline,
+    /// `Blend::Tiled`: the alpha pipeline with the shader's sprite repeat.
+    tiled_pipeline: Pipeline,
     /// The layout of `group`, which the CIT glint pipelines share.
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) group: wgpu::BindGroup,
@@ -46,6 +59,7 @@ impl HudRenderer {
         view: &wgpu::TextureView,
         glint_view: &wgpu::TextureView,
         glint_armor_view: &wgpu::TextureView,
+        lightmap_view: &wgpu::TextureView,
         glint_sampler: &wgpu::Sampler,
         coverage: bool,
         pages: Vec<Option<UploadedAtlasPage>>,
@@ -67,7 +81,7 @@ impl HudRenderer {
         });
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("HUD size"),
-            contents: bytemuck::bytes_of(&HudUniform::new([1.0; 4], EndPortalFill::default(), 0)),
+            contents: bytemuck::bytes_of(&HudUniform::new([1.0; 4], EndPortalFill::default())),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -131,6 +145,16 @@ impl HudRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let group_for = |view: &wgpu::TextureView| {
@@ -166,6 +190,10 @@ impl HudRenderer {
                         binding: 6,
                         resource: wgpu::BindingResource::TextureView(glint_armor_view),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(lightmap_view),
+                    },
                 ],
             })
         };
@@ -184,8 +212,7 @@ impl HudRenderer {
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
-        let attributes =
-            wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Unorm8x4,3=>Float32,4=>Float32x2];
+        let attributes = wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Unorm8x4,3=>Float32,4=>Float32x2,5=>Uint32];
         // `depth`: the model's depth test, and whether the run writes depth.
         let create = |label, blend, fragment_entry, depth: Option<bool>| {
             let desc = wgpu::RenderPipelineDescriptor {
@@ -309,6 +336,12 @@ impl HudRenderer {
             "fs_end_portal",
             None,
         );
+        let tiled_pipeline = create(
+            "HUD tiled sprite",
+            wgpu::BlendState::ALPHA_BLENDING,
+            "fs_tiled",
+            None,
+        );
         let capacity = 1 << 16;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("HUD vertices"),
@@ -319,6 +352,11 @@ impl HudRenderer {
         Ok(Self {
             atlas_pages,
             pictures: HashMap::new(),
+            dynamic: Default::default(),
+            dynamic_groups: HashMap::new(),
+            dynamic_drawn: Vec::new(),
+            dynamic_changed: Vec::new(),
+            dynamic_missing: None,
             atlas_texture: None,
             sprite_animations: Vec::new(),
             pipeline,
@@ -329,6 +367,7 @@ impl HudRenderer {
             depth_glint_pipeline,
             vignette_pipeline,
             end_portal_pipeline,
+            tiled_pipeline,
             layout,
             group,
             cit_glint: None,
@@ -355,7 +394,8 @@ impl HudRenderer {
         });
     }
     /// Draw the GUI's text with `shader` (`HudAtlas::text_shaders`' `gui`, with the Polytone
-    /// expression uniforms its stages read, `shader_modifiers`), or natively.
+    /// expression uniforms its stages read, `shader_modifiers`), or natively; or the device's
+    /// refusal of `GUI_TEXT`, a pipeline vanilla requires, which fails the pack reload.
     pub fn set_text_shader(
         &mut self,
         device: &wgpu::Device,
@@ -363,10 +403,12 @@ impl HudRenderer {
             &sunrise_glsl::Translated,
             &[crate::polytone_post::ExpressionUniform],
         )>,
-    ) {
-        self.pack_text = shader.and_then(|shader| {
+    ) -> std::result::Result<(), String> {
+        let made = shader.map(|shader| {
             pack_text::PackText::new(device, self.format, &self.atlas_view, shader, self.coverage)
         });
+        self.pack_text = made.transpose()?.flatten();
+        Ok(())
     }
     /// The GUI text's Polytone blocks, when a pack's text shader draws it.
     pub(crate) fn text_expression_blocks(
@@ -374,8 +416,7 @@ impl HudRenderer {
     ) -> Option<&mut crate::gfx::expression_blocks::ExpressionBlocks> {
         self.pack_text.as_mut().map(|text| &mut text.extra)
     }
-    /// Stage the batch's `patches` and `image_patches` (client mods' dynamic textures) into
-    /// the shared atlas texture.
+    /// Stage the glyph `patches` into the shared atlas texture.
     pub fn upload_glyph_patches(
         &self,
         uploads: &mut crate::gfx::upload::Uploads,
@@ -408,41 +449,55 @@ impl HudRenderer {
             }
         }
     }
+    /// The dynamic textures the renderers on this device share: a renderer made on the same
+    /// device takes them over with [`Self::share_dynamic`].
+    pub fn dynamic(&self) -> &dynamic_textures::Store {
+        &self.dynamic
+    }
+    /// Use `store`, the previous renderer's, so a resource reload keeps every dynamic texture.
+    pub fn share_dynamic(&mut self, store: dynamic_textures::Store) {
+        self.dynamic = store;
+    }
+    /// Stage the batch's glyph patches into the shared atlas texture, then apply its dynamic
+    /// texture commands in order.
     pub fn upload_patches(
         &self,
+        device: &wgpu::Device,
         uploads: &mut crate::gfx::upload::Uploads,
         encoder: &mut wgpu::CommandEncoder,
         batch: &HudBatch,
     ) {
-        let Some(texture) = &self.atlas_texture else {
-            return;
-        };
-        let glyphs = batch
-            .patches
-            .iter()
-            .map(|p| ([p.x, p.y], [p.width, p.height], &p.rgba[..]));
-        let images = batch
-            .image_patches
-            .iter()
-            .map(|p| (p.origin, p.size, &p.rgba[..]));
-        for ([x, y], [width, height], rgba) in glyphs.chain(images) {
-            if x.saturating_add(width) <= texture.width()
-                && y.saturating_add(height) <= texture.height()
-            {
-                uploads.texture(
-                    encoder,
-                    wgpu::TexelCopyTextureInfo {
-                        texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d { x, y, z: 0 },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    width,
-                    height,
-                    rgba,
-                );
+        if let Some(texture) = &self.atlas_texture {
+            for p in &batch.patches {
+                if p.x.saturating_add(p.width) <= texture.width()
+                    && p.y.saturating_add(p.height) <= texture.height()
+                {
+                    uploads.texture(
+                        encoder,
+                        wgpu::TexelCopyTextureInfo {
+                            texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d {
+                                x: p.x,
+                                y: p.y,
+                                z: 0,
+                            },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        p.width,
+                        p.height,
+                        &p.rgba,
+                    );
+                }
             }
         }
+        self.dynamic.apply(
+            device,
+            uploads,
+            encoder,
+            self.atlas_texture.as_ref(),
+            &batch.dynamic_commands,
+        );
     }
     /// Stage the batch's atlas patches, vertices and uniform: before the
     /// frame's first pass, so the copies share one command buffer.
@@ -455,7 +510,8 @@ impl HudRenderer {
         size: [u32; 2],
     ) {
         self.prepare_pictures(device, uploads, encoder, batch);
-        self.upload_patches(uploads, encoder, batch);
+        self.upload_patches(device, uploads, encoder, batch);
+        self.prepare_dynamic(device, uploads, encoder, batch);
         if batch.vertices.is_empty() || size.contains(&0) {
             return;
         }
@@ -487,7 +543,6 @@ impl HudRenderer {
                     batch.glint_alpha,
                 ],
                 batch.end_portal,
-                batch.glint_colour,
             )),
         );
         if let Some(pack_text) = &self.pack_text {
@@ -581,30 +636,11 @@ impl HudRenderer {
             pass.set_bind_group(0, &self.group, &[]);
             pass.set_vertex_buffer(0, self.buffer.slice(..));
             let full = [0, 0, size[0], size[1]];
-            let depth_clip = clip.map_or(full, |clip| {
-                let [x, y, w, h] = clip.map(|v| (v as f32 * self.zoom) as u32);
-                [
-                    x.min(size[0]),
-                    y.min(size[1]),
-                    x.saturating_add(w).min(size[0]),
-                    y.saturating_add(h).min(size[1]),
-                ]
-            });
             let mut previous = full;
             for (range, blend) in &runs[at..end] {
-                for (range, clip) in batch.scissors_in(range.clone()) {
-                    let [x0, y0, x1, y1] = clip.map_or(depth_clip, |rect| {
-                        let scale = batch.scale * self.zoom;
-                        // Fractional engine clips retain the old pixel-centre coverage;
-                        // integer GUI rectangles at vanilla's integer scale are exact.
-                        let [l, t, r, b] = rect.map(|v| (v * scale - 0.5).ceil() as u32);
-                        let [x0, y0, x1, y1] = depth_clip;
-                        [l.max(x0), t.max(y0), r.min(x1), b.min(y1)]
-                    });
-                    if x0 >= x1 || y0 >= y1 {
-                        continue;
-                    }
-                    let scissor = [x0, y0, x1 - x0, y1 - y0];
+                for (range, scissor) in
+                    batch.scissored_intervals(range.clone(), *blend, size, self.zoom)
+                {
                     if scissor != previous {
                         pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
                         previous = scissor;
@@ -612,6 +648,10 @@ impl HudRenderer {
                     let pipeline = match blend {
                         Blend::Picture(id) => {
                             self.draw_picture(&mut pass, *id, range, coverage.is_some());
+                            continue;
+                        }
+                        Blend::Dynamic(handle) => {
+                            self.draw_dynamic(&mut pass, *handle, range, coverage.is_some());
                             continue;
                         }
                         Blend::AtlasPage(page, blend) => {
@@ -624,6 +664,7 @@ impl HudRenderer {
                                 AtlasBlend::Invert => &self.invert_pipeline,
                                 AtlasBlend::Additive => &self.additive_pipeline,
                                 AtlasBlend::Vignette => &self.vignette_pipeline,
+                                AtlasBlend::Tiled => &self.tiled_pipeline,
                             };
                             pass.set_bind_group(0, &page.group, &[]);
                             pass.set_pipeline(pipeline.get(coverage.is_some()));
@@ -638,6 +679,7 @@ impl HudRenderer {
                         Blend::DepthGlint(_) => &self.depth_glint_pipeline,
                         Blend::Vignette => &self.vignette_pipeline,
                         Blend::EndPortal => &self.end_portal_pipeline,
+                        Blend::Tiled => &self.tiled_pipeline,
                         Blend::CitGlint(blend) => {
                             if let Some(cit) = &self.cit_glint {
                                 cit.draw(&mut pass, *blend, range, coverage.is_some());

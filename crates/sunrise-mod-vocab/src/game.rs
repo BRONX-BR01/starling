@@ -71,6 +71,19 @@ pub struct Clock {
     /// it modulo 24000 for the hour; `/time set` can make it negative.
     pub day_time: i64,
 }
+/// The client's tick rate state (`ClientLevel.tickRateManager()`), as the server last
+/// synchronised it (`ClientboundTickingStatePacket`, `ClientboundTickingStepPacket`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+// exhaustive: the game builds it with a literal; mods only read it
+#[derive(sunrise_mod_api_macros::Wire)]
+pub struct ClientTickRate {
+    /// Ticks a second (`TickRateManager.tickrate`): 20 unless `/tick rate` changed it.
+    pub tick_rate: f32,
+    /// Whether the game is frozen (`TickRateManager.isFrozen`, `/tick freeze`).
+    pub frozen: bool,
+    /// The steps left to run while frozen (`TickRateManager.frozenTicksToRun`, `/tick step`).
+    pub frozen_ticks_to_run: i32,
+}
 
 /// The generator's undecorated surface, without slope rules or chunk allocation.
 /// Created only by the game.
@@ -198,19 +211,6 @@ impl ConfigKind {
             Self::Server => "server",
         }
     }
-}
-/// A data map type a mod registers (`RegisterDataMapTypesEvent`).
-// no wire: local registration metadata, not the data map's file contents.
-#[derive(Clone, Debug, PartialEq, Eq)]
-// exhaustive: the game builds it with a literal; mods only read it
-pub struct DataMapType {
-    /// A namespaced identifier (`namespace:path`). Its files are
-    /// `data/<namespace>/data_maps/<registry folder>/<path>.json`, the
-    /// registry's own path for a `minecraft` registry, `<namespace>/<path>`
-    /// otherwise.
-    pub id: String,
-    /// The registry it is for: any the game names (`minecraft:item`, `minecraft:entity_type`...).
-    pub registry: String,
 }
 /// A mod the world was saved with that differs from the loaded mods
 /// (`ModMismatchEvent`'s `MismatchedVersionInfo`).

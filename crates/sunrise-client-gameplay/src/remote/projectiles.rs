@@ -1,5 +1,4 @@
 //! The client ticks of what a server's client tracks as projectiles and area effect clouds.
-use sunrise_client::arrows::{ArrowEvent, ArrowScene};
 use sunrise_client::items::ItemStack;
 use sunrise_client::join_seq::JoinList;
 use sunrise_client::particles::{ParticleEngine, ParticleLevel, ParticleOptions, ParticleType};
@@ -8,6 +7,7 @@ use sunrise_core::{
     geometry::{Vec3, trig},
     random::{LegacyRandom, RandomSource},
 };
+use sunrise_sim::entities::arrows::{ArrowEvent, ArrowScene, tick_client};
 
 /// An `AreaEffectCloud` a server tracks: what its client tick reads.
 pub struct RemoteCloud {
@@ -117,8 +117,8 @@ pub fn projectile_kind(kind: &str) -> Option<ProjectileKind> {
 pub fn remote_bullet_tick(p: &mut Projectile, w: &impl ProjectileWorld) {
     p.set_old_pos_and_rot();
     p.age += 1;
-    let from = p.position;
-    p.position = p.position.add_vector(p.velocity);
+    let from = p.core.position;
+    p.core.position = p.core.position.add_vector(p.core.velocity);
     p.bubble_columns_along(w, from);
     p.bubble_surfaces.clear();
 }
@@ -139,12 +139,12 @@ pub fn remote_projectile_step(
 ) {
     match p.kind {
         ProjectileKind::Arrow { .. } => {
-            let _ = sunrise_client::arrows::tick_client(p, arrow_scene);
+            let _ = tick_client(p, arrow_scene);
             if let Some(a) = p.arrow.as_mut() {
                 arrow_events.extend(
                     std::mem::take(&mut a.events)
                         .into_iter()
-                        .map(|event| (p.position, event)),
+                        .map(|event| (p.core.position, event)),
                 );
             }
         }
@@ -155,7 +155,7 @@ pub fn remote_projectile_step(
 
 pub fn remote_projectile_tick(p: &mut Projectile, w: &impl ProjectileWorld) {
     if !matches!(p.tick_remote(w).1, Hit::None) {
-        p.velocity = Vec3::ZERO;
+        p.core.velocity = Vec3::ZERO;
     }
 }
 
@@ -180,7 +180,7 @@ pub fn remote_projectile_item(
 ) {
     if let Some(i) = projectiles
         .iter()
-        .position(|p| p.id == id && p.kind.is_item_fireball())
+        .position(|p| p.core.id == id && p.kind.is_item_fireball())
     {
         projectiles.update(i, |p| p.set_item(stack));
     }
@@ -190,7 +190,7 @@ pub fn remote_projectile_item(
 /// projectile (`AbstractHurtingProjectile`) accelerates by, found by id;
 /// anything else is ignored.
 pub fn remote_projectile_power(projectiles: &mut JoinList<Projectile, false>, id: i32, power: f64) {
-    if let Some(i) = projectiles.iter().position(|p| p.id == id as u32)
+    if let Some(i) = projectiles.iter().position(|p| p.core.id == id as u32)
         && matches!(
             projectiles[i].kind,
             ProjectileKind::SmallFireball

@@ -1,6 +1,24 @@
 //! Moved here from the game so mods can name it.
 #[allow(unused_imports)]
 use crate::*;
+/// An opaque token for one opening of a menu, even if the window id is reused.
+/// Obtain it from [`crate::MenuRef::opening`] and send it in a typed play payload.
+/// It identifies an opening, not a permission to act. In the server handler, use the
+/// payload context's sending player and server host. Before applying the edit, check in order:
+///
+/// 1. [`player.container_menu(host)`](crate::PlayerRef::container_menu) returns a menu.
+/// 2. [`menu.opening(host)`](crate::MenuRef::opening) equals `Some(opening)`.
+/// 3. [`player.is_spectator(host)`](crate::PlayerRef::is_spectator) equals `Some(false)`.
+/// 4. [`menu.still_valid(host)`](crate::MenuRef::still_valid) equals `Some(true)`.
+///
+/// Discard the edit if any check fails. The validity read does not close the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, sunrise_mod_api_macros::Wire)]
+// exhaustive: private fields keep the opening opaque.
+pub struct MenuOpening {
+    pub(crate) window: i32,
+    pub(crate) opening: u64,
+}
+
 /// One click on the local player's open menu, submitted with `MenuRef::click`.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, sunrise_mod_api_macros::Wire)]
@@ -393,7 +411,8 @@ pub enum StackResult {
 /// The inputs and vanilla result of `AnvilMenu.createResult`, borrowed for
 /// the `anvil_update` callback. Edits by earlier listeners do not change these values.
 #[derive(Clone, Debug, PartialEq)]
-// exhaustive: the game builds it with a literal; mods only read it
+// exhaustive: the game builds it with a literal, and a mod's own anvil menu builds one for
+// `PlayerRef::anvil_update`
 // no wire: borrows the converted stacks and rename text for the hook call.
 pub struct AnvilUpdateInputs<'a> {
     /// The stack in the left input slot. The hook is not asked without one.
@@ -430,6 +449,101 @@ pub struct AnvilUpdateEdits {
     /// zero or a value exceeding the stack consumes all of it on take.
     pub material_cost: i32,
 }
+
+impl PlayerRef {
+    /// Side: both.
+    /// Runs every mod's `anvil_update` listeners for a mod's own anvil menu, as NeoForge's
+    /// `CommonHooks.onAnvilUpdate` does for a menu that is not vanilla's `AnvilMenu`: an
+    /// upgraded or portable anvil computes its own result, then asks this so the other mods'
+    /// anvil recipes, cost changes and repair rules work in it too. `pos` is the anvil's block
+    /// (any position for one with no block) and `inputs` lends the stacks, the rename text and
+    /// the menu's own result and costs, which the listeners see as vanilla's. The listeners run
+    /// in their usual order, on this side, for `player`, starting from `Keep` and those costs.
+    /// Returns the edits they left (apply the output, the level cost, clamped at 0 as
+    /// `AnvilMenu.setCost` does, and the material cost to your menu), or None when a listener
+    /// canceled, which clears your result and both costs as it does vanilla's. Also None, with
+    /// no listener asked, for a stale player, a client's player other than its local one, and a
+    /// call from inside an `anvil_update` listener, which would run them again without bound.
+    /// Pass the active server or client hook host, or borrow its `HostSide`.
+    pub fn anvil_update(
+        self,
+        host: &mut (impl HostSideMut + ?Sized),
+        pos: [i32; 3],
+        inputs: &AnvilUpdateInputs<'_>,
+    ) -> Option<AnvilUpdateEdits> {
+        match host.host_side_mut() {
+            HostSide::Server(host) => backend_mut_of(host)?.player_anvil_update(self, pos, inputs),
+            HostSide::Client(host) => {
+                client_backend_mut_of(host)?.player_anvil_update(self, pos, inputs)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn anvil_update_uses_the_active_sides_backend() {
+    struct Stub;
+    impl Host for Stub {}
+    crate::impl_host_areas!(Stub);
+    impl ServerHost for Stub {}
+    crate::impl_server_host_areas!(Stub);
+    impl ClientHost for Stub {
+        fn client_backend_mut(&mut self) -> Option<ClientBackendMutRef<'_>> {
+            Some(ClientBackendMutRef::of(self))
+        }
+    }
+    crate::impl_client_host_areas!(Stub);
+    impl ClientBackendMut for Stub {}
+    crate::impl_client_backend_mut_areas!(Stub, except(player_menus));
+    impl prelude::PlayerMenusClientBackendMut for Stub {
+        fn player_anvil_update(
+            &mut self,
+            player: PlayerRef,
+            pos: [i32; 3],
+            inputs: &AnvilUpdateInputs<'_>,
+        ) -> Option<AnvilUpdateEdits> {
+            assert_eq!(player.uuid(), 42);
+            assert_eq!(pos, [7, 64, 7]);
+            Some(AnvilUpdateEdits {
+                output: StackResult::Keep,
+                xp_cost: inputs.vanilla_xp_cost + 1,
+                material_cost: inputs.vanilla_material_cost,
+            })
+        }
+    }
+
+    let player = __private::game::player_ref(EntityRef::new(WorldEpoch::new(1), 7), 42);
+    let inputs = AnvilUpdateInputs {
+        left: &ItemStack::of(ItemKey(3)),
+        right: None,
+        name: None,
+        vanilla_output: None,
+        vanilla_xp_cost: 3,
+        vanilla_material_cost: 1,
+    };
+    let stub = &mut Stub;
+    let pos = [7, 64, 7];
+    assert_eq!(player.anvil_update(stub, pos, &inputs), None);
+    assert_eq!(
+        player.anvil_update(stub as &mut dyn ServerHost, pos, &inputs),
+        None
+    );
+    let client: &mut dyn ClientHost = stub;
+    assert_eq!(
+        player.anvil_update(client, pos, &inputs).unwrap().xp_cost,
+        4
+    );
+    let mut side = HostSide::Client(client);
+    assert_eq!(
+        player
+            .anvil_update(&mut side, pos, &inputs)
+            .unwrap()
+            .xp_cost,
+        4
+    );
+}
+
 /// The inputs and vanilla result of `GrindstoneMenu.createResult`, borrowed for
 /// the `grindstone_place` callback. Edits by earlier listeners do not change these values.
 #[derive(Clone, Debug, PartialEq)]
@@ -497,6 +611,9 @@ pub struct AnvilCraftInputs<'a> {
     pub right: Option<&'a ItemStack>,
     /// The result stack that was taken.
     pub output: &'a ItemStack,
+    /// The levels the take charges: `AnvilMenu.cost` as `onTake` reads it before zeroing it. It is
+    /// the raw cost, also for a player with infinite materials, whom `onTake` does not charge.
+    pub xp_cost: i32,
 }
 
 /// One of a menu's containers: the key a `menu_slot_rules` ask names its slot's container by

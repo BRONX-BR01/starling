@@ -1,7 +1,7 @@
 //! Untextured, unlit geometry submitted for one world view.
 
 /// Whether world geometry is hidden by nearer world surfaces.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 // no wire: local depth policy for world geometry.
 pub enum WorldDepth {
@@ -75,6 +75,11 @@ pub enum DrawError {
     InvalidWidth,
     /// The selected stage has no render pass.
     NoRenderPass,
+    /// A name tag's [`NameTagOptions::scale`] is not finite, or is zero or negative.
+    InvalidScale,
+    /// [`WorldDrawContext::draw_text_mesh`](crate::WorldDrawContext::draw_text_mesh) of a stale
+    /// mesh ([`crate::TextMeshError::Stale`]).
+    StaleTextMesh,
 }
 
 // no wire: a draw handle only names a batch in the current in-process render view.
@@ -107,7 +112,7 @@ impl PreparedWorldDraw {
 pub struct PreparedWorldDrawError;
 
 /// How [`WorldDrawContext::name_tag`](crate::WorldDrawContext::name_tag) draws a label.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 // no wire: local world label drawing options.
 pub struct NameTagOptions {
@@ -136,8 +141,54 @@ pub struct NameTagOptions {
     /// raising each level to at least 2. No effect without `see_through`, which already draws
     /// in `light` as given.
     pub exact_light: bool,
+    /// The world size of one text pixel: the label is drawn under `PoseStack.scale(scale,
+    /// -scale, scale)` where a name tag uses `0.025` ([`NameTagOptions::NAME_TAG_SCALE`]), so
+    /// `0.05` draws text twice a name tag's size and `0.0125` half. The label still sits 0.5
+    /// above `at`, as a name tag sits above its entity, and the backdrop's gap behind the text
+    /// scales with the text. A scale that is not finite, or is zero or negative, refuses the
+    /// label with [`DrawError::InvalidScale`]; one so large the text's positions overflow f32,
+    /// with [`DrawError::NonFinite`].
+    pub scale: f32,
 }
+impl Default for NameTagOptions {
+    fn default() -> Self {
+        Self::new(false, false, 0)
+    }
+}
+// The scale is compared by its bits, so the options stay `Eq` as before the field existed.
+// Both sides are destructured whole, so a field added later must be compared here too.
+impl PartialEq for NameTagOptions {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            see_through,
+            background,
+            light,
+            faded_alpha,
+            exact_light,
+            scale,
+        } = *self;
+        let Self {
+            see_through: other_see_through,
+            background: other_background,
+            light: other_light,
+            faded_alpha: other_faded_alpha,
+            exact_light: other_exact_light,
+            scale: other_scale,
+        } = *other;
+        see_through == other_see_through
+            && background == other_background
+            && light == other_light
+            && faded_alpha == other_faded_alpha
+            && exact_light == other_exact_light
+            && scale.to_bits() == other_scale.to_bits()
+    }
+}
+impl Eq for NameTagOptions {}
 impl NameTagOptions {
+    /// A name tag's text pixel size in the world, `Matrix4f.scale(0.025F, -0.025F, 0.025F)`
+    /// in vanilla's name tag submit: the default [`NameTagOptions::scale`].
+    pub const NAME_TAG_SCALE: f32 = 0.025;
+
     /// Describe a label's drawing; the faded text's alpha follows the text background opacity
     /// and the light of the copy in the world is raised to at least 2.
     pub fn new(see_through: bool, background: bool, light: u8) -> Self {
@@ -147,7 +198,14 @@ impl NameTagOptions {
             light,
             faded_alpha: None,
             exact_light: false,
+            scale: Self::NAME_TAG_SCALE,
         }
+    }
+
+    /// Draw the text at `scale` world units per text pixel ([`NameTagOptions::scale`]).
+    pub fn with_scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
     }
 
     /// Draw the faded text at alpha `alpha` ([`NameTagOptions::faded_alpha`]).
@@ -159,6 +217,104 @@ impl NameTagOptions {
     /// Draw the opaque copy in `light` exactly ([`NameTagOptions::exact_light`]).
     pub fn with_exact_light(mut self) -> Self {
         self.exact_light = true;
+        self
+    }
+}
+
+/// How [`WorldDrawContext::text`](crate::WorldDrawContext::text) draws a line, as the arguments
+/// of vanilla's `Font.drawInBatch`. The default is white text from the pose's origin, no shadow,
+/// outline or backdrop, depth tested in full sky light (`0xF0`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+// no wire: local world text drawing options.
+pub struct WorldTextOptions {
+    /// Where the line's left end is, in font pixels in the pose's x-y plane (y down): centre a
+    /// line by starting it at minus half its width (`WorldDrawContext::text_width`).
+    pub at: [f32; 2],
+    /// The colour, `0xAARRGGBB`, of the spans with no colour of their own. Fragments under alpha
+    /// 0.1 are discarded, so an alpha under 26 draws no text.
+    pub color: u32,
+    /// `Font.drawInBatch`'s drop shadow, one font pixel right and down, a quarter as bright. Not
+    /// drawn with an `outline`, as `Font.drawInBatch8xOutline` draws none.
+    pub shadow: bool,
+    /// Full bright, as glowing sign text is (a glow ink sac's), whatever `light` is.
+    pub glowing: bool,
+    /// Ring each glyph in this `0xAARRGGBB` colour (`Some(0xFF000000)` is black), as glowing
+    /// sign text is (`Font.drawInBatch8xOutline`): eight copies of the line one font pixel round
+    /// it, then the line in front of them, nine glyphs' worth of quads each.
+    pub outline: Option<u32>,
+    /// The backdrop's colour, `0xAARRGGBB` (`Font.drawInBatch`'s `backgroundColor`), from a font
+    /// pixel above and left of the line to its advance, ten pixels high, just behind the glyphs;
+    /// none when its alpha is 0, the default.
+    pub background: u32,
+    /// The light at the text, as [`NameTagOptions::light`]: sky light in the high four bits,
+    /// block light in the low four. Not used when `glowing` or `see_through`.
+    pub light: u8,
+    /// `Font.DisplayMode.SEE_THROUGH`: drawn over everything, walls included, with no depth test
+    /// and unlit, after the world. Off, it is depth tested and drawn with the world's name tags,
+    /// far to near.
+    pub see_through: bool,
+}
+impl Default for WorldTextOptions {
+    fn default() -> Self {
+        Self {
+            at: [0.0, 0.0],
+            color: 0xFFFF_FFFF,
+            shadow: false,
+            glowing: false,
+            outline: None,
+            background: 0,
+            light: 0xF0,
+            see_through: false,
+        }
+    }
+}
+impl WorldTextOptions {
+    /// Start the line at `at` ([`WorldTextOptions::at`]).
+    pub fn with_at(mut self, at: [f32; 2]) -> Self {
+        self.at = at;
+        self
+    }
+
+    /// Draw the line in `0xAARRGGBB` `color` ([`WorldTextOptions::color`]).
+    pub fn with_color(mut self, color: u32) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Draw its drop shadow ([`WorldTextOptions::shadow`]).
+    pub fn with_shadow(mut self) -> Self {
+        self.shadow = true;
+        self
+    }
+
+    /// Draw it full bright ([`WorldTextOptions::glowing`]).
+    pub fn with_glowing(mut self) -> Self {
+        self.glowing = true;
+        self
+    }
+
+    /// Ring each glyph in `0xAARRGGBB` `color` ([`WorldTextOptions::outline`]).
+    pub fn with_outline(mut self, color: u32) -> Self {
+        self.outline = Some(color);
+        self
+    }
+
+    /// Put a `0xAARRGGBB` backdrop behind it ([`WorldTextOptions::background`]).
+    pub fn with_background(mut self, color: u32) -> Self {
+        self.background = color;
+        self
+    }
+
+    /// Light it as packed `light` ([`WorldTextOptions::light`]).
+    pub fn with_light(mut self, light: u8) -> Self {
+        self.light = light;
+        self
+    }
+
+    /// Draw it over everything ([`WorldTextOptions::see_through`]).
+    pub fn with_see_through(mut self) -> Self {
+        self.see_through = true;
         self
     }
 }
@@ -321,10 +477,15 @@ impl RenderableSection {
 pub struct WorldRenderView<'a> {
     /// Frame camera state (position, eye height, rotation, projection and dimension).
     pub camera: &'a crate::Camera,
+    /// The camera entity's interpolated eye position (`Entity.getEyePosition`), or `None` when
+    /// no camera entity exists (screen scenes, title screen).
+    pub camera_entity_eye: Option<[f64; 3]>,
     /// World partial tick (`alpha`), distinct from `camera.partial_tick` while paused or frozen.
     pub partial_tick: f32,
     /// Level game time in ticks.
     pub game_time: i64,
+    /// The client's animation clock in ticks (`BlockEntityDrawContext::animation_time`).
+    pub animation_time: f64,
     /// Whether vanilla 26.3 order-independent transparency (improved transparency) is active this frame.
     pub improved_transparency: bool,
     /// Visible chunk sections in the current view (NeoForge 26.3 `IRenderableSection` list).
@@ -334,15 +495,19 @@ impl<'a> WorldRenderView<'a> {
     /// Borrow the frame camera and visible sections for one world view.
     pub fn new(
         camera: &'a crate::Camera,
+        camera_entity_eye: Option<[f64; 3]>,
         partial_tick: f32,
         game_time: i64,
+        animation_time: f64,
         improved_transparency: bool,
         sections: &'a [RenderableSection],
     ) -> Self {
         Self {
             camera,
+            camera_entity_eye,
             partial_tick,
             game_time,
+            animation_time,
             improved_transparency,
             sections,
         }
@@ -351,6 +516,47 @@ impl<'a> WorldRenderView<'a> {
     /// Camera position in world-space blocks.
     pub fn camera_position(&self) -> [f64; 3] {
         self.camera.position
+    }
+
+    /// Camera yaw, pitch and roll in degrees, after camera angle hooks.
+    pub fn camera_rotation(&self) -> [f32; 3] {
+        [self.camera.yaw, self.camera.pitch, self.camera.roll]
+    }
+
+    /// Unit vector pointing in the camera's forward look direction (`Camera.getLookVector`),
+    /// derived from `camera.yaw`, `camera.pitch` and `camera.roll` matching vanilla 26.3's
+    /// `Camera.setRotation`.
+    pub fn camera_forward(&self) -> [f32; 3] {
+        camera_basis_transform(
+            self.camera.yaw,
+            self.camera.pitch,
+            self.camera.roll,
+            [0.0, 0.0, -1.0],
+        )
+    }
+
+    /// Unit vector pointing in the camera's local up direction (`Camera.getUpVector`),
+    /// derived from `camera.yaw`, `camera.pitch` and `camera.roll` matching vanilla 26.3's
+    /// `Camera.setRotation`.
+    pub fn camera_up(&self) -> [f32; 3] {
+        camera_basis_transform(
+            self.camera.yaw,
+            self.camera.pitch,
+            self.camera.roll,
+            [0.0, 1.0, 0.0],
+        )
+    }
+
+    /// Unit vector pointing in the camera's local left direction (`Camera.getLeftVector`),
+    /// derived from `camera.yaw`, `camera.pitch` and `camera.roll` matching vanilla 26.3's
+    /// `Camera.setRotation`.
+    pub fn camera_left(&self) -> [f32; 3] {
+        camera_basis_transform(
+            self.camera.yaw,
+            self.camera.pitch,
+            self.camera.roll,
+            [-1.0, 0.0, 0.0],
+        )
     }
 
     /// Camera-relative model-view matrix in column-major order.
@@ -362,6 +568,63 @@ impl<'a> WorldRenderView<'a> {
     pub fn projection_matrix(&self) -> [f32; 16] {
         self.camera.projection
     }
+}
+
+/// Vanilla `Camera.setRotation` (`Quaternionf.rotationYXZ(PI - yaw, -pitch, -roll)`) applied to
+/// a local camera basis vector (`FORWARDS`, `UP`, `LEFT`), matching `sunrise-client-render::camera`
+/// and JOML's non-FMA trig paths.
+fn camera_basis_transform(yaw: f32, pitch: f32, roll: f32, v: [f32; 3]) -> [f32; 3] {
+    use sunrise_core::geometry::trig::DEG_TO_RAD;
+    const PI: f32 = std::f32::consts::PI;
+    const TAU: f32 = std::f32::consts::TAU;
+    const HALF_PI: f32 = std::f32::consts::FRAC_PI_2;
+
+    let joml_sin = |rad: f32| sunrise_core::jmath::sin(f64::from(rad)) as f32;
+    let joml_cos = |sin: f32, angle: f32| {
+        let cos = (1.0 - sin * sin).sqrt();
+        let a = angle + HALF_PI;
+        let mut b = a - (a / TAU) as i32 as f32 * TAU;
+        if f64::from(b) < 0.0 {
+            b += TAU;
+        }
+        if b >= PI { -cos } else { cos }
+    };
+
+    let angle_y = PI - yaw * DEG_TO_RAD;
+    let angle_x = -pitch * DEG_TO_RAD;
+    let angle_z = if roll == 0.0 { 0.0 } else { -roll * DEG_TO_RAD };
+    let sx = joml_sin(angle_x * 0.5);
+    let cx = joml_cos(sx, angle_x * 0.5);
+    let sy = joml_sin(angle_y * 0.5);
+    let cy = joml_cos(sy, angle_y * 0.5);
+    let sz = joml_sin(angle_z * 0.5);
+    let cz = joml_cos(sz, angle_z * 0.5);
+    let qx = cy * sx;
+    let qy = sy * cx;
+    let qz = sy * sx;
+    let qw = cy * cx;
+    let x = qx * cz + qy * sz;
+    let y = qy * cz - qx * sz;
+    let z = qw * sz - qz * cz;
+    let w = qw * cz + qz * sz;
+
+    let [vx, vy, vz] = v;
+    let xx = x * x;
+    let yy = y * y;
+    let zz = z * z;
+    let ww = w * w;
+    let xy = x * y;
+    let xz = x * z;
+    let yz = y * z;
+    let xw = x * w;
+    let zw = z * w;
+    let yw = y * w;
+    let k = 1.0 / (xx + yy + zz + ww);
+    [
+        (xx - yy - zz + ww) * k * vx + (2.0 * (xy - zw) * k * vy + 2.0 * (xz + yw) * k * vz),
+        2.0 * (xy + zw) * k * vx + ((yy - xx - zz + ww) * k * vy + 2.0 * (yz - xw) * k * vz),
+        2.0 * (xz - yw) * k * vx + (2.0 * (yz + xw) * k * vy + (zz - xx - yy + ww) * k * vz),
+    ]
 }
 
 #[cfg(test)]
@@ -424,7 +687,17 @@ mod tests {
     mod_api::impl_host_areas!(Empty);
     impl ClientHost for Empty {}
     mod_api::impl_client_host_areas!(Empty);
-    impl WorldDrawContext for Empty {}
+    impl WorldDrawContext for Empty {
+        fn draw_text_mesh(
+            &mut self,
+            _: crate::TextMeshRef,
+            _: [f64; 3],
+            _: [f32; 12],
+            _: u32,
+        ) -> Result<f32, DrawError> {
+            Err(DrawError::StaleTextMesh)
+        }
+    }
     impl RenderLevelStageContext for Empty {}
     impl PrepareRenderBuffersContext for Empty {
         fn lines(
@@ -503,7 +776,15 @@ mod tests {
             [[16.0, 64.0, -32.0], [32.0, 80.0, -16.0]],
             false,
         )];
-        let view = WorldRenderView::new(&camera, 0.5, 42, true, &sections);
+        let view = WorldRenderView::new(
+            &camera,
+            Some([1.0, 3.62, 3.0]),
+            0.5,
+            42,
+            100.25,
+            true,
+            &sections,
+        );
         dispatch_prepare_render_buffers(&Empty, &view, &mut Empty);
         dispatch_submit_custom_geometry(&Empty, &view, &mut Empty);
         assert_eq!(PREPARE_CALLS.load(Ordering::Relaxed), 1);
@@ -513,5 +794,63 @@ mod tests {
         dispatch_submit_custom_geometry(&Empty, &view, &mut Empty);
         assert_eq!(PREPARE_CALLS.load(Ordering::Relaxed), 1);
         assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn world_render_view_camera_basis_matches_vanilla_rotation_and_roll() {
+        let make = |yaw: f32, pitch: f32, roll: f32| Camera {
+            position: [1.0, 2.0, 3.0],
+            eye_height: 1.62,
+            partial_tick: 0.25,
+            yaw,
+            pitch,
+            roll,
+            fov_degrees: 70.0,
+            near: 0.05,
+            far: 128.0,
+            view: [0.0; 16],
+            projection: [0.0; 16],
+            dimension: "minecraft:overworld".into(),
+        };
+        let assert_vec = |got: [f32; 3], expected: [f32; 3]| {
+            for i in 0..3 {
+                assert!(
+                    (got[i] - expected[i]).abs() < 1e-5,
+                    "got {got:?}, expected {expected:?}"
+                );
+            }
+        };
+        // Yaw 0 faces south (+Z), up is +Y, left is east (+X).
+        let south = make(0.0, 0.0, 0.0);
+        let view = WorldRenderView::new(&south, Some([1.0, 3.62, 3.0]), 0.5, 42, 10.5, false, &[]);
+        let copied = view;
+        assert_eq!(copied.camera_rotation(), [0.0, 0.0, 0.0]);
+        assert_eq!(copied.camera_entity_eye, Some([1.0, 3.62, 3.0]));
+        assert_eq!(copied.animation_time, 10.5);
+        assert_vec(view.camera_forward(), [0.0, 0.0, 1.0]);
+        assert_vec(view.camera_up(), [0.0, 1.0, 0.0]);
+        assert_vec(view.camera_left(), [1.0, 0.0, 0.0]);
+
+        // Yaw 90 faces west (-X), up is +Y, left is south (+Z).
+        let west = make(90.0, 0.0, 0.0);
+        let view = WorldRenderView::new(&west, None, 0.0, 0, 0.0, false, &[]);
+        assert_vec(view.camera_forward(), [-1.0, 0.0, 0.0]);
+        assert_vec(view.camera_up(), [0.0, 1.0, 0.0]);
+        assert_vec(view.camera_left(), [0.0, 0.0, 1.0]);
+
+        // Pitch 90 looks straight down (-Y); up points south (+Z), left stays east (+X).
+        let down = make(0.0, 90.0, 0.0);
+        let view = WorldRenderView::new(&down, None, 0.0, 0, 0.0, false, &[]);
+        assert_vec(view.camera_forward(), [0.0, -1.0, 0.0]);
+        assert_vec(view.camera_up(), [0.0, 0.0, 1.0]);
+        assert_vec(view.camera_left(), [1.0, 0.0, 0.0]);
+
+        // Roll 90 clockwise about view axis: facing south (+Z), up tilts west (-X), left tilts up (+Y).
+        let rolled = make(0.0, 0.0, 90.0);
+        let view = WorldRenderView::new(&rolled, None, 0.0, 0, 0.0, false, &[]);
+        assert_eq!(view.camera_rotation(), [0.0, 0.0, 90.0]);
+        assert_vec(view.camera_forward(), [0.0, 0.0, 1.0]);
+        assert_vec(view.camera_up(), [-1.0, 0.0, 0.0]);
+        assert_vec(view.camera_left(), [0.0, 1.0, 0.0]);
     }
 }
