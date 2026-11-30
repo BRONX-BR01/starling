@@ -1490,3 +1490,93 @@ mod cooldown_negative_tests {
         );
     }
 }
+
+/// A content mod's block can declare its block entity factory on a vanilla template: the stock
+/// answers then come from that template. Filling the process table is not an option for a test,
+/// so these run inside [`scope`], which answers this thread from the given table and leaves the
+/// process's own alone.
+#[cfg(test)]
+mod template_scope_tests {
+    use super::*;
+    use crate::block_entity_types::{BlockEntityTypes, factory_block, factory_valid, scope};
+    use std::collections::BTreeMap;
+
+    /// A chest template the mod accepts, a shulker box one it accepts, and a barrel one it
+    /// declares without accepting the barrel's factory.
+    fn declared_templates() -> BlockEntityTypes {
+        let mut types = BlockEntityTypes::new(
+            BTreeMap::new(),
+            [
+                "minecraft:chest",
+                "minecraft:shulker_box",
+                "minecraft:barrel",
+            ]
+            .map(str::to_owned)
+            .into(),
+            [],
+        );
+        for (block, template) in [
+            ("mymod:crate", "minecraft:chest"),
+            ("mymod:shell", "minecraft:shulker_box"),
+            ("mymod:refused", "minecraft:barrel"),
+        ] {
+            types.template(block.into(), template.into(), template.into());
+        }
+        types.add_valid("mymod:crate", "minecraft:chest").unwrap();
+        types
+            .add_valid("mymod:shell", "minecraft:shulker_box")
+            .unwrap();
+        types
+    }
+
+    #[test]
+    fn a_mod_block_on_a_chest_or_shulker_template_answers_from_it() {
+        let _scoped = scope(declared_templates());
+        assert_eq!(stock_factory("mymod:crate"), Some("minecraft:chest"));
+        assert_eq!(default_name_key("mymod:crate"), Some("container.chest"));
+        assert_eq!(
+            block_menu_type("mymod:crate"),
+            Some("minecraft:generic_9x3")
+        );
+        assert!(is_chest_block("mymod:crate"));
+        let entity = BlockEntity::for_block("mymod:crate").expect("a chest entity");
+        assert_eq!(entity.id(), "minecraft:chest");
+        assert_eq!(entity.slots().len(), 27);
+        assert!(entity.fits("mymod:crate"));
+
+        assert_eq!(stock_factory("mymod:shell"), Some("minecraft:shulker_box"));
+        assert_eq!(
+            default_name_key("mymod:shell"),
+            Some("container.shulkerBox")
+        );
+        assert_eq!(
+            block_menu_type("mymod:shell"),
+            Some("minecraft:shulker_box")
+        );
+        assert!(!is_chest_block("mymod:shell"));
+    }
+
+    #[test]
+    fn a_mod_block_whose_template_factory_is_refused_has_no_stock_answer_and_leaks_nothing() {
+        {
+            let _scoped = scope(declared_templates());
+            // On the barrel template, but the mod never accepted the barrel's factory.
+            assert_eq!(factory_block("mymod:refused"), "minecraft:barrel");
+            assert_eq!(factory_valid("mymod:refused"), Some(false));
+            assert_eq!(stock_factory("mymod:refused"), None);
+            assert_eq!(default_name_key("mymod:refused"), None);
+            assert_eq!(block_menu_type("mymod:refused"), None);
+            assert!(!is_chest_block("mymod:refused"));
+            assert!(BlockEntity::for_block("mymod:refused").is_none());
+        }
+        // No process table is installed in this test binary, so the scoped answers go with the
+        // scope and every template-keyed question is the plain one again.
+        assert_eq!(stock_factory("mymod:crate"), None);
+        assert_eq!(default_name_key("mymod:crate"), None);
+        assert_eq!(block_menu_type("mymod:crate"), None);
+        assert!(!is_chest_block("mymod:crate"));
+        assert!(BlockEntity::for_block("mymod:crate").is_none());
+        assert_eq!(factory_block("mymod:crate"), "mymod:crate");
+        assert_eq!(factory_valid("mymod:crate"), None);
+    }
+}
