@@ -5115,6 +5115,10 @@ impl OptionsUi {
                 );
                 screen.browsing_allowed = self.pack_browser;
                 screen.changed = std::mem::take(&mut self.pack_reselected);
+                // Starling: Create World's, which on a phone names the data packs' folder.
+                if self.data_pack_dir.is_some() {
+                    screen = screen.for_data(&m);
+                }
                 self.pack_screen = Some(screen);
             }
         }

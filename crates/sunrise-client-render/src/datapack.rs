@@ -569,17 +569,38 @@ pub fn screen_packs(dir: &Path, resources: &Path) -> Vec<crate::pack_screen::Pac
 /// such folder, and without one nothing here happens.
 pub const NEW_WORLD_PACKS: &str = "new-world-datapacks";
 
+/// Starling: the folder of a game folder whose data packs Create World offers, not chosen: where
+/// Import puts a data pack (`import.rs`) and the Data Packs screen tells a phone's player to put
+/// them, as Create World's own folder is a temporary one no file manager reaches.
+pub const OFFERED_PACKS: &str = "datapacks";
+
 /// Create World's temporary pack folder holding `game_dir`'s [`NEW_WORLD_PACKS`], and their ids,
-/// to show them selected in the Data Packs screen. `None` when there are none.
+/// to show them selected in the Data Packs screen, and its [`OFFERED_PACKS`], to show them
+/// available. `None` when there are none.
 pub fn seed_create_world(game_dir: &Path) -> Option<(PathBuf, Vec<String>)> {
     let from = game_dir.join(NEW_WORLD_PACKS);
     let ids: Vec<String> = discover_folder(&from).into_iter().map(|p| p.id).collect();
-    if ids.is_empty() {
+    let offered = game_dir.join(OFFERED_PACKS);
+    let offers: Vec<String> = discover_folder(&offered)
+        .into_iter()
+        .filter_map(|p| Some(p.id.strip_prefix("file/")?.to_owned()))
+        .collect();
+    if ids.is_empty() && offers.is_empty() {
         return None;
     }
-    let seeded = temp_folder()
-        .map_err(|e| e.to_string())
-        .and_then(|dir| copy(&from, &dir).map(|()| dir));
+    let seeded = temp_folder().map_err(|e| e.to_string()).and_then(|dir| {
+        if !ids.is_empty() {
+            copy(&from, &dir)?;
+        }
+        // A new world's pack of the same name wins.
+        for name in &offers {
+            let to = dir.join(name);
+            if !to.exists() {
+                copy(&offered.join(name), &to)?;
+            }
+        }
+        Ok(dir)
+    });
     match seeded {
         Ok(dir) => Some((dir, ids)),
         Err(e) => {
@@ -2351,6 +2372,40 @@ mod tests {
         std::fs::write(old.join("level.dat"), "").unwrap();
         install_new_world_packs(&game, &old).unwrap();
         assert!(discover(&old).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Starling: a pack in the game folder's `datapacks` (where Import puts one) is offered in
+    /// Create World's Data Packs, not chosen, and a world made without Create World doesn't get it.
+    #[test]
+    fn a_game_folder_s_data_packs_are_offered_to_a_new_world() {
+        let root = std::env::temp_dir().join(format!("hz-offered-packs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (game, world) = (root.join("game"), root.join("new"));
+        let pack = |folder: &str, name: &str, text: &str| {
+            let dir = game.join(folder).join(name);
+            std::fs::create_dir_all(dir.join("data/v/function")).unwrap();
+            std::fs::write(dir.join("pack.mcmeta"), r#"{"pack":{"description":""}}"#).unwrap();
+            std::fs::write(dir.join("data/v/function/a.mcfunction"), text).unwrap();
+        };
+        pack(OFFERED_PACKS, "terrain", "say offered");
+        // Not a pack: left where it is.
+        std::fs::write(game.join(OFFERED_PACKS).join(".nomedia"), "").unwrap();
+        let (temp, ids) = seed_create_world(&game).unwrap();
+        assert!(ids.is_empty(), "{ids:?}");
+        assert!(temp.join("terrain/data/v/function/a.mcfunction").is_file());
+        assert!(!temp.join(".nomedia").exists());
+        let _ = std::fs::remove_dir_all(&temp);
+        // A pack for every new world of the same name is the one copied, chosen.
+        pack(NEW_WORLD_PACKS, "terrain", "say new world");
+        let (temp, ids) = seed_create_world(&game).unwrap();
+        assert_eq!(ids, ["file/terrain"]);
+        let text = std::fs::read_to_string(temp.join("terrain/data/v/function/a.mcfunction"));
+        assert_eq!(text.unwrap(), "say new world");
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::remove_dir_all(game.join(NEW_WORLD_PACKS)).unwrap();
+        install_new_world_packs(&game, &world).unwrap();
+        assert!(discover(&world).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 
