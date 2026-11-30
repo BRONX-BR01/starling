@@ -7792,3 +7792,30 @@ fn spawn_rule_sets_the_valid_spawn_flags_of_every_declared_state() {
         fs::remove_dir_all(base.parent().unwrap()).unwrap();
     }
 }
+
+/// The search tab's English comes from the language loader: a pack's `en_us` entry over a mod's
+/// wins, as it does in `Language`, and a value only the loader's lenient reader accepts is read.
+#[test]
+fn a_pack_over_a_mods_english_wins_in_the_plans_names() {
+    use sunrise_assets::resource_source::{Resource, ResourceSource};
+
+    let path = "assets/ruby/lang/en_us.json";
+    let sheet = |text: &'static str| {
+        ResourceSource::indexed(BTreeMap::from([(
+            path.to_owned(),
+            Resource::bytes(text.as_bytes().to_vec()),
+        )]))
+    };
+    let mod_sheet = sheet(r#"{"item.ruby.gem":"Ruby Gem","item.ruby.count":1.5}"#);
+    let pack_sheet = sheet(r#"{"item.ruby.gem":"Pack Gem"}"#);
+    let sources: [&dyn lang::ResourceSource; 2] = [&mod_sheet, &pack_sheet];
+    let names = english_names(&sources);
+    assert_eq!(
+        names.get("item.ruby.gem").map(String::as_str),
+        Some("Pack Gem")
+    );
+    assert_eq!(
+        names.get("item.ruby.count").map(String::as_str),
+        Some("1.5")
+    );
+}

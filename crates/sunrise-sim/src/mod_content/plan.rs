@@ -1,4 +1,24 @@
 // Included in mod_content.rs to retain its private scope.
+
+/// A content mod's files as the language loader reads them.
+struct ModFiles<'a>(&'a Content);
+
+impl lang::ResourceSource for ModFiles<'_> {
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        self.0.file(path).ok()
+    }
+    fn namespaces(&self) -> Vec<String> {
+        self.0.namespaces.clone()
+    }
+}
+
+/// The English names the mods' items and blocks show in the search tab: the language loader's
+/// map over their content sources in load order, so a later mod (or a pack above it) wins a
+/// shared key, as every screen sees it.
+fn english_names(sources: &[&dyn lang::ResourceSource]) -> BTreeMap<String, String> {
+    lang::Language::english(sources).into_iter().collect()
+}
+
 impl<'a> Plan<'a> {
     fn new(base: &Path, mods: &'a [ContentMod]) -> Result<Self> {
         let vanilla_items = builtin_item_keys(base)?;
@@ -721,17 +741,14 @@ impl<'a> Plan<'a> {
         // them together by mod ID and entry name before assigning IDs.
         items.sort_by(|a, b| a.rename.to.cmp(&b.rename.to));
         let mut tabs = Vec::new();
-        let mut lang = BTreeMap::new();
+        let sources: Vec<ModFiles<'_>> = sorted.iter().map(|m| ModFiles(&m.content)).collect();
+        let sources: Vec<&dyn lang::ResourceSource> = sources
+            .iter()
+            .map(|s| s as &dyn lang::ResourceSource)
+            .collect();
+        let english = english_names(&sources);
         for m in &sorted {
             tabs.extend(m.content.creative_tabs.iter());
-            for ns in &m.content.namespaces {
-                let Ok(bytes) = m.content.file(&format!("assets/{ns}/lang/en_us.json")) else {
-                    continue;
-                };
-                if let Ok(map) = serde_json::from_slice::<BTreeMap<String, String>>(&bytes) {
-                    lang.extend(map);
-                }
-            }
         }
         Ok(Plan {
             blocks,
@@ -750,7 +767,7 @@ impl<'a> Plan<'a> {
             defaults,
             sounds,
             tabs,
-            names: lang,
+            names: english,
         })
     }
 
