@@ -416,6 +416,19 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
         })?;
         output.sync_all()?;
         drop(output);
+        // Starling: a zip of the game's prepared resources (Starling 0.8.0's, or Sunrise's) holds a
+        // pack.mcmeta too, and went into the resource packs: it is the game's files (#1065).
+        if request.kind == Kind::Packs
+            && let Some(done) = crate::ha_launcher::client::import::install_resources_zip(
+                &staged,
+                &crate::ha_launcher::client::logging::private_home().join("resources"),
+            )
+        {
+            let _ = std::fs::remove_file(&staged);
+            let message = done?;
+            imported(message, request.kind);
+            return Ok(());
+        }
         // Starling: a Horizon package is rewritten as Sunrise's, as the catalog's install does.
         if request.kind == Kind::Mods && sunrise_mod_package::horizon::holds(&staged) {
             sunrise_mod_package::horizon::adopt(&staged)?;

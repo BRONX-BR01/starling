@@ -74,7 +74,9 @@ pub fn classify(path: &Path) -> (Kind, String) {
         return (Kind::GpuDriver, prefix);
     }
     let found = |marker: &str| marker_prefix(&names, marker);
-    if let Some(prefix) = found("sunrise-resources.json") {
+    // Starling: and Starling 0.8.0's (Horizon's preparer named it `horizon-resources.json`), which a
+    // player with a slow connection kept to import instead of downloading the game's files (#1065).
+    if let Some(prefix) = found("sunrise-resources.json").or_else(|| found(HORIZON_RESOURCES)) {
         return (Kind::Resources, prefix);
     }
     if names.iter().any(|n| n == "sunrise-native.json") {
@@ -261,10 +263,7 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
                 driver.meta.name
             )
         }
-        Kind::Resources => {
-            install_resources(path, &prefix, &places.resources)?;
-            "Minecraft resources imported".to_owned()
-        }
+        Kind::Resources => resources_message(install_resources(path, &prefix, &places.resources)?),
         Kind::Skin => {
             // The file as it came: the game lays out a legacy 64x32 one when it reads it.
             let bytes = fs::read(path).map_err(fail)?;
@@ -297,11 +296,48 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
 
 /// Unpack prepared resources beside the current ones, check they are for this Sunrise, then
 /// swap them in: a failed import leaves the old ones as they were.
-fn install_resources(path: &Path, prefix: &str, resources: &Path) -> Result<(), String> {
+/// Starling 0.8.0's prepared resources' manifest: Horizon's preparer named it so.
+const HORIZON_RESOURCES: &str = "horizon-resources.json";
+
+/// What the player reads once [`install_resources`] took a zip: `older` when an older preparer made them.
+fn resources_message(older: bool) -> String {
+    if older {
+        "Minecraft resources from an older Starling imported: the game prepares them again at its \
+         next start, taking their sounds and languages instead of downloading them"
+            .to_owned()
+    } else {
+        "Minecraft resources imported".to_owned()
+    }
+}
+
+/// Starling: a zip of prepared resources picked in the launcher (`ha_launcher::documents`), whose
+/// `pack.mcmeta` made it a resource pack there (#1065): installed as the game's own resources at
+/// `resources`. `None` when it holds no resources' manifest.
+pub fn install_resources_zip(path: &Path, resources: &Path) -> Option<Result<String, String>> {
+    let (kind, prefix) = classify(path);
+    (kind == Kind::Resources)
+        .then(|| install_resources(path, &prefix, resources).map(resources_message))
+}
+
+/// Whether the resources came from an older preparer (Starling 0.8.0's `horizon-resources.json`): their
+/// manifest takes Sunrise's name, and the next start, finding no stamp of this preparer, sets them
+/// aside and prepares again taking their assets (`preparer::set_aside_stale`).
+fn install_resources(path: &Path, prefix: &str, resources: &Path) -> Result<bool, String> {
     let staged = sibling(resources, ".new");
     let _ = fs::remove_dir_all(&staged);
     extract_into(path, prefix, &staged, &[])
         .map_err(|e| format!("could not unpack the resources: {e}"))?;
+    let older = !staged.join("sunrise-resources.json").is_file()
+        && staged.join(HORIZON_RESOURCES).is_file();
+    if older
+        && let Err(e) = fs::rename(
+            staged.join(HORIZON_RESOURCES),
+            staged.join("sunrise-resources.json"),
+        )
+    {
+        let _ = fs::remove_dir_all(&staged);
+        return Err(format!("could not take the resources: {e}"));
+    }
     let manifest: serde_json::Value = fs::read(staged.join("sunrise-resources.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
@@ -325,7 +361,7 @@ fn install_resources(path: &Path, prefix: &str, resources: &Path) -> Result<(), 
         return Err(format!("could not replace the resources: {e}"));
     }
     let _ = fs::remove_dir_all(&old);
-    Ok(())
+    Ok(older)
 }
 
 /// `dir/name.suffix` beside `path`'s folder name: `resources` -> `resources.new`.
@@ -757,6 +793,39 @@ mod tests {
         assert_eq!(done.kind, Kind::Resources);
         assert!(places.resources.join("facts.json").is_file());
         assert!(!places.resources.join("old.txt").exists());
+    }
+
+    /// #1065: Starling 0.8.0's prepared resources, with their pack.mcmeta, are the game's files, not a
+    /// resource pack; their manifest takes Sunrise's name for the next start to prepare them again.
+    #[test]
+    fn starling_0_8_resources_import_as_the_games_files() {
+        let dir = scratch("resources-0-8");
+        let places = Places {
+            game: dir.join("game"),
+            resources: dir.join("resources"),
+        };
+        let zip = dir.join("game-files.zip");
+        let manifest = format!(r#"{{"data_version": {}}}"#, sunrise_world::DATA_VERSION);
+        zip_of(
+            &zip,
+            &[
+                ("26.3/horizon-resources.json", manifest.as_bytes()),
+                ("26.3/pack.mcmeta", br#"{"pack": {}}"#),
+                ("26.3/assets/minecraft/sounds.json", b"{}"),
+            ],
+        );
+        assert_eq!(classify(&zip).0, Kind::Resources);
+        let done = install(&zip, "game-files.zip", &places).unwrap();
+        assert_eq!(done.kind, Kind::Resources);
+        assert!(done.message.contains("older Starling"));
+        assert!(places.resources.join("sunrise-resources.json").is_file());
+        assert!(!places.resources.join(HORIZON_RESOURCES).exists());
+        assert!(places.game.join("resourcepacks").read_dir().is_err());
+        // The launcher's import takes the same zip as the game's files too.
+        let resources = dir.join("launcher-resources");
+        let message = install_resources_zip(&zip, &resources).unwrap().unwrap();
+        assert!(message.contains("older Starling"));
+        assert!(resources.join("assets/minecraft/sounds.json").is_file());
     }
 
     #[test]
