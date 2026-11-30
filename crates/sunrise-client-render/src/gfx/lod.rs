@@ -349,6 +349,17 @@ pub(crate) struct Visible {
     pub old: bool,
 }
 
+impl Visible {
+    /// The horizontal distance from the camera to the nearest point of the tile's column: the
+    /// whole tile is at least that far away.
+    pub(crate) fn nearest_xz(&self) -> f32 {
+        let size = self.key.size() as f32;
+        let x = 0f32.clamp(self.origin[0], self.origin[0] + size);
+        let z = 0f32.clamp(self.origin[2], self.origin[2] + size);
+        x.hypot(z)
+    }
+}
+
 impl Tile {
     /// Whether the GPU pass draws its own mesh at `now`: whole, no stand-in, not going. Once
     /// true it stays so until the mesh is meshed again, stands in or goes.
@@ -854,6 +865,25 @@ impl TileGrid {
 mod tests {
     use super::*;
     use crate::mesher::TerrainVertex;
+
+    #[test]
+    fn a_tile_is_as_near_as_its_columns_nearest_point() {
+        let tile = |x: f32, z: f32, level| Visible {
+            key: TileKey { x: 0, z: 0, level },
+            distance: 0,
+            origin: [x, -64.0, z],
+            fade: 0,
+            old: false,
+        };
+        assert_eq!(tile(-8.0, -8.0, 0).nearest_xz(), 0.0, "the camera's own");
+        assert_eq!(tile(32.0, -8.0, 0).nearest_xz(), 32.0);
+        assert_eq!(
+            tile(-48.0, -10.0, 1).nearest_xz(),
+            16.0,
+            "its near edge, 32 wide"
+        );
+        assert_eq!(tile(30.0, 40.0, 0).nearest_xz(), 50.0, "its near corner");
+    }
 
     #[test]
     fn tiles_fade_in_on_their_own_grid() {

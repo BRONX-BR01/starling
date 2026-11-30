@@ -636,6 +636,15 @@ impl Renderer {
                 &mut list,
             );
             far.sort_unstable_by_key(|v| (v.distance, v.key));
+            // A shader pack's world ends at its `far`, the chunk render distance: its fog
+            // covers what is past it (Starling Visuals fades to the sky from 0.7 `far`), yet
+            // its programs still shaded every far tile there, unseen (#1087). Under a pack's
+            // terrain the tiles wholly past `far` are left out; nearer ones stay, standing in
+            // for sections not drawn yet.
+            if pack_terrain {
+                let reach = frame.detail_distance;
+                far.retain(|v| v.nearest_xz() < reach);
+            }
             if sourced_frame {
                 visible_lods.extend(far.iter().filter(|v| self.sourced.lists(v.key)).cloned());
                 // The filter keeps the walk's order.
