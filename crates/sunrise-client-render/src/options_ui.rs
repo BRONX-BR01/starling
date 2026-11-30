@@ -2592,6 +2592,10 @@ fn tooltip_text(s: &Settings, wd: &Widget) -> Option<Text> {
         Act::ToggleMod(i) => match s.mods.installed.get(*i) {
             Some(installed) => {
                 let description = match installed.problem.as_deref() {
+                    // Starling: one the next start plays already needs a restart, not a Compile.
+                    Some(crate::mod_list::NOT_BUILT) if plays_next_start(s, &installed.id) => {
+                        lang::get("starling.mods.native.next_start_tip")
+                    }
                     Some(crate::mod_list::NOT_BUILT) => lang::get(crate::mod_list::NOT_BUILT_TIP),
                     Some(problem) => problem.to_owned(),
                     None => installed.description.clone(),

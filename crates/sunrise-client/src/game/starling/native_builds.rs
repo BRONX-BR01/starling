@@ -1102,6 +1102,10 @@ fn native_game_for(
         .as_ref()
         .is_some_and(|b| b.current_for(&wanted, request.as_deref()))
         || (next.is_none() && native_libs_current(&wanted, request.as_deref()));
+    // The chosen mods are what the next start plays: their rows say so (`NativeGame::next`).
+    if next_current && !compiling && old.is_none() {
+        game.next = wanted.iter().cloned().collect();
+    }
     if compiling {
         game.lines
             .push((tr("starling.mods.native.compiling", &[]), false));

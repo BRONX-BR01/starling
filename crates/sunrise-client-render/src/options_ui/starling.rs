@@ -423,6 +423,13 @@ pub(super) fn native_game_rows(s: &Settings) -> Vec<Row> {
 /// with those); one chosen and not in this game says so beside it, and one in it with settings
 /// has Settings there. Upstream's Mods screen (`Page::Mods`) has no way in from here: it has no
 /// Compile, and players who found it saw their mods "not in this game yet" with nothing to do.
+/// A native mod chosen and not in this game that the next start plays already (Compile v2's
+/// library is on the phone, or the chosen build has it): a restart is all it needs, no Compile.
+pub(super) fn plays_next_start(s: &Settings, id: &str) -> bool {
+    !id.is_empty()
+        && (s.mods.native_game.as_ref()).is_some_and(|game| game.next.iter().any(|n| n == id))
+}
+
 pub(super) fn native_game_page_rows(s: &Settings) -> Vec<Row> {
     let mut rows = native_game_rows(s);
     if s.mods.installed.is_empty() {
@@ -454,11 +461,15 @@ pub(super) fn native_game_page_rows(s: &Settings) -> Vec<Row> {
         // to press: Compile is the page's), Settings for one in it that has settings.
         let side = if compiled_here {
             on.then(|| {
-                let warning = Text::literal(format!(
-                    "\u{a7}e\u{26a0} {}",
-                    lang::get("starling.mods.native.not_compiled")
-                ));
-                inactive(button(0.0, 0.0, 150.0, warning, Act::ModSettings(i)))
+                let said = if plays_next_start(s, &installed.id) {
+                    Text::literal(lang::get("starling.mods.native.next_start"))
+                } else {
+                    Text::literal(format!(
+                        "\u{a7}e\u{26a0} {}",
+                        lang::get("starling.mods.native.not_compiled")
+                    ))
+                };
+                inactive(button(0.0, 0.0, 150.0, said, Act::ModSettings(i)))
             })
         } else {
             (installed.native.as_ref())

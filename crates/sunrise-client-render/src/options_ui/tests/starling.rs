@@ -325,6 +325,7 @@ fn the_native_game_page_says_which_game_runs_above_the_mods_and_its_buttons_act(
                 NativeGameAct::PlayWithout,
             ),
         ],
+        next: Vec::new(),
     });
     s.mods.installed.push(crate::mod_list::Installed {
         id: "wrench".into(),

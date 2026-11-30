@@ -40,4 +40,7 @@ pub struct NativeGame {
     /// Lines of text, each with whether it is a warning (red).
     pub lines: Vec<(String, bool)>,
     pub buttons: Vec<(String, NativeGameAct)>,
+    /// The native mods (ids) the next start plays, when those are the ones chosen: a mod chosen
+    /// and not in this game then says "Next start", not that it needs a Compile.
+    pub next: Vec<String>,
 }

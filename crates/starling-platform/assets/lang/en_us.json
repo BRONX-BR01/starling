@@ -247,6 +247,8 @@
   "starling.mods.native.not_in_game": "The native mods turned on are not in the game yet: compile to play with them.",
   "starling.mods.native.compiling": "Compiling your native mods...",
   "starling.mods.native.not_compiled": "Not compiled",
+  "starling.mods.native.next_start": "Next start",
+  "starling.mods.native.next_start_tip": "Ready: it plays from the next start. Restart the game to use it.",
   "starling.mods.details": "Mod details...",
   "starling.mods.native.compile": "Compile",
   "starling.mods.native.differs": "The native mods turned on are not the ones in that build: compile again to apply.",
