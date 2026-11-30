@@ -29,7 +29,18 @@ pub use profiles::{
 /// online only, built with `STARLING_ONLINE=1` (build_apk.py `--online`). An environment variable
 /// and not a Cargo feature, so the game's crates keep their symbol names (`-C metadata`) and a mod
 /// store library built against one build loads in the other.
-pub const OFFLINE: bool = !matches!(option_env!("STARLING_ONLINE"), Some("1"));
+pub const OFFLINE: bool = !online_build();
+
+/// `STARLING_ONLINE` is `1` as the crate builds (bytes: a constant can't compare `str`s).
+const fn online_build() -> bool {
+    match option_env!("STARLING_ONLINE") {
+        Some(value) => {
+            let bytes = value.as_bytes();
+            bytes.len() == 1 && bytes[0] == b'1'
+        }
+        None => false,
+    }
+}
 
 /// Why an offline profile or an Ely.by account is refused: the build plays online only.
 pub const ONLINE_ONLY: &str = "starling.account.error.online_only";
