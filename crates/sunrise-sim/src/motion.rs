@@ -674,7 +674,7 @@ impl PlayerMotion {
             let extra = level.player_extra.as_ref();
             self.fire_ticks = extra
                 .and_then(|t| crate::save::number(t.get("Fire")))
-                .unwrap_or(-20) as i32;
+                .unwrap_or(0) as i32;
             self.air = extra
                 .and_then(|t| crate::save::number(t.get("Air")))
                 .unwrap_or(300) as i32;
@@ -4795,7 +4795,7 @@ mod tests {
         );
         let mut respawn = PlayerMotion::new(resources, Vec3::new(20.5, 4.0, 20.5));
         respawn.load_saved_state_once(&mut pending, &level).unwrap();
-        assert_eq!((respawn.fire_ticks, respawn.air), (-20, 300));
+        assert_eq!((respawn.fire_ticks, respawn.air), (0, 300));
         assert!(!respawn.flying);
         assert_eq!(
             (respawn.health.health(), respawn.health.food.food),

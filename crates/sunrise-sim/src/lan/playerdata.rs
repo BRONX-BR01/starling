@@ -400,7 +400,7 @@ fn apply_player_fields(guest: &mut Guest, level: &Level) {
     let motion = level.motion.map(|v| if v.abs() > 10.0 { 0.0 } else { v });
     guest.loaded_body = Some(SavedBody {
         // Entity.load: `getShortOr("Fire", 0)` narrows; Air and TicksFrozen are ints.
-        fire_ticks: i32::from(short("Fire", -20) as i16),
+        fire_ticks: i32::from(short("Fire", 0) as i16),
         air: short("Air", 300),
         fall_distance: level.fall_distance,
         velocity: motion,
@@ -1789,10 +1789,14 @@ mod tests {
     /// `Entity.load` reads a player's `Fire` with `getShortOr` too: an int
     /// 40000 in the player file is -25536, not half an hour of burning.
     #[test]
-    fn a_players_saved_fire_is_narrowed_to_a_short() {
-        for (saved, expected) in [(Tag::Int(40000), -25536), (Tag::Short(60), 60)] {
+    fn a_players_saved_fire_defaults_to_zero_and_is_narrowed_to_a_short() {
+        for (saved, expected) in [
+            (None, 0),
+            (Some(Tag::Int(40000)), -25536),
+            (Some(Tag::Short(60)), 60),
+        ] {
             let level = Level {
-                player_extra: Some(Tag::compound([("Fire", saved)])),
+                player_extra: saved.map(|fire| Tag::compound([("Fire", fire)])),
                 ..Level::default()
             };
             let mut g = guest();
