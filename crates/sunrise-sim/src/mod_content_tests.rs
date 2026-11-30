@@ -623,6 +623,7 @@ fn block_aliases_keep_the_original_item_in_placement_context() {
                     yaw: 0.0,
                     pitch: 0.0,
                     sneaking: false,
+                    rotation: None,
                 },
                 item: (*name).into(),
                 can_use_game_master_blocks: false,
