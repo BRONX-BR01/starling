@@ -10,7 +10,13 @@ impl Renderer {
     /// while the window it was made from still exists, and draw nothing until `resume`. Not kept
     /// as the spare (`release_surface`): `resume` would take it back, on a window that is gone,
     /// and draw to nothing (a black screen on the way back from the browser or the file picker).
+    /// The submit thread's last frame is presented first, as `release_surface` and
+    /// `recreate_surface` wait for it: presenting to a surface already dropped panicked on that
+    /// thread ("Cannot get non-existent resource SurfaceId"), and the game closed on its way to the
+    /// background (a Mali-G57 on Preview 6, 30/11).
     pub fn suspend(&mut self) {
+        self.frame_gen.stop();
+        self.queue.wait();
         self.surface = None;
         *self
             .spare_surface
