@@ -763,6 +763,21 @@ impl ModPipelines {
             return 0;
         }
         self.prepare_set1_bindings(device, upload, batch);
+        let max_index_quads =
+            self.upload_prepared_geometry(device, upload, batch, max_index_quads, max_fan_verts);
+        self.publish_vanilla_blocks(upload, view_proj, viewport, batch, vanilla_blocks);
+        max_index_quads
+    }
+
+    /// Upload the prepared runs' vertices, the transient buffers and the fan indices.
+    fn upload_prepared_geometry(
+        &mut self,
+        device: &wgpu::Device,
+        upload: Upload<'_>,
+        batch: &Batch<'_>,
+        mut max_index_quads: u32,
+        max_fan_verts: u32,
+    ) -> u32 {
         if let Some(last) = self.runs.last() {
             let quads = last.quads.end;
             self.vertices.upload(
@@ -823,6 +838,19 @@ impl ModPipelines {
             self.fan_indices
                 .ensure_with_upload(device, upload, max_fan_verts);
         }
+        max_index_quads
+    }
+
+    /// Copy `blocks` into the vanilla buffer (and a shader pack's), falling back to the
+    /// frame's own projection when the caller passes none.
+    fn publish_vanilla_blocks(
+        &mut self,
+        upload: Upload<'_>,
+        view_proj: Mat4,
+        viewport: [u32; 2],
+        batch: &Batch<'_>,
+        vanilla_blocks: Option<&[u8; 1024]>,
+    ) {
         let fallback;
         let blocks = match vanilla_blocks {
             Some(b) => b,
@@ -834,7 +862,6 @@ impl ModPipelines {
         self.last_vanilla_blocks.copy_from_slice(blocks);
         upload(&self.vanilla, blocks);
         self.upload_pack_blocks(upload, blocks);
-        max_index_quads
     }
 
     /// Start a frame's offscreen passes: their persistent buffers are written from the start
