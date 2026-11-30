@@ -656,7 +656,7 @@ fn boat_cursor_sees_its_append_and_painting_snapshot_defers_its_append() {
 #[ignore = "daily"]
 fn tnt_and_falling_blocks_wait_for_their_side_of_the_announcement_cut() {
     with_schedule(|game, witness| {
-        game.server.ordered.announced = sunrise_sim::join_seq::JoinSeq::MAX;
+        game.server.ordered.late_from = sunrise_sim::join_seq::JoinSeq::MAX;
         let old_tnt = id(summon(game, "minecraft:tnt", 2.5, 2.5, "{fuse:80s}"));
         let between_early = marker(game);
         let old_fall = id(summon(game, "minecraft:falling_block", 5.5, 2.5, FALLING));
@@ -3270,5 +3270,126 @@ fn parked_guest_collection_reads_later_guests_after_the_earlier_turn() {
                 });
             }
         });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn ordered_body_pairing_preserves_first_turn_clocks() {
+    use sunrise_core::position::BlockPos;
+    use sunrise_protocol::{buf::Reader, packets::play::Clientbound};
+    use sunrise_sim::lan::{Out, playerdata::ints_uuid};
+
+    with_schedule(|game, _| {
+        let old_at = [2.5, 100.0, 2.5];
+        game.add_primed_tnt(BlockPos::new(2, 100, 2), 0.0, 80, None, None);
+        let old = game.entities.tnts[0].core.id;
+        let old_uuid = [31, 32, 33, 34];
+        game.common.persist.uuids.insert(old, old_uuid);
+        let sand = game
+            .common
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:sand")
+            .unwrap();
+        let fall_at = [5.5, 100.0, 2.5];
+        let falling = game
+            .spawn_falling_block_entity(
+                sand,
+                Vec3::new(fall_at[0], fall_at[1], fall_at[2]),
+                Vec3::ZERO,
+                true,
+                Default::default(),
+            )
+            .unwrap();
+
+        game.tick_world(false).unwrap();
+        assert_eq!(game.entities.tnts[0].fuse, 80);
+        assert_eq!(game.entities.falling[0].age, 0);
+        assert!(game.common.persist.uuids.get(&falling).is_none());
+
+        let rx = crate::game::server_side::lan::world_spawn_sync_tests::host_for(game);
+        game.server.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+            g.dimension = Dim::Overworld.id().into();
+            g.position = old_at;
+            g.center = Some((0, 0));
+            g.sent_chunks.insert((0, 0));
+        });
+        let late_at = [8.5, 100.0, 2.5];
+        let late = id(summon(
+            game,
+            "minecraft:tnt",
+            late_at[0],
+            late_at[2],
+            "{fuse:80s,UUID:[I;51,52,53,54]}",
+        ));
+
+        const FALLING_UUID: [i32; 4] = [-67292236, -1226554377, -1557423164, 1502284904];
+        sunrise_sim::save::with_test_uuid_counter(0x5EED_5EED_5EED_5EED, || {
+            game.tick_world(true).unwrap();
+            assert_eq!(
+                sunrise_sim::save::random_uuid(),
+                [657098037, 723603407, -1403446301, -1901273111]
+            );
+        });
+        let mut pairs = Vec::new();
+        let mut packet_ids = Vec::new();
+        for out in rx.try_iter() {
+            let bodies = match out {
+                Out::Packet(body) => vec![body],
+                Out::Packets(bodies) => bodies,
+                Out::Disconnect(_) => Vec::new(),
+            };
+            for body in bodies {
+                let mut reader = Reader::new(&body);
+                let packet = Clientbound::decode(reader.varint().unwrap(), reader.rest()).unwrap();
+                match packet {
+                    Clientbound::BundleDelimiter(_) => packet_ids.push(0),
+                    Clientbound::AddEntity(add) => {
+                        packet_ids.push(add.id);
+                        if [old, falling, late].contains(&(add.id as u32)) {
+                            pairs.push(add);
+                        }
+                    }
+                    Clientbound::SetEntityData(meta) => packet_ids.push(meta.id),
+                    _ => {}
+                }
+            }
+        }
+
+        assert_eq!(
+            pairs.iter().map(|a| a.id as u32).collect::<Vec<_>>(),
+            [old, late, falling]
+        );
+        assert!(
+            packet_ids
+                .windows(4)
+                .any(|w| w == [0, falling as i32, falling as i32, 0])
+        );
+        let find = |id| {
+            let mut adds = pairs.iter().filter(|a| a.id == id as i32);
+            let a = adds.next().expect("body should pair");
+            assert!(adds.next().is_none());
+            a
+        };
+        assert_eq!(find(old).uuid, ints_uuid(old_uuid));
+        assert_eq!(find(falling).uuid, ints_uuid(FALLING_UUID));
+        assert_eq!(game.common.persist.uuids.get(&falling), Some(&FALLING_UUID));
+        assert_eq!(find(late).uuid, ints_uuid([51, 52, 53, 54]));
+        assert_eq!(find(falling).data, sand.0 as i32);
+        let old_moved = [2.5, 100.0 + (f64::from(0.2f32) - 0.04), 2.48];
+        assert_eq!(game.entities.tnts[0].core.position.components(), old_moved);
+        assert_eq!(find(old).position, old_moved);
+        assert_eq!(
+            game.entities.falling[0].core.position.components(),
+            [5.5, 99.96, 2.5]
+        );
+        assert_eq!(find(falling).position, [5.5, 99.96, 2.5]);
+        assert_eq!(find(late).position, late_at);
+        assert_ne!(game.entities.tnts[1].core.position.components(), late_at);
+        assert_eq!(game.entities.tnts[0].fuse, 79);
+        assert_eq!(game.entities.tnts[1].fuse, 79);
+        assert_eq!(game.entities.falling[0].age, 1);
     });
 }
