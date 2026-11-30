@@ -116,10 +116,14 @@ fn busy_function_is_in_its_threads_samples(name: &'static str, config: Config) {
         let (records, stats, ()) = sampled(name, config, || spin_known(200));
         let samples = cpu(&records);
         let found = samples.iter().filter(|r| in_spin_known(r)).count();
-        ensure(
-            (cpu_count(140)..=cpu_count(260)).contains(&(samples.len() as u64)),
-            || format!("{} samples for 200 ms of CPU at 1 kHz", samples.len()),
-        )?;
+        let (lo, hi) = (cpu_count(140), cpu_count(260));
+        ensure((lo..=hi).contains(&(samples.len() as u64)), || {
+            format!(
+                "{} samples for 200 ms of CPU at 1 kHz (expected {lo}..={hi} at {:.0} Hz)",
+                samples.len(),
+                cpu_hz()
+            )
+        })?;
         ensure(found * 10 >= samples.len() * 8, || {
             format!("{found} of {} samples hold spin_known", samples.len())
         })?;
@@ -262,8 +266,8 @@ fn only_the_slow_ticks_samples_are_kept() {
 
 #[test]
 fn a_full_ring_drops_and_counts() {
-    let cpu_ms = cpu_ms_for_samples(100);
     first_passing_run(|| {
+        let cpu_ms = cpu_ms_for_samples(100);
         let (ready, registered) = mpsc::channel();
         let (go, begin) = mpsc::channel();
         let worker = thread::spawn(move || {
@@ -300,6 +304,7 @@ fn a_session_that_needs_a_larger_ring_than_the_threads_first_gets_one() {
     // A thread's ring only grows, so every run samples a fresh thread: on the same thread, a run whose large ring fell
     // short of samples left the large ring behind, and no later small run could drop (#1490).
     first_passing_run(|| {
+        let cpu_ms = cpu_ms_for_samples(100);
         let (ready, wait) = mpsc::channel();
         let (go, work) = mpsc::channel::<()>();
         let (done, finished) = mpsc::channel::<()>();
@@ -307,7 +312,7 @@ fn a_session_that_needs_a_larger_ring_than_the_threads_first_gets_one() {
             sampled_thread("t-grow");
             ready.send(()).unwrap();
             while work.recv().is_ok() {
-                on_deep_stack(|| spin_known(cpu_ms_for_samples(100)));
+                on_deep_stack(|| spin_known(cpu_ms));
                 done.send(()).unwrap();
             }
         });
