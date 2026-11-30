@@ -1110,6 +1110,18 @@ impl Game<'_> {
                 return;
             }
         }
+        // On an inventory the key goes where a keyboard's would, as an action button's does
+        // (`control_key_down`): a number over a slot moves its stack there. Its mappings below
+        // (`translate_all`) are the world's and never reached the screen: buttons bound to 1-9
+        // did nothing over an inventory (#preview, mr.demon174, 30/11).
+        if matches!(self.screen, Screen::Inventory | Screen::Creative) && self.title.is_none() {
+            if down {
+                let _ = self.control_key_down(key);
+            } else {
+                self.control_key_up(key);
+            }
+            return;
+        }
         if !down && self.screen == Screen::Chat && self.title.is_none() {
             self.keys.remove(&key);
         }
