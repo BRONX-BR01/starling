@@ -782,7 +782,7 @@ pub fn store_with_context(
             .get_or_insert_with(|| sunrise_core::nbt::Tag::Compound(Default::default()));
         if let sunrise_core::nbt::Tag::Compound(map) = extra {
             let short = |v: i32| sunrise_core::nbt::Tag::Short(v.clamp(-32768, 32767) as i16);
-            map.insert("Fire".into(), short(body.fire_ticks));
+            map.insert("Fire".into(), Tag::Short(body.fire_ticks as i16));
             map.insert("Air".into(), short(body.air));
             // Entity.saveWithoutId writes TicksFrozen only above 0, so a
             // count from the file the player thawed since does not come back.
@@ -1825,6 +1825,46 @@ mod tests {
         assert_eq!(tag.get("foodTickTimer"), Some(&Tag::Int(37)));
         let body = back.loaded_body.expect("a body");
         assert_eq!((body.food_exhaustion, body.food_tick_timer), (2.75, 37));
+    }
+
+    #[test]
+    fn player_fire_vanilla_guest_save_round_trips_the_low_short() {
+        let mut player = guest();
+        apply(&mut player, &Level::default());
+        for (ticks, expected) in [
+            (32_768, -32_768_i16),
+            (-32_769, 32_767),
+            (160, 160),
+            (0, 0),
+            (-20, -20),
+            (32_767, 32_767),
+            (-32_768, -32_768),
+            (i32::MAX, -1),
+            (i32::MIN, 0),
+        ] {
+            player.loaded_body.as_mut().unwrap().fire_ticks = ticks;
+            let (saved, loaded) = round_trip(&player);
+            assert_eq!(saved.get("Fire"), Some(&Tag::Short(expected)), "{ticks}");
+            let bytes = sunrise_core::nbt::write_named(
+                &sunrise_core::nbt::NamedTag {
+                    name: "".into(),
+                    tag: saved,
+                },
+                sunrise_core::nbt::Limits::saved(),
+            )
+            .unwrap();
+            let [hi, lo] = expected.to_be_bytes();
+            let field = [2, 0, 4, b'F', b'i', b'r', b'e', hi, lo];
+            assert!(
+                bytes.windows(field.len()).any(|part| part == field),
+                "{ticks}"
+            );
+            assert_eq!(
+                loaded.loaded_body.unwrap().fire_ticks,
+                i32::from(expected),
+                "{ticks}"
+            );
+        }
     }
 
     #[test]
