@@ -8,7 +8,7 @@ ItemFrame.removeFramedMap	port	crates/sunrise-gameplay/src/game/blocks/maps/mod.
 ItemFrame.getSlot	inline	crates/sunrise-gameplay/src/game/administration/commands/items_server.rs::Game::slot_get	slots_named maps container.0 and contents on a frame to Slot::Frame; slot_get reads the frame's item and slot_set writes it
 ItemFrame.onSyncedDataUpdated	skip:other		network data-sync hook; the item is read from the frame field on demand
 ItemFrame.setRotation	inline	crates/sunrise-gameplay/src/game/entities/frames.rs::Game::interact_frame	the rotate-by-one step; the neighbour update is in frame_output_changed
-ItemFrame.readAdditionalSaveData	port	crates/sunrise-sim/src/entity_nbt.rs::item_frame_from_nbt	live command adoption preserves immutable frame type and detaches changed old stacks before replacement; absent Facing defaults to Direction.DOWN
+ItemFrame.readAdditionalSaveData	port	crates/sunrise-sim/src/entity_nbt/hanging.rs::item_frame_from_nbt	live command adoption preserves immutable frame type and detaches changed old stacks before replacement; absent Facing defaults to Direction.DOWN
 ItemFrame.getFrameItemStackWithData	port	crates/sunrise-sim/src/entities.rs::ItemFrame::item_stack_with_data	drop_frame_items spawns that stack, so a broken item frame or glow item frame keeps its custom name
 ItemFrame.getVisualRotationYInDegrees	inline	crates/sunrise-client-gameplay/src/game/entities/frames_client.rs::Game::frame_geometry	the 45 degree step per rotation step is drawn in frame_geometry
 LeashFenceKnotEntity.recalculateBoundingBox	port	crates/sunrise-sim/src/mobs/leash.rs::knot_state	position and box from the block position
