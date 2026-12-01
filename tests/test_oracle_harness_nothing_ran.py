@@ -70,10 +70,14 @@ class NothingRan(unittest.TestCase):
         command = [*CARGO, 'mobs::ai::tests::it_turns', '--exact', '--nocapture', '--test-threads=1']
         self.run_tests(command, 'running 1 test\ntest mobs::ai::tests::it_turns ... wrote rust.txt\nok\n\n'
                                 'test result: ok. 1 passed; 0 failed; 0 ignored\n')
-        # Several threads: the report line comes whole, after the test's output, which may lack its newline.
-        self.run_tests([*CARGO, 'mobs::ai::tests::it_turns', '--exact', '--nocapture'],
-                       'running 1 test\nwrote rust.txttest mobs::ai::tests::it_turns ... ok\n\n'
-                       'test result: ok. 1 passed; 0 failed; 0 ignored\n')
+        # The test's own lines don't end it, whatever word they end in; the last bare outcome does.
+        self.run_tests(command, 'running 1 test\ntest mobs::ai::tests::it_turns ... \ncase 1: auth FAILED\nignored\n'
+                                'ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored\n')
+        # Several threads: the report line must be a line of its own; one run into the test's output isn't trusted.
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'mobs::ai::tests::it_turns'):
+            self.run_tests([*CARGO, 'mobs::ai::tests::it_turns', '--exact', '--nocapture'],
+                           'running 1 test\nwrote rust.txttest mobs::ai::tests::it_turns ... ok\n\n'
+                           'test result: ok. 1 passed; 0 failed; 0 ignored\n')
         with self.assertRaisesRegex(oracle_harness.NothingRan, 'no Rust test ran'):
             self.run_tests(command, 'running 1 test\ntest mobs::ai::tests::it_turns ... ignored\n\n'
                                     'test result: ok. 0 passed; 0 failed; 1 ignored\n')
@@ -86,6 +90,32 @@ class NothingRan(unittest.TestCase):
         with self.assertRaisesRegex(oracle_harness.NothingRan, 'no Rust test ran'):
             self.run_tests([*CARGO, 'g::tests::fresh', '--exact'],
                            nested.replace('ok. 1 passed; 0 failed; 0 ignored; 0 measured', 'ok. 0 passed; 0 failed; 0 ignored; 0 measured'))
+
+    def test_an_outcome_counts_only_as_libtests_own_line_in_the_commands_suite(self):
+        # An ignored test with a reason, then a line of output ending in ok: the test did not run.
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'a::it_turns'):
+            self.run_tests([*CARGO, 'a::it_turns', 'a::other', '--exact'],
+                           'running 2 tests\ntest a::it_turns ... ignored, daily\ndebug: setup ok\n'
+                           'test a::other ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored\n')
+        # A test-shaped line inside another line, or outside any suite, is no outcome.
+        for log in ('running 2 tests\nwarning: test a::it_turns ... ok\ntest a::other ... ok\n\n'
+                    'test result: ok. 1 passed; 0 failed; 0 ignored\n',
+                    'test a::it_turns ... ok\nrunning 1 test\ntest a::other ... ok\n\n'
+                    'test result: ok. 1 passed; 0 failed; 0 ignored\n'):
+            with self.subTest(log), self.assertRaisesRegex(oracle_harness.NothingRan, 'a::it_turns'):
+                self.run_tests([*CARGO, 'a::it_turns', '--exact'], log)
+        # A test that only a nested test process reports passed did not pass in the command's own suite.
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'g::fresh'):
+            self.run_tests([*CARGO, 'g::fresh', 'g::other', '--exact', '--test-threads=1'],
+                           'running 2 tests\ntest g::fresh ... \nrunning 1 test\ntest g::fresh ... ok\n\n'
+                           'test result: ok. 1 passed; 0 failed; 0 ignored\n\n'
+                           'test g::other ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored\n')
+
+    def test_every_suite_of_the_command_counts(self):
+        # `cargo test` without --lib runs the doc tests after the lib's: an empty last suite.
+        self.run_tests(['cargo', 'test', '-p', 'sunrise-sim', '--', 'mobs::ai::tests::it_turns', '--exact'],
+                       PASSED + '\n   Doc-tests sunrise_sim\n\nrunning 0 tests\n\n'
+                       'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out\n')
 
     def test_a_filter_without_exact_must_match_a_test_that_passed(self):
         self.run_tests([*CARGO, 'mobs::ai'], PASSED)

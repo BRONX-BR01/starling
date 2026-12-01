@@ -648,8 +648,6 @@ def dependencies(trace, scope=None):
         program = Path(arguments[0]).name if arguments else ""
         if program == "cargo" and ("build" in arguments or "run" in arguments):
             artifacts += artifacts_of(arguments)
-        if program == "cargo" and len(arguments) > 1 and arguments[1] == "test":
-            found.update(libtest_sources(arguments))
         if arguments and inside(arguments[0], TARGET):
             found.update(dep_info(Path(arguments[0])))
         if program == "javac":
@@ -660,6 +658,7 @@ def dependencies(trace, scope=None):
     for kind, name, profile, *_ in artifacts:
         if name:
             found.update(dep_info(artifact_path(kind, name, profile)))
+    found.update(libtest_sources(libtest_packages(trace["commands"])))
     kept = set()
     for path in found:
         path = Path(path) if os.path.isabs(path) else ROOT / path
@@ -677,22 +676,45 @@ def dependencies(trace, scope=None):
     return kept, unique
 
 
-def libtest_sources(arguments):
-    """What a `cargo test -p <package>` run depends on. Cargo runs the test binary itself, out of the trace's sight,
-    so this is conservative: every source Cargo's dep-info lists for a build of the package's library
-    (`deps/<crate>-*.d`, its test builds among them), and every file of the package's own folder."""
-    arguments = arguments[:arguments.index("--")] if "--" in arguments else arguments
-    packages = []
-    for flag, value in zip(arguments, arguments[1:]):
-        if flag in ("-p", "--package"):
-            packages.append(value)
-    packages += [argument.split("=", 1)[1] for argument in arguments if argument.startswith("--package=")]
-    found = []
+def libtest_packages(commands):
+    """The packages whose lib tests a harness ran: each `cargo test` (not `--no-run`) run's `-p` packages, and the
+    package of a lib test binary it ran itself (`target/<profile>/deps/<crate>-<hash>`)."""
+    packages = set()
+    for arguments in commands:
+        program = Path(arguments[0]).name.removesuffix(".exe") if arguments else ""
+        if program == "cargo" and len(arguments) > 1 and arguments[1] == "test" and "--no-run" not in arguments:
+            own = arguments[:arguments.index("--")] if "--" in arguments else arguments
+            packages.update(value for flag, value in zip(own, own[1:]) if flag in ("-p", "--package"))
+            packages.update(argument.split("=", 1)[1] for argument in own if argument.startswith("--package="))
+        elif arguments and inside(arguments[0], TARGET) and Path(arguments[0]).parent.name == "deps":
+            crate = program.rsplit("-", 1)[0]
+            packages.update(manifest.parent.name for manifest in (ROOT / "crates").glob("*/Cargo.toml")
+                            if manifest.parent.name.replace("-", "_") == crate)
+    return packages
+
+
+def libtest_crates(packages):
+    """The workspace crates a lib test run of packages compiles, and the dep-info files rustc wrote for them. Cargo
+    runs the test binary itself, out of the trace's sight, and a crate's dep-info (`deps/<crate>-*.d`) names that
+    crate's own files only, so this is conservative: the packages, the crates their dep-info names (a library whose
+    sources sit in another folder), and every workspace crate they link (path dependencies, transitively)."""
+    infos, named = [], set(packages)
     for package in packages:
         for info in sorted((TARGET / "debug" / "deps").glob(f"{package.replace('-', '_')}-*.d")):
-            found += dep_info(info.with_suffix(""))
-        found += [str(path) for path in (ROOT / "crates" / package).rglob("*") if path.is_file()]
-    return found
+            infos += dep_info(info.with_suffix(""))
+    for path in infos:
+        if inside(path, ROOT):
+            relative = Path(path).resolve().relative_to(ROOT).as_posix()
+            if relative.startswith("crates/") and relative.count("/") >= 2:
+                named.add(parity_reach.crate_of(relative))
+    return (parity_reach.linked_crates(ROOT, named) if packages else set()), infos
+
+
+def libtest_sources(packages):
+    """Every file a lib test run of packages can depend on: its dep-info and the files of every crate it compiles."""
+    crates, infos = libtest_crates(packages)
+    return infos + [str(path) for crate in sorted(crates) for path in (ROOT / "crates" / crate).rglob("*")
+                    if path.is_file()]
 
 
 def java_sources(arguments):
@@ -887,7 +909,7 @@ def publish(name, record):
     """Share a pass, so any worktree with the same inputs can reuse it."""
     if record["status"] != "pass" or "key" not in record:
         return
-    fields = ("dependencies", "artifacts", "fixture_record_version", "fixture_runs", "fixture_ownership")
+    fields = ("dependencies", "artifacts", "libtest_crates", "fixture_record_version", "fixture_runs", "fixture_ownership")
     for path, data in ((SHARED / "passes" / name / f"{record['key']}.json", record),
                        (SHARED / "dependencies" / f"{name}.json", {k: record[k] for k in fields if k in record})):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -950,6 +972,9 @@ def outcome(name, script, passed, elapsed, trace_path, hasher=None):
     trace = json.loads(Path(trace_path).read_text(encoding="utf-8")) if Path(trace_path).is_file() else None
     if trace:
         record["dependencies"], record["artifacts"] = dependencies(trace, harness_settings(script).get("PARITY_RUST_SCOPE"))
+        crates = sorted(libtest_crates(libtest_packages(trace["commands"]))[0])
+        if crates:
+            record["libtest_crates"] = crates
         if source_layout(ROOT) != "legacy":
             record["fixture_record_version"] = FIXTURE_RECORD_VERSION
             record["fixture_runs"] = fixture_runs(trace["commands"])
@@ -1749,6 +1774,9 @@ def affected_harnesses(found, records, changed, reach=True, base=None):
             continue
         if graph is None or any(not path.startswith("crates/") for path in hit):
             affected.add(name)  # no narrowing, or a file narrowing always keeps (tools/, Java oracles)
+            continue
+        if any(parity_reach.crate_of(path) in record.get("libtest_crates", ()) for path in hit):
+            affected.add(name)  # a lib test compiles its crates whole: narrowing from a probe would drop them
             continue
         if not over and time.monotonic() - started > budget:
             over = True

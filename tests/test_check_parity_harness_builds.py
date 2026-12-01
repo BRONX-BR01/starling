@@ -29,13 +29,17 @@ class HarnessBuildTests(unittest.TestCase):
             "test_name_parity.py": "binary = test_binary('sunrise-client')\n",
             "test_loop_parity.py": "for package, tests in (('sunrise-client-render', A), ('sunrise-client', B)):\n"
                                    "    run([h.lib_test_binary(build, package, env), *tests])\n",
+            "test_one_parity.py": "for p in ('sunrise-client',):\n    test_binary(p)\n",
+            "test_keyword_parity.py": "binary = h.lib_test_binary(build, package='sunrise-client')\n",
         })
         self.assertEqual(status, 1)
         self.assertEqual([line.split(";")[0] for line in lines], [
             "tools/test_helper_parity.py:3: client_test_binary() builds the sunrise-client lib test",
+            "tools/test_keyword_parity.py:1: lib_test_binary() builds the sunrise-client lib test",
             "tools/test_list_parity.py:2: a Cargo command builds the sunrise-client lib test",
             "tools/test_loop_parity.py:1: a test-binary helper is given sunrise-client from this list",
             "tools/test_name_parity.py:1: test_binary() builds the sunrise-client lib test",
+            "tools/test_one_parity.py:1: a test-binary helper is given sunrise-client from this list",
             "tools/test_tuple_parity.py:1: a Cargo command builds the sunrise-client lib test",
         ])
 
@@ -52,6 +56,25 @@ class HarnessBuildTests(unittest.TestCase):
                                          "run(['cargo', 'build', '-p', 'sunrise-client', '--example', 'probe'])\n",
         })
         self.assertEqual((status, lines), (0, []))
+
+    def test_a_rust_test_run_through_the_unchecked_runner_is_reported(self):
+        status, lines = self.run_check({
+            "test_cargo_parity.py": "from tools import lab, oracle_harness as h\n"
+                                    "h.run_logged(['cargo', 'test', '-p', 'sunrise-gameplay', '--lib', '--', 'x'], b, 'r')\n",
+            "test_fixtures_parity.py": "try:\n    from . import oracle_harness as harness\nexcept ImportError:\n"
+                                       "    import oracle_harness as harness\n"
+                                       "harness.run_logged([lab.parity_fixtures(), 'x', '--exact'], b, 'r')\n",
+            "test_fine_parity.py": "from tools import oracle_harness\n"
+                                   "oracle_harness.run_tests(['cargo', 'test', '-p', 'sunrise-sim', '--lib'], b, 'r')\n"
+                                   "oracle_harness.run_logged(['cargo', 'test', '--no-run', '-p', 'sunrise-sim'], b, 'c')\n"
+                                   "oracle_harness.run_logged(['java', 'Oracle'], b, 'v')\n"
+                                   "run_logged(['cargo', 'test', '-p', 'x'], b, 'own helper')\n",
+        })
+        self.assertEqual(status, 1)
+        self.assertEqual([line.split(";")[0] for line in lines], [
+            "tools/test_cargo_parity.py:2: run_logged() runs Rust tests without checking that they ran",
+            "tools/test_fixtures_parity.py:5: run_logged() runs Rust tests without checking that they ran",
+        ])
 
 
 if __name__ == "__main__":

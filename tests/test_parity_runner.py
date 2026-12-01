@@ -439,27 +439,58 @@ class DependencyPathTests(unittest.TestCase):
             trace = {"modules": [str(source)], "read": [], "commands": []}
             self.assertEqual(parity.dependencies(trace), (["crates/w/src/lib.rs"], []))
 
-    def test_a_cargo_test_run_depends_on_its_library_and_a_rust_edit_selects_it(self):
-        # Cargo runs the test binary itself, out of the trace's sight: the run still depends on its library.
+    def test_a_rust_edit_selects_a_harness_that_ran_lib_tests(self):
+        # Cargo runs a `cargo test` binary itself, out of the trace's sight, and a crate's dep-info names only that
+        # crate's own files. An edit of the tested crate, or of a crate below it, must still select the harness, with
+        # narrowing on, also when the harness builds a probe that can't reach the test file.
         with tempfile.TemporaryDirectory() as temp, mock.patch.object(parity, "ROOT", Path(temp).resolve()), \
-                mock.patch.object(parity, "TARGET", Path(temp).resolve() / "target-dir"):
+                mock.patch.object(parity, "TARGET", Path(temp).resolve() / "target-dir"), \
+                mock.patch.object(parity, "SHARED", Path(temp).resolve() / "shared"), \
+                mock.patch.object(parity, "STATE_DIR", Path(temp).resolve() / "state"):
             root = Path(temp).resolve()
-            for name in ("crates/sunrise-sim/src/mobs.rs", "crates/sunrise-core/src/lib.rs", "crates/other/src/lib.rs"):
+            files = {
+                "crates/sunrise-sim/Cargo.toml": '[package]\nname = "sunrise-sim"\n[dependencies]\n'
+                                                 'sunrise-core = { path = "../sunrise-core" }\n',
+                "crates/sunrise-sim/src/lib.rs": "mod mobs;\n#[cfg(test)]\nmod mobs_tests;\n",
+                "crates/sunrise-sim/src/mobs.rs": "pub fn turn() {}\n",
+                "crates/sunrise-sim/src/mobs_tests.rs": "#[test]\nfn it_turns() { crate::mobs::turn(); }\n",
+                "crates/sunrise-core/Cargo.toml": '[package]\nname = "sunrise-core"\n',
+                "crates/sunrise-core/src/lib.rs": "pub fn core() {}\n",
+                "crates/probes/Cargo.toml": '[package]\nname = "probes"\n',
+                "crates/probes/src/lib.rs": "pub fn probe() {}\n",
+                "crates/probes/examples/probe_x.rs": "fn main() { probes::probe(); }\n",
+                "crates/other/Cargo.toml": '[package]\nname = "other"\n',
+                "crates/other/src/lib.rs": "pub fn other() {}\n",
+                "tools/test_libtest_parity.py": "", "tools/test_mixed_parity.py": "",
+            }
+            for name, text in files.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
-                (root / name).write_text("")
+                (root / name).write_text(text)
             deps = parity.TARGET / "debug" / "deps"
             deps.mkdir(parents=True)
-            (deps / "sunrise_sim-0123abcd.d").write_text(
-                f"{deps}/sunrise_sim-0123abcd: {root}/crates/sunrise-core/src/lib.rs {root}/crates/sunrise-sim/src/mobs.rs\n")
-            trace = {"modules": [], "read": [], "commands": [
-                ["cargo", "test", "--locked", "-p", "sunrise-sim", "--lib", "--", "mobs::tests::x", "--exact"]]}
-            found, artifacts = parity.dependencies(trace)
-            self.assertEqual((found, artifacts), (["crates/sunrise-core/src/lib.rs", "crates/sunrise-sim/src/mobs.rs"], []))
-            harnesses = {"x": root / "tools/test_x_parity.py"}
-            records = {"x": {"dependencies": found}}
-            self.assertEqual(parity.affected_harnesses(harnesses, records, {"crates/sunrise-core/src/lib.rs"}, reach=False),
-                             {"x"})
-            self.assertEqual(parity.affected_harnesses(harnesses, records, {"crates/other/src/lib.rs"}, reach=False), set())
+            sim = [root / "crates/sunrise-sim/src" / name for name in ("lib.rs", "mobs.rs", "mobs_tests.rs")]
+            (deps / "sunrise_sim-0123abcd.d").write_text(f"{deps}/sunrise_sim-0123abcd: {' '.join(map(str, sim))}\n")
+            examples = parity.TARGET / "debug" / "examples"
+            examples.mkdir(parents=True)
+            (examples / "probe_x.d").write_text(f"{examples}/probe_x: {root}/crates/probes/examples/probe_x.rs "
+                                                f"{root}/crates/probes/src/lib.rs\n")
+            libtest = ["cargo", "test", "--locked", "-p", "sunrise-sim", "--lib", "--", "mobs_tests::it_turns", "--exact"]
+            traces = {"libtest": [libtest],
+                      "mixed": [["cargo", "build", "-p", "probes", "--example", "probe_x"],
+                                [str(examples / "probe_x")], libtest]}
+            found, records = {}, {}
+            for name, commands in traces.items():
+                found[name] = root / f"tools/test_{name}_parity.py"
+                trace = root / f"{name}.trace.json"
+                trace.write_text(json.dumps({"modules": [], "read": [], "commands": commands}))
+                records[name] = parity.outcome(name, found[name], False, 1.0, trace)  # its record, not its outputs
+                self.assertEqual(records[name]["libtest_crates"], ["sunrise-core", "sunrise-sim"])
+                self.assertIn("crates/sunrise-core/src/lib.rs", records[name]["dependencies"])
+            for changed, selected in (("crates/sunrise-sim/src/mobs_tests.rs", {"libtest", "mixed"}),
+                                      ("crates/sunrise-core/src/lib.rs", {"libtest", "mixed"}),
+                                      ("crates/other/src/lib.rs", set())):
+                with self.subTest(changed):
+                    self.assertEqual(parity.affected_harnesses(found, records, {changed}), selected)
 
     def test_legacy_local_and_shared_paths_select_without_rewriting_records(self):
         with tempfile.TemporaryDirectory() as temp, mock.patch.object(parity, "ROOT", Path(temp)), \

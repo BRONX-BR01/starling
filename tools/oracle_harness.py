@@ -21,14 +21,17 @@ class NothingRan(AssertionError):
     that compares nothing must fail, never pass (a filter cargo matches to no test still exits 0)."""
 
 
-# libtest's report: `test <path> ... ok` (FAILED, ignored) when a test ends. With one test thread it writes
-# `test <path> ... ` when the test starts, so the test's own output (`--nocapture`) comes before the outcome, which
-# then ends a later line. A test's output without a final newline runs into the next report line. Each completed
-# suite ends with its summary; a nested test process prints its own first.
-_RESULT = re.compile(r'test (\S+) \.\.\. (ok|FAILED|ignored)\s*$')
-_START = re.compile(r'test (\S+) \.\.\. ')
-_LATE = re.compile(r'(?:^|\s)(ok|FAILED|ignored)\s*$')
-_SUMMARY = re.compile(r'test result: (ok|FAILED)\. (\d+) passed; (\d+) failed\b')
+# libtest's report, read by block: `running N tests` opens a suite and `test result: ...` closes it, and a test
+# process a test starts (run_fresh_cases) prints its own suite inside the open one. In a suite, a test ends with a
+# whole line `test <path> ... ok` (FAILED, `ignored[, reason]`); with one test thread libtest writes `test <path> ... `
+# when the test starts and the outcome alone on a line after the test's own output (`--nocapture`), the last such
+# line before the next test or the summary. Anything else, inside a suite or out of one, is no test's outcome.
+_SUITE = re.compile(r'running (\d+) tests?')
+_OUTCOME = r'(ok|FAILED|ignored(?:, .*)?)'
+_ENDED = re.compile(rf'test (\S+) \.\.\. {_OUTCOME}')
+_STARTED = re.compile(r'test (\S+) \.\.\.(?: .*)?')
+_BARE = re.compile(_OUTCOME)
+_SUMMARY = re.compile(r'test result: (ok|FAILED)\. (\d+) passed; (\d+) failed\b.*')
 # libtest's options that take a value: what follows them is no filter.
 _VALUED = {'--skip', '--test-threads', '--format', '--color', '--logfile', '-Z', '--shuffle-seed', '--report-time'}
 # `cargo test`'s own options that take a value (its one positional argument, before `--`, is a test filter).
@@ -66,39 +69,51 @@ def test_filters(command):
 
 
 def test_results(log_text):
-    """The outcome libtest reported for each test in `log_text` (FAILED wins over a nested process's ok), and its
-    suite summaries in order, as (status, passed, failed)."""
-    results, summaries, pending = {}, [], None
+    """The command's own suites in `log_text`, not those of test processes nested in them: the outcome of each test
+    they ran (ok, FAILED or ignored) and their summaries, as (status, passed, failed)."""
+    results, summaries, open_suites = {}, [], []
 
-    def record(test, outcome):
-        if results.get(test) != 'FAILED':
-            results[test] = outcome
+    def finish(suite):
+        if suite['pending']:
+            name, outcome = suite['pending']
+            suite['results'][name] = outcome or 'unfinished'
+            suite['pending'] = None
     for line in log_text.splitlines():
-        if match := _SUMMARY.search(line):
-            summaries.append((match[1], int(match[2]), int(match[3])))
-            pending = None
-        elif match := _RESULT.search(line):
-            record(match[1], match[2])
-            pending = None
-        elif match := _START.search(line):
-            pending = match[1]
-        elif pending and (match := _LATE.search(line)):
-            record(pending, match[1])
-            pending = None
+        line = line.rstrip()
+        if _SUITE.fullmatch(line):
+            open_suites.append({'results': {}, 'pending': None})
+        elif not open_suites:
+            continue
+        elif match := _SUMMARY.fullmatch(line):
+            suite = open_suites.pop()
+            finish(suite)
+            if not open_suites:
+                results.update(suite['results'])
+                summaries.append((match[1], int(match[2]), int(match[3])))
+        elif match := _ENDED.fullmatch(line):
+            suite = open_suites[-1]
+            finish(suite)
+            suite['results'][match[1]] = match[2].split(',')[0]
+        elif match := _STARTED.fullmatch(line):
+            suite = open_suites[-1]
+            finish(suite)
+            suite['pending'] = (match[1], None)
+        elif open_suites[-1]['pending'] and (match := _BARE.fullmatch(line)):
+            open_suites[-1]['pending'] = (open_suites[-1]['pending'][0], match[1].split(',')[0])
     return results, summaries
 
 
 def require_tests_ran(command, log_text):
-    """Raise NothingRan unless the Rust tests `command` names all passed: every suite completed ok, the last (the
-    command's own, after any nested process) passed at least one test, and each filter names a test that passed
-    (with `--exact` by its whole name, and the suite passed at least as many tests as it names)."""
+    """Raise NothingRan unless the Rust tests `command` names all passed (`test_results`): every suite of the command
+    completed ok and together they passed at least one test, and each filter names a test that passed (with
+    `--exact` by its whole name, and the suites passed at least as many tests as it names)."""
     shown = ' '.join(str(c) for c in command)
     results, summaries = test_results(log_text)
     if not summaries:
         raise NothingRan(f'{shown}: no test suite completed')
     if any(status != 'ok' for status, _, _ in summaries):
         raise NothingRan(f'{shown}: a test suite failed')
-    passed = summaries[-1][1]
+    passed = sum(count for _, count, _ in summaries)
     if passed == 0:
         raise NothingRan(f'{shown}: no Rust test ran (the filter matches no test in what it runs)')
     passed_tests = {test for test, outcome in results.items() if outcome == 'ok'}
@@ -107,7 +122,7 @@ def require_tests_ran(command, log_text):
     if missing:
         raise NothingRan(f'{shown}: these filters ran no test that passed: {", ".join(missing)}')
     if exact and passed < len(set(filters)):
-        raise NothingRan(f'{shown}: the suite passed {passed} tests of the {len(set(filters))} it names')
+        raise NothingRan(f'{shown}: the suites passed {passed} tests of the {len(set(filters))} it names')
 
 
 def run_logged(command, build, name, timeout=900, outputs=(), **kwargs):
