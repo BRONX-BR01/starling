@@ -48,8 +48,18 @@ and independent workflow coverage stay in their respective workflows.
   These are initial shadow limits. Record cold-run peaks and timeouts before enabling any gate.
 - Prepare locked local Cargo inputs, including MinGW and the base and head surface reports' dependency
   inputs, in the worker's private overlays. Keep compiler outputs and Cargo writable cache contents local.
-  Use a read-only runtime, no network in candidate code, no GitHub API credential and scratch game homes.
-  For parity only, provide Xvfb, lavapipe, JDK **25** and verified prepared Minecraft **26.3** inputs in the
+  Use a read-only runtime, deny network egress, and keep GitHub API credentials outside candidate jobs.
+  Supply scratch game homes and set `SUNRISE_TELEMETRY_URL=off` and `CARGO_INCREMENTAL=0` from the trusted
+  runtime.
+- Scope Git metadata to the staged checkout while keeping its object store read-only. The worker must
+  let fixture repositories created by the tooling suite use their own Git metadata through normal
+  discovery.
+- Supply namespace-local TCP loopback with egress denied for the full tooling suite and for affected
+  parity harnesses that use local servers. Prove the pinned tooling command can run its existing
+  temporary-repository and loopback fixtures in that profile. Verify these prerequisites at admission.
+  A missing capability is an infrastructure error. Keep the policy unconfigured until the worker meets
+  these prerequisites.
+- For parity only, provide Xvfb, lavapipe, JDK **25** and verified prepared Minecraft **26.3** inputs in the
   runtime. Verify the runtime manifests and keep the vanilla files outside Git.
 - Install the reviewed checkout under `/opt/sunny/sunrise` in the sealed runtime. The trusted admission
   path must provide `/run/sunny/sunrise-pr.json` read-only for this lease. It carries `base`, `head`,
@@ -120,6 +130,8 @@ mirror announcement and an unchanged PR body during each controlled comparison. 
 source, exact tree and signed receipt together. The comparator returns 0 for matching shared outcomes
 (including matching failures), 1 for differences, and 2 for invalid, unbound or incomplete evidence.
 It prints Sunny-only jobs and harness outcomes separately since there is no matching Actions result.
+An `error` or missing outcome for any dispatched job or selected harness makes the evidence incomplete,
+even when every available shared comparison matches.
 
 ## Workflow inventory for retirement
 

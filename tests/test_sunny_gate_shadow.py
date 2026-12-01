@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -93,9 +94,9 @@ class ActionsAttemptTests(unittest.TestCase):
     def test_sunny_only_jobs_and_signed_failures_report_separately(self):
         output = io.StringIO()
         with redirect_stdout(output):
-            self.assertTrue(shadow.compare({"changes": "pass", "format": "fail"},
-                                           {"changes": "pass", "format": "fail", "lint": "timeout"}))
-            self.assertFalse(shadow.compare({"format": "fail"}, {"format": "pass"}))
+            self.assertEqual(shadow.compare({"changes": "pass", "format": "fail"},
+                                            {"changes": "pass", "format": "fail", "lint": "timeout"}, {}), 0)
+            self.assertEqual(shadow.compare({"format": "fail"}, {"format": "pass"}, {}), 1)
         self.assertIn("Sunny only", output.getvalue())
         self.assertIn("DIFF", output.getvalue())
 
@@ -147,17 +148,59 @@ class SignedReceiptTests(unittest.TestCase):
         self.assertEqual(self.check(*self.sign(data))[2], {"sculk": "pass"})
         incomplete = copy.deepcopy(data)
         incomplete["parity_harnesses"].clear()
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            self.check(*self.sign(incomplete))
+        result, output = self.compare_light_attempt(incomplete)
+        self.assertEqual(result, 2)
+        self.assertIn("sculk: missing (incomplete evidence)", output)
         data["parity_harnesses"][0]["outcome"] = "fail"
         with self.assertRaisesRegex(ValueError, "disagrees"):
             self.check(*self.sign(data))
 
-    def test_unsigned_or_missing_job_is_invalid(self):
+    def compare_light_attempt(self, data):
+        payload, signature = self.sign(data)
+        receipt_path = self.root / "receipt.json"
+        receipt_path.write_bytes(payload)
+        actions_path = self.root / "actions.json"
+        actions_path.write_text(json.dumps(self.source))
+        policy_path = self.root / "dispatch.json"
+        policy_path.write_text(json.dumps(self.policy))
+        args = ["compare_sunny_gate", "--github", str(actions_path), "--dispatch", str(policy_path),
+                "--allowed-signers", str(self.signers), "--receipt", str(receipt_path), str(signature)]
+        output = io.StringIO()
+        actions = {"changes": "pass", "verify-static": "pass", "format": "pass"}
+        with patch.object(sys, "argv", args), patch.object(shadow, "verify_attempt", return_value=actions), \
+                redirect_stdout(output):
+            result = shadow.main()
+        return result, output.getvalue()
+
+    def test_light_pr_with_sunny_only_lint_error_is_incomplete(self):
+        data = receipt(self.source, self.policy)
+        next(check for check in data["checks"] if check["name"] == "lint")["outcome"] = "error"
+        result, output = self.compare_light_attempt(data)
+        self.assertEqual(result, 2)
+        self.assertRegex(output, r"lint +— +error +incomplete evidence")
+        for name in ("changes", "verify-static", "format"):
+            self.assertRegex(output, rf"{name} +pass +pass +match")
+
+    def test_selected_harness_error_is_incomplete(self):
+        self.source["parity_harnesses"] = ["sculk"]
+        data = receipt(self.source, self.policy)
+        data["checks"][-1]["outcome"] = "fail"
+        data["parity_harnesses"][0]["outcome"] = "error"
+        result, output = self.compare_light_attempt(data)
+        self.assertEqual(result, 2)
+        self.assertIn("sculk: error (incomplete evidence)", output)
+        self.assertRegex(output, r"format +pass +pass +match")
+
+    def test_missing_job_is_incomplete(self):
         data = receipt(self.source, self.policy)
         data["checks"].pop()
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            self.check(*self.sign(data))
+        result, output = self.compare_light_attempt(data)
+        self.assertEqual(result, 2)
+        self.assertRegex(output, r"format +pass +missing +incomplete evidence")
+        self.assertRegex(output, r"changes +pass +pass +match")
+
+    def test_unapproved_runner_is_invalid(self):
+        data = receipt(self.source, self.policy)
         data["runner"] = "unapproved"
         with self.assertRaisesRegex(ValueError, "SSHSIG"):
             self.check(*self.sign(data))

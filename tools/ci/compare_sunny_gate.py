@@ -114,8 +114,7 @@ def outcomes(entries, names):
         name, outcome = entry["name"], entry["outcome"]
         require(name in names and name not in reports and outcome in OUTCOMES, f"invalid receipt outcome for {name}")
         reports[name] = outcome
-    require(set(reports) == set(names), "incomplete receipt outcomes")
-    return reports
+    return {name: reports.get(name, "missing") for name in names}
 
 
 def verify_receipt(data, signature, allowed_signers, evidence, dispatch):
@@ -151,23 +150,33 @@ def verify_receipt(data, signature, allowed_signers, evidence, dispatch):
     require(receipt["policy_digest"] == digest(dispatch, evidence["base"], harnesses), "receipt policy digest differs")
     checks = outcomes(receipt["checks"], CHECKS if harnesses is None else (*CHECKS, PARITY))
     if checks.get(PARITY) == "pass":
-        require(all(outcome == "pass" for outcome in parity.values()), "parity check disagrees with its harnesses")
+        require(not {"fail", "timeout"}.intersection(parity.values()), "parity check disagrees with its harnesses")
     return runner, checks, parity
 
 
-def compare(actions, runner):
-    matched = True
+def compare(actions, runner, parity):
+    incomplete = {"error", "missing"}
+    result = 0
     for job, outcome in runner.items():
         expected = actions.get(job)
-        if expected is None:
+        if outcome in incomplete:
+            status = "incomplete evidence"
+            result = 2
+        elif expected is None:
             status = "Sunny only"
         elif expected == outcome:
             status = "match"
         else:
             status = "DIFF"
-            matched = False
+            result = max(result, 1)
         print(f"{job:16}  {expected or '—':8}  {outcome:8}  {status}")
-    return matched
+    for name, outcome in sorted(parity.items()):
+        if outcome in incomplete:
+            print(f"  {name}: {outcome} (incomplete evidence)")
+            result = 2
+        else:
+            print(f"  {name}: {outcome}")
+    return result
 
 
 def main():
@@ -181,16 +190,14 @@ def main():
         evidence = decode(args.github.read_bytes())
         dispatch = decode(args.dispatch.read_bytes())
         actions = verify_attempt(evidence)
-        matched = True
+        result = 0
         for payload, signature in args.receipt:
             runner, checks, parity = verify_receipt(payload.read_bytes(), signature, args.allowed_signers,
                                                    evidence, dispatch)
             print(f"Actions run {evidence['run_id']} attempt {evidence['run_attempt']} vs {runner}")
             print(f"{'Job':16}  {'Actions':8}  {'Sunny':8}  Comparison")
-            matched = compare(actions, checks) and matched
-            for name, outcome in sorted(parity.items()):
-                print(f"  {name}: {outcome}")
-        return 0 if matched else 1
+            result = max(result, compare(actions, checks, parity))
+        return result
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"Cannot compare: {error}", file=sys.stderr)
         return 2
