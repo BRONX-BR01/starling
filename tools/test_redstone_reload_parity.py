@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""A comparator's output and a hopper's cooldown loaded from disk in another type, then reloaded, against vanilla 26.3.
+"""Block entity number fields loaded from disk in another type, saved and reloaded, against vanilla 26.3.
 
-Vanilla reads a hopper's `TransferCooldown` and a comparator's `OutputSignal` with `getIntOr` (any number type, a
-default for anything else) and saves them with `putInt` (`HopperBlockEntity`, `ComparatorBlockEntity`). A world
-holds them in another type when a tool, an old save or an edited file wrote it so. Vanilla 26.3 makes one flat world
-and saves hoppers and comparators far from spawn, then this script rewrites their values in the region file in every
-number type and as a string. Vanilla's dedicated server and Sunrise's (`sunrise-client --dedicated --nogui`) each
-load a copy, with no player on it and ticks frozen: the console forceloads the chunk (its first load, from disk),
-reads each value back (`data get block <pos> <key>`), removes the ticket, waits until the chunk is unloaded (saved
-and dropped), forceloads it again and reads them once more. Every reply must match vanilla's exactly, number type
-included.
+Vanilla reads a block entity's number fields with `get*Or` (any number type, through the number tag's own
+conversion, and a default for anything else) and saves them in the field's type: a hopper's `TransferCooldown` and a
+comparator's `OutputSignal` with `getIntOr` and `putInt` (`HopperBlockEntity`, `ComparatorBlockEntity`), a shelf's
+`align_items_to_bottom` and a sign's `is_waxed` with `getBooleanOr`, a spawner's `Delay` with `getShortOr` and an end
+gateway's `Age` with `getLongOr`. A world holds them in another type when a tool, an old save or an edited file wrote
+it so. Vanilla 26.3 makes one flat world and saves these block entities far from spawn, then this script rewrites
+their values in the region file in other number types and as strings. Vanilla's dedicated server and Sunrise's
+(`sunrise-client --dedicated --nogui`) each load a copy, with no player on it and ticks frozen: the console
+forceloads the chunk (its first load, from disk), reads each value back (`data get block <pos> <key>`), changes a
+block of the chunk away from them (so the chunk is saved), saves (`save-all flush`) and stops. The script reads the
+saved fields, typed, from the region file (and checks the chunk was written again), then the server starts once more
+and reads them back. Every reply and every saved field must match vanilla's exactly, number type included.
 
     python3 tools/test_redstone_reload_parity.py [--binary PATH]
 """
@@ -29,10 +32,21 @@ from tools import lab, test_locator_bar_parity as net, test_rust_parity as base
 from tools.test_dedicated_server_parity import Server
 
 NAME = 'redstone-reload-parity'
-X, Y, Z = 1000, -60, 1000
-# The value each block entity is given, by SNBT; one hopper and one comparator per value.
-VALUES = ['7', '23s', '-1b', '4294967297L', '-1.5f', '15.75d', '"wrong"']
-BLOCKS = [('minecraft:hopper', 'TransferCooldown', 0), ('minecraft:comparator', 'OutputSignal', 2)]
+# The block entities sit in one chunk (992..1007 on x and z), a row each, two blocks apart so none reads another.
+X, Y, Z = 992, -60, 992
+INTS = ['7', '23s', '-1b', '4294967297L', '-1.5f', '15.75d', '"wrong"']
+# (block, block entity key, the values it is given by SNBT): one block entity per value.
+CASES = [
+    ('minecraft:hopper', 'TransferCooldown', INTS),
+    ('minecraft:comparator', 'OutputSignal', INTS),
+    ('minecraft:oak_shelf', 'align_items_to_bottom', ['256', '2b', '1.5d', '-0.5f', '"true"']),
+    ('minecraft:spawner', 'Delay', ['10000000000d', '23', '70000', '-1.5f', '"wrong"']),
+    ('minecraft:end_gateway', 'Age', ['-1.5d', '-1.5f', '7', '23s', '"wrong"']),
+    ('minecraft:oak_sign', 'is_waxed', ['2b', '256', '1.5d', '"wrong"']),
+]
+# A block of the chunk away from the block entities: setting it makes the chunk unsaved.
+DIRT = (X + 15, Y, Z + 15)
+KINDS = {1: 'byte', 2: 'short', 3: 'int', 4: 'long', 5: 'float', 6: 'double', 8: 'string'}
 
 
 def say(line):
@@ -77,9 +91,9 @@ def overworld(command):
 
 
 def positions():
-    for b, (block, key, dz) in enumerate(BLOCKS):
-        for i, value in enumerate(VALUES):
-            yield block, key, value, (X + i, Y, Z + dz)
+    for row, (block, key, values) in enumerate(CASES):
+        for i, value in enumerate(values):
+            yield block, key, value, (X + i, Y, Z + 2 * row)
 
 
 def read(console):
@@ -140,7 +154,7 @@ def write_tag(tag):
 
 
 def snbt_tag(text):
-    """The few SNBT values VALUES holds, as tags."""
+    """The few SNBT values CASES holds, as tags."""
     if text.startswith('"'):
         return (8, text.strip('"').encode())
     kind = {'b': 1, 's': 2, 'L': 4, 'f': 5, 'd': 6}.get(text[-1], 3)
@@ -148,10 +162,13 @@ def snbt_tag(text):
     return (kind, float(number) if kind in (5, 6) else int(number))
 
 
-def rewrite_region(region, wanted):
-    """Every chunk of `region` again, with the block entities at the positions of `wanted` given those values."""
-    data = bytearray(region.read_bytes())
-    chunks, done = {}, set()
+def region_path(world):
+    # 26.3 keeps each level's regions under dimensions/<namespace>/<path>/ (the Overworld's too).
+    return world / 'dimensions' / 'minecraft' / 'overworld' / 'region' / f'r.{X >> 9}.{Z >> 9}.mca'
+
+
+def region_chunks(data):
+    """Each saved chunk of a region file's bytes: its index, its root tag's header and its root tag."""
     for i in range(1024):
         offset = int.from_bytes(data[i * 4:i * 4 + 3], 'big')
         if offset == 0:
@@ -159,22 +176,40 @@ def rewrite_region(region, wanted):
         start = offset * 4096
         (length,) = struct.unpack_from('>i', data, start)
         if data[start + 4] != 2:
-            raise AssertionError(f'{region}: chunk {i} is not zlib-compressed')
+            raise AssertionError(f'chunk {i} is not zlib-compressed')
         raw = zlib.decompress(bytes(data[start + 5:start + 4 + length]))
         (root_kind,) = struct.unpack_from('>b', raw, 0)
         (name_size,) = struct.unpack_from('>H', raw, 1)
         root, _ = read_tag(raw, 3 + name_size, root_kind)
-        for name, (kind, rows) in root[1]:
-            if name != b'block_entities':
-                continue
+        yield i, raw[:3 + name_size], root
+
+
+def chunk_index(x, z):
+    return (x >> 4 & 31) + (z >> 4 & 31) * 32
+
+
+def block_entities(root):
+    """Each block entity of a chunk's root tag: its position and its fields (a list the caller may change)."""
+    for name, (_, rows) in root[1]:
+        if name == b'block_entities':
             for _, fields in rows[1]:
                 ints = {n: v[1] for n, v in fields if v[0] == 3}
-                pos = (ints.get(b'x'), ints.get(b'y'), ints.get(b'z'))
-                if pos in wanted:
-                    key, value = wanted[pos]
-                    fields[:] = [(n, snbt_tag(value) if n == key.encode() else v) for n, v in fields]
-                    done.add(pos)
-        chunks[i] = raw[:3 + name_size] + write_tag(root)
+                yield (ints.get(b'x'), ints.get(b'y'), ints.get(b'z')), fields
+
+
+def rewrite_region(region, wanted):
+    """Every chunk of `region` again, with the block entities at the positions of `wanted` given those values."""
+    data = region.read_bytes()
+    chunks, done = {}, set()
+    for i, head, root in region_chunks(data):
+        for pos, fields in block_entities(root):
+            if pos in wanted:
+                key, value = wanted[pos]
+                if not any(n == key.encode() for n, _ in fields):
+                    raise AssertionError(f'{region}: the block entity at {pos} has no {key}')
+                fields[:] = [(n, snbt_tag(value) if n == key.encode() else v) for n, v in fields]
+                done.add(pos)
+        chunks[i] = head + write_tag(root)
     missing = set(wanted) - done
     if missing:
         raise AssertionError(f'{region}: no saved block entity at {sorted(missing)}')
@@ -188,6 +223,25 @@ def rewrite_region(region, wanted):
         header[i * 4:i * 4 + 4] = (sector << 8 | len(entry) // 4096).to_bytes(4, 'big')
         body += entry
     region.write_bytes(bytes(header + body))
+
+
+def saved_chunk(region):
+    """The root tag of the tested chunk as `region` holds it."""
+    for i, _, root in region_chunks(region.read_bytes()):
+        if i == chunk_index(X, Z):
+            return root
+    raise AssertionError(f'{region}: the chunk at {X} {Z} is not saved')
+
+
+def saved_fields(root):
+    """Each tested field as the chunk saved it, typed: `disk <block> <pos> <key> <type>:<value>`."""
+    entities = dict(block_entities(root))
+    lines = []
+    for block, key, _, pos in positions():
+        fields = dict(entities.get(pos, ()))
+        kind, value = fields.get(key.encode(), (0, None))
+        lines.append(f'disk {block} {" ".join(map(str, pos))} {key} {KINDS.get(kind, kind)}:{value!r}')
+    return lines
 
 
 def saved_world(command, build, world):
@@ -210,31 +264,47 @@ def saved_world(command, build, world):
     out = build / 'world'
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(directory / 'world', out)
-    # 26.3 keeps each level's regions under dimensions/<namespace>/<path>/ (the Overworld's too).
-    region = out / 'dimensions' / 'minecraft' / 'overworld' / 'region' / f'r.{X >> 9}.{Z >> 9}.mca'
-    rewrite_region(region, {(x, y, z): (key, value) for _, key, value, (x, y, z) in positions()})
+    rewrite_region(region_path(out), {(x, y, z): (key, value) for _, key, value, (x, y, z) in positions()})
     return out
 
 
+def start(command, directory, label):
+    server = Server(command, directory, label)
+    server.wait_for(r'Done \(')
+    console = Console(server)
+    console('tick freeze', 'gamerule random_tick_speed 0')
+    console(overworld(f'forceload add {X} {Z}'))
+    console.until(overworld(f'execute if loaded {X} {Y} {Z}'), 'Test passed')
+    return server, console
+
+
 def run_side(label, command, build, world):
+    """The replies after the first load, the saved fields after a save, and the replies after a restart."""
     directory = build / label
     net.server_dir(directory, world)
-    server = Server(command, directory, label)
+    region = region_path(directory / 'world')
+    before = saved_chunk(region)
+    server, console = start(command, directory, label)
     try:
-        server.wait_for(r'Done \(')
-        console = Console(server)
-        console('tick freeze', 'gamerule random_tick_speed 0')
-        console(overworld(f'forceload add {X} {Z}'))
-        console.until(overworld(f'execute if loaded {X} {Y} {Z}'), 'Test passed')
         loaded = read(console)
+        console(overworld(f'setblock {" ".join(map(str, DIRT))} minecraft:stone'))
+        at = len(server.lines)
+        server.console('save-all flush')
+        server.wait_for('Saved the game', timeout=120, after=at)
+        # The ticket is saved with the world: kept, the restart would load and tick the chunk before `tick freeze`.
         console(overworld(f'forceload remove {X} {Z}'))
-        console.until(overworld(f'execute unless loaded {X} {Y} {Z}'), 'Test passed')
-        console(overworld(f'forceload add {X} {Z}'))
-        console.until(overworld(f'execute if loaded {X} {Y} {Z}'), 'Test passed')
+    finally:
+        server.stop()
+    after = saved_chunk(region)
+    if after == before:
+        raise AssertionError(f'{label}: the chunk at {X} {Z} was not saved again (see {server.log_path})')
+    # A new process: the second read loads the chunk from the region file the first one wrote.
+    server, console = start(command, directory, label + '-restarted')
+    try:
         reloaded = read(console)
     finally:
         server.stop()
-    return ['loaded ' + l for l in loaded] + ['reloaded ' + l for l in reloaded]
+    return ['loaded ' + l for l in loaded] + saved_fields(after) + ['reloaded ' + l for l in reloaded]
 
 
 def main():
@@ -251,8 +321,9 @@ def main():
         binary = args.binary.resolve(strict=True)
     else:
         import subprocess
-        subprocess.run(['cargo', 'build', '--locked', '--profile', 'fast', '-p', 'sunrise-game', '--bin',
-                        'sunrise-client', *lab.VANILLA_GAME], cwd=lab.ROOT, check=True)
+        # One line, as CI's warm-up step (parity.yml) finds this build by it.
+        cargo = ['cargo', 'build', '--locked', '--profile', 'fast', '-p']
+        subprocess.run([*cargo, 'sunrise-game', '--bin', 'sunrise-client', *lab.VANILLA_GAME], cwd=lab.ROOT, check=True)
         binary = lab.binary(lab.cargo_target() / 'fast', 'sunrise-client').resolve(strict=True)
     sunrise = [binary, '--resources', lab.RESOURCES, '--dedicated', '--nogui']
     world = saved_world(vanilla, build, net.generate_world(vanilla, build))
@@ -260,14 +331,16 @@ def main():
     actual = run_side('sunrise', sunrise, build, world)
     (build / 'vanilla.txt').write_text('\n'.join(expected) + '\n')
     (build / 'sunrise.txt').write_text('\n'.join(actual) + '\n')
-    wanted = len(VALUES) * len(BLOCKS)
+    wanted = sum(len(values) for _, _, values in CASES)
     if sum('has the following block data' in l for l in expected) != 2 * wanted:
         raise AssertionError(f'vanilla did not answer every read (see {build}/vanilla.txt)')
+    if any(l.startswith('disk ') and ' 0:None' in l for l in expected):
+        raise AssertionError(f'vanilla did not save every tested field (see {build}/vanilla.txt)')
     if expected != actual:
         import difflib
-        raise AssertionError('the replies differ:\n' + '\n'.join(
+        raise AssertionError('the replies or saved fields differ:\n' + '\n'.join(
             difflib.unified_diff(expected, actual, 'vanilla', 'sunrise', n=0, lineterm='')))
-    print(f'redstone reload: {wanted} block entities read the same before and after a real reload (logs in {build})')
+    print(f'redstone reload: {wanted} block entity fields read, saved and read again after a restart the same')
     return 0
 
 
