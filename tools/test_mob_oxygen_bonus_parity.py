@@ -131,7 +131,7 @@ def main():
         env = lab.game_env(os.environ, **homes, RUST_MIN_STACK='16777216')
         env['SUNRISE_TEST_RESOURCES'] = str(args.resources.resolve())
         env['SUNRISE_MOB_OXYGEN_BONUS_WITNESS'] = str(witness.resolve())
-        oracle_harness.run_logged(
+        oracle_harness.run_tests(
             ['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', '--', '--ignored', '--exact', TEST],
             build,
             'rust-test',

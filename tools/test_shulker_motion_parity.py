@@ -70,7 +70,7 @@ def main():
         env['SUNRISE_TEST_RESOURCES'] = str(args.resources.resolve())
         env['SUNRISE_SHULKER_MOTION_WITNESS'] = str(witness_path.resolve())
         binary = oracle_harness.lib_test_binary(build, 'sunrise-sim', env)
-        oracle_harness.run_logged([binary, '--ignored', '--exact', *TESTS], build, 'rust-tests', timeout=3600,
+        oracle_harness.run_tests([binary, '--ignored', '--exact', *TESTS], build, 'rust-tests', timeout=3600,
                                   cwd=scratch, env=env)
 
     print(f'Shulker motion parity passed ({len(TESTS)} tests against {witness_path})')

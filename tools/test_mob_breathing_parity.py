@@ -61,7 +61,7 @@ def main():
                    SUNRISE_MOB_BREATHING_OUTPUT=str(build / 'rust.txt'))
         env.setdefault('CARGO_BUILD_JOBS', '1')
         env.setdefault('RUST_TEST_THREADS', '2')
-        harness.run_logged(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib',
+        harness.run_tests(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib',
                             'mobs::ai::breathing_effect_tests::breathing_effects_and_bubble_columns_preserve_mob_air',
                             '--', '--exact', '--ignored'], build, 'rust', env=env,
                            outputs=[build / 'rust.txt'])

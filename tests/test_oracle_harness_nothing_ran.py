@@ -1,4 +1,5 @@
-"""A harness's Rust side that compares nothing fails (tools/oracle_harness.py `run_logged`)."""
+"""A harness's Rust side that compares nothing fails (tools/oracle_harness.py `run_tests`, `run_logged`)."""
+import os
 import subprocess
 import tempfile
 import unittest
@@ -9,86 +10,126 @@ from tools import oracle_harness
 
 PASSED = 'running 1 test\ntest mobs::ai::tests::it_turns ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored\n'
 EMPTY = 'running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1047 filtered out\n'
+CARGO = ['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', '--']
 
 
 class NothingRan(unittest.TestCase):
-    def run_with(self, command, output, outputs=(), write=None):
-        def run(args, stdout, **kwargs):
+    def launch(self, run, command, output, outputs=(), write=None, **kwargs):
+        def child(args, stdout, **_):
             stdout.write(output)
             if write:
                 write()
             return subprocess.CompletedProcess(args, 0)
 
-        with tempfile.TemporaryDirectory() as build, patch.object(oracle_harness.subprocess, 'run', side_effect=run):
-            oracle_harness.run_logged(command, Path(build), 'rust', outputs=outputs)
+        with tempfile.TemporaryDirectory() as build, patch.object(oracle_harness.subprocess, 'run', side_effect=child):
+            return run(command, Path(build), 'rust', outputs=outputs, **kwargs)
+
+    def run_tests(self, command, output, **kwargs):
+        return self.launch(oracle_harness.run_tests, command, output, **kwargs)
 
     def test_a_filter_that_matches_no_test_fails_though_cargo_exits_0(self):
-        command = ['cargo', 'test', '--locked', '-p', 'sunrise-client-lib', '--lib', '--',
-                   'mobs::ai::tests::it_turns', '--exact', '--ignored']
+        command = [*CARGO, 'mobs::ai::tests::it_turns', '--exact', '--ignored']
         with self.assertRaisesRegex(oracle_harness.NothingRan, 'no Rust test ran'):
-            self.run_with(command, EMPTY)
-        self.run_with(command, PASSED)
+            self.run_tests(command, EMPTY)
+        self.run_tests(command, PASSED)
+
+    def test_a_start_line_without_a_completed_suite_is_no_proof(self):
+        command = [*CARGO, 'mobs::ai::tests::it_turns', '--exact']
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'no test suite completed'):
+            self.run_tests(command, 'running 1 test\ntest mobs::ai::tests::it_turns ... ')
+        # A test-shaped line elsewhere in the log (compiler output, a test's own print) proves nothing either.
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'no Rust test ran'):
+            self.run_tests(command, 'warning: test mobs::ai::tests::it_turns ... ok\n' + EMPTY)
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'a test suite failed'):
+            self.run_tests(command, PASSED.replace('test result: ok. 1 passed; 0 failed',
+                                                   'test result: FAILED. 1 passed; 1 failed'))
 
     def test_a_filter_given_to_cargo_itself_counts(self):
-        command = ['cargo', 'test', '--locked', '-p', 'sunrise-client-lib', '--lib',
-                   'mobs::villager_brain::poi_classification_tests::vanilla_bed_poi_states', '--',
+        command = ['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', 'mobs::villager_brain::bed', '--',
                    '--include-ignored', '--nocapture']
-        with self.assertRaisesRegex(oracle_harness.NothingRan, 'no Rust test ran'):
-            self.run_with(command, EMPTY)
-        with self.assertRaisesRegex(oracle_harness.NothingRan, 'vanilla_bed_poi_states'):
-            self.run_with(command, PASSED)
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'mobs::villager_brain::bed'):
+            self.run_tests(command, PASSED)
 
-    def test_every_exact_filter_must_run(self):
-        command = ['cargo', 'test', '-p', 'sunrise-sim', '--lib', '--', 'mobs::ai::tests::it_turns',
-                   'mobs::fox::tests::it_pounces', '--exact', '--test-threads', '1']
+    def test_every_exact_filter_must_pass_by_its_whole_name(self):
+        command = [*CARGO, 'mobs::ai::tests::it_turns', 'mobs::fox::tests::it_pounces', '--exact', '--test-threads', '1']
         with self.assertRaisesRegex(oracle_harness.NothingRan, 'mobs::fox::tests::it_pounces'):
-            self.run_with(command, PASSED)
+            self.run_tests(command, PASSED)
+        # A longer name that starts with the filter isn't it.
+        longer = PASSED.replace('it_turns', 'it_turns_back')
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'mobs::ai::tests::it_turns'):
+            self.run_tests([*CARGO, 'mobs::ai::tests::it_turns', '--exact'], longer)
+
+    def test_an_ignored_or_failed_test_is_not_one_that_ran(self):
+        mixed = ('running 2 tests\ntest mobs::ai::tests::it_turns ... ignored, daily\n'
+                 'test mobs::ai::tests::it_turns_back ... ok\n\ntest result: ok. 1 passed; 0 failed; 1 ignored\n')
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'mobs::ai::tests::it_turns'):
+            self.run_tests([*CARGO, 'mobs::ai::tests::it_turns', '--exact', '--include-ignored'], mixed)
+        self.run_tests([*CARGO, 'mobs::ai::tests::it_turns_back', '--exact', '--include-ignored'], mixed)
 
     def test_a_test_counts_when_its_own_output_comes_before_its_result(self):
-        command = ['cargo', 'test', '-p', 'sunrise-sim', '--lib', '--', 'mobs::ai::tests::it_turns', '--exact',
-                   '--nocapture', '--test-threads=1']
-        self.run_with(command, 'running 1 test\ntest mobs::ai::tests::it_turns ... wrote rust.txt\nok\n\n'
-                               'test result: ok. 1 passed; 0 failed; 0 ignored\n')
+        command = [*CARGO, 'mobs::ai::tests::it_turns', '--exact', '--nocapture', '--test-threads=1']
+        self.run_tests(command, 'running 1 test\ntest mobs::ai::tests::it_turns ... wrote rust.txt\nok\n\n'
+                                'test result: ok. 1 passed; 0 failed; 0 ignored\n')
+        # Several threads: the report line comes whole, after the test's output, which may lack its newline.
+        self.run_tests([*CARGO, 'mobs::ai::tests::it_turns', '--exact', '--nocapture'],
+                       'running 1 test\nwrote rust.txttest mobs::ai::tests::it_turns ... ok\n\n'
+                       'test result: ok. 1 passed; 0 failed; 0 ignored\n')
         with self.assertRaisesRegex(oracle_harness.NothingRan, 'no Rust test ran'):
-            self.run_with(command, 'running 1 test\ntest mobs::ai::tests::it_turns ... ignored\n\n'
-                                   'test result: ok. 0 passed; 0 failed; 1 ignored\n')
+            self.run_tests(command, 'running 1 test\ntest mobs::ai::tests::it_turns ... ignored\n\n'
+                                    'test result: ok. 0 passed; 0 failed; 1 ignored\n')
 
-    def test_a_filter_without_exact_must_match_a_test(self):
-        self.run_with(['cargo', 'test', '-p', 'sunrise-sim', '--lib', '--', 'mobs::ai'], PASSED)
+    def test_a_nested_test_process_and_the_suite_around_it(self):
+        # run_fresh_cases: each child runs the same test and prints its own summary before the parent's.
+        nested = ('running 1 test\ntest g::tests::fresh ... \nrunning 1 test\ntest g::tests::fresh ... ok\n\n'
+                  'test result: ok. 1 passed; 0 failed; 0 ignored\n\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out\n')
+        self.run_tests([*CARGO, 'g::tests::fresh', '--exact', '--test-threads=1'], nested)
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'no Rust test ran'):
+            self.run_tests([*CARGO, 'g::tests::fresh', '--exact'],
+                           nested.replace('ok. 1 passed; 0 failed; 0 ignored; 0 measured', 'ok. 0 passed; 0 failed; 0 ignored; 0 measured'))
+
+    def test_a_filter_without_exact_must_match_a_test_that_passed(self):
+        self.run_tests([*CARGO, 'mobs::ai'], PASSED)
         with self.assertRaisesRegex(oracle_harness.NothingRan, 'mobs::villager'):
-            self.run_with(['cargo', 'test', '-p', 'sunrise-sim', '--lib', '--', 'mobs::ai', 'mobs::villager'], PASSED)
+            self.run_tests([*CARGO, 'mobs::ai', 'mobs::villager'], PASSED)
 
-    def test_the_parity_fixtures_program_is_held_to_the_same(self):
-        with self.assertRaises(oracle_harness.NothingRan):
-            self.run_with(['/target/debug/sunrise-parity-fixtures-client', 'game::fishing::tests::reference',
-                           '--exact', '--ignored'], EMPTY)
+    def test_every_program_that_runs_tests_is_held_to_the_same(self):
+        for program in ('/target/debug/sunrise-parity-fixtures-client', '/target/debug/deps/sunrise_sim-0123',
+                        '/elsewhere/a_test_binary', 'C:/cargo/bin/cargo.exe'):
+            command = [program, *(['test', '-p', 'sunrise-sim', '--lib', '--'] if 'cargo' in program else []),
+                       'mobs::ai::tests::it_turns', '--exact', '--ignored']
+            with self.subTest(program), self.assertRaises(oracle_harness.NothingRan):
+                self.run_tests(command, EMPTY)
 
-    def test_a_test_binary_cargo_built_is_held_to_the_same(self):
-        binary = '/work/target/debug/deps/sunrise_sim-0123456789abcdef'
-        with self.assertRaisesRegex(oracle_harness.NothingRan, 'no Rust test ran'):
-            self.run_with([binary, '--ignored', '--exact', 'mobs::ai::tests::it_turns'], EMPTY)
-        self.run_with([binary, '--ignored', '--exact', 'mobs::ai::tests::it_turns'], PASSED)
-
-    def test_builds_and_other_programs_are_not_test_runs(self):
-        self.run_with(['cargo', 'test', '--no-run', '-p', 'sunrise-sim'], '')
-        self.run_with(['cargo', 'build', '-p', 'sunrise-sim'], '')
-        self.run_with(['java', '-cp', 'x', 'Oracle'], 'any output\n')
+    def test_builds_listings_and_probes_go_through_run_logged_unchecked(self):
+        with self.assertRaises(ValueError):
+            self.run_tests(['cargo', 'test', '--no-run', '-p', 'sunrise-sim'], '')
+        with self.assertRaises(ValueError):
+            self.run_tests(['/t/deps/sunrise_sim-0123', '--list'], '')
+        for command in (['cargo', 'test', '--no-run', '-p', 'sunrise-sim'], ['/t/deps/sunrise_sim-0123', '--list'],
+                        ['cargo', 'build', '-p', 'sunrise-sim'], ['java', '-cp', 'x', 'Oracle']):
+            self.launch(oracle_harness.run_logged, command, 'any output\n')
 
     def test_an_output_the_run_did_not_write_fails(self):
         with tempfile.TemporaryDirectory() as scratch:
             out = Path(scratch) / 'rust.txt'
             with self.assertRaisesRegex(oracle_harness.NothingRan, 'was not written'):
-                self.run_with(['cargo', 'test', '-p', 'sunrise-sim'], PASSED, outputs=[out])
+                self.run_tests([*CARGO, 'mobs::ai'], PASSED, outputs=[out])
+            # Left from an earlier run, and only touched by this one: the run didn't write it.
             out.write_text('from an earlier run\n')
-            with self.assertRaisesRegex(oracle_harness.NothingRan, 'was not written'):
-                self.run_with(['cargo', 'test', '-p', 'sunrise-sim'], PASSED, outputs=[out])
 
-            def write():
-                import os
-                out.write_text('this run\n')
-                stat = out.stat()
-                os.utime(out, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
-            self.run_with(['cargo', 'test', '-p', 'sunrise-sim'], PASSED, outputs=[out], write=write)
+            def touch():
+                if out.exists():
+                    os.utime(out)
+            with self.assertRaisesRegex(oracle_harness.NothingRan, 'was not written'):
+                self.run_tests([*CARGO, 'mobs::ai'], PASSED, outputs=[out], write=touch)
+            self.run_tests([*CARGO, 'mobs::ai'], PASSED, outputs=[out], write=lambda: out.write_text('this run\n'))
+
+    def test_a_relative_output_is_the_childs_own_file(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            self.run_tests([*CARGO, 'mobs::ai'], PASSED, outputs=['rust.txt'], cwd=scratch,
+                           write=lambda: Path(scratch, 'rust.txt').write_text('this run\n'))
+            with self.assertRaisesRegex(oracle_harness.NothingRan, 'was not written'):
+                self.run_tests([*CARGO, 'mobs::ai'], PASSED, outputs=['rust.txt'], cwd=scratch)
 
 
 if __name__ == '__main__':

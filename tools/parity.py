@@ -648,6 +648,8 @@ def dependencies(trace, scope=None):
         program = Path(arguments[0]).name if arguments else ""
         if program == "cargo" and ("build" in arguments or "run" in arguments):
             artifacts += artifacts_of(arguments)
+        if program == "cargo" and len(arguments) > 1 and arguments[1] == "test":
+            found.update(libtest_sources(arguments))
         if arguments and inside(arguments[0], TARGET):
             found.update(dep_info(Path(arguments[0])))
         if program == "javac":
@@ -673,6 +675,24 @@ def dependencies(trace, scope=None):
     if note:
         print(f"note: PARITY_RUST_SCOPE not applied: {note}", flush=True)
     return kept, unique
+
+
+def libtest_sources(arguments):
+    """What a `cargo test -p <package>` run depends on. Cargo runs the test binary itself, out of the trace's sight,
+    so this is conservative: every source Cargo's dep-info lists for a build of the package's library
+    (`deps/<crate>-*.d`, its test builds among them), and every file of the package's own folder."""
+    arguments = arguments[:arguments.index("--")] if "--" in arguments else arguments
+    packages = []
+    for flag, value in zip(arguments, arguments[1:]):
+        if flag in ("-p", "--package"):
+            packages.append(value)
+    packages += [argument.split("=", 1)[1] for argument in arguments if argument.startswith("--package=")]
+    found = []
+    for package in packages:
+        for info in sorted((TARGET / "debug" / "deps").glob(f"{package.replace('-', '_')}-*.d")):
+            found += dep_info(info.with_suffix(""))
+        found += [str(path) for path in (ROOT / "crates" / package).rglob("*") if path.is_file()]
+    return found
 
 
 def java_sources(arguments):

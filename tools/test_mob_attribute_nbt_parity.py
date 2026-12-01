@@ -237,7 +237,7 @@ def main():
         'SUNRISE_MOB_ATTRIBUTE_NBT_WITNESS': str(attribute_witness),
         'SUNRISE_TEST_RESOURCES': os.environ.get('SUNRISE_TEST_RESOURCES', str(lab.RESOURCES)),
     }
-    oracle_harness.run_logged(['cargo', 'test', '-p', 'sunrise-sim', '--lib', '--', '--ignored', '--exact', *witness_tests],
+    oracle_harness.run_tests(['cargo', 'test', '-p', 'sunrise-sim', '--lib', '--', '--ignored', '--exact', *witness_tests],
                               build, 'witness-tests', timeout=3600, env=test_env)
     print(f'Mob attribute NBT parity passed ({len(CASES)} cases, {len(witness_tests)} witness tests against {witness_dir})')
 

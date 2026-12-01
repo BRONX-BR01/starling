@@ -135,10 +135,10 @@ def main():
         )
         env.setdefault('CARGO_BUILD_JOBS', '1')
         env.setdefault('RUST_TEST_THREADS', '2')
-        harness.run_logged(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib',
+        harness.run_tests(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib',
                             '--', '--ignored', '--exact', *LIB_TESTS], build, 'rust-lib', env=env,
                            outputs=[rust / 'fox.txt', rust / 'dolphin.txt'])
-        harness.run_logged([lab.parity_fixtures(), '--ignored', '--exact', *CLIENT_TESTS],
+        harness.run_tests([lab.parity_fixtures(), '--ignored', '--exact', *CLIENT_TESTS],
                            build, 'rust-game', env=env, outputs=[rust / 'dragon.txt', rust / 'look_at.txt'])
     matched = {}
     for name, lines in OUTPUTS.items():

@@ -127,7 +127,7 @@ def main():
                    SUNRISE_NOAI_BREATHER_AIR_OUTPUT=str(build / 'rust.txt'))
         env.setdefault('CARGO_BUILD_JOBS', '1')
         env.setdefault('RUST_TEST_THREADS', '2')
-        harness.run_logged(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib',
+        harness.run_tests(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib',
                             '--', '--ignored', '--exact', *TESTS], build, 'rust', env=env,
                            outputs=[build / 'rust.txt'])
     matched = harness.compare(build / 'server.txt', build / 'rust.txt', CASES)

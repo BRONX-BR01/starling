@@ -99,7 +99,7 @@ def main():
         return 0
 
     env = {**os.environ, WITNESS_ENV: str(witness_path)}
-    oracle_harness.run_logged(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', '--', '--ignored', '--exact', TEST],
+    oracle_harness.run_tests(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', '--', '--ignored', '--exact', TEST],
                               build, 'rust-test', timeout=3600, env=env)
     print(f'Fireball hit-turn parity passed ({TEST} against {witness_path})')
     return 0

@@ -59,20 +59,17 @@ def main(argv=None):
         print('\n'.join(rows))
         return
     env['SUNRISE_REPUTATION_ORACLE'] = str(expected.resolve())
-    artifacts = {}
     executed = {}
-    for package, group, count in [
-        ('sunrise-sim', 'mobs::villager_brain::reputation_witness_tests', 1),
-        ('sunrise-client', 'cut_layout::game::server_side::villagers::witness_tests', 4),
-        ('sunrise-gameplay', 'game::server_side::lan::merchant_packet_tests', 1),
+    # sunrise-client's witness tests run from the fixtures program: a parity runner can't hold its lib test (#4896).
+    for artifact, group, count in [
+        (oracle_harness.lib_test_binary(build, 'sunrise-sim', env), 'mobs::villager_brain::reputation_witness_tests', 1),
+        (lab.parity_fixtures(), 'cut_layout::game::server_side::villagers::witness_tests', 4),
+        (oracle_harness.lib_test_binary(build, 'sunrise-gameplay', env), 'game::server_side::lan::merchant_packet_tests', 1),
     ]:
-        if package not in artifacts:
-            artifacts[package] = oracle_harness.lib_test_binary(build, package, env)
-        artifact = artifacts[package]
         listed = subprocess.run([artifact, group, '--list'], cwd=scratch, env=env, capture_output=True, text=True, check=True).stdout
         if len([line for line in listed.splitlines() if line.startswith(group + '::') and line.endswith(': test')]) != count:
             raise AssertionError(f'{group}: wrong listed test count')
-        ran = oracle_harness.run_logged([artifact, group, '--include-ignored', '--nocapture'], build,
+        ran = oracle_harness.run_tests([artifact, group, '--include-ignored', '--nocapture'], build,
                                         group.replace('::', '-'), timeout=3600, cwd=scratch, env=env)
         print(ran)
         # Fresh-process fixtures print their own summaries before the outer suite does.

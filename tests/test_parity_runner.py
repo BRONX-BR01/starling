@@ -439,6 +439,28 @@ class DependencyPathTests(unittest.TestCase):
             trace = {"modules": [str(source)], "read": [], "commands": []}
             self.assertEqual(parity.dependencies(trace), (["crates/w/src/lib.rs"], []))
 
+    def test_a_cargo_test_run_depends_on_its_library_and_a_rust_edit_selects_it(self):
+        # Cargo runs the test binary itself, out of the trace's sight: the run still depends on its library.
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(parity, "ROOT", Path(temp).resolve()), \
+                mock.patch.object(parity, "TARGET", Path(temp).resolve() / "target-dir"):
+            root = Path(temp).resolve()
+            for name in ("crates/sunrise-sim/src/mobs.rs", "crates/sunrise-core/src/lib.rs", "crates/other/src/lib.rs"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("")
+            deps = parity.TARGET / "debug" / "deps"
+            deps.mkdir(parents=True)
+            (deps / "sunrise_sim-0123abcd.d").write_text(
+                f"{deps}/sunrise_sim-0123abcd: {root}/crates/sunrise-core/src/lib.rs {root}/crates/sunrise-sim/src/mobs.rs\n")
+            trace = {"modules": [], "read": [], "commands": [
+                ["cargo", "test", "--locked", "-p", "sunrise-sim", "--lib", "--", "mobs::tests::x", "--exact"]]}
+            found, artifacts = parity.dependencies(trace)
+            self.assertEqual((found, artifacts), (["crates/sunrise-core/src/lib.rs", "crates/sunrise-sim/src/mobs.rs"], []))
+            harnesses = {"x": root / "tools/test_x_parity.py"}
+            records = {"x": {"dependencies": found}}
+            self.assertEqual(parity.affected_harnesses(harnesses, records, {"crates/sunrise-core/src/lib.rs"}, reach=False),
+                             {"x"})
+            self.assertEqual(parity.affected_harnesses(harnesses, records, {"crates/other/src/lib.rs"}, reach=False), set())
+
     def test_legacy_local_and_shared_paths_select_without_rewriting_records(self):
         with tempfile.TemporaryDirectory() as temp, mock.patch.object(parity, "ROOT", Path(temp)), \
                 mock.patch.object(parity, "SHARED", Path(temp, "shared")):

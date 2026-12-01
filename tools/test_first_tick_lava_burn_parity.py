@@ -46,7 +46,7 @@ def main():
         SUNRISE_FIRST_TICK_LAVA_BURN_WITNESS=str(witness.resolve()),
         SUNRISE_TEST_RESOURCES=str(args.resources.resolve()),
     )
-    oracle_harness.run_logged(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', '--', '--ignored', '--exact', TEST],
+    oracle_harness.run_tests(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', '--', '--ignored', '--exact', TEST],
                               build, 'first-tick-lava-burn-test', timeout=3600, env=env)
     print(f'First-tick lava burn parity passed ({TEST} against {witness})')
 

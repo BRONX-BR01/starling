@@ -216,7 +216,7 @@ def main():
         args.witness, lock, jars, input_path, turn_rows, turn_results,
         'python3 tools/test_shulker_bullet_parity.py',
     )
-    harness.run_logged(
+    harness.run_tests(
         ['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', '--', '--ignored', '--exact', TURN_WITNESS_TEST],
         build, 'turn-witness-test', timeout=3600,
         env={**os.environ, 'SUNRISE_SHULKER_BULLET_TURN_WITNESS': str(args.witness.resolve())})

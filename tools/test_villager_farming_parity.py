@@ -22,7 +22,7 @@ def main():
     expected = build / "vanilla.txt"
     oracle_harness.java_run(build, classes, dependencies, "VanillaVillagerFarmingOracle", [expected], "vanilla")
     env = dict(lab.game_env(), SUNRISE_FARMING_ORACLE=str(expected))
-    oracle_harness.run_logged([
+    oracle_harness.run_tests([
         "cargo", "test", "--locked", "-p", "sunrise-sim", "--lib",
         "mobs::villager_brain::farming_tests", "--", "--include-ignored", "--nocapture",
     ], build, "rust", env=env)

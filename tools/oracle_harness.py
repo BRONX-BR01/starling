@@ -21,9 +21,14 @@ class NothingRan(AssertionError):
     that compares nothing must fail, never pass (a filter cargo matches to no test still exits 0)."""
 
 
-# libtest starts a line `test <path> ... ` for each test, ending `ignored` for one it doesn't run. With one test
-# thread it writes the name before the test runs, so a test's own output (`--nocapture`) can come before its `ok`.
-_TEST_RAN = re.compile(r'^test (\S+) \.\.\. (?!ignored\b)', re.M)
+# libtest's report: `test <path> ... ok` (FAILED, ignored) when a test ends. With one test thread it writes
+# `test <path> ... ` when the test starts, so the test's own output (`--nocapture`) comes before the outcome, which
+# then ends a later line. A test's output without a final newline runs into the next report line. Each completed
+# suite ends with its summary; a nested test process prints its own first.
+_RESULT = re.compile(r'test (\S+) \.\.\. (ok|FAILED|ignored)\s*$')
+_START = re.compile(r'test (\S+) \.\.\. ')
+_LATE = re.compile(r'(?:^|\s)(ok|FAILED|ignored)\s*$')
+_SUMMARY = re.compile(r'test result: (ok|FAILED)\. (\d+) passed; (\d+) failed\b')
 # libtest's options that take a value: what follows them is no filter.
 _VALUED = {'--skip', '--test-threads', '--format', '--color', '--logfile', '-Z', '--shuffle-seed', '--report-time'}
 # `cargo test`'s own options that take a value (its one positional argument, before `--`, is a test filter).
@@ -32,20 +37,15 @@ _CARGO_VALUED = {'-p', '--package', '--features', '-F', '--profile', '--target-d
                  '--target', '--color'}
 
 
-def runs_rust_tests(command):
-    """Whether `command` runs Rust tests and reports them as libtest does: `cargo test` (not `--no-run`), a test
-    binary cargo built (in a `deps` folder, as `lib_test_binary` gives), or the parity fixtures (`lab.parity_fixtures`)."""
-    program, args = Path(str(command[0])), [str(c) for c in command[1:]]
-    if program.name == 'cargo':
-        return bool(args) and args[0] == 'test' and '--no-run' not in args
-    return program.parent.name == 'deps' or program.name.startswith('sunrise-parity-fixtures')
+def is_cargo(command):
+    return Path(str(command[0])).stem == 'cargo'
 
 
 def test_filters(command):
     """The test filters `command` passes to libtest, and whether it asks for exact names."""
     args = [str(c) for c in command[1:]]
     filters, skip = [], False
-    if Path(str(command[0])).name == 'cargo':
+    if is_cargo(command):
         cut = args.index('--') if '--' in args else len(args)
         for arg in args[1:cut]:
             if skip:
@@ -65,43 +65,83 @@ def test_filters(command):
     return filters, '--exact' in args
 
 
+def test_results(log_text):
+    """The outcome libtest reported for each test in `log_text` (FAILED wins over a nested process's ok), and its
+    suite summaries in order, as (status, passed, failed)."""
+    results, summaries, pending = {}, [], None
+
+    def record(test, outcome):
+        if results.get(test) != 'FAILED':
+            results[test] = outcome
+    for line in log_text.splitlines():
+        if match := _SUMMARY.search(line):
+            summaries.append((match[1], int(match[2]), int(match[3])))
+            pending = None
+        elif match := _RESULT.search(line):
+            record(match[1], match[2])
+            pending = None
+        elif match := _START.search(line):
+            pending = match[1]
+        elif pending and (match := _LATE.search(line)):
+            record(pending, match[1])
+            pending = None
+    return results, summaries
+
+
 def require_tests_ran(command, log_text):
-    """Raise NothingRan unless the Rust tests `command` names all ran: at least one test, and with `--exact` every
-    filter by name (without it, each filter matched at least one test)."""
-    ran = set(_TEST_RAN.findall(log_text))
+    """Raise NothingRan unless the Rust tests `command` names all passed: every suite completed ok, the last (the
+    command's own, after any nested process) passed at least one test, and each filter names a test that passed
+    (with `--exact` by its whole name, and the suite passed at least as many tests as it names)."""
     shown = ' '.join(str(c) for c in command)
-    if not ran:
+    results, summaries = test_results(log_text)
+    if not summaries:
+        raise NothingRan(f'{shown}: no test suite completed')
+    if any(status != 'ok' for status, _, _ in summaries):
+        raise NothingRan(f'{shown}: a test suite failed')
+    passed = summaries[-1][1]
+    if passed == 0:
         raise NothingRan(f'{shown}: no Rust test ran (the filter matches no test in what it runs)')
+    passed_tests = {test for test, outcome in results.items() if outcome == 'ok'}
     filters, exact = test_filters(command)
-    missing = [f for f in filters if (f not in ran if exact else not any(f in test for test in ran))]
+    missing = [f for f in filters if (f not in passed_tests if exact else not any(f in test for test in passed_tests))]
     if missing:
-        raise NothingRan(f'{shown}: these filters ran no test: {", ".join(missing)}')
+        raise NothingRan(f'{shown}: these filters ran no test that passed: {", ".join(missing)}')
+    if exact and passed < len(set(filters)):
+        raise NothingRan(f'{shown}: the suite passed {passed} tests of the {len(set(filters))} it names')
 
 
 def run_logged(command, build, name, timeout=900, outputs=(), **kwargs):
-    """Run `command` with its output in `build/name.log`; raise on a non-zero exit. A Rust test run
-    (`runs_rust_tests`) must also have run every test it names (`require_tests_ran`), and each path in `outputs`
-    must have been written by this run: a missing file, or one left unchanged from before it, raises NothingRan.
-    Returns the log's text."""
+    """Run `command` with its output in `build/name.log`; raise on a non-zero exit. Each path in `outputs` (relative
+    to the child's working directory) is deleted before the run and must be a file afterwards: one the run didn't
+    write raises NothingRan. Returns the log's text."""
     path = build / (name + '.log')
-    outputs = [Path(o) for o in outputs]
-    before = {o: o.stat().st_mtime_ns for o in outputs if o.exists()}
     kwargs.setdefault('cwd', lab.ROOT)
+    outputs = [Path(kwargs['cwd'], o) for o in outputs]
+    for output in outputs:
+        output.unlink(missing_ok=True)
     with path.open('w') as log:
         runner = run_game if Path(command[0]).name == 'sunrise-client' else subprocess.run
         result = runner([str(c) for c in command], timeout=timeout, stdout=log, stderr=subprocess.STDOUT, **kwargs)
     if result.returncode:
         # The log stays in the build folder, which CI doesn't keep: a failed cargo build says why here, in the
         # harness's own output. Only cargo's: its text is compiler output, never a program's (vanilla) data.
-        if Path(command[0]).name == 'cargo':
+        if is_cargo(command):
             print(cargo_failure(path.read_text(errors='replace')), file=sys.stderr, flush=True)
         raise subprocess.CalledProcessError(result.returncode, result.args)
-    text = path.read_text(errors='replace')
-    if runs_rust_tests(command):
-        require_tests_ran(command, text)
     for output in outputs:
-        if not output.exists() or before.get(output) == output.stat().st_mtime_ns:
+        if output.is_symlink() or not output.is_file():
             raise NothingRan(f'{name}: {output} was not written by this run')
+    return path.read_text(errors='replace')
+
+
+def run_tests(command, build, name, timeout=900, outputs=(), **kwargs):
+    """`run_logged` for a run of Rust tests (`cargo test`, a lib test binary, or `lab.parity_fixtures()`), which must
+    also prove the tests it names passed (`require_tests_ran`). Returns the log's text."""
+    args = [str(c) for c in command[1:]]
+    if '--list' in args or '--no-run' in args:
+        raise ValueError(f'{name}: run_tests runs tests; a listing or a build goes through run_logged')
+    text = run_logged(command, build, name, timeout=timeout, outputs=outputs, **kwargs)
+    require_tests_ran(command, text)
     return text
 
 

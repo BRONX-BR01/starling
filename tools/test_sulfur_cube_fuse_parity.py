@@ -151,9 +151,9 @@ def main():
                    SUNRISE_SULFUR_CUBE_CLIENT_FUSE_OUTPUT=str(build / 'rust_client.txt'))
         env.setdefault('CARGO_BUILD_JOBS', '1')
         env.setdefault('RUST_TEST_THREADS', '2')
-        harness.run_logged([lab.parity_fixtures(), *CLIENT_TESTS, '--exact', '--ignored'],
+        harness.run_tests([lab.parity_fixtures(), *CLIENT_TESTS, '--exact', '--ignored'],
                            build, 'rust', env=env, outputs=[build / 'rust_server.txt', build / 'rust_client.txt'])
-        harness.run_logged(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', '--',
+        harness.run_tests(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', '--',
                             '--ignored', '--exact', LIB_TEST],
                            build, 'rust-lib', env=env)
     matched_server = harness.compare(server_out, build / 'rust_server.txt', SERVER_LINES)

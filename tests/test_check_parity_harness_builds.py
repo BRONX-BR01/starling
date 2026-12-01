@@ -27,11 +27,14 @@ class HarnessBuildTests(unittest.TestCase):
             "test_tuple_parity.py": "run(('sunrise-client', '--no-run', '--lib'))\n",
             "test_helper_parity.py": "\n\nbinary = lab.client_test_binary('sunrise-client', 'x')\n",
             "test_name_parity.py": "binary = test_binary('sunrise-client')\n",
+            "test_loop_parity.py": "for package, tests in (('sunrise-client-render', A), ('sunrise-client', B)):\n"
+                                   "    run([h.lib_test_binary(build, package, env), *tests])\n",
         })
         self.assertEqual(status, 1)
         self.assertEqual([line.split(";")[0] for line in lines], [
             "tools/test_helper_parity.py:3: client_test_binary() builds the sunrise-client lib test",
             "tools/test_list_parity.py:2: a Cargo command builds the sunrise-client lib test",
+            "tools/test_loop_parity.py:1: a test-binary helper is given sunrise-client from this list",
             "tools/test_name_parity.py:1: test_binary() builds the sunrise-client lib test",
             "tools/test_tuple_parity.py:1: a Cargo command builds the sunrise-client lib test",
         ])
@@ -44,6 +47,9 @@ class HarnessBuildTests(unittest.TestCase):
                                       "run([lab.parity_fixtures(client=False), 'u'])\n",
             "test_probe_parity.py": "run(['cargo', 'build', '-p', 'sunrise-client', '--example', 'probe'])\n",
             "helper.py": 'run(["cargo", "test", "-p", "sunrise-client", "--lib"])\n',
+            "test_other_loop_parity.py": "for package in ('sunrise-sim', 'sunrise-gameplay'):\n"
+                                         "    run([h.lib_test_binary(build, package, env)])\n"
+                                         "run(['cargo', 'build', '-p', 'sunrise-client', '--example', 'probe'])\n",
         })
         self.assertEqual((status, lines), (0, []))
 
