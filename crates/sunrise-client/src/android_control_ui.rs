@@ -80,6 +80,8 @@ pub struct TouchUi {
     latched_modifiers: std::collections::HashSet<KeyCode>,
     relative: Option<RelativeTouch>,
     relative_click: Option<bool>,
+    /// A hold's right button waits to go up: its finger lifted, or the touch was cancelled.
+    relative_hold_up: bool,
     pub keyboard: Option<Keyboard>,
     gesture: Option<(u64, [f32; 2], [f32; 2], bool)>,
     pointer_drag: Option<u64>,
@@ -140,6 +142,7 @@ impl Default for TouchUi {
             latched_modifiers: std::collections::HashSet::new(),
             relative: None,
             relative_click: None,
+            relative_hold_up: false,
             keyboard: None,
             gesture: None,
             pointer_drag: None,
@@ -352,6 +355,7 @@ struct RelativeTouch {
     cursor: [f32; 2],
     since: Instant,
     dragged: bool,
+    /// The hold pressed the right button, which stays down until the finger lifts.
     right_sent: bool,
 }
 pub enum Gesture {
@@ -710,6 +714,7 @@ impl TouchUi {
         self.gesture = None;
         self.pointer_drag = None;
         self.slider_pending = None;
+        self.end_relative_hold();
         self.relative = None;
         self.relative_click = None;
         self.slider_gesture = None;
@@ -721,8 +726,15 @@ impl TouchUi {
         self.hub_scroll_drag = None;
     }
     pub fn cancel_relative(&mut self) {
+        self.end_relative_hold();
         self.relative = None;
         self.relative_click = None;
+    }
+    /// A touch that pressed the right button by its hold lets it go (`relative_hold`).
+    fn end_relative_hold(&mut self) {
+        if self.relative.as_ref().is_some_and(|t| t.right_sent) {
+            self.relative_hold_up = true;
+        }
     }
     pub fn owns_relative(&self, id: u64) -> bool {
         self.relative.as_ref().is_some_and(|t| t.id == id)
@@ -782,18 +794,34 @@ impl TouchUi {
             if clicks && !touch.dragged && !touch.right_sent {
                 self.relative_click = Some(touch.since.elapsed() >= Duration::from_millis(500));
             }
+            if touch.right_sent {
+                self.relative_hold_up = true;
+            }
             self.relative = None;
         }
         position
     }
-    /// false = LMB, true = RMB. A stationary hold clicks once, even before release.
+    /// A tap's click once the finger lifts: false = LMB, true = RMB (a hold too short-lived for
+    /// `relative_hold` to see).
     pub fn relative_click(&mut self, clicks: bool) -> Option<bool> {
         if !clicks {
             self.relative_click = None;
             return None;
         }
-        if let Some(right) = self.relative_click.take() {
-            return Some(right);
+        self.relative_click.take()
+    }
+    /// The right button under a stationary hold: `Some(true)` presses it once the finger rested
+    /// 500 ms, `Some(false)` lets it go once the finger lifts (or the touch ends otherwise). Held
+    /// between the two, the finger's moves drag with it, as a mouse's right button does: across
+    /// a container's slots a carried stack goes one item to each (GoyControl's drag, #preview
+    /// 01/12). A hold that doesn't move is the right click it always was. `clicks` false (not on
+    /// a screen) starts no hold but still lets one go.
+    pub fn relative_hold(&mut self, clicks: bool) -> Option<bool> {
+        if std::mem::take(&mut self.relative_hold_up) {
+            return Some(false);
+        }
+        if !clicks {
+            return None;
         }
         let touch = self.relative.as_mut()?;
         if !touch.dragged
@@ -8495,6 +8523,11 @@ mod tests {
         ui.press_mouse(2, false);
         ui.relative.as_mut().unwrap().since = Instant::now() - Duration::from_millis(700);
         assert_eq!(ui.relative_click(false), None);
+        assert_eq!(
+            ui.relative_hold(true),
+            None,
+            "the held LMB button drags; no right hold"
+        );
         assert_eq!(ui.release_mouse(2), Some((false, true)));
         assert_eq!(ui.relative_click(true), None);
         ui.relative_touch(
@@ -8699,19 +8732,77 @@ mod tests {
         ui.relative_touch(1, p, TouchPhase::Ended, p, size, 1.0, true);
         assert_eq!(ui.relative_click(true), Some(false));
         assert_eq!(ui.relative_click(true), None);
+        // A stationary hold presses the right button and keeps it down until the finger lifts:
+        // still, it is the right click it always was.
         ui.relative_touch(2, p, TouchPhase::Started, p, size, 1.0, true);
         ui.relative.as_mut().unwrap().since = Instant::now() - Duration::from_secs(1);
-        assert_eq!(ui.relative_click(true), Some(true));
+        assert_eq!(ui.relative_hold(true), Some(true));
+        assert_eq!(ui.relative_hold(true), None);
         assert_eq!(ui.relative_click(true), None);
         ui.relative_touch(2, p, TouchPhase::Ended, p, size, 1.0, true);
         assert_eq!(ui.relative_click(true), None);
+        assert_eq!(ui.relative_hold(true), Some(false));
+        assert_eq!(ui.relative_hold(true), None);
         ui.relative_touch(3, p, TouchPhase::Started, p, size, 1.0, false);
         ui.relative_touch(3, p, TouchPhase::Ended, p, size, 1.0, false);
         assert_eq!(ui.relative_click(false), None);
+        assert_eq!(ui.relative_hold(false), None);
         ui.relative_touch(4, p, TouchPhase::Started, p, size, 1.0, true);
         ui.cancel_relative();
         ui.relative_touch(4, p, TouchPhase::Ended, p, size, 1.0, true);
         assert_eq!(ui.relative_click(true), None);
+        assert_eq!(ui.relative_hold(true), None, "no hold, nothing to let go");
+    }
+    #[test]
+    fn a_virtual_mouse_hold_drags_with_the_right_button_until_it_lifts() {
+        let mut ui = TouchUi::default();
+        let size = [400.0, 240.0];
+        let cursor = [100.0, 80.0];
+        ui.relative_touch(
+            1,
+            [50.0, 50.0],
+            TouchPhase::Started,
+            cursor,
+            size,
+            1.0,
+            true,
+        );
+        ui.relative.as_mut().unwrap().since = Instant::now() - Duration::from_millis(600);
+        assert_eq!(ui.relative_hold(true), Some(true), "the hold presses");
+        // Moving with the button down drags the pointer, and presses nothing more.
+        let p = ui.relative_touch(1, [80.0, 50.0], TouchPhase::Moved, cursor, size, 1.0, true);
+        assert_eq!(p, [130.0, 80.0]);
+        assert_eq!(ui.relative_hold(true), None);
+        ui.relative_touch(1, [80.0, 50.0], TouchPhase::Ended, p, size, 1.0, true);
+        assert_eq!(ui.relative_click(true), None, "a drag is no click");
+        assert_eq!(ui.relative_hold(true), Some(false), "lifting lets go");
+        // A cancelled touch lets go too, even off a screen (`clicks` false).
+        ui.relative_touch(
+            2,
+            [50.0, 50.0],
+            TouchPhase::Started,
+            cursor,
+            size,
+            1.0,
+            true,
+        );
+        ui.relative.as_mut().unwrap().since = Instant::now() - Duration::from_millis(600);
+        assert_eq!(ui.relative_hold(true), Some(true));
+        ui.cancel_relative();
+        assert_eq!(ui.relative_hold(false), Some(false));
+        // A finger that moved before the hold time only moves the pointer.
+        ui.relative_touch(
+            3,
+            [50.0, 50.0],
+            TouchPhase::Started,
+            cursor,
+            size,
+            1.0,
+            true,
+        );
+        ui.relative_touch(3, [70.0, 50.0], TouchPhase::Moved, cursor, size, 1.0, true);
+        ui.relative.as_mut().unwrap().since = Instant::now() - Duration::from_millis(600);
+        assert_eq!(ui.relative_hold(true), None);
     }
     #[test]
     fn simultaneous_f3_f4_and_f6_release_independently() {

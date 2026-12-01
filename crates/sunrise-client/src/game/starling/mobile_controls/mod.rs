@@ -2186,6 +2186,9 @@ impl Game<'_> {
     ) {
         if !self.focused || !self.mobile.ui.virtual_mouse {
             self.mobile.ui.cancel_relative();
+            if self.mobile.ui.relative_hold(false) == Some(false) {
+                self.android_virtual_button(events, MouseButton::Right, false);
+            }
             for right in self.mobile.ui.release_all_mouse() {
                 if let Some(id) = self.window.as_ref().map(|w| w.id())
                     && let Err(error) = self.android_menu_mouse(events, id, right, false)
@@ -2195,7 +2198,13 @@ impl Game<'_> {
             }
             return;
         }
-        if !self.pad_in_menu() {
+        // A hold presses the right button and its lift lets it go (`relative_hold`): the moves
+        // between drag with it. The release comes even after the screen closed.
+        let in_menu = self.pad_in_menu();
+        if let Some(down) = self.mobile.ui.relative_hold(in_menu) {
+            self.android_virtual_button(events, MouseButton::Right, down);
+        }
+        if !in_menu {
             return;
         }
         let Some(right) = self.mobile.ui.relative_click(true) else {
@@ -2206,32 +2215,50 @@ impl Game<'_> {
         } else {
             MouseButton::Left
         };
-        if matches!(self.screen, Screen::Inventory | Screen::Creative) {
-            if let Err(e) = self
-                .android_custom_mouse(button, true)
-                .and_then(|()| self.android_custom_mouse(button, false))
-            {
-                log::warn!("Virtual mouse click: {e}");
-            }
-        } else if let Some(id) = self.window.as_ref().map(|w| w.id()) {
-            for state in [ElementState::Pressed, ElementState::Released] {
-                self.handle_window_event(
-                    events,
-                    id,
-                    WindowEvent::MouseInput {
-                        device_id: DeviceId::dummy(),
-                        state,
-                        button,
-                    },
-                    InputOrigin::User,
-                );
-            }
-        }
+        self.android_virtual_button(events, button, true);
+        self.android_virtual_button(events, button, false);
         if !right {
             self.touch_field_click();
             if self.on_text_field() == Some(true) {
                 self.android_show_keyboard();
             }
+        }
+    }
+    /// The virtual mouse's button going down or up where the pointer is. Elsewhere than the
+    /// inventories it is the window's press (`MouseInput`), which a screen drags under; the
+    /// inventories take it through their own path, which records it as held the same way, so
+    /// the pointer's moves drag the quick craft over their slots too.
+    fn android_virtual_button(
+        &mut self,
+        events: &dyn super::event_loop::EventLoopCtl,
+        button: MouseButton,
+        down: bool,
+    ) {
+        if matches!(self.screen, Screen::Inventory | Screen::Creative) {
+            if let Err(e) = self.android_custom_mouse(button, down) {
+                log::warn!("Virtual mouse button: {e}");
+            }
+            if down {
+                self.physical_buttons.insert(button);
+            } else {
+                self.physical_buttons.remove(&button);
+            }
+            self.drag_button = down.then_some(button);
+        } else if let Some(id) = self.window.as_ref().map(|w| w.id()) {
+            self.handle_window_event(
+                events,
+                id,
+                WindowEvent::MouseInput {
+                    device_id: DeviceId::dummy(),
+                    state: if down {
+                        ElementState::Pressed
+                    } else {
+                        ElementState::Released
+                    },
+                    button,
+                },
+                InputOrigin::User,
+            );
         }
     }
 }
