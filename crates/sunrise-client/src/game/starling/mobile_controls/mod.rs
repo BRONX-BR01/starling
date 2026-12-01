@@ -81,12 +81,15 @@ impl Game<'_> {
                 .chain(self.offhand.as_ref())
                 .any(|s| s.item.as_ref() == "minecraft:firework_rocket")
     }
-    /// Whether a hold on the view uses the held item instead of breaking. The offhand's item (a
-    /// shield, food) counts only off a block: on one the hold breaks it, as in Bedrock and Horizon
-    /// Android 0.7.0 (#889; the shield has its own button).
+    /// Whether a hold on the view uses the held item instead of breaking. The offhand's item (food)
+    /// counts only off a block: on one the hold breaks it, as in Bedrock and Horizon Android 0.7.0
+    /// (#889). A shield, in either hand, never: it goes up by its own button, or by crouching
+    /// where it has none (`touch_shield`). A hold raised it too, and the use the hold latched kept
+    /// it up over the block the finger then aimed at, which never broke (#943).
     fn mobile_hold_uses_item(&self) -> bool {
         let uses = |s: &sunrise_client::items::ItemStack| {
             !sunrise_client::android_controls::item_uses_on_tap(&s.item)
+                && self.blocks_attacks(s).is_none()
                 && self
                     .items()
                     .get(&s.item)
@@ -2351,6 +2354,36 @@ mod controls_drawn_tests {
     fn the_controls_draw_in_a_world_and_in_a_menu() {
         assert!(controls_drawn(false, false, true));
         assert!(controls_drawn(true, true, false));
+    }
+}
+
+#[cfg(test)]
+mod hold_use_tests {
+    use crate::game::native_entity_refs::tests::with_client_game;
+    use sunrise_client::items::ItemStack;
+
+    /// A hold on the view never raises a shield, in either hand (#943): it goes up by its button
+    /// or by crouching. Food is still eaten: from the main hand anywhere, from the offhand off a
+    /// block (#889).
+    #[test]
+    #[ignore = "daily"]
+    fn a_hold_never_raises_a_shield() {
+        mod_platform::testing::with_mods(Vec::new().into(), || {
+            with_client_game(|game| {
+                let slot = game.held_slot();
+                assert!(game.pick().is_none(), "nothing aimed at");
+                game.offhand = Some(ItemStack::new("minecraft:shield", 1));
+                assert!(!game.mobile_hold_uses_item(), "a shield in the offhand");
+                game.offhand = None;
+                *game.stack_in_mut(slot) = Some(ItemStack::new("minecraft:shield", 1));
+                assert!(!game.mobile_hold_uses_item(), "a shield in the main hand");
+                *game.stack_in_mut(slot) = Some(ItemStack::new("minecraft:apple", 1));
+                assert!(game.mobile_hold_uses_item(), "food in the main hand");
+                *game.stack_in_mut(slot) = None;
+                game.offhand = Some(ItemStack::new("minecraft:apple", 1));
+                assert!(game.mobile_hold_uses_item(), "food in the offhand");
+            });
+        });
     }
 }
 
