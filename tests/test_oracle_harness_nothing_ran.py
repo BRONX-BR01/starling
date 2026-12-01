@@ -87,7 +87,7 @@ class NothingRan(unittest.TestCase):
         nested = ('running 1 test\ntest g::tests::fresh ... \nrunning 1 test\ntest g::tests::fresh ... ok\n\n'
                   'test result: ok. 1 passed; 0 failed; 0 ignored\n\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out\n')
         self.run_tests([*CARGO, 'g::tests::fresh', '--exact', '--test-threads=1'], nested)
-        with self.assertRaisesRegex(oracle_harness.NothingRan, 'no Rust test ran'):
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'no Rust test ran|more tests ok'):
             self.run_tests([*CARGO, 'g::tests::fresh', '--exact'],
                            nested.replace('ok. 1 passed; 0 failed; 0 ignored; 0 measured', 'ok. 0 passed; 0 failed; 0 ignored; 0 measured'))
 
@@ -117,6 +117,34 @@ class NothingRan(unittest.TestCase):
                        PASSED + '\n   Doc-tests sunrise_sim\n\nrunning 0 tests\n\n'
                        'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out\n')
 
+    def test_a_line_a_test_prints_is_no_other_tests_outcome(self):
+        # Several threads and --nocapture: a test's own output reads like libtest's line for a test that never ran.
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'more tests ok than its summary passed'):
+            self.run_tests([*CARGO, 'a::it_turns', 'a::other', '--exact', '--nocapture'],
+                           'running 1 test\ntest a::it_turns ... ok\ntest a::other ... ok\n\n'
+                           'test result: ok. 1 passed; 0 failed; 0 ignored\n')
+        # A bench reports its time, not a pass, even with a bare ok after it.
+        with self.assertRaisesRegex(oracle_harness.NothingRan, 'a::fast'):
+            self.run_tests([*CARGO, 'a::fast', '--exact', '--test-threads=1'],
+                           'running 1 test\ntest a::fast ... bench:         100 ns/iter (+/- 5)\nok\n\n'
+                           'test result: ok. 1 passed; 0 failed; 0 ignored\n')
+
+    def test_valid_runs_with_colour_or_a_child_cut_off_count(self):
+        self.run_tests([*CARGO, 'a::it_turns', '--exact'],
+                       'running 1 test\ntest a::it_turns ... \x1b[32mok\x1b[0m\n\n'
+                       'test result: \x1b[32mok\x1b[0m. 1 passed; 0 failed; 0 ignored\n')
+        # A child process killed mid-report leaves its suite open; the end of its output closes it.
+        self.run_tests([*CARGO, 'g::fresh', 'g::other', '--exact', '--nocapture'],
+                       'running 2 tests\n---- g::fresh: case child output ----\nrunning 1 test\ntest g::fresh ... \n'
+                       '---- g::fresh: case child output end ----\ntest g::fresh ... ok\ntest g::other ... ok\n\n'
+                       'test result: ok. 2 passed; 0 failed; 0 ignored\n')
+        # Another thread's result lines inside a child's block, around its report (written whole, under one lock).
+        self.run_tests([*CARGO, 'g::fresh', 'g::other', 'g::third', '--exact', '--nocapture'],
+                       'running 3 tests\n---- g::fresh: case child output ----\ntest g::other ... ok\nrunning 1 test\n'
+                       'test g::fresh ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored\ntest g::third ... ok\n'
+                       'child log\n---- g::fresh: case child output end ----\ntest g::fresh ... ok\n\n'
+                       'test result: ok. 3 passed; 0 failed; 0 ignored\n')
+
     def test_a_filter_without_exact_must_match_a_test_that_passed(self):
         self.run_tests([*CARGO, 'mobs::ai'], PASSED)
         with self.assertRaisesRegex(oracle_harness.NothingRan, 'mobs::villager'):
@@ -129,6 +157,11 @@ class NothingRan(unittest.TestCase):
                        'mobs::ai::tests::it_turns', '--exact', '--ignored']
             with self.subTest(program), self.assertRaises(oracle_harness.NothingRan):
                 self.run_tests(command, EMPTY)
+
+    def test_nocapture_with_several_filters_takes_exact_names(self):
+        with self.assertRaises(ValueError):
+            self.run_tests([*CARGO, 'mobs::ai', 'mobs::fox', '--nocapture'], PASSED)
+        self.run_tests([*CARGO, 'mobs::ai', '--nocapture'], PASSED)
 
     def test_builds_listings_and_probes_go_through_run_logged_unchecked(self):
         with self.assertRaises(ValueError):

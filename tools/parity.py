@@ -57,6 +57,7 @@ import socket
 import subprocess
 import sys
 import time
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -91,6 +92,9 @@ MACHINE_JOBS = int(os.environ.get("PARITY_MACHINE_JOBS") or max(1, (os.cpu_count
 HOST = socket.gethostname().split(".")[0]
 DEFAULT_MEMORY = 3 << 30  # assumed peak for a harness that never ran here
 FIXTURE_RECORD_VERSION = 1
+# A harness record's format: 2 records the crates a harness's lib tests compile (libtest_crates). A record of
+# another version is no pass to reuse and selects its harness, so a pass recorded before goes stale once.
+RECORD_VERSION = 2
 FIXTURE_ROOTS = "tools/ci/parity-fixture-roots.json"
 FIXTURE_BINARY = "sunrise-parity-fixtures"
 FIXTURE_VARIANTS = {f"{FIXTURE_BINARY}-client": "client",
@@ -607,8 +611,9 @@ def current_fixture_record(record):
 
 
 def reusable_record(record, split):
-    return not split or (current_fixture_record(record) and record.get("fixture_ownership", False)
-                         and isinstance(record.get("fixture_runs"), list))
+    return record.get("record_version") == RECORD_VERSION and (
+        not split or (current_fixture_record(record) and record.get("fixture_ownership", False)
+                      and isinstance(record.get("fixture_runs"), list)))
 
 
 def reusable_fixture_inputs(record):
@@ -696,14 +701,26 @@ def libtest_packages(commands):
 def libtest_crates(packages):
     """The workspace crates a lib test run of packages compiles, and the dep-info files rustc wrote for them. Cargo
     runs the test binary itself, out of the trace's sight, and a crate's dep-info (`deps/<crate>-*.d`) names that
-    crate's own files only, so this is conservative: the packages, the crates their dep-info names (a library whose
-    sources sit in another folder), and every workspace crate they link (path dependencies, transitively)."""
+    crate's own files only, so this is conservative: the packages, the crate folder each one's `[lib] path` points
+    into (sunrise-client-lib's sources sit in sunrise-client's), the crates whose Rust sources their dep-info names,
+    and every workspace crate they link (path dependencies, transitively). A package with no dep-info is said out
+    loud: its sources then come from its manifest alone."""
     infos, named = [], set(packages)
     for package in packages:
-        for info in sorted((TARGET / "debug" / "deps").glob(f"{package.replace('-', '_')}-*.d")):
+        manifest = ROOT / "crates" / package / "Cargo.toml"
+        lib = tomllib.loads(manifest.read_text(encoding="utf-8")).get("lib", {}).get("path") if manifest.is_file() else None
+        if lib and inside(manifest.parent / lib, ROOT / "crates"):
+            named.add(parity_reach.crate_of((manifest.parent / lib).resolve().relative_to(ROOT).as_posix()))
+        found = sorted((TARGET / "debug" / "deps").glob(f"{package.replace('-', '_')}-*.d"))
+        if not found:
+            print(f"warning: no dep-info for {package}'s lib tests under {TARGET / 'debug' / 'deps'}: "
+                  "its crates come from its manifest alone", file=sys.stderr, flush=True)
+        for info in found:
             infos += dep_info(info.with_suffix(""))
     for path in infos:
-        if inside(path, ROOT):
+        # A Rust source names its crate; a data file a test includes from another crate's folder (include_str!) is a
+        # dependency, but none of that crate's code is compiled for it.
+        if inside(path, ROOT) and str(path).endswith(".rs"):
             relative = Path(path).resolve().relative_to(ROOT).as_posix()
             if relative.startswith("crates/") and relative.count("/") >= 2:
                 named.add(parity_reach.crate_of(relative))
@@ -909,7 +926,8 @@ def publish(name, record):
     """Share a pass, so any worktree with the same inputs can reuse it."""
     if record["status"] != "pass" or "key" not in record:
         return
-    fields = ("dependencies", "artifacts", "libtest_crates", "fixture_record_version", "fixture_runs", "fixture_ownership")
+    fields = ("record_version", "dependencies", "artifacts", "libtest_crates", "fixture_record_version", "fixture_runs",
+              "fixture_ownership")
     for path, data in ((SHARED / "passes" / name / f"{record['key']}.json", record),
                        (SHARED / "dependencies" / f"{name}.json", {k: record[k] for k in fields if k in record})):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -971,6 +989,7 @@ def outcome(name, script, passed, elapsed, trace_path, hasher=None):
     # written whole (trace_main), so one that cannot be read or parsed is an error.
     trace = json.loads(Path(trace_path).read_text(encoding="utf-8")) if Path(trace_path).is_file() else None
     if trace:
+        record["record_version"] = RECORD_VERSION
         record["dependencies"], record["artifacts"] = dependencies(trace, harness_settings(script).get("PARITY_RUST_SCOPE"))
         crates = sorted(libtest_crates(libtest_packages(trace["commands"]))[0])
         if crates:
@@ -1754,7 +1773,7 @@ def affected_harnesses(found, records, changed, reach=True, base=None):
             continue
         dependencies = [canonical_dependency_path(path) for path in dependencies]
         plain = {path.split(KEEP)[0] for path in dependencies}
-        if split and not reusable_record(record, split):
+        if not reusable_record(record, split):
             affected.add(name)
             continue
         if split and record["fixture_runs"]:

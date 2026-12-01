@@ -22,16 +22,22 @@ class NothingRan(AssertionError):
 
 
 # libtest's report, read by block: `running N tests` opens a suite and `test result: ...` closes it, and a test
-# process a test starts (run_fresh_cases) prints its own suite inside the open one. In a suite, a test ends with a
-# whole line `test <path> ... ok` (FAILED, `ignored[, reason]`); with one test thread libtest writes `test <path> ... `
-# when the test starts and the outcome alone on a line after the test's own output (`--nocapture`), the last such
-# line before the next test or the summary. Anything else, inside a suite or out of one, is no test's outcome.
+# process a test starts (run_fresh_cases) prints its own suite inside the open one, between `---- <name>: <case> child
+# output ----` and `... child output end ----` (a child killed mid-report leaves its suite open: the end line closes
+# it). In a suite, a test ends with a whole line `test <path> ... ok` (FAILED, `ignored[, reason]`, `bench: ...`);
+# with one test thread libtest writes `test <path> ... ` when the test starts and the outcome alone on a line after
+# the test's own output (`--nocapture`), the last such line before the next test or the summary. Anything else,
+# inside a suite or out of one, is no test's outcome; colour codes are dropped first.
+_ANSI = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 _SUITE = re.compile(r'running (\d+) tests?')
 _OUTCOME = r'(ok|FAILED|ignored(?:, .*)?)'
 _ENDED = re.compile(rf'test (\S+) \.\.\. {_OUTCOME}')
+_BENCH = re.compile(r'test (\S+) \.\.\. bench: .*')
 _STARTED = re.compile(r'test (\S+) \.\.\.(?: .*)?')
 _BARE = re.compile(_OUTCOME)
 _SUMMARY = re.compile(r'test result: (ok|FAILED)\. (\d+) passed; (\d+) failed\b.*')
+_CHILD = re.compile(r'---- .+ child output ----')
+_CHILD_END = re.compile(r'---- .+ child output end ----')
 # libtest's options that take a value: what follows them is no filter.
 _VALUED = {'--skip', '--test-threads', '--format', '--color', '--logfile', '-Z', '--shuffle-seed', '--report-time'}
 # `cargo test`'s own options that take a value (its one positional argument, before `--`, is a test filter).
@@ -70,8 +76,8 @@ def test_filters(command):
 
 def test_results(log_text):
     """The command's own suites in `log_text`, not those of test processes nested in them: the outcome of each test
-    they ran (ok, FAILED or ignored) and their summaries, as (status, passed, failed)."""
-    results, summaries, open_suites = {}, [], []
+    they ran (ok, FAILED, ignored or bench) and their summaries, as (status, passed, failed, tests reported ok)."""
+    results, summaries, open_suites, children = {}, [], [], []
 
     def finish(suite):
         if suite['pending']:
@@ -79,8 +85,13 @@ def test_results(log_text):
             suite['results'][name] = outcome or 'unfinished'
             suite['pending'] = None
     for line in log_text.splitlines():
-        line = line.rstrip()
-        if _SUITE.fullmatch(line):
+        line = _ANSI.sub('', line).rstrip()
+        if _CHILD_END.fullmatch(line):
+            if children:
+                del open_suites[children.pop():]
+        elif _CHILD.fullmatch(line):
+            children.append(len(open_suites))
+        elif _SUITE.fullmatch(line):
             open_suites.append({'results': {}, 'pending': None})
         elif not open_suites:
             continue
@@ -89,11 +100,16 @@ def test_results(log_text):
             finish(suite)
             if not open_suites:
                 results.update(suite['results'])
-                summaries.append((match[1], int(match[2]), int(match[3])))
+                reported = sum(outcome == 'ok' for outcome in suite['results'].values())
+                summaries.append((match[1], int(match[2]), int(match[3]), reported))
         elif match := _ENDED.fullmatch(line):
             suite = open_suites[-1]
             finish(suite)
             suite['results'][match[1]] = match[2].split(',')[0]
+        elif match := _BENCH.fullmatch(line):
+            suite = open_suites[-1]
+            finish(suite)
+            suite['results'][match[1]] = 'bench'
         elif match := _STARTED.fullmatch(line):
             suite = open_suites[-1]
             finish(suite)
@@ -111,9 +127,12 @@ def require_tests_ran(command, log_text):
     results, summaries = test_results(log_text)
     if not summaries:
         raise NothingRan(f'{shown}: no test suite completed')
-    if any(status != 'ok' for status, _, _ in summaries):
+    if any(status != 'ok' for status, _, _, _ in summaries):
         raise NothingRan(f'{shown}: a test suite failed')
-    passed = sum(count for _, count, _ in summaries)
+    # More tests reported ok than the summary passed: a test's own output (`--nocapture`) printed a report line.
+    if any(reported > passed for _, passed, _, reported in summaries):
+        raise NothingRan(f'{shown}: a suite reports more tests ok than its summary passed')
+    passed = sum(count for _, count, _, _ in summaries)
     if passed == 0:
         raise NothingRan(f'{shown}: no Rust test ran (the filter matches no test in what it runs)')
     passed_tests = {test for test, outcome in results.items() if outcome == 'ok'}
@@ -155,6 +174,10 @@ def run_tests(command, build, name, timeout=900, outputs=(), **kwargs):
     args = [str(c) for c in command[1:]]
     if '--list' in args or '--no-run' in args:
         raise ValueError(f'{name}: run_tests runs tests; a listing or a build goes through run_logged')
+    filters, exact = test_filters(command)
+    if '--nocapture' in args and len(filters) > 1 and not exact:
+        # A test's own output could then name another test that matches; one filter, or exact names, keeps it apart.
+        raise ValueError(f'{name}: with --nocapture, give one filter or --exact names')
     text = run_logged(command, build, name, timeout=timeout, outputs=outputs, **kwargs)
     require_tests_ran(command, text)
     return text

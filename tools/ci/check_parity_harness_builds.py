@@ -10,8 +10,9 @@ Its one rustc outgrew the 16 GiB parity runner, so a harness runs a sunrise-clie
 - a list or tuple of data (no `cargo` in it) naming `sunrise-client`, in a harness that passes a helper whose name
   contains `test_binary` any argument it doesn't spell out (`for package in (...): lib_test_binary(build, package)`).
 
-It also fails a harness that runs Rust tests (`cargo test`, or `lab.parity_fixtures()`) through
-`oracle_harness.run_logged`, which checks no test: such a run goes through `oracle_harness.run_tests`.
+It also fails a harness that runs Rust tests (`cargo test`, or `lab.parity_fixtures()`, not a `--list`) through
+`oracle_harness.run_logged`, which checks no test: such a run goes through `oracle_harness.run_tests` (see
+`unchecked_test_runs` for the forms it reads).
 """
 import ast
 import sys
@@ -46,21 +47,66 @@ def offenders_in(source):
 
 
 def unchecked_test_runs(source):
-    """(line, what) for every Rust test run the harness `source` gives oracle_harness.run_logged."""
+    """(line, what) for every Rust test run (not a listing) the harness `source` gives oracle_harness.run_logged:
+    called through the module under any name (`h.run_logged`, `tools.oracle_harness.run_logged`) or imported from it
+    (`from tools.oracle_harness import run_logged`), with the command written in the call or held in a variable
+    assigned a list literal in the same function. A command built otherwise (added up, returned by a helper, passed
+    in from elsewhere) is out of this check's reach."""
     tree = ast.parse(source)
-    aliases = {name.asname or name.name for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
-               for name in node.names if name.name.rsplit(".", 1)[-1] == "oracle_harness"}
-    found = []
+    modules, functions = set(), set()
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "run_logged"
-                and isinstance(node.func.value, ast.Name) and node.func.value.id in aliases and node.args
-                and isinstance(node.args[0], (ast.List, ast.Tuple)) and node.args[0].elts):
-            continue
-        command = node.args[0].elts
-        words = {item.value for item in command if isinstance(item, ast.Constant)}
-        fixtures = isinstance(command[0], ast.Call) and getattr(command[0].func, "attr", "") == "parity_fixtures"
-        if fixtures or ({"cargo", "test"} <= words and "--no-run" not in words):
-            found.append((node.lineno, "run_logged() runs Rust tests without checking that they ran"))
+        if isinstance(node, ast.Import):
+            modules |= {name.asname or name.name for name in node.names if name.name.endswith("oracle_harness")}
+        elif isinstance(node, ast.ImportFrom):
+            if (node.module or "").endswith("oracle_harness"):
+                functions |= {name.asname or name.name for name in node.names if name.name == "run_logged"}
+            modules |= {name.asname or name.name for name in node.names if name.name == "oracle_harness"}
+
+    def dotted(node):
+        if isinstance(node, ast.Name):
+            return node.id
+        if isinstance(node, ast.Attribute) and (base := dotted(node.value)):
+            return f"{base}.{node.attr}"
+        return None
+
+    def unchecked(call):
+        name = dotted(call.func)
+        if name is None:
+            return False
+        if isinstance(call.func, ast.Name):
+            return name in functions
+        return call.func.attr == "run_logged" and name.rsplit(".", 1)[0] in modules
+
+    def commands(scope):
+        """The list literal each name in scope was last assigned, by line."""
+        found = {}
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) \
+                    and isinstance(node.value, (ast.List, ast.Tuple)):
+                found.setdefault(node.targets[0].id, []).append((node.lineno, node.value))
+        return found
+
+    found = []
+    scopes = [tree, *(node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))]
+    seen = set()
+    for scope in reversed(scopes):  # a function's own assignments before the module's
+        held = commands(scope)
+        for node in ast.walk(scope):
+            if not (isinstance(node, ast.Call) and node.args and unchecked(node)) or id(node) in seen:
+                continue
+            seen.add(id(node))
+            command = node.args[0]
+            if isinstance(command, ast.Name):
+                earlier = [value for line, value in held.get(command.id, ()) if line <= node.lineno]
+                command = earlier[-1] if earlier else None
+            if not isinstance(command, (ast.List, ast.Tuple)) or not command.elts:
+                continue
+            words = {item.value for item in command.elts if isinstance(item, ast.Constant)}
+            fixtures = isinstance(command.elts[0], ast.Call) and getattr(command.elts[0].func, "attr", "") == "parity_fixtures"
+            if "--list" in words:
+                continue
+            if fixtures or ({"cargo", "test"} <= words and "--no-run" not in words):
+                found.append((node.lineno, "run_logged() runs Rust tests without checking that they ran"))
     return sorted(found)
 
 

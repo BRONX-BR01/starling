@@ -76,6 +76,28 @@ class HarnessBuildTests(unittest.TestCase):
             "tools/test_fixtures_parity.py:5: run_logged() runs Rust tests without checking that they ran",
         ])
 
+    def test_every_form_of_the_unchecked_runner_is_read(self):
+        status, lines = self.run_check({
+            "test_imported_parity.py": "from tools.oracle_harness import run_logged as run\n"
+                                       "run(['cargo', 'test', '-p', 'x', '--lib'], b, 'r')\n",
+            "test_qualified_parity.py": "import tools.oracle_harness\n"
+                                        "tools.oracle_harness.run_logged(['cargo', 'test', '-p', 'x'], b, 'r')\n",
+            "test_held_parity.py": "from tools import lab, oracle_harness as h\n"
+                                   "def main():\n    command = [lab.parity_fixtures(), 'x', '--exact']\n"
+                                   "    h.run_logged(command, b, 'r')\n",
+            "test_listing_parity.py": "from tools import lab, oracle_harness as h\n"
+                                      "h.run_logged([lab.parity_fixtures(), '--list'], b, 'l')\n"
+                                      "h.run_logged(['cargo', 'test', '-p', 'x', '--lib', '--', '--list'], b, 'l')\n",
+            "test_own_helper_parity.py": "from tools import oracle_harness as h\n"
+                                         "def run_logged(c, b, n): pass\nrun_logged(['cargo', 'test'], b, 'r')\n",
+        })
+        self.assertEqual(status, 1)
+        self.assertEqual([line.split(";")[0] for line in lines], [
+            "tools/test_held_parity.py:4: run_logged() runs Rust tests without checking that they ran",
+            "tools/test_imported_parity.py:2: run_logged() runs Rust tests without checking that they ran",
+            "tools/test_qualified_parity.py:2: run_logged() runs Rust tests without checking that they ran",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
