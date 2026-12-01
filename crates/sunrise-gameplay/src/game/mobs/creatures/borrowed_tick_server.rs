@@ -2138,6 +2138,15 @@ impl mod_api::InsideEntityAccess for GameMobInsideAccess<'_, '_> {
     }
 
     #[inline]
+    fn bounding_box(&self) -> [[f64; 3]; 2] {
+        self.mob().map_or([[0.0; 3]; 2], |m| {
+            let b = m.bounds();
+            let (lo, hi) = (b.min_position(), b.max_position());
+            [[lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]]
+        })
+    }
+
+    #[inline]
     fn delta_movement(&self) -> [f64; 3] {
         self.mob().map_or([0.0; 3], |m| {
             [m.core.velocity.x, m.core.velocity.y, m.core.velocity.z]
