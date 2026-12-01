@@ -6,6 +6,7 @@ result line per input line and the outputs must be byte-identical."""
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -15,18 +16,109 @@ from tools import lab, test_rust_parity as base, test_model_baking_parity as bak
 from tools.integration_env import run_game
 
 
-def run_logged(command, build, name, timeout=900, **kwargs):
+class NothingRan(AssertionError):
+    """A Rust side that ran no test, or not every test it names, or didn't write what it was meant to: a harness
+    that compares nothing must fail, never pass (a filter cargo matches to no test still exits 0)."""
+
+
+# libtest starts a line `test <path> ... ` for each test, ending `ignored` for one it doesn't run. With one test
+# thread it writes the name before the test runs, so a test's own output (`--nocapture`) can come before its `ok`.
+_TEST_RAN = re.compile(r'^test (\S+) \.\.\. (?!ignored\b)', re.M)
+# libtest's options that take a value: what follows them is no filter.
+_VALUED = {'--skip', '--test-threads', '--format', '--color', '--logfile', '-Z', '--shuffle-seed', '--report-time'}
+# `cargo test`'s own options that take a value (its one positional argument, before `--`, is a test filter).
+_CARGO_VALUED = {'-p', '--package', '--features', '-F', '--profile', '--target-dir', '--manifest-path', '-j', '--jobs',
+                 '--message-format', '--bin', '--test', '--example', '--bench', '--exclude', '--config', '-Z',
+                 '--target', '--color'}
+
+
+def runs_rust_tests(command):
+    """Whether `command` runs Rust tests and reports them as libtest does: `cargo test` (not `--no-run`), a test
+    binary cargo built (in a `deps` folder, as `lib_test_binary` gives), or the parity fixtures (`lab.parity_fixtures`)."""
+    program, args = Path(str(command[0])), [str(c) for c in command[1:]]
+    if program.name == 'cargo':
+        return bool(args) and args[0] == 'test' and '--no-run' not in args
+    return program.parent.name == 'deps' or program.name.startswith('sunrise-parity-fixtures')
+
+
+def test_filters(command):
+    """The test filters `command` passes to libtest, and whether it asks for exact names."""
+    args = [str(c) for c in command[1:]]
+    filters, skip = [], False
+    if Path(str(command[0])).name == 'cargo':
+        cut = args.index('--') if '--' in args else len(args)
+        for arg in args[1:cut]:
+            if skip:
+                skip = False
+            elif arg in _CARGO_VALUED:
+                skip = True
+            elif not arg.startswith('-'):
+                filters.append(arg)
+        args = args[cut + 1:]
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in _VALUED:
+            skip = True
+        elif not arg.startswith('-'):
+            filters.append(arg)
+    return filters, '--exact' in args
+
+
+def require_tests_ran(command, log_text):
+    """Raise NothingRan unless the Rust tests `command` names all ran: at least one test, and with `--exact` every
+    filter by name (without it, each filter matched at least one test)."""
+    ran = set(_TEST_RAN.findall(log_text))
+    shown = ' '.join(str(c) for c in command)
+    if not ran:
+        raise NothingRan(f'{shown}: no Rust test ran (the filter matches no test in what it runs)')
+    filters, exact = test_filters(command)
+    missing = [f for f in filters if (f not in ran if exact else not any(f in test for test in ran))]
+    if missing:
+        raise NothingRan(f'{shown}: these filters ran no test: {", ".join(missing)}')
+
+
+def run_logged(command, build, name, timeout=900, outputs=(), **kwargs):
+    """Run `command` with its output in `build/name.log`; raise on a non-zero exit. A Rust test run
+    (`runs_rust_tests`) must also have run every test it names (`require_tests_ran`), and each path in `outputs`
+    must have been written by this run: a missing file, or one left unchanged from before it, raises NothingRan.
+    Returns the log's text."""
     path = build / (name + '.log')
+    outputs = [Path(o) for o in outputs]
+    before = {o: o.stat().st_mtime_ns for o in outputs if o.exists()}
+    kwargs.setdefault('cwd', lab.ROOT)
     with path.open('w') as log:
         runner = run_game if Path(command[0]).name == 'sunrise-client' else subprocess.run
-        result = runner([str(c) for c in command], cwd=lab.ROOT, timeout=timeout,
-                        stdout=log, stderr=subprocess.STDOUT, **kwargs)
+        result = runner([str(c) for c in command], timeout=timeout, stdout=log, stderr=subprocess.STDOUT, **kwargs)
     if result.returncode:
         # The log stays in the build folder, which CI doesn't keep: a failed cargo build says why here, in the
         # harness's own output. Only cargo's: its text is compiler output, never a program's (vanilla) data.
         if Path(command[0]).name == 'cargo':
             print(cargo_failure(path.read_text(errors='replace')), file=sys.stderr, flush=True)
         raise subprocess.CalledProcessError(result.returncode, result.args)
+    text = path.read_text(errors='replace')
+    if runs_rust_tests(command):
+        require_tests_ran(command, text)
+    for output in outputs:
+        if not output.exists() or before.get(output) == output.stat().st_mtime_ns:
+            raise NothingRan(f'{name}: {output} was not written by this run')
+    return text
+
+
+def lib_test_binary(build, package, env=None):
+    """Build `package`'s lib test binary (`cargo test --no-run`) and return its path, to run it from another folder."""
+    log = run_logged(['cargo', 'test', '--locked', '-p', package, '--lib', '--no-run', '--message-format=json'],
+                     build, f'compile-{package}', timeout=7200, env=env)
+    target = package.replace('-', '_')
+    binaries = []
+    for line in log.splitlines():
+        row = json.loads(line) if line.startswith('{') else {}
+        if (row.get('reason') == 'compiler-artifact' and row.get('executable') and row['target']['name'] == target
+                and 'lib' in row['target']['kind'] and row.get('profile', {}).get('test')):
+            binaries.append(Path(row['executable']))
+    if len(binaries) != 1:
+        raise AssertionError(f'expected one {target} lib test binary, found {binaries}')
+    return binaries[0]
 
 
 def cargo_failure(log, tail=30):

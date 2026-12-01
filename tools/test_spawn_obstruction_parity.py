@@ -9,10 +9,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import lab, test_rust_parity as base
+from tools import lab, oracle_harness, test_rust_parity as base
 
-PARITY_MANUAL = "python3 tools/test_spawn_obstruction_parity.py --test-binary GAMEPLAY_TEST_BINARY"
-FIXTURE = "game::server_side::natural_spawning::spawn_obstruction_fixture::spawn_entity_obstruction"
+PARITY_MANUAL = "python3 tools/test_spawn_obstruction_parity.py --test-binary SUNRISE_CLIENT_LIB_TEST_BINARY"
+FIXTURE = "cut_layout::game::server_side::natural_spawning::spawn_obstruction_fixture::spawn_entity_obstruction"
 
 
 def main():
@@ -89,7 +89,10 @@ def main():
         path.mkdir(exist_ok=True)
     env = lab.game_env(**scratch, SUNRISE_TEST_RESOURCES=args.resources.resolve(),
                        SUNRISE_SPAWN_OBSTRUCTION_RECORDING=work / "rust.txt")
-    status = run("rust", [args.test_binary.resolve(), FIXTURE, "--exact", "--ignored"], env)
+    (work / "rust.txt").unlink(missing_ok=True)
+    command = [args.test_binary.resolve(), FIXTURE, "--exact", "--ignored"]
+    status = run("rust", command, env)
+    oracle_harness.require_tests_ran(command, (work / "rust.log").read_text(encoding="utf-8", errors="replace"))
     rust = read_recording(work / "rust.txt")
     columns = {
         "batch": ("accepted", "yaw"),
