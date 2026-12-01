@@ -1124,10 +1124,6 @@ impl Game<'_> {
             return Ok(None);
         };
         player.fluids.boat = boat;
-        // Starling: Free Direction moves the player where the stick points.
-        if let Some(yaw) = steer {
-            player.yaw = yaw;
-        }
         player.is_passenger = riding;
         if !riding && !self.replay.playing() {
             self.previous_position = player.position;
@@ -1140,6 +1136,15 @@ impl Game<'_> {
         let was_flying = player.flying;
         self.sync_player_body();
         self.sync_remote_player_game_mode();
+        // Starling: Free Direction moves the player where the stick points, the rotation the
+        // server is sent with forward held. After the body's sync, which puts the view's yaw back
+        // on the player: before it, the player walked along the view while the server was told
+        // the stick's way, and an anticheat pulled every step back (#1086).
+        if let Some(yaw) = steer
+            && let Some(player) = self.player.as_mut()
+        {
+            player.yaw = yaw;
+        }
         let sleeping = self.sleeping;
         if let Some(at) = sleeping.and_then(|head| self.sleeping_position(head))
             && let Some(player) = self.player.as_mut()

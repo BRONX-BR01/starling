@@ -323,6 +323,47 @@ fn movement_input_disabled_listener_keeps_vanilla_keys() {
     );
 }
 
+/// Starling's Free Direction on a server (#1086): the stick pulled back turns the rotation the
+/// server is sent around and holds forward, and the player's own move goes that way too. The
+/// body's sync before the move used to put the view's yaw back, so the player walked ahead
+/// while the server was told the other way, and an anticheat pulled each step back.
+#[test]
+#[ignore = "daily"]
+fn free_direction_moves_where_the_stick_points() {
+    mod_platform::testing::with_mods(Vec::new().into(), || {
+        with_client_game(|game| {
+            let server = connect(game);
+            game.last_connection = Some(sunrise_hooks::connection::Server::new(
+                "example.test",
+                "movement-client",
+                false,
+            ));
+            game.settings.controller.enabled = false;
+            game.settings.controller.server_stick = sunrise_client::gamepad::ServerStick::Free;
+            reset_player(game, 20);
+            game.yaw = 0.0;
+            // The touch stick held straight back, the view facing south (+z).
+            game.pad.touch_stick([0.0, -1.0]);
+            tick(game);
+            let player = game.player.as_ref().unwrap();
+            assert!(
+                player.position.z < 8.0,
+                "moved north, the stick's way: {:?}",
+                player.position
+            );
+            assert!((player.position.x - 8.0).abs() < 1.0e-6);
+            assert_eq!(game.yaw, 0.0, "the view stays");
+            assert_eq!(
+                game.remote.as_ref().unwrap().last_input,
+                1,
+                "forward, as the steering sends it"
+            );
+            game.pad.touch_stick([0.0, 0.0]);
+            server.shutdown();
+        });
+    });
+}
+
 #[path = "local_rotation_tests.rs"]
 mod local_rotation_tests;
 
