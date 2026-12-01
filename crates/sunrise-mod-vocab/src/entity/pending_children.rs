@@ -185,6 +185,19 @@ impl UnspawnedMob {
         self.inner.set_custom_name(name)
     }
 
+    /// Turns the mob's AI off or on (`Mob.setNoAi`, saved as `NoAI`): with no AI it runs no
+    /// goals or brain and does not move by itself.
+    pub fn set_no_ai(&mut self, on: bool) -> Result<(), UnspawnedMobError> {
+        self.inner.set_no_ai(on)
+    }
+
+    /// Makes the mob permanently invulnerable or vulnerable again (`Entity.setInvulnerable`,
+    /// saved as `Invulnerable`): only damage that bypasses invulnerability (the void, `/kill`)
+    /// and a creative player's hit get past the flag.
+    pub fn set_invulnerable(&mut self, invulnerable: bool) -> Result<(), UnspawnedMobError> {
+        self.inner.set_invulnerable(invulnerable)
+    }
+
     /// Move the child within the action's dimension.
     pub fn set_position(&mut self, position: [f64; 3]) -> Result<(), UnspawnedMobError> {
         self.inner.set_position(position)
@@ -320,6 +333,19 @@ impl<'a> PendingChildEditor<'a> {
     /// before changing the mob's name.
     pub fn set_custom_name(&mut self, name: Option<Text>) -> Result<(), UnspawnedMobError> {
         self.inner.set_custom_name(name)
+    }
+
+    /// Turns the mob's AI off or on (`Mob.setNoAi`, saved as `NoAI`): with no AI it runs no
+    /// goals or brain and does not move by itself.
+    pub fn set_no_ai(&mut self, on: bool) -> Result<(), UnspawnedMobError> {
+        self.inner.set_no_ai(on)
+    }
+
+    /// Makes the mob permanently invulnerable or vulnerable again (`Entity.setInvulnerable`,
+    /// saved as `Invulnerable`): only damage that bypasses invulnerability (the void, `/kill`)
+    /// and a creative player's hit get past the flag.
+    pub fn set_invulnerable(&mut self, invulnerable: bool) -> Result<(), UnspawnedMobError> {
+        self.inner.set_invulnerable(invulnerable)
     }
 
     /// Move the child within the action's dimension.

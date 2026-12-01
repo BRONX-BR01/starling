@@ -74,6 +74,7 @@ pub trait UnspawnedMobWrite: UnspawnedMobRead {
     fn remove_tag(&mut self, tag: &str) -> Result<bool, UnspawnedMobError>;
     fn set_custom_name(&mut self, name: Option<Text>) -> Result<(), UnspawnedMobError>;
     fn set_no_ai(&mut self, on: bool) -> Result<(), UnspawnedMobError>;
+    fn set_invulnerable(&mut self, invulnerable: bool) -> Result<(), UnspawnedMobError>;
     fn set_silent(&mut self, on: bool) -> Result<(), UnspawnedMobError>;
     fn set_baby(&mut self, baby: bool) -> Result<(), UnspawnedMobError>;
     fn set_health(&mut self, health: f32) -> Result<(), UnspawnedMobError>;
@@ -260,6 +261,13 @@ impl<'a> UnspawnedMobEditor<'a> {
     /// goals or brain and does not move by itself.
     pub fn set_no_ai(&mut self, on: bool) -> Result<(), UnspawnedMobError> {
         self.inner.set_no_ai(on)
+    }
+
+    /// Makes the mob permanently invulnerable or vulnerable again (`Entity.setInvulnerable`,
+    /// saved as `Invulnerable`): only damage that bypasses invulnerability (the void, `/kill`)
+    /// and a creative player's hit get past the flag.
+    pub fn set_invulnerable(&mut self, invulnerable: bool) -> Result<(), UnspawnedMobError> {
+        self.inner.set_invulnerable(invulnerable)
     }
 
     /// Silences the mob or lets it make sounds again (`Entity.setSilent`, saved as `Silent`).
