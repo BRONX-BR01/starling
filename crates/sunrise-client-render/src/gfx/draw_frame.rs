@@ -1002,7 +1002,31 @@ impl Renderer {
             frame.weather_time,
         );
         let live_hooks = !frame.title && hooks.is_some();
-        let pack = self.pack_blocks(frame, fog, globals.fog_ends);
+        // The world's target this frame: the screen, or the scaled target of `post`. Chosen
+        // before the world's `Globals` so their `ScreenSize` is the size of the target the
+        // world's shaders draw into (#7199) rather than the window's; the GUI and HUD keep the
+        // window's size.
+        let pack_post = !frame.title && self.pack_post.as_ref().is_some_and(|p| p.1.is_some());
+        #[cfg(feature = "test-support")]
+        let failed = self.test_hooks.fail_scaled_target(&mut self.world_post);
+        #[cfg(not(feature = "test-support"))]
+        let failed = false;
+        let scaled = if failed {
+            None
+        } else {
+            self.world_post.prepare(
+                &self.device,
+                [self.config.width, self.config.height],
+                pack_post || fg,
+            )
+        };
+        // `Globals.ScreenSize` for the world's passes: the world target's size, scaled or not.
+        let world_size = self
+            .world_post
+            .size()
+            .filter(|_| scaled.is_some())
+            .unwrap_or(size);
+        let pack = self.pack_blocks(frame, world_size, fog, globals.fog_ends);
         // Vanilla's four blocks as the pack's world text and GPU particles read them (the block
         // outline's layout), made once a frame and only when one of them asks.
         let vanilla_blocks = std::cell::OnceCell::new();
@@ -1085,8 +1109,6 @@ impl Renderer {
             format: Some(self.output.frame.format),
             ..Default::default()
         });
-        // The world's targets: the screen, or the scaled target of `post`.
-        let pack_post = !frame.title && self.pack_post.as_ref().is_some_and(|p| p.1.is_some());
         let pack_draws_sky = pack_post
             && self
                 .pack_post
@@ -1107,19 +1129,6 @@ impl Renderer {
             .and_then(|p| p.1.as_ref())
             .map(|p| p.sky_switches())
             .unwrap_or_default();
-        #[cfg(feature = "test-support")]
-        let failed = self.test_hooks.fail_scaled_target(&mut self.world_post);
-        #[cfg(not(feature = "test-support"))]
-        let failed = false;
-        let scaled = if failed {
-            None
-        } else {
-            self.world_post.prepare(
-                &self.device,
-                [self.config.width, self.config.height],
-                pack_post || fg,
-            )
-        };
         let pack_world_runs = pack_post && scaled.is_some();
         let after_pack_features = live_hooks
             && pack_world_runs
@@ -1297,7 +1306,7 @@ impl Renderer {
                     &mut |buffer, bytes| self.uploads.buffer(&mut encoder, buffer, 0, bytes),
                     &batch,
                     jittered,
-                    [self.config.width, self.config.height],
+                    world_size,
                     &self.entity_atlas,
                     mod_blocks.as_ref(),
                 );
