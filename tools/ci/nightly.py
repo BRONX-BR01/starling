@@ -510,9 +510,9 @@ def hook_version_line(id: str, before: int | None, after: int | None) -> str:
 
 def sdk_body(index: dict, previous_surface: dict | None = None, current_surface: dict | None = None) -> str:
     """The release body of the SDK `index` (its sdk.json) describes: what the build is, then, given the surface.json
-    of both SDKs, each hook whose version changed ([`hook_versions`]), then the change notes since the SDK it was
-    compared with, those naming the earliest of `surface.changes` (breaking first) first. It stops at a whole note
-    (or a whole version line) before GitHub's limit."""
+    of both SDKs, a section of each hook whose version changed ([`hook_versions`]), then the changes section with
+    the change notes since the SDK it was compared with, those naming the earliest of `surface.changes` (breaking
+    first) first. Each list stops at a whole line (a version line, a note) before GitHub's limit."""
     commit = index["build"]["commit"]
     surface = index["surface"]
     head = (f"The mod SDK of game build {commit}: {SDK_INDEX} lists every asset; "
@@ -528,13 +528,14 @@ def sdk_body(index: dict, previous_surface: dict | None = None, current_surface:
                                                default=len(changes)))
     named = {id for note in notes for id in note["ids"]}
     unnamed = len([id for id in changes if id not in named])
-    lines = [head, f"## Changes since sdk-{previous}\n",
-             f"Verdict: {surface['source']}; {len(changes)} records changed.\n"]
+    lines = [f"## Changes since sdk-{previous}\n", f"Verdict: {surface['source']}; {len(changes)} records changed.\n"]
     if unnamed:
         lines.append(f"{unnamed} changed records are named by no note below; "
                      "`cargo sunrise-mod sdk diff` lists them.\n")
-    body = "\n".join(lines)
+    section = "\n".join(lines)
+    body = head
     if previous_surface is not None and current_surface is not None:
+        # Its own section before the change notes', so a note never reads as part of the version list.
         changed = hook_versions(previous_surface, current_surface)
         body += f"\n## Hook versions since sdk-{previous}\n\n"
         if not changed:
@@ -543,9 +544,12 @@ def sdk_body(index: dict, previous_surface: dict | None = None, current_surface:
             entry = hook_version_line(id, before, after)
             cut = (f"\nThe remaining hook versions ({len(changed) - shown}) are in the two SDKs' "
                    f"{SDK_SURFACE} `hooks`.\n")
-            if len(body) + len(entry) + len(cut) > GITHUB_RELEASE_BODY_LIMIT:
-                return body + cut
+            # Room is kept for the change notes' heading after the list.
+            if len(body) + len(entry) + len(cut) + len(section) + 1 > GITHUB_RELEASE_BODY_LIMIT:
+                body += cut
+                break
             body += entry
+    body += "\n" + section
     for shown, note in enumerate(notes):
         entry = f"\n- {note['why']}\n"
         if note.get("migrate"):

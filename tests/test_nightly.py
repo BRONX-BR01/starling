@@ -710,6 +710,21 @@ class SdkBodyTests(unittest.TestCase):
         shown = body.count(": version 1 → 2")
         self.assertGreater(shown, 0)
         self.assertIn(f"The remaining hook versions ({100 - shown}) are in the two SDKs' surface.json `hooks`.", body)
+        # The change notes' section still follows the cut list, under its own heading.
+        self.assertIn("## Changes since sdk-" + "p" * 40, body)
+
+    def test_the_change_notes_have_their_own_section_after_the_hook_versions(self):
+        notes = [{"ids": ["hook:tick"], "why": "WHY-TICK"}]
+        body = nightly.sdk_body(self.index(changes=["hook:tick"], notes=notes),
+                                self.surface(tick=1), self.surface(tick=2))
+        versions = body.index("## Hook versions since sdk-")
+        line = body.index("- `hook:tick`: version 1 → 2")
+        changes = body.index("## Changes since sdk-")
+        note = body.index("- WHY-TICK")
+        self.assertLess(versions, line)
+        self.assertLess(line, changes)
+        self.assertLess(changes, note)
+        self.assertNotIn("WHY-TICK", body[versions:changes])
 
     def test_notes_naming_the_earliest_change_come_first(self):
         notes = [{"ids": ["item:b"], "why": "WHY-LATE"},
