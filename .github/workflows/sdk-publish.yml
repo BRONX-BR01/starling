@@ -276,7 +276,15 @@ jobs:
             gh release delete "$TAG" --yes
           fi
           body="$RUNNER_TEMP/sdk-body.md"
-          python3 tools/ci/nightly.py sdk-body dist/sdk.json "$body"
+          # The hook versions the body lists come from the two SDKs' surface.json, exported from the declarations.
+          # sdk.json names the SDK it was compared with; this job's checkout is shallow, so it isn't looked up again.
+          versions=()
+          previous=$(jq -r '.surface.previous // empty' dist/sdk.json)
+          if [[ -n "$previous" ]]; then
+            python3 tools/ci/nightly.py sdk-surface "$previous" "$RUNNER_TEMP/previous-surface.json"
+            versions=(--previous-surface "$RUNNER_TEMP/previous-surface.json" --surface dist/surface.json)
+          fi
+          python3 tools/ci/nightly.py sdk-body dist/sdk.json "$body" "${versions[@]}"
           gh release create "$TAG" dist/* --target "$COMMIT" --prerelease --latest=false ${DRAFT:+--draft} \
             --title "Mod SDK ${COMMIT::10}" \
             --notes-file "$body"

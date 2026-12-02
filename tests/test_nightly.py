@@ -678,6 +678,39 @@ class SdkBodyTests(unittest.TestCase):
             surface.update(previous=previous, source=source, changes=list(changes), notes=list(notes))
         return {"build": {"commit": "c" * 40}, "surface": surface}
 
+    @staticmethod
+    def surface(**versions):
+        return {"schema": 3, "hooks": [{"id": f"hook:{name}", "version": version} for name, version in versions.items()]}
+
+    def test_hook_versions_come_from_the_two_surfaces(self):
+        before = self.surface(tick=1, fall=2, gone=3, same=4)
+        after = self.surface(tick=2, fall=2, same=4, added=1)
+        self.assertEqual(nightly.hook_versions(before, after),
+                         [("hook:added", None, 1), ("hook:gone", 3, None), ("hook:tick", 1, 2)])
+        body = nightly.sdk_body(self.index(), before, after)
+        self.assertIn("## Hook versions since sdk-" + "p" * 40, body)
+        self.assertIn("- `hook:tick`: version 1 → 2", body)
+        self.assertIn("- `hook:added`: new, version 1", body)
+        self.assertIn("- `hook:gone`: removed (was version 3)", body)
+        self.assertNotIn("hook:fall", body)
+        self.assertNotIn("hook:same", body)
+
+    def test_unchanged_versions_say_so_and_without_surfaces_there_is_no_section(self):
+        same = self.surface(tick=2)
+        self.assertIn("No hook's version changed.", nightly.sdk_body(self.index(), same, same))
+        self.assertNotIn("Hook versions", nightly.sdk_body(self.index()))
+        self.assertNotIn("Hook versions", nightly.sdk_body(self.index(previous=None), same, same))
+
+    def test_the_version_lines_stop_whole_under_the_cap(self):
+        before = self.surface(**{f"h{n:03}": 1 for n in range(100)})
+        after = self.surface(**{f"h{n:03}": 2 for n in range(100)})
+        with mock.patch.object(nightly, "GITHUB_RELEASE_BODY_LIMIT", 1200):
+            body = nightly.sdk_body(self.index(), before, after)
+        self.assertLessEqual(len(body), 1200)
+        shown = body.count(": version 1 → 2")
+        self.assertGreater(shown, 0)
+        self.assertIn(f"The remaining hook versions ({100 - shown}) are in the two SDKs' surface.json `hooks`.", body)
+
     def test_notes_naming_the_earliest_change_come_first(self):
         notes = [{"ids": ["item:b"], "why": "WHY-LATE"},
                  {"ids": ["item:z", "hook:a"], "why": "WHY-BREAKING", "migrate": "use the new hook"}]
