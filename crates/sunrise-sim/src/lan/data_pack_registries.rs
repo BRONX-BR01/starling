@@ -302,6 +302,49 @@ impl PackRegistryDefinitions {
         text_registries: &crate::command::Registries,
         sound_exists: impl Fn(&str) -> bool,
     ) -> (Self, Result<(), String>) {
+        Self::stage_kinds(
+            resources,
+            defaults,
+            overlay,
+            read_errors,
+            text_registries,
+            sound_exists,
+            |_| true,
+        )
+    }
+
+    /// The resource root's own entries of the registry kinds `registries` names, for a game
+    /// before a world opens: staged as a world open stages them ([`Self::stage`]), through each
+    /// kind's own codec, with no pack over the root. Reads only the root's files of those kinds.
+    pub fn stage_prepared(
+        resources: &Path,
+        defaults: &ItemDefaults,
+        text_registries: &crate::command::Registries,
+        sound_exists: impl Fn(&str) -> bool,
+        registries: &[&str],
+    ) -> Result<Self, String> {
+        let (definitions, admitted) = Self::stage_kinds(
+            resources,
+            defaults,
+            &PackOverlay::NONE,
+            &BTreeMap::new(),
+            text_registries,
+            sound_exists,
+            |registry| registries.contains(&registry),
+        );
+        admitted.map(|()| definitions)
+    }
+
+    /// [`Self::stage`] for the registry kinds `staged` takes.
+    fn stage_kinds(
+        resources: &Path,
+        defaults: &ItemDefaults,
+        overlay: &PackOverlay<'_>,
+        read_errors: &BTreeMap<String, String>,
+        text_registries: &crate::command::Registries,
+        sound_exists: impl Fn(&str) -> bool,
+        staged: impl Fn(&str) -> bool,
+    ) -> (Self, Result<(), String>) {
         let mut definitions = Self::default();
         let mut errors = BTreeMap::<_, BTreeMap<_, _>>::new();
         let mut decoder = Decoder {
@@ -311,7 +354,7 @@ impl PackRegistryDefinitions {
             dialog_references: Vec::new(),
             holder_references: Vec::new(),
         };
-        for table in REGISTRY_KINDS {
+        for table in REGISTRY_KINDS.iter().filter(|table| staged(table.key)) {
             let registry = table.key;
             let kind = registry.trim_start_matches("minecraft:");
             let entries = definitions.entries.entry(registry).or_default();
@@ -2915,6 +2958,56 @@ mod tests {
             |_| true,
         );
         assert!(refused.unwrap_err().contains("spawn_range"));
+    }
+
+    #[test]
+    fn a_resource_root_s_named_kinds_stage_alone_through_their_codecs() {
+        // `stage_prepared`: the root's own files of the named kinds only, each through its
+        // world-open codec, so a file that codec refuses refuses the stage.
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("items.json"), b"{}").unwrap();
+        let defaults = sunrise_world::item_defaults::read(root.path()).unwrap();
+        let write = |kind: &str, name: &str, value: Value| {
+            let dir = root.path().join("data/minecraft").join(kind);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("{name}.json")), value.to_string()).unwrap();
+        };
+        write(
+            "trial_spawner",
+            "husks",
+            json!({
+                "spawn_range": 6,
+                "spawn_potentials": [{"weight": 1, "data": {"entity": {"id": "minecraft:husk"}}}]
+            }),
+        );
+        write(
+            "decorated_pot_pattern",
+            "flame",
+            json!({"asset_id": "minecraft:flame_pottery_pattern"}),
+        );
+        let stage = || {
+            PackRegistryDefinitions::stage_prepared(
+                root.path(),
+                &defaults,
+                &Default::default(),
+                |_| true,
+                &["minecraft:trial_spawner"],
+            )
+        };
+        let staged = stage().unwrap();
+        let held: Vec<_> = staged
+            .validated("minecraft:trial_spawner")
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(held, ["minecraft:husks"]);
+        let registries: BTreeSet<_> = staged.entries().map(|(registry, ..)| registry).collect();
+        assert_eq!(registries, BTreeSet::from(["minecraft:trial_spawner"]));
+        write("trial_spawner", "far", json!({"spawn_range": 129}));
+        let refused = stage()
+            .err()
+            .expect("a spawn range of 129 refuses the stage");
+        assert!(refused.contains("spawn_range"));
     }
 
     fn archetype_file(items: &str) -> Value {
