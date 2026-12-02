@@ -339,7 +339,7 @@ fn block_predicate_with<O: Ops>(r: &mut Reader, names: &dyn Names) -> Option<O::
 pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) -> Option<O::Value> {
     Some(match kind {
         // UseEffects: canSprint, interactVibrations, speedMultiplier.
-        5 => {
+        kind::USE_EFFECTS => {
             let (sprint, vibrations, speed) = (
                 boolean_with::<O>(r)?,
                 boolean_with::<O>(r)?,
@@ -350,7 +350,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
             float_or_with::<O>(rec, "speed_multiplier", speed, 0.2).build()
         }
         // ItemAttributeModifiers: attribute, modifier, slot, display.
-        16 => O::create_list(list_with::<O, _>(r, |r| {
+        kind::ATTRIBUTE_MODIFIERS => O::create_list(list_with::<O, _>(r, |r| {
             let attribute = holder_with::<O>("minecraft:attribute", names, r)?;
             let id = ident_with::<O>(r)?;
             let amount = r.f64().ok()?;
@@ -390,7 +390,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
             )
         })?),
         // FoodProperties.DIRECT_CODEC: nutrition, saturation, canAlwaysEat.
-        23 => {
+        kind::FOOD => {
             let nutrition = int_with::<O>(r)?;
             let saturation = float_with::<O>(r)?;
             bool_or_with::<O>(
@@ -404,7 +404,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
             .build()
         }
         // Consumable: consumeSeconds, animation, sound, hasConsumeParticles, effects.
-        24 => {
+        kind::CONSUMABLE => {
             let seconds = float_with::<O>(r)?;
             let animation = int_with::<O>(r)?;
             let snd = sound_with::<O>(r, names)?;
@@ -428,7 +428,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
             .build()
         }
         // UseCooldown: seconds, cooldownGroup.
-        26 => {
+        kind::USE_COOLDOWN => {
             let seconds = float_with::<O>(r)?;
             Record::<O>::new()
                 .field("seconds", O::create_f32(seconds))
@@ -436,17 +436,17 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
                 .build()
         }
         // DamageResistant, Repairable: a holder set.
-        27 => Record::<O>::new()
+        kind::DAMAGE_RESISTANT => Record::<O>::new()
             .field(
                 "types",
                 holder_set_with::<O>("minecraft:damage_type", names, r)?,
             )
             .build(),
-        33 => Record::<O>::new()
+        kind::REPAIRABLE => Record::<O>::new()
             .field("items", holder_set_with::<O>("minecraft:item", names, r)?)
             .build(),
         // Tool: rules, defaultMiningSpeed, damagePerBlock, canDestroyBlocksInCreative.
-        28 => {
+        kind::TOOL => {
             let rules = list_with::<O, _>(r, |r| {
                 let blocks = holder_set_with::<O>("minecraft:block", names, r)?;
                 let speed = optional_with::<O, _>(r, float_with::<O>)?;
@@ -470,7 +470,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
             bool_or_with::<O>(rec, "can_destroy_blocks_in_creative", creative, true).build()
         }
         // Weapon: itemDamagePerAttack, disableBlockingForSeconds.
-        29 => {
+        kind::WEAPON => {
             let damage = int_with::<O>(r)?;
             let seconds = float_with::<O>(r)?;
             float_or_with::<O>(
@@ -482,7 +482,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
             .build()
         }
         // Equippable.
-        32 => {
+        kind::EQUIPPABLE => {
             let slot = pick_with::<O>(&SLOT, int_with::<O>(r)?)?;
             let equip = sound_with::<O>(r, names)?;
             let asset = optional_with::<O, _>(r, ident_with::<O>)?;
@@ -522,7 +522,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
             .build()
         }
         // DeathProtection: deathEffects.
-        36 => {
+        kind::DEATH_PROTECTION => {
             let effects = consume_effects_with::<O>(r, names)?;
             if effects.is_empty() {
                 Record::<O>::new()
@@ -532,7 +532,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
             .build()
         }
         // BlocksAttacks.
-        37 => {
+        kind::BLOCKS_ATTACKS => {
             let delay = float_with::<O>(r)?;
             let scale = float_with::<O>(r)?;
             let reductions = list_with::<O, _>(r, |r| {
@@ -598,7 +598,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
                 .build()
         }
         // PiercingWeapon: dealsKnockback, dismounts, sound, hitSound.
-        38 => {
+        kind::PIERCING_WEAPON => {
             let (knockback, dismounts) = (boolean_with::<O>(r)?, boolean_with::<O>(r)?);
             let snd = optional_with::<O, _>(r, |r| sound_with::<O>(r, names))?;
             let hit = optional_with::<O, _>(r, |r| sound_with::<O>(r, names))?;
@@ -613,7 +613,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
             .build()
         }
         // KineticWeapon.
-        39 => {
+        kind::KINETIC_WEAPON => {
             let (cooldown, delay) = (int_with::<O>(r)?, int_with::<O>(r)?);
             let dismount = optional_with::<O, _>(r, kinetic_condition_with::<O>)?;
             let knockback = optional_with::<O, _>(r, kinetic_condition_with::<O>)?;
@@ -632,10 +632,10 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
                 .optional("hit_sound", hit.map(|s| s.code))
                 .build()
         }
-        40 | 41 => swing_with::<O>(r)?,
+        kind::ATTACK_ANIMATION | kind::INTERACT_ANIMATION => swing_with::<O>(r)?,
         // `JukeboxSong.CODEC` is a `RegistryFixedCodec`: a direct song cannot be
         // encoded (vanilla's client would throw), so only a reference hashes.
-        66 => match int_with::<O>(r)? {
+        kind::JUKEBOX_PLAYABLE => match int_with::<O>(r)? {
             id if id < 0 => return None,
             0 => O::stream_only(
                 Record::<O>::new()
@@ -647,13 +647,15 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
             )?,
             id => entry_with::<O>(names, "minecraft:jukebox_song", id - 1)?,
         },
-        67 => holder_set_with::<O>("minecraft:banner_pattern", names, r)?,
-        83 => sound_with::<O>(r, names)?.code,
-        84 => Record::<O>::new()
+        kind::PROVIDES_BANNER_PATTERNS => {
+            holder_set_with::<O>("minecraft:banner_pattern", names, r)?
+        }
+        kind::BREAK_SOUND => sound_with::<O>(r, names)?.code,
+        kind::COMPOSTABLE => Record::<O>::new()
             .field("layers", resolvable_with::<O>(r, fixed_int_with::<O>)?)
             .build(),
         // CookingFuel (burnTime, speedMultiplier), BrewingFuel (uses, speedMultiplier).
-        85 | 86 => {
+        kind::COOKING_FUEL | kind::BREWING_FUEL => {
             let first = resolvable_with::<O>(r, fixed_int_with::<O>)?;
             let speed = resolvable_with::<O>(r, fixed_float_with::<O>)?;
             Record::<O>::new()
@@ -662,7 +664,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
                 .build()
         }
         // MobVisibility: targetingEntityTypes, visibility.
-        87 => {
+        kind::MOB_VISIBILITY => {
             let types = holder_set_with::<O>("minecraft:entity_type", names, r)?;
             Record::<O>::new()
                 .field("targeting_entity_types", types)
@@ -671,7 +673,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
         }
         // AdventureModePredicate (can_place_on, can_break): `compactListCodec`
         // writes one predicate as itself and `nonEmptyList` refuses none.
-        14 | 15 => {
+        kind::CAN_PLACE_ON | kind::CAN_BREAK => {
             let mut predicates = list_with::<O, _>(r, |r| block_predicate_with::<O>(r, names))?;
             match predicates.len() {
                 0 => return None,
