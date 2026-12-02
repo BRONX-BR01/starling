@@ -282,9 +282,10 @@ impl TouchControls {
             return false;
         }
         let p = self.custom_placement(index);
-        if p.opacity <= 0.0 {
-            return false;
-        }
+        // A button at 0 opacity is still there: it isn't drawn (`draw_custom`, the GoyControl
+        // UI's pass) but takes its touches, as the built-in controls do at 0, and the layout
+        // editor can still pick it. Hiding is the visible-in-game/menu switches' (#preview 02/12:
+        // "whenever you put the buttons to 0 opacity you can't click them").
         if self.editor.is_some() {
             return true;
         }
