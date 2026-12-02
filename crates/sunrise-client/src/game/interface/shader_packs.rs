@@ -615,7 +615,7 @@ impl Game<'_> {
             match report {
                 Ok(Some((programs, notes))) => {
                     remember(&path, fingerprint(&path), Some(Api::V0_1));
-                    for note in notes {
+                    for note in &notes {
                         log::warn!("shader pack {name}: {note}");
                     }
                     log::info!(
@@ -633,6 +633,9 @@ impl Game<'_> {
                                 dimension,
                                 "none of its programs loaded",
                             );
+                        } else if self.shader_pack_unfit(&name, dimension, &notes) {
+                            // Starling: on OpenGL ES without its terrain or final passes it
+                            // doesn't run (`starling::unfit_on_gl`), and stays picked.
                         } else {
                             self.pack_ids = Some(making.ids);
                         }

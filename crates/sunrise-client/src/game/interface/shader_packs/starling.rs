@@ -103,7 +103,72 @@ pub(super) fn picked_values(
     values
 }
 
+/// The programs a pack can't do without, of those its build left out (`notes`, as `PackPost`'s
+/// build writes them: "gbuffers_terrain: skipped: ..."): the world's terrain and the passes that
+/// make the final image. On OpenGL ES these are what the GPU refuses (the terrain reads its
+/// vertices from 6 storage buffers where GLES allows 4; GLSL ES has no `noperspective`), and the
+/// pack then drew the rest over a terrain that wasn't its own: black leaves and held items on an
+/// Adreno 618 (#português, 01/12), a plain world on an Adreno 740.
+pub(super) fn unfit_on_gl(notes: &[String]) -> Option<&'static str> {
+    const NEEDED: [&str; 3] = ["gbuffers_terrain", "composite", "final"];
+    NEEDED.into_iter().find(|program| {
+        let skipped = format!("{program}: skipped");
+        notes.iter().any(|n| n.starts_with(&skipped))
+    })
+}
+
+/// The packs already said, this run, not to run on OpenGL ES: each is said once.
+static SAID_UNFIT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 impl Game<'_> {
+    /// A pack built on OpenGL ES without a program it can't do without (`unfit_on_gl`) doesn't
+    /// run: the world stays as it is without a pack, in this dimension, and the chat says why once.
+    /// It stays the picked pack, so it runs again once the game is back on Vulkan (the launcher's
+    /// graphics API, or a start the game moved to OpenGL ES on its own). Returns whether it was
+    /// held back.
+    pub(in super::super) fn shader_pack_unfit(
+        &mut self,
+        name: &str,
+        dimension: i32,
+        notes: &[String],
+    ) -> bool {
+        let gl = self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.info.backend == wgpu::Backend::Gl);
+        let Some(program) = gl.then(|| unfit_on_gl(notes)).flatten() else {
+            return false;
+        };
+        log::warn!(
+            "shader pack {name}: not run on OpenGL ES ({program} could not be made); it stays picked"
+        );
+        self.pack_ids = None;
+        if let Some(renderer) = &mut self.renderer {
+            // This dimension is marked loaded without a pack, so it is not built again.
+            let _ = renderer.set_shader_pack(dimension, None, &[]);
+        }
+        let first = {
+            let mut said = SAID_UNFIT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let first = !said.iter().any(|n| n == name);
+            if first {
+                said.push(name.to_owned());
+            }
+            first
+        };
+        if first {
+            self.system_message(Text::colored(
+                format!(
+                    "Shader pack {name} can't draw the world on OpenGL ES, so it is off for now. \
+                     It runs on Vulkan (Graphics API, in Diagnostics) and stays picked."
+                ),
+                0xFFAA00,
+            ));
+        }
+        true
+    }
+
     /// The world's resolution, of the screen's: the player's, and no more than Auto's while it
     /// runs a pack that isn't a light one.
     pub(in super::super) fn world_scale(&self) -> f32 {
@@ -163,5 +228,39 @@ impl Game<'_> {
             ),
             0xFF5555,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unfit_on_gl;
+
+    /// On OpenGL ES a pack whose terrain or final passes were left out doesn't run; one that only
+    /// lost a program it can do without (its shadow, a sky) still does.
+    #[test]
+    fn a_pack_without_its_terrain_or_final_passes_is_unfit_on_gl() {
+        let notes = |lines: &[&str]| lines.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            unfit_on_gl(&notes(&[
+                "gbuffers_terrain: skipped: TooManyBindings (StorageBuffers, limit 4, count 6)",
+                "shadow: skipped: TooManyBindings",
+            ])),
+            Some("gbuffers_terrain")
+        );
+        assert_eq!(
+            unfit_on_gl(&notes(&[
+                "final: skipped: Validation Error (NOPERSPECTIVE_QUALIFIER)"
+            ])),
+            Some("final")
+        );
+        assert_eq!(
+            unfit_on_gl(&notes(&["shadow: skipped: TooManyBindings"])),
+            None
+        );
+        assert_eq!(
+            unfit_on_gl(&notes(&["the hand draws with gbuffers_hand"])),
+            None
+        );
+        assert_eq!(unfit_on_gl(&[]), None);
     }
 }
