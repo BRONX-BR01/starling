@@ -100,6 +100,14 @@ Starling does not build). On 64-bit Android its NativeActivity thread, the game'
 the wasm guest stack (`sunrise-guest-stack`). It is licensed under MIT or Apache-2.0; both licenses
 are in that folder (`LICENSE-MIT`, `LICENSE-APACHE`).
 
+## ndk-context
+
+`third_party/ndk-context` is Starling's own crate in place of
+[ndk-context](https://github.com/rust-mobile/ndk) 0.1.1 by the rust-mobile developers (MIT or
+Apache-2.0): written here with that crate's public API, so the crates that use it build unchanged,
+plus `starling_ndk_context_adopt`, which hands a native mod's copy the game's Android context. No
+code of the original is in it.
+
 ## naga
 
 `third_party/naga` is [naga](https://github.com/gfx-rs/wgpu) 30.0.1 by the gfx-rs developers, with

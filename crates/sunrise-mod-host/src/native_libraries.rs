@@ -288,6 +288,8 @@ pub fn load(folder: &Path) -> Result<Vec<&'static mod_api::__private::native::Na
     loaded
         .into_iter()
         .map(|(row, library)| unsafe {
+            #[cfg(target_os = "android")]
+            adopt_android_context(&row.id, library);
             let entry = library
                 .get::<unsafe fn() -> &'static mod_api::__private::native::NativeMod>(
                     b"sunrise_native_mod_v1\0",
@@ -296,6 +298,32 @@ pub fn load(folder: &Path) -> Result<Vec<&'static mod_api::__private::native::Na
             Ok(entry())
         })
         .collect()
+}
+
+/// Starling: hands a native mod library the game's Android context, before any of its code runs.
+/// The library has its own copy of `ndk-context` when something it uses talks to Android (cpal
+/// for audio), which nothing set: cpal panicked there with "android context was not initialized"
+/// (Earshot on Preview 6, 01/12). The workspace's `ndk-context` (third_party) exports
+/// `starling_ndk_context_adopt`; a library without one finds the game's own copy's, which keeps
+/// the context it has.
+#[cfg(target_os = "android")]
+unsafe fn adopt_android_context(id: &str, library: &libloading::Library) {
+    let Some(context) = ndk_context::try_android_context() else {
+        log::warn!("mod {id}: the game has no Android context to give it");
+        return;
+    };
+    // SAFETY: the symbol is Starling's ndk-context's, with this signature; the pointers are the
+    // process's JavaVM and the activity's global ref, which stay valid.
+    let adopted = unsafe {
+        library
+            .get::<unsafe extern "C" fn(*mut core::ffi::c_void, *mut core::ffi::c_void) -> bool>(
+                b"starling_ndk_context_adopt\0",
+            )
+            .map(|adopt| adopt(context.vm(), context.context()))
+    };
+    if matches!(adopted, Ok(true)) {
+        log::info!("mod {id}: given the Android context");
+    }
 }
 
 /// The libraries `folder`'s `native-mods.json` lists (none without one), checked, opened and
