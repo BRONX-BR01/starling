@@ -165,6 +165,10 @@ NEW_ARGUMENTS = {
     # update_dynamic_texture_region."
     ("create_dynamic_texture", "u32"): "1",
     ("update_dynamic_texture_region", "u32"): "0",
+    # entity-base-state: "Pass fire_immune (false for vanilla's default) after pickable in declare_general_entity";
+    # general-entity-pickable: "Pass false for pickable to keep the old behaviour". Falling Trees 0.5.6, the
+    # registry's (26/11), passes 13 arguments to Preview 7's 14 (#preview 02/12).
+    ("declare_general_entity", "bool"): "false",
 }
 # Sunrise's methods whose new argument also changed what they return: the old call takes the old shape from
 # `sunrise_compat` (tools/android_compat/sunrise_compat.rs), as (method, new argument's type) -> (the trait's
