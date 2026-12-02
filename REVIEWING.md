@@ -64,9 +64,9 @@ Include the following fields.
 | `result` | `ok` if no blocking point remains, otherwise `changes_requested` |
 | `points` | Blocking points and follow-ups, each with a path, line and text |
 | `behaviour` | `yes` for a behaviour change, otherwise `no`. Moving or removing a player-facing feature is a change |
-| `performance` | `yes` for a performance change, otherwise `no` |
-| `breaking` | `yes` for a breaking change, otherwise `no` |
-| `measurement` | A same-machine before-and-after benchmark or measurement, as a link or text. Required for `performance: yes` with `ok`, and with `performance: no` to clear a starting performance tag |
+| `performance` | `yes` for a performance claim or an expected time or memory cost change on a tick, frame, load or build path, otherwise `no` |
+| `breaking` | `yes` for a change that makes existing users, servers, mods or tools adapt to keep working, otherwise `no` |
+| `measurement` | `{"link": "..."}` pointing to a same-machine before-and-after comparison of the reviewed head against its base. Required for `performance: yes` with `ok`, and with `performance: no` to clear a starting performance tag |
 | `teams` | Additional owners from `parity`, `engine`, `rendering`, `modding` and `platform`. Use an empty list when the path map covers all owners |
 | `proof` | Required for `behaviour: no` when the PR starts tagged, and for `performance: yes` with `ok`, where it must be a `bit_exact_test` that the runner can run. The PR cannot land until that test passes on the reviewed revision. Supply one of the proofs below |
 | `signed_at` | Time of signing |
