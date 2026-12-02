@@ -125,12 +125,17 @@ fn the_shaders_page_lists_the_packs_and_opens_the_picks_settings() {
     let cache = SunriseRow::Graphics(crate::graphics_ui::Item::Sunrise(
         crate::graphics_ui::H::ShadowCache,
     ));
+    // Starling: Turn Off Heavy Packs, the safeguard's switch, first under the packs.
+    let guard = SunriseRow::Graphics(crate::graphics_ui::Item::Sunrise(
+        crate::graphics_ui::H::ShaderPackGuard,
+    ));
     assert_eq!(
         rows,
         [
             SunriseRow::Pack(Item::Pack(0)),
             SunriseRow::Pack(Item::Folder),
             SunriseRow::ShaderOptions,
+            guard,
             cache,
             key,
         ]
