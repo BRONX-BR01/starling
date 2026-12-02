@@ -1318,6 +1318,18 @@ impl Game<'_> {
             }
             return Ok(());
         }
+        // Held as the window's press is (`physical_buttons`, `drag_button`): while a touch button
+        // holds it, the pointer's moves drag the quick craft over the slots, as a mouse does.
+        // GoyControl's PRI held while the touchpad moved spread nothing (#preview, Poarthy, 02/12).
+        if down {
+            self.physical_buttons.insert(button);
+            self.drag_button = Some(button);
+        } else {
+            self.physical_buttons.remove(&button);
+            if self.drag_button == Some(button) {
+                self.drag_button = None;
+            }
+        }
         if down {
             if self.screen == Screen::Creative {
                 self.click_creative(right);
@@ -2226,8 +2238,8 @@ impl Game<'_> {
     }
     /// The virtual mouse's button going down or up where the pointer is. Elsewhere than the
     /// inventories it is the window's press (`MouseInput`), which a screen drags under; the
-    /// inventories take it through their own path, which records it as held the same way, so
-    /// the pointer's moves drag the quick craft over their slots too.
+    /// inventories take it through their own path (`android_custom_mouse`), which records it as
+    /// held the same way, so the pointer's moves drag the quick craft over their slots too.
     fn android_virtual_button(
         &mut self,
         events: &dyn super::event_loop::EventLoopCtl,
@@ -2238,12 +2250,6 @@ impl Game<'_> {
             if let Err(e) = self.android_custom_mouse(button, down) {
                 log::warn!("Virtual mouse button: {e}");
             }
-            if down {
-                self.physical_buttons.insert(button);
-            } else {
-                self.physical_buttons.remove(&button);
-            }
-            self.drag_button = down.then_some(button);
         } else if let Some(id) = self.window.as_ref().map(|w| w.id()) {
             self.handle_window_event(
                 events,
@@ -2409,6 +2415,31 @@ mod hold_use_tests {
                 *game.stack_in_mut(slot) = None;
                 game.offhand = Some(ItemStack::new("minecraft:apple", 1));
                 assert!(game.mobile_hold_uses_item(), "food in the offhand");
+            });
+        });
+    }
+}
+
+#[cfg(test)]
+mod menu_button_drag_tests {
+    use super::*;
+    use crate::game::native_entity_refs::tests::with_client_game;
+
+    /// A touch button's mouse press in an inventory is held as the window's is, until its release:
+    /// the pointer's moves between drag the quick craft (GoyControl's PRI held while the touchpad
+    /// moved, #preview Poarthy 02/12).
+    #[test]
+    #[ignore = "daily"]
+    fn a_touch_buttons_press_in_an_inventory_is_held_until_its_release() {
+        mod_platform::testing::with_mods(Vec::new().into(), || {
+            with_client_game(|game| {
+                game.screen = Screen::Inventory;
+                game.android_custom_mouse(MouseButton::Left, true).unwrap();
+                assert!(game.physical_buttons.contains(&MouseButton::Left));
+                assert_eq!(game.drag_button, Some(MouseButton::Left));
+                game.android_custom_mouse(MouseButton::Left, false).unwrap();
+                assert!(!game.physical_buttons.contains(&MouseButton::Left));
+                assert_eq!(game.drag_button, None);
             });
         });
     }
