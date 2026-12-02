@@ -586,8 +586,7 @@ impl fmt::Display for Capability {
     }
 }
 
-/// Whether `value` names a game version, as `[native] game` must. An SDK index's `build.game`
-/// is held to the same rule, since a native mod is made for the game its SDK names.
+/// Whether `value` names a game version: the rule for `[native] game` and an SDK's `build.game`.
 pub fn game(value: &str) -> bool {
     !value.is_empty()
 }

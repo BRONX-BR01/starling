@@ -482,9 +482,7 @@ fn pinned_manifest(dir: &Path) -> Result<(PathBuf, String, Manifest), String> {
     Ok((path, text, manifest))
 }
 
-/// Repins a native mod, and makes it for the game the new build's SDK names. Declared internals
-/// are checked against the new build before writing.
-/// `Cargo.toml` names the SDK by path, so the next command fetches the new one.
+/// Repins a native mod to a build and the game its SDK names, checking internals before writing.
 fn repin(dir: &Path, fetch: FetchSdk, requested: &str, sunrise: &str) -> Result<(), String> {
     let (path, text, manifest) = pinned_manifest(dir)?;
     let native = manifest
