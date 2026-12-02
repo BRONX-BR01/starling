@@ -64,6 +64,21 @@ impl Game<'_> {
         self.input_mode == InputMode::Touch
     }
 
+    /// Whether a sneak press or release on the pad (`Route::Sneak`) holds as the Sneak option
+    /// says instead of flipping as the controller's toggle-sneak does: the touch controls' Sneak
+    /// button plays through the pad's right stick, and the toggle-sneak, on by default, is for a
+    /// stick's click. With Sneak: Hold the button flipped crouching (#1134, #bugs 02/12). A
+    /// release the pad's toggle didn't make lets go as a key's does, so one that comes after the
+    /// touch screen went still ends the hold (a toggled mapping ignores it).
+    pub(super) fn touch_sneak_follows_option(&self, down: bool) -> bool {
+        self.touch_shown()
+            || (!down
+                && !self
+                    .vanilla_mappings
+                    .toggle_state(sunrise_client::keymapping::SNEAK)
+                    .needs_toggle(false))
+    }
+
     /// Once per loop iteration, before the touch frame: the pointer capture Android took back,
     /// a physical keyboard's keys, and the mouse's events since the last iteration, as window
     /// events (its captured motion turns the view as a computer's raw motion does).
@@ -151,5 +166,36 @@ mod tests {
         // One finger from press to release, so a card that follows fingers (the catalog's list)
         // sees a tap.
         assert_eq!(down.id, up.id);
+    }
+}
+
+#[cfg(test)]
+mod touch_sneak_tests {
+    use crate::game::native_entity_refs::tests::with_client_game;
+    use sunrise_client::input_mode::InputMode;
+    use sunrise_client::keymapping::SNEAK;
+
+    #[test]
+    #[ignore = "daily"]
+    fn the_touch_sneak_button_holds_as_the_sneak_option_says() {
+        mod_platform::testing::with_mods(Vec::new().into(), || {
+            with_client_game(|game| {
+                game.input_mode = InputMode::Touch;
+                assert!(game.touch_sneak_follows_option(true));
+                assert!(game.touch_sneak_follows_option(false));
+                game.input_mode = InputMode::Pad;
+                assert!(
+                    !game.touch_sneak_follows_option(true),
+                    "a stick's click toggles"
+                );
+                game.vanilla_mappings.toggle_state_mut(SNEAK).pad_toggle();
+                assert!(
+                    !game.touch_sneak_follows_option(false),
+                    "the sneak the stick toggled on stays"
+                );
+                game.vanilla_mappings.toggle_state_mut(SNEAK).pad_toggle();
+                assert!(game.touch_sneak_follows_option(false));
+            });
+        });
     }
 }
