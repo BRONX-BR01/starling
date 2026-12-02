@@ -957,6 +957,10 @@ pub struct Graphics {
     /// Starling: Submit Thread, the frame's commands finished, submitted and presented on a thread of
     /// their own (`gfx::submit`). On by default; saved only when off. Applies at the next start.
     pub submit_thread: bool,
+    /// Starling: Turn Off Heavy Packs, the safeguard that turns the picked shader pack off when the
+    /// graphics device is lost with it on (`shader_pack_lost_device`). On by default; saved only
+    /// when off, for a player who would rather keep the pack and try again.
+    pub shader_pack_guard: bool,
     /// The native `sunrise:<manifest-id>` or classic filename picked in `shaderpacks/`; empty: none. Its key is
     /// not `shaderPack`, which versions before the clean-room rewrite saved and which stays
     /// ignored.
@@ -1024,6 +1028,7 @@ impl Default for Graphics {
             ray_tracing: false,
             mali_fast_terrain: false,
             submit_thread: true,
+            shader_pack_guard: true,
             shader_pack: String::new(),
             shader_profile: String::new(),
         }
@@ -1252,6 +1257,7 @@ impl Graphics {
                 "rayTracing" => g.ray_tracing = flag(g.ray_tracing),
                 "maliFastTerrain" => g.mali_fast_terrain = flag(g.mali_fast_terrain),
                 "submitThread" => g.submit_thread = flag(g.submit_thread),
+                "shaderPackGuard" => g.shader_pack_guard = flag(g.shader_pack_guard),
                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
                 "pickedShaderPack" => g.shader_pack = value.to_owned(),
                 // Starling's pick before it took this page's key (`off`: none).
@@ -1359,6 +1365,9 @@ impl Graphics {
         }
         if !self.submit_thread {
             text += "submitThread:false\n";
+        }
+        if !self.shader_pack_guard {
+            text += "shaderPackGuard:false\n";
         }
         text += &self.blue_map.serialize();
         text
@@ -1747,6 +1756,7 @@ mod tests {
             ray_tracing: true,
             mali_fast_terrain: true,
             submit_thread: false,
+            shader_pack_guard: false,
             shader_pack: "Golden Hour".into(),
             shader_profile: "LOW".into(),
         };
@@ -1760,6 +1770,10 @@ mod tests {
             assert_eq!(Graphics::parse(&graphics.serialize()), graphics);
         }
         assert!(!Graphics::default().serialize().contains("hdrFailedStart"));
+        // Turn Off Heavy Packs is on unless the player turned it off, and only off is written.
+        assert!(Graphics::default().shader_pack_guard);
+        assert!(!Graphics::default().serialize().contains("shaderPackGuard"));
+        assert!(!Graphics::parse("shaderPackGuard:false\n").shader_pack_guard);
         for mode in EntityCullingMode::ALL {
             let graphics = Graphics {
                 entity_culling: mode,

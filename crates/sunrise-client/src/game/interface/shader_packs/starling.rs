@@ -128,18 +128,39 @@ impl Game<'_> {
     }
 
     /// The device was lost with a pack picked: most likely its frames were too long for the
-    /// driver, so the rebuilt renderer starts without it and it stays off at the next start.
+    /// driver, so the rebuilt renderer starts without it and it stays off at the next start,
+    /// unless the player turned the safeguard off (Turn Off Heavy Packs, the Shaders page):
+    /// then the pack stays picked and the rebuilt renderer loads it again. The message names the
+    /// switch, so a player whose pack keeps turning itself off finds why.
     pub(in super::super) fn shader_pack_lost_device(&mut self) {
         if self.settings.sunrise.shader_pack.is_empty() {
             return;
         }
-        let name = std::mem::take(&mut self.settings.sunrise.shader_pack);
-        log::error!("shader pack {name}: turned off after the graphics device was lost");
         self.pack_ids = None;
         self.pack_making = None;
+        if !self.settings.sunrise.shader_pack_guard {
+            let name = self.settings.sunrise.shader_pack.clone();
+            log::warn!(
+                "shader pack {name}: the graphics device was lost; it stays on (Turn Off Heavy \
+                 Packs is off)"
+            );
+            self.system_message(Text::colored(
+                format!(
+                    "The GPU gave up with shader pack {name}; it stays on (Turn Off Heavy Packs \
+                     is off)"
+                ),
+                0xFFAA00,
+            ));
+            return;
+        }
+        let name = std::mem::take(&mut self.settings.sunrise.shader_pack);
+        log::error!("shader pack {name}: turned off after the graphics device was lost");
         self.settings.save(&Self::options_path());
         self.system_message(Text::colored(
-            format!("Shader pack {name} was too heavy for this device and was turned off"),
+            format!(
+                "Shader pack {name} was too heavy for this device and was turned off. To keep it \
+                 on, turn off Turn Off Heavy Packs in Settings > Shaders."
+            ),
             0xFF5555,
         ));
     }

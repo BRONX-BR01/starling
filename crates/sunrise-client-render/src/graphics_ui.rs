@@ -130,6 +130,10 @@ pub enum H {
     MaliFastTerrain,
     /// Starling: Submit Thread, frames handed to the GPU from a thread of their own (`gfx::submit`).
     SubmitThread,
+    /// Starling: Turn Off Heavy Packs, the safeguard that turns a shader pack off when the
+    /// graphics device is lost with it on; the Shaders page shows it first, so a player whose pack
+    /// keeps turning itself off finds why and can keep it on.
+    ShaderPackGuard,
     /// Starling: the performance overlay (`sunrise_perf_overlay`), on the Advanced page as
     /// Starling 0.9.0 had it.
     PerfOverlay,
@@ -544,14 +548,24 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
         (
             Page::Shaders,
             // The packs themselves are listed over these (`sunrise_ui`).
-            vec![(
-                crate::shader_ui::BUILT_IN,
-                vec![h(
-                    H::ShadowCache,
-                    Saves,
-                    "Reuses the pack shadow map when sun, view and world match. Off by default.",
-                )],
-            )],
+            vec![
+                (
+                    "Safeguard",
+                    vec![h(
+                        H::ShaderPackGuard,
+                        None,
+                        "If the GPU gives up with a pack on, it is turned off. Off: it stays.",
+                    )],
+                ),
+                (
+                    crate::shader_ui::BUILT_IN,
+                    vec![h(
+                        H::ShadowCache,
+                        Saves,
+                        "Reuses the pack shadow map when sun, view and world match. Off by default.",
+                    )],
+                ),
+            ],
         ),
         (
             Page::Advanced,
@@ -1061,6 +1075,7 @@ impl H {
                 on_off(g.mali_fast_terrain && crate::graphics::mali_fast_terrain_offered()),
             ),
             H::SubmitThread => labelled("Submit Thread", on_off(g.submit_thread)),
+            H::ShaderPackGuard => labelled("Turn Off Heavy Packs", on_off(g.shader_pack_guard)),
             H::HdrSmoothGradients => labelled(
                 "Smooth Gradients",
                 on_off(g.hdr_smooth_gradients && out.wide_frame_supported),
@@ -1192,6 +1207,7 @@ impl H {
             H::RayTracing => g.ray_tracing = !g.ray_tracing,
             H::MaliFastTerrain => g.mali_fast_terrain = !g.mali_fast_terrain,
             H::SubmitThread => g.submit_thread = !g.submit_thread,
+            H::ShaderPackGuard => g.shader_pack_guard = !g.shader_pack_guard,
             H::PerfOverlay => sunrise_perf_overlay::step(back),
             H::HdrSmoothGradients => g.hdr_smooth_gradients = !g.hdr_smooth_gradients,
             H::Pacing => {
@@ -1328,6 +1344,7 @@ impl Item {
                 g.mali_fast_terrain && crate::graphics::mali_fast_terrain_offered()
             }
             Item::Sunrise(H::SubmitThread) => g.submit_thread,
+            Item::Sunrise(H::ShaderPackGuard) => g.shader_pack_guard,
             Item::Sunrise(H::HdrSmoothGradients) => {
                 g.hdr_smooth_gradients && out.wide_frame_supported
             }
@@ -1434,6 +1451,7 @@ impl Item {
                         | H::RayTracing
                         | H::MaliFastTerrain
                         | H::SubmitThread
+                        | H::ShaderPackGuard
                         | H::GpuCulling
                         | H::HdrSmoothGradients
                 )

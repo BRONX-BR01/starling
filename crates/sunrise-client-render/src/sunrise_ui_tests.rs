@@ -200,6 +200,32 @@ fn undo_follows_graphics_changes_and_leaves_gameplay_alone() {
     assert!(s.extras.sort, "the extra stays");
 }
 
+/// Starling: Turn Off Heavy Packs is on the Shaders page, on by default, and a click there turns
+/// the safeguard off (a pack the GPU gives up on then stays picked).
+#[test]
+fn turn_off_heavy_packs_is_on_the_shaders_page_and_turns_off() {
+    let mut s = Settings::default();
+    assert!(s.sunrise.shader_pack_guard);
+    let guard = SunriseRow::Graphics(Item::Sunrise(H::ShaderPackGuard));
+    let sheet = sheet_of(&s, Tab::Graphics(G::Shaders));
+    assert!(
+        sheet
+            .groups
+            .into_iter()
+            .flat_map(|g| g.rows)
+            .any(|r| r.id == guard)
+    );
+    let mut shell = Shell::<SunriseScreen>::default();
+    shell.show(Tab::Graphics(G::Shaders));
+    let at = shell.point_at(&s, SIZE, guard);
+    assert!(
+        !shell
+            .click(&mut s, at, SIZE, false, false, false)
+            .is_empty()
+    );
+    assert!(!s.sunrise.shader_pack_guard);
+}
+
 /// The shader pack key is on Shaders, not Gameplay; its row waits for a key, without Undo.
 #[test]
 fn the_shader_pack_key_is_on_shaders_and_waits_for_a_key() {
