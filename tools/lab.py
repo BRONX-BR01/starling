@@ -7,8 +7,10 @@ generated files stay in .local/. Also the small helpers the harnesses share
 import argparse
 import atexit
 from collections import Counter
+import getpass
 import hashlib
 import json
+import math
 import os
 import platform
 from pathlib import Path, PurePosixPath
@@ -24,6 +26,9 @@ import uuid
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import file_lock
+
 LOCAL = ROOT / ".local"
 LOCK = ROOT / "research-lock.json"
 
@@ -41,6 +46,12 @@ VERSION = pinned_version()
 # sunrise-prepare made from them.
 GAME = LOCAL / "minecraft" / VERSION
 RESOURCES = LOCAL / "sunrise-client" / VERSION
+# The vanilla game, as the parity harnesses build and test it: none of Sunrise's extras (vanilla 26.3 has none),
+# sound kept. This is the one place the vanilla build is defined (docs/parity-workflow.md): a harness's cargo command
+# for sunrise-game or sunrise-client, whose default features carry the extras, and the parity fixtures
+# (parity_fixtures) all take these features. A harness that tests an Extra builds into extras_target().
+VANILLA_FEATURES = "audio"
+VANILLA_GAME = ["--no-default-features", "--features", VANILLA_FEATURES]
 
 
 def version_info(client_jar=None):
@@ -53,6 +64,67 @@ def version_info(client_jar=None):
 def cargo_target():
     """Cargo's target directory, honouring CARGO_TARGET_DIR (tools/parity.py sets it)."""
     return ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
+
+
+_PARITY_FIXTURES = {}
+
+
+def parity_fixtures(client=True):
+    """The `sunrise-parity-fixtures` program (crates/sunrise-parity-fixtures): sunrise-client's parity fixtures
+    (game/parity_fixtures.rs), run with libtest's command line and report, built without the lib's other tests, whose
+    one rustc a parity runner cannot hold (#4896). With `client` it holds the client gameplay's fixtures too, built as
+    the vanilla game (VANILLA_FEATURES: no extras); without it only the server gameplay's. Built in the test
+    profile, as the lib test was, once per variant and process; the parity workflow's warm-up runs the same command,
+    so a harness finds it fresh.
+
+    Both variants are one Cargo binary, so Cargo puts whichever variant it built last at the same path, even when
+    the build was fresh, while other harnesses of the same run may be executing it. The returned path is the
+    variant's own hard link to its build, taken under a lock that covers the build, so another harness building the
+    other variant never changes it."""
+    if client not in _PARITY_FIXTURES:
+        features = 'fixtures,client' if client else 'fixtures'
+        command = ['cargo', 'build', '--locked', '--profile', 'test', '-p', 'sunrise-parity-fixtures',
+                   '--features', features, '--bin', 'sunrise-parity-fixtures',
+                   '--message-format=json-render-diagnostics']
+        cargo_target().mkdir(parents=True, exist_ok=True)
+        with open(cargo_target() / 'sunrise-parity-fixtures.lock', 'a') as lock:
+            file_lock.lock(lock)
+            built = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
+            executables = [row['executable'] for row in map(json.loads, filter(None, built.stdout.splitlines()))
+                           if row.get('reason') == 'compiler-artifact' and row.get('executable')
+                           and row['target']['name'] == 'sunrise-parity-fixtures']
+            if len(executables) != 1:
+                raise RuntimeError(f'cargo reported {len(executables)} sunrise-parity-fixtures executables')
+            executable = Path(executables[0])
+            variant = executable.with_name('sunrise-parity-fixtures-'
+                                           + ('client' if client else 'no-default-features')
+                                           + executable.suffix)
+            variant.unlink(missing_ok=True)
+            os.link(executables[0], variant)
+        _PARITY_FIXTURES[client] = variant
+    return _PARITY_FIXTURES[client]
+
+
+def extras_target():
+    """The target folder of builds with Sunrise's extras (the game with its default features, or the official game),
+    for the harnesses that test an Extra: one of its own under cargo_target(), so such a build never replaces the
+    vanilla programs the other harnesses run from the shared folder (docs/parity-workflow.md)."""
+    return cargo_target() / "extras"
+
+
+def extras_game():
+    """The flag a build with the extras adds to its cargo command: its target folder (extras_target), relative to the
+    repository root, where the harnesses and tools/parity.py's prebuild run cargo. On the command line, not in the
+    environment, so the runner's record of the build keeps it, and the same on every machine."""
+    return ["--target-dir", relative_to_root(extras_target())]
+
+
+def relative_to_root(path):
+    """path relative to ROOT where it can be (as text), else as it is (another drive on Windows)."""
+    try:
+        return os.path.relpath(path, ROOT)
+    except ValueError:
+        return str(path)
 
 
 def binary(folder, name):
@@ -130,22 +202,17 @@ def free_port():
     The OS hands out a port when we bind to 0, but we close it before the server binds it, and a harness running
     beside this one (another worktree, the parallel job queue) can be handed the same number in that gap. So each port
     is also claimed with a lock file in the temp dir, held until this process exits; a port another harness has
-    claimed is skipped. Windows has no flock (nor os.getuid): there the port is the OS's answer alone, as before."""
-    if sys.platform == "win32":
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            return s.getsockname()[1]
-    import fcntl
-    locks = Path(tempfile.gettempdir()) / f"sunrise-harness-ports-{os.getuid()}"
+    claimed is skipped. The lock is tools/file_lock.py's; the folder is per user (the uid, or the user name where
+    the OS has no uid)."""
+    user = os.getuid() if hasattr(os, "getuid") else getpass.getuser()
+    locks = Path(tempfile.gettempdir()) / f"sunrise-harness-ports-{user}"
     locks.mkdir(exist_ok=True)
     for _ in range(100):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        handle = open(locks / str(port), "w")
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        handle = open(locks / str(port), "a")  # not "w": truncating a file another process has locked fails on Windows
+        if not file_lock.lock(handle, wait=False):
             handle.close()
             continue
         _PORT_LOCKS.append(handle)
@@ -193,6 +260,79 @@ def fbits(value):
 def dbits(value):
     """A double's IEEE 754 bits in hex, as the Java oracles print them."""
     return struct.pack(">d", value).hex()
+
+
+class JsonNumber(float):
+    """A JSON number that keeps its text, so `f32_bits` reads a binary32 from it in one rounding."""
+    __slots__ = ('text',)
+
+    def __new__(cls, text):
+        number = super().__new__(cls, text)
+        number.text = text
+        return number
+
+
+def exact_json(text):
+    """`json.loads`, with every non-integer number a `JsonNumber`."""
+    return json.loads(text, parse_float=JsonNumber)
+
+
+def f32_bits(value):
+    """The binary32 bits of a printed float, rounded once from its exact decimal value, ties to even.
+    Parsing to a double and then to a float rounds twice, which can land one ULP off."""
+    from fractions import Fraction
+    if value is None:
+        raise ValueError('no number')
+    if isinstance(value, float) and value != value or value in (float('inf'), float('-inf')):
+        return struct.unpack('>I', struct.pack('>f', value))[0]
+    text = getattr(value, 'text', None)
+    exact = Fraction(text) if text is not None else Fraction(value)
+    if exact == 0:
+        negative = text.lstrip().startswith('-') if text is not None else math.copysign(1.0, value) < 0
+        return 0x80000000 if negative else 0
+    try:
+        near = struct.unpack('>I', struct.pack('>f', float(exact)))[0]
+    except OverflowError:
+        near = 0xFF7FFFFF if exact < 0 else 0x7F7FFFFF
+    sign = near & 0x80000000
+    best = None
+    for magnitude in ((near & 0x7FFFFFFF) + step for step in (-1, 0, 1)):
+        if magnitude < 0 or magnitude > 0x7F800000:
+            continue
+        candidate = sign | magnitude
+        value32 = struct.unpack('>f', struct.pack('>I', candidate))[0]
+        if value32 in (float('inf'), float('-inf')):
+            # Overflow: the value rounds to infinity past the largest float plus half an ULP.
+            limit = Fraction(struct.unpack('>f', struct.pack('>I', sign | 0x7F7FFFFF))[0]) + Fraction(2) ** 103 * (1 if exact > 0 else -1)
+            if abs(exact) < abs(limit):
+                continue
+            return candidate
+        error = abs(Fraction(value32) - exact)
+        if best is None or error < best[0] or error == best[0] and not candidate & 1:
+            best = (error, candidate)
+    return best[1]
+
+
+def f64_bits(value):
+    """The binary64 bits of a printed double (Python's float parsing already rounds once)."""
+    return struct.unpack('>Q', struct.pack('>d', float(value)))[0]
+
+
+def ulps(a, b, width=32):
+    """How many representable values of that width lie between two bit patterns (0 when identical)."""
+    sign = 1 << (width - 1)
+    def ordered(bits):
+        return -(bits & (sign - 1)) if bits & sign else bits
+    return abs(ordered(a) - ordered(b))
+
+
+def float_difference(expected, got, width=32):
+    """None when two printed numbers are the same float of that width, else how far apart they are."""
+    bits = f32_bits if width == 32 else f64_bits
+    if expected is None or got is None:
+        return None if expected is got else 'missing'
+    a, b = bits(expected), bits(got)
+    return None if a == b else f'{ulps(a, b, width)} ulp'
 
 
 def settled(lines):
@@ -267,10 +407,46 @@ def import_copy(source, destination, checksum, algorithm="sha1", hint=""):
     return destination
 
 
-def manifest_accepted(lock, checksum):
-    """Mojang republishes a version JSON for asset-index changes; every known one is accepted."""
-    game = lock["minecraft"]
-    return checksum == game["manifest_sha1"] or checksum in game.get("accepted_manifest_sha1", [])
+def pinned_versions(lock):
+    """The game versions research-lock.json pins, each its own entry: id, version JSON, jars, Java major, libraries.
+    The lock pins one today, under `minecraft`."""
+    return [lock["minecraft"]]
+
+
+def libraries_digest(manifest):
+    """The sha256 of a version JSON's library downloads: each artifact's and classifier's `path sha1`, sorted, one
+    per line. research-lock.json pins it as `libraries_sha256`."""
+    lines = set()
+    for library in manifest.get("libraries", []):
+        downloads = library.get("downloads", {})
+        for item in [downloads.get("artifact"), *downloads.get("classifiers", {}).values()]:
+            if item and "path" in item and "sha1" in item:
+                lines.add(f"{item['path']} {item['sha1']}")
+    return hashlib.sha256("".join(f"{line}\n" for line in sorted(lines)).encode()).hexdigest()
+
+
+def pinned_content_differs(game, manifest):
+    """What in a version JSON differs from a pinned version's lock entry (`game`): its id, client and server jars,
+    Java major and libraries, by the entry's names. Empty when they all match: Mojang re-issues a version JSON when
+    only its asset index changes, and every asset object is checked against its own sha1, so such a file is the
+    pinned one whatever its own sha1."""
+    downloads = manifest.get("downloads", {})
+    found = {
+        "version": manifest.get("id"),
+        "client_sha1": downloads.get("client", {}).get("sha1"),
+        "server_sha1": downloads.get("server", {}).get("sha1"),
+        "java_major": manifest.get("javaVersion", {}).get("majorVersion"),
+        "libraries_sha256": libraries_digest(manifest),
+    }
+    return sorted(key for key, value in found.items() if value != game.get(key))
+
+
+def manifest_trusted(game, path):
+    """A version JSON file with the pinned content of `game`, a pinned version's lock entry."""
+    try:
+        return not pinned_content_differs(game, json.loads(Path(path).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return False
 
 
 def import_manifest(lock, directory, minecraft=None):
@@ -290,13 +466,14 @@ def import_manifest(lock, directory, minecraft=None):
                 or downloads.get("server", {}).get("sha1") != game["server_sha1"]):
             raise ValueError(f"{source} does not describe the pinned {version} release")
         checksum = digest(source, "sha1")
-        if not manifest_accepted(lock, checksum):
-            raise ValueError(f"{source} is a {version} version file Sunrise does not know yet (sha1 {checksum}); "
-                             f"Mojang may have republished it. Update Sunrise, or report it if this is the latest release.")
+        if pinned_content_differs(game, manifest):
+            raise ValueError(f"{source} is a {version} version file whose libraries or Java version differ from the "
+                             f"pinned ones (sha1 {checksum}). Update Sunrise, or report it if this is the latest "
+                             f"release.")
         if not (destination.exists() and digest(destination, "sha1") == checksum):
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, destination)
-    elif not (destination.exists() and manifest_accepted(lock, digest(destination, "sha1"))):
+    elif not (destination.exists() and manifest_trusted(game, destination)):
         raise FileNotFoundError(f"Missing {source}. {LAUNCHER_HINT.format(version=version)}")
     manifest = json.loads(destination.read_text(encoding="utf-8"))
     if manifest["javaVersion"]["majorVersion"] != game["java_major"]:
@@ -411,10 +588,10 @@ def launcher_assets(manifest, minecraft=None):
     if not index.is_file():
         raise FileNotFoundError(f"Missing {index}. {LAUNCHER_HINT.format(version=manifest['id'])}")
     checksum = digest(index, "sha1")
-    known = json.loads(LOCK.read_text(encoding="utf-8"))["minecraft"].get("accepted_asset_index_sha1", [])
-    if checksum != info["sha1"] and checksum not in known:
-        # Mojang republishes an index under the same id (#1076); each object is still verified.
-        print(f"{index} is an asset index Sunrise does not know yet (sha1 {checksum}); "
+    if checksum != info["sha1"]:
+        # Mojang republishes an index under the same id (#1076), and a launcher keeps the last one it downloaded;
+        # each object is still verified.
+        print(f"{index} is not the asset index this version file names (sha1 {checksum}); "
               "using it, every file is still checked against its own SHA-1", file=sys.stderr)
     return assets, index
 

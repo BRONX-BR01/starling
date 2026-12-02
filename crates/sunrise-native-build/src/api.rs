@@ -2,6 +2,7 @@
 use super::{Bundle, internals};
 use std::fs;
 use std::path::Path;
+use sunrise_mod_package::native_route::{API_PACKAGE, INTERNALS_PACKAGE, PACKAGES};
 
 pub fn read(path: &Path) -> Result<toml::Table, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -13,45 +14,23 @@ fn write(path: &Path, value: &toml::Table) -> Result<(), String> {
     fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-pub const PACKAGE: &str = "sunrise-native-game";
-/// The official game's package and executable (docs/layers.md, "How a Sunrise crate plugs in"):
-/// sunrise-client's game with Sunrise's own parts, the one the release ships as `sunrise-client`.
-pub const OFFICIAL: &str = "sunrise-official";
-
-/// Whether the staged revision has the official game. One from before it ships sunrise-client's
-/// executable, as the release did then.
-pub fn has_official(stage: &Path) -> bool {
-    stage.join("crates/sunrise-official/Cargo.toml").is_file()
-}
-
-/// The official game, once built into `out`, under the game's name, as the release ships it.
-/// Where the generated executable's package is staged, in the workspace.
-const GAME: &str = "crates/native-game";
-
 fn path_dep(path: &str) -> toml::Table {
     toml::Table::from_iter([("path".into(), path.into())])
 }
 
-const MAIN_TEMPLATE: &str = "crates/sunrise-client/src/native_main.rs.template";
-
 pub fn template(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).ok()
-        .filter(|template| ["/* MOD_ENTRIES */", "/* MOD_SLOTS */", "/* BUILT_MODS */"].iter()
+        .filter(|template| ["/* MOD_ENTRIES */", "/* BUILT_MODS */"].iter()
             .all(|marker| template.matches(marker).count() == 1))
         .ok_or_else(|| crate::host::tr("This game source has no native inventory entry template. Update Sunrise and rebuild the mods against this game.").to_string())
 }
 
-pub fn main_rs(
-    template: &str,
-    mods: &[&sunrise_mod_package::Manifest],
-    catalog: &internals::Catalog,
-) -> String {
+pub fn main_rs(template: &str, mods: &[&sunrise_mod_package::Manifest]) -> String {
     // Own the bytes even when the staged SDK template references a static in a dylib.
     let template = template.replace(
         "std::hint::black_box(&sunrise_mod_package::holder::CAPABILITY);",
         "#[used] static HOLDER_CAPABILITY: [u8; sunrise_mod_package::holder::CAPABILITY.len()] = sunrise_mod_package::holder::CAPABILITY; std::hint::black_box(&HOLDER_CAPABILITY);",
     );
-    let listed = &catalog.points;
     let entries = mods
         .iter()
         .enumerate()
@@ -59,24 +38,9 @@ pub fn main_rs(
         .collect::<String>();
     let inventory = mods.iter().map(|m| format!(
         "    mod_api::__private::native::BuiltMod {{ id: {:?}, version: {:?}, side: mod_api::Side::{:?} }},\n",
-        m.id, m.version, m.side,
+        m.id, m.version.to_string(), m.side,
     )).collect::<String>();
-    let api_points = listed
-        .iter()
-        .map(super::inject::ListedPoint::emitted)
-        .collect::<Vec<_>>();
-    let raw = mods
-        .iter()
-        .enumerate()
-        .flat_map(|(i, manifest)| {
-            sunrise_mod_point_emit::api(manifest, &api_points, &format!("mod_{i}::"))
-                .expect("API slots checked")
-                .into_iter()
-                .map(|expression| format!("        {expression},\n"))
-        })
-        .collect::<String>();
     let markers = [
-        ("/* MOD_SLOTS */", &raw),
         ("/* MOD_ENTRIES */", &entries),
         ("/* BUILT_MODS */", &inventory),
     ];
@@ -95,32 +59,13 @@ pub fn main_rs(
         .collect::<String>()
 }
 
-/// Parsed once from the pipeline's immutable incoming copy, then reused for staging.
+/// The incoming root Cargo manifest and its validated dependency declarations, reused for staging.
 pub struct Project<'a> {
     pub bundle: &'a Bundle,
     pub cargo: toml::Table,
     pub package: String,
-    api_deps: Vec<ApiDependency>,
+    pub(crate) dependencies: Vec<CargoDependency>,
 }
-
-/// The mod API's package, the one crate every mod depends on.
-pub const POINTS_PACKAGE: &str = "sunrise-mod-points";
-pub const API_PACKAGE: &str = "sunrise-mod-api";
-
-/// The per-mod facade's package, rewritten to its generated crate.
-pub const INTERNALS_PACKAGE: &str = "sunrise-internals";
-/// The game's one wasmtime, for a mod that embeds a wasm engine. Native-only and unstable: it follows the exact
-/// game build, so only a mod with a `[[native.*]]` row (which is built for one build) may name it; an API-only mod
-/// installs on any build its surface items allow, and a wasm mod cannot link it (`cargo sunrise-mod build` refuses
-/// the dependency).
-pub const WASMTIME_PACKAGE: &str = "sunrise-wasmtime";
-/// Each game package a mod may depend on, with its library's name.
-pub const PACKAGES: [(&str, &str); 4] = [
-    (API_PACKAGE, "mod_api"),
-    (POINTS_PACKAGE, "mod_points"),
-    (INTERNALS_PACKAGE, "internals"),
-    (WASMTIME_PACKAGE, "sunrise_wasmtime"),
-];
 
 /// Where a mod's `Cargo.toml` names the SDK package `package`: the copy of its pinned build that
 /// `cargo sunrise-mod` fetches into the project (`.sunrise/sdk/`).
@@ -165,30 +110,40 @@ pub fn sdk_source(key: &str, package: &str, value: &toml::Value) -> Result<(), S
     ))
 }
 
-/// A dependency on one of [`PACKAGES`], under `[dependencies]` or a `[target.*]` table.
-struct ApiDependency {
-    target: Option<String>,
-    key: String,
-    package: &'static str,
-    library: &'static str,
+pub(crate) enum CargoSource {
+    Sdk {
+        package: &'static str,
+        library: &'static str,
+    },
+    BuiltinLibrary {
+        package: String,
+        library: String,
+    },
+    Local {
+        package: String,
+        path: String,
+    },
+    Registry {
+        package: String,
+        version: Option<String>,
+    },
 }
 
-impl ApiDependency {
-    fn table_mut<'a>(&self, cargo: &'a mut toml::Table) -> &'a mut toml::Table {
-        match &self.target {
-            Some(target) => cargo["target"][target.as_str()]["dependencies"]
-                .as_table_mut()
-                .expect("parsed dependencies"),
-            None => cargo["dependencies"]
-                .as_table_mut()
-                .expect("parsed dependencies"),
-        }
-    }
+/// A source-checked dependency and the table it came from.
+pub(crate) struct CargoDependency {
+    target: Option<String>,
+    kind: &'static str,
+    pub key: String,
+    pub source: CargoSource,
+}
 
-    fn value_mut<'a>(&self, cargo: &'a mut toml::Table) -> &'a mut toml::Value {
-        self.table_mut(cargo)
-            .get_mut(&self.key)
-            .expect("parsed dependency")
+impl CargoDependency {
+    pub(crate) fn table_mut<'a>(&self, cargo: &'a mut toml::Table) -> &'a mut toml::Table {
+        match &self.target {
+            Some(target) => cargo["target"][target.as_str()][self.kind].as_table_mut(),
+            None => cargo[self.kind].as_table_mut(),
+        }
+        .expect("parsed dependencies")
     }
 }
 
@@ -236,186 +191,242 @@ impl<'a> Project<'a> {
     }
 
     pub fn read(bundle: &'a Bundle) -> Result<Self, ProjectError> {
+        let path = bundle.dir.join("Cargo.toml");
+        let cargo_error = |reason| ProjectError::Cargo {
+            mod_id: bundle.manifest.id.clone(),
+            reason: format!("{}: {reason}", path.display()),
+        };
+        let metadata = fs::symlink_metadata(&path).map_err(|e| cargo_error(e.to_string()))?;
+        if super::crates::is_link_or_junction(&metadata) || !metadata.is_file() {
+            return Err(cargo_error(
+                "dependency manifest must be an ordinary file".to_owned(),
+            ));
+        }
+        let text = fs::read_to_string(&path).map_err(|e| cargo_error(e.to_string()))?;
+        Self::parse(bundle, &text)
+    }
+
+    /// Parses the staged Cargo manifest, or one read by a caller with its own input bounds.
+    pub fn parse(bundle: &'a Bundle, text: &str) -> Result<Self, ProjectError> {
         let mod_id = || bundle.manifest.id.clone();
-        let cargo = read(&bundle.dir.join("Cargo.toml")).map_err(|reason| ProjectError::Cargo {
+        let cargo: toml::Table = text.parse().map_err(|e| ProjectError::Cargo {
+            mod_id: mod_id(),
+            reason: format!("{}: {e}", bundle.dir.join("Cargo.toml").display()),
+        })?;
+        check_source_overrides(&cargo).map_err(|reason| ProjectError::Cargo {
             mod_id: mod_id(),
             reason,
         })?;
-        for section in ["patch", "replace"] {
-            if cargo.contains_key(section) {
-                return Err(ProjectError::Cargo {
-                    mod_id: mod_id(),
-                    reason: format!("[{section}] is not allowed in a native mod"),
-                });
-            }
-        }
-        for config in [".cargo/config", ".cargo/config.toml"] {
-            if bundle.dir.join(config).exists() {
-                return Err(ProjectError::Cargo {
-                    mod_id: mod_id(),
-                    reason: format!(
-                        "{config} is not allowed in a native mod; source replacement is refused"
-                    ),
-                });
-            }
-        }
         let package = cargo
             .get("package")
             .and_then(|p| p.get("name"))
             .and_then(toml::Value::as_str)
             .ok_or_else(|| ProjectError::PackageName { mod_id: mod_id() })?
             .to_owned();
-        for table in std::iter::once(&cargo).chain(
-            cargo
-                .get("target")
-                .and_then(toml::Value::as_table)
-                .into_iter()
-                .flat_map(|targets| targets.values())
-                .filter_map(toml::Value::as_table),
-        ) {
-            for kind in [
-                "dependencies",
-                "dev-dependencies",
-                "build-dependencies",
-                "dev_dependencies",
-                "build_dependencies",
-            ] {
-                for (key, value) in table
-                    .get(kind)
-                    .and_then(toml::Value::as_table)
-                    .into_iter()
-                    .flatten()
-                {
-                    let package = value
-                        .get("package")
-                        .and_then(toml::Value::as_str)
-                        .unwrap_or(key);
-                    if let Some(&(sdk, _)) = PACKAGES.iter().find(|(sdk, _)| *sdk == package) {
-                        sdk_source(key, sdk, value).map_err(|reason| ProjectError::Cargo {
-                            mod_id: mod_id(),
-                            reason,
-                        })?;
-                    } else {
-                        for selector in [
-                            "git",
-                            "registry",
-                            "registry-index",
-                            "branch",
-                            "rev",
-                            "tag",
-                            "workspace",
-                        ] {
-                            if value.get(selector).is_some() {
-                                return Err(ProjectError::Cargo {
-                                    mod_id: mod_id(),
-                                    reason: format!(
-                                        "{key}: {selector} source is refused; use crates.io with Cargo.lock"
-                                    ),
-                                });
-                            }
-                        }
-                    }
-                    if value
-                        .get("package")
-                        .and_then(toml::Value::as_str)
-                        .unwrap_or(key)
-                        == "sunrise-client"
-                    {
-                        return Err(ProjectError::GameDependency {
-                            mod_id: mod_id(),
-                            key: key.clone(),
-                        });
-                    }
-                }
-            }
-        }
-        let mut api_deps = Vec::new();
-        for (target, dependencies) in dependency_tables(&cargo) {
-            for (key, value) in dependencies {
-                let package = value
-                    .get("package")
-                    .and_then(toml::Value::as_str)
-                    .unwrap_or(key);
-                if let Some(&(package, library)) =
-                    PACKAGES.iter().find(|(name, _)| *name == package)
-                {
-                    api_deps.push(ApiDependency {
-                        target: target.map(str::to_owned),
-                        key: key.clone(),
-                        package,
-                        library,
-                    });
-                    continue;
-                }
-            }
-        }
-        if api_deps.iter().any(|api| api.package == WASMTIME_PACKAGE)
-            && !(bundle.needs_mixins() || !bundle.native().r#loop.is_empty())
-        {
-            return Err(ProjectError::Cargo {
-                mod_id: mod_id(),
-                reason: format!(
-                    "E_NATIVE_ONLY_PACKAGE: {WASMTIME_PACKAGE} is the game's own wasmtime, pinned to one exact game build, so only a mod with a [[native.*]] row may depend on it; an API-only mod installs on any build its surface items allow"
-                ),
-            });
-        }
-        if !api_deps
-            .iter()
-            .any(|api| api.target.is_none() && api.package == API_PACKAGE)
-        {
-            return Err(ProjectError::ApiDependency { mod_id: mod_id() });
-        }
-        Ok(Self {
+        let dependencies = parse_dependencies(&bundle.manifest.id, &cargo)?;
+        let project = Self {
             bundle,
             cargo,
             package,
-            api_deps,
+            dependencies,
+        };
+        if !project
+            .sdk_dependencies()
+            .any(|(dep, package, _)| dep.target.is_none() && package == API_PACKAGE)
+        {
+            return Err(ProjectError::ApiDependency { mod_id: mod_id() });
+        }
+        Ok(project)
+    }
+
+    fn sdk_dependencies(
+        &self,
+    ) -> impl Iterator<Item = (&CargoDependency, &'static str, &'static str)> {
+        self.dependencies.iter().filter_map(|dep| match dep.source {
+            CargoSource::Sdk { package, library } if dep.kind == "dependencies" => {
+                Some((dep, package, library))
+            }
+            _ => None,
         })
     }
 
-    /// The manifest's dependency tables: `[dependencies]` (no target), then each
-    /// `[target.<cfg>.dependencies]`.
-    pub fn dependency_tables(&self) -> impl Iterator<Item = (Option<&str>, &toml::Table)> + '_ {
-        dependency_tables(&self.cargo)
+    fn builtin_library_entries(&self) -> impl Iterator<Item = (&CargoDependency, &str, &str)> {
+        self.dependencies
+            .iter()
+            .filter_map(|dep| match &dep.source {
+                CargoSource::BuiltinLibrary { package, library } if dep.kind == "dependencies" => {
+                    Some((dep, package.as_str(), library.as_str()))
+                }
+                _ => None,
+            })
     }
 
-    /// Whether the mod links the game's wasmtime ([`WASMTIME_PACKAGE`]).
-    pub fn uses_wasmtime(&self) -> bool {
-        self.api_deps
-            .iter()
-            .any(|api| api.package == WASMTIME_PACKAGE)
+    /// The built-in library crates this mod links from the SDK: `(alias_crate_name, library_crate_name)`.
+    pub fn builtin_library_dependencies(&self) -> std::collections::BTreeSet<(String, String)> {
+        self.builtin_library_entries()
+            .map(|(dep, package, library)| {
+                let name = if dep.key == package {
+                    library.to_owned()
+                } else {
+                    dep.key.replace('-', "_")
+                };
+                (name, library.to_owned())
+            })
+            .collect()
+    }
+
+    /// Whether the mod links its game internals facade, under any dependency alias.
+    pub fn uses_internals(&self) -> bool {
+        self.sdk_dependencies()
+            .any(|(_, package, _)| package == INTERNALS_PACKAGE)
     }
 
     /// The names the mod's code calls the game's packages by (`mod_api` or a
     /// renamed dependency's key), each with its package's library name.
     pub fn api_dependencies(&self) -> std::collections::BTreeSet<(String, &'static str)> {
-        self.api_deps
-            .iter()
-            .map(|api| {
-                let name = if api.key == api.package {
-                    api.library.to_owned()
+        self.sdk_dependencies()
+            .map(|(dep, package, library)| {
+                let name = if dep.key == package {
+                    library.to_owned()
                 } else {
-                    api.key.replace('-', "_")
+                    dep.key.replace('-', "_")
                 };
-                (name, api.library)
+                (name, library)
             })
             .collect()
     }
 }
 
-fn dependency_tables(cargo: &toml::Table) -> impl Iterator<Item = (Option<&str>, &toml::Table)> {
-    let targets = cargo
-        .get("target")
-        .and_then(toml::Value::as_table)
-        .into_iter()
-        .flatten()
-        .map(|(target, config)| (Some(target.as_str()), config.get("dependencies")));
-    std::iter::once((None, cargo.get("dependencies")))
-        .chain(targets)
-        .filter_map(|(target, table)| Some((target, table?.as_table()?)))
+pub(crate) fn check_source_overrides(cargo: &toml::Table) -> Result<(), String> {
+    for section in ["patch", "replace"] {
+        if cargo.contains_key(section) {
+            return Err(format!("[{section}] is not allowed in a native mod"));
+        }
+    }
+    Ok(())
 }
 
-// Add API packages and the generated executable to the fresh staged workspace.
+pub(crate) fn parse_dependencies(
+    mod_id: &str,
+    cargo: &toml::Table,
+) -> Result<Vec<CargoDependency>, ProjectError> {
+    let cargo_error = |reason| ProjectError::Cargo {
+        mod_id: mod_id.into(),
+        reason,
+    };
+    let targets = cargo
+        .get("target")
+        .map(|targets| {
+            targets
+                .as_table()
+                .ok_or_else(|| cargo_error("[target] must be a table".into()))
+        })
+        .transpose()?;
+    let configs = std::iter::once((None, Ok(cargo))).chain(targets.into_iter().flatten().map(
+        |(target, config)| {
+            let table = config
+                .as_table()
+                .ok_or_else(|| cargo_error(format!("[target.{target}] must be a table")));
+            (Some(target.as_str()), table)
+        },
+    ));
+    let mut out = Vec::new();
+    for (target, table) in configs {
+        let table = table?;
+        // Cargo still reads the underscore spellings before edition 2024.
+        for kind in [
+            "dependencies",
+            "dev-dependencies",
+            "build-dependencies",
+            "dev_dependencies",
+            "build_dependencies",
+        ] {
+            let Some(dependencies) = table.get(kind) else {
+                continue;
+            };
+            let dependencies = dependencies
+                .as_table()
+                .ok_or_else(|| cargo_error(format!("[{kind}] must be a table")))?;
+            for (key, value) in dependencies {
+                if !(value.is_str() || value.is_table()) {
+                    return Err(cargo_error(format!(
+                        "{key} in [{kind}] must be a version string or a table"
+                    )));
+                }
+                let package = match value.get("package") {
+                    Some(package) => package.as_str().ok_or_else(|| {
+                        cargo_error(format!("{key} in [{kind}]: package must be a string"))
+                    })?,
+                    None => key,
+                };
+                let source = if let Some(&(package, library)) =
+                    PACKAGES.iter().find(|(sdk, _)| *sdk == package)
+                {
+                    sdk_source(key, package, value).map_err(cargo_error)?;
+                    CargoSource::Sdk { package, library }
+                } else {
+                    for selector in [
+                        "git",
+                        "registry",
+                        "registry-index",
+                        "branch",
+                        "rev",
+                        "tag",
+                        "workspace",
+                    ] {
+                        if value.get(selector).is_some() {
+                            return Err(cargo_error(format!(
+                                "{key}: {selector} source is refused; use crates.io with Cargo.lock"
+                            )));
+                        }
+                    }
+                    if package == "sunrise-client" {
+                        return Err(ProjectError::GameDependency {
+                            mod_id: mod_id.into(),
+                            key: key.clone(),
+                        });
+                    }
+                    if let Some(path) = value.get("path") {
+                        let path = path.as_str().ok_or_else(|| {
+                            cargo_error(format!("{key}: dependency path must be a string"))
+                        })?;
+                        if let Some(builtin_dir) =
+                            sunrise_mod_package::native_route::builtin_sdk_package(path)
+                        {
+                            CargoSource::BuiltinLibrary {
+                                package: package.into(),
+                                library: builtin_dir.replace('-', "_"),
+                            }
+                        } else {
+                            CargoSource::Local {
+                                package: package.into(),
+                                path: path.into(),
+                            }
+                        }
+                    } else {
+                        let version = value
+                            .as_str()
+                            .or_else(|| value.get("version").and_then(toml::Value::as_str));
+                        CargoSource::Registry {
+                            package: package.into(),
+                            version: version.map(str::to_owned),
+                        }
+                    }
+                };
+                out.push(CargoDependency {
+                    target: target.map(str::to_owned),
+                    kind,
+                    key: key.clone(),
+                    source,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Add the mod libraries and their generated internals facades to the discovery workspace.
+/// Discovery checks the library targets, so it does not stage a game executable.
 pub fn stage(
     stage: &Path,
     projects: &[Project<'_>],
@@ -434,30 +445,12 @@ pub fn stage(
     let facades = catalog
         .prepare(mods.iter().map(|(_, project)| &project.bundle.manifest))
         .map_err(|e| e.to_string())?;
-    let template = template(&stage.join(MAIN_TEMPLATE))?;
     let packages: std::collections::HashMap<_, _> = mods
         .iter()
         .map(|(_, project)| (project.bundle.manifest.id.as_str(), project.package.clone()))
         .collect();
-    let mut deps = toml::Table::new();
-    // The generated game's features own sound/controllers, including the server's
-    // `--no-default-features`; its client dependency never enables them independently.
-    // `sunrise-threads` stays for games pinned before the allocator moved into
-    // `sunrise-client`'s library: their template still names `sunrise_threads::ALLOCATOR`.
-    for name in [
-        "sunrise-client",
-        "sunrise-mod-api",
-        "sunrise-threads",
-        "sunrise-mod-package",
-    ] {
-        let mut dependency = path_dep(&format!("../{name}"));
-        if name == "sunrise-client" {
-            dependency.insert("default-features".into(), false.into());
-        }
-        deps.insert(name.into(), toml::Value::Table(dependency));
-    }
     let mut members = Vec::new();
-    for (i, (index, project)) in mods.iter().enumerate() {
+    for (index, project) in mods {
         let bundle = project.bundle;
         let relative = format!("native-api/{}", bundle.manifest.id);
         let dest = stage.join(&relative);
@@ -465,13 +458,13 @@ pub fn stage(
 
         let path = dest.join("Cargo.toml");
         let mut manifest = project.cargo.clone();
-        let package = project.package.clone();
-        for api in &project.api_deps {
-            let dependency = api.value_mut(&mut manifest);
-            let mut rewritten = path_dep(&if api.package == INTERNALS_PACKAGE {
+        for (api, package, _) in project.sdk_dependencies() {
+            let table = api.table_mut(&mut manifest);
+            let dependency = table.get_mut(&api.key).expect("parsed dependency");
+            let mut rewritten = path_dep(&if package == INTERNALS_PACKAGE {
                 format!("../../{}", internals::relative(&bundle.manifest.id))
             } else {
-                format!("../../crates/{}", api.package)
+                format!("../../crates/{package}")
             });
             if let Some(old) = dependency.as_table() {
                 // A renamed dependency also needs its package name.
@@ -481,7 +474,7 @@ pub fn stage(
                     }
                 }
             }
-            if api.package == INTERNALS_PACKAGE {
+            if package == INTERNALS_PACKAGE {
                 rewritten.insert(
                     "package".into(),
                     internals::package(&bundle.manifest.id).into(),
@@ -490,146 +483,40 @@ pub fn stage(
             *dependency = toml::Value::Table(rewritten);
             // Cargo treats a key differing from `package` as the crate's alias. Preserve the
             // facade's library name when giving its per-mod package a unique name.
-            if api.package == INTERNALS_PACKAGE && api.key == INTERNALS_PACKAGE {
-                let table = api.table_mut(&mut manifest);
+            if package == INTERNALS_PACKAGE && api.key == INTERNALS_PACKAGE {
                 let value = table.remove(&api.key).expect("rewritten dependency");
                 table.insert("internals".into(), value);
             }
         }
-        let targets: Vec<_> = declared[*index]
+        for (builtin, package, _) in project.builtin_library_entries() {
+            let table = builtin.table_mut(&mut manifest);
+            let dependency = table.get_mut(&builtin.key).expect("parsed dependency");
+            let mut rewritten = path_dep(&format!("../../builtin/{package}"));
+            if let Some(old) = dependency.as_table() {
+                for key in ["package", "features", "default-features"] {
+                    if let Some(value) = old.get(key) {
+                        rewritten.insert(key.into(), value.clone());
+                    }
+                }
+            }
+            *dependency = toml::Value::Table(rewritten);
+        }
+        let targets: Vec<_> = declared[index]
             .iter()
             .map(|dependency| super::dependencies::Package {
                 dependency,
                 package: packages.get(dependency.id.as_str()).map(String::as_str),
             })
             .collect();
-        let enabled = super::dependencies::rewrite(&bundle.manifest.id, &mut manifest, &targets)
+        super::dependencies::rewrite(&bundle.manifest.id, &mut manifest, &targets)
             .map_err(|e| e.to_string())?;
         write(&path, &manifest)?;
-        let mut dep = toml::Table::new();
-        dep.insert("path".into(), format!("../../{relative}").into());
-        dep.insert("package".into(), package.into());
-        if !enabled.is_empty() {
-            dep.insert(
-                "features".into(),
-                toml::Value::Array(enabled.into_iter().map(toml::Value::String).collect()),
-            );
-        }
-        deps.insert(format!("mod_{i}"), toml::Value::Table(dep));
-        if internals::needed(&bundle.manifest)
-            || project
-                .api_deps
-                .iter()
-                .any(|dep| dep.package == INTERNALS_PACKAGE)
-        {
+        if internals::needed(&bundle.manifest) || project.uses_internals() {
             internals::stage(stage, project, &facades[bundle.manifest.id.as_str()])?;
-            let facade = internals::relative(&bundle.manifest.id);
-            let mut dependency = path_dep(&format!("../../{facade}"));
-            dependency.insert(
-                "package".into(),
-                internals::package(&bundle.manifest.id).into(),
-            );
-            deps.insert(format!("mod_{i}_internals"), toml::Value::Table(dependency));
-            members.push(facade);
+            members.push(internals::relative(&bundle.manifest.id));
         }
         members.push(relative);
     }
-    // Beside sunrise-client, so its build script (the Windows stack size and icon, for the
-    // `sunrise-client` binary this package owns now) finds `packaging/` where it looks.
-    let game = stage.join(GAME);
-    fs::create_dir_all(game.join("src")).map_err(|e| e.to_string())?;
-    let mut manifest = toml::Table::new();
-    manifest.insert(
-        "package".into(),
-        toml::Value::Table(toml::Table::from_iter([
-            ("name".into(), PACKAGE.into()),
-            ("version".into(), "0.1.0".into()),
-            ("edition".into(), "2024".into()),
-            ("publish".into(), false.into()),
-            ("build".into(), "../sunrise-client/build.rs".into()),
-        ])),
-    );
-    // This sibling package uses the client's build.rs, so its build dependencies apply too;
-    // relative paths still point to the same crates from crates/native-game.
-    let client = read(&stage.join("crates/sunrise-client/Cargo.toml"))?;
-    if let Some(dependencies) = client.get("build-dependencies") {
-        manifest.insert("build-dependencies".into(), dependencies.clone());
-    }
-    let windows = toml::Table::from_iter([(
-        "build-dependencies".into(),
-        toml::Value::Table(toml::Table::from_iter([(
-            "winresource".into(),
-            "0.1".into(),
-        )])),
-    )]);
-    manifest.insert(
-        "target".into(),
-        toml::Value::Table(toml::Table::from_iter([(
-            "cfg(windows)".into(),
-            toml::Value::Table(windows),
-        )])),
-    );
-    manifest.insert(
-        "bin".into(),
-        toml::Value::Array(vec![toml::Value::Table(toml::Table::from_iter([
-            ("name".into(), "sunrise-client".into()),
-            ("path".into(), "src/main.rs".into()),
-        ]))]),
-    );
-    let official = has_official(stage);
-    if official {
-        let mut dep = toml::Table::new();
-        dep.insert("path".into(), "../sunrise-official".into());
-        dep.insert("optional".into(), true.into());
-        deps.insert(OFFICIAL.into(), toml::Value::Table(dep));
-    }
-    if stage.join("crates/sunrise-mod-host/Cargo.toml").is_file() {
-        deps.insert(
-            "sunrise-mod-host".into(),
-            toml::Value::Table(toml::Table::from_iter([
-                ("path".into(), "../sunrise-mod-host".into()),
-                ("default-features".into(), false.into()),
-            ])),
-        );
-    }
-    manifest.insert("dependencies".into(), toml::Value::Table(deps));
-    manifest.insert(
-        "features".into(),
-        toml::Value::Table(toml::Table::from_iter([(
-            "default".into(),
-            toml::Value::Array(vec!["sunrise-client/default".into()]),
-        )])),
-    );
-    if official {
-        let features = manifest
-            .get_mut("features")
-            .unwrap()
-            .as_table_mut()
-            .unwrap();
-        features
-            .get_mut("default")
-            .unwrap()
-            .as_array_mut()
-            .unwrap()
-            .push("official".into());
-        features.insert(
-            "official".into(),
-            toml::Value::Array(vec!["dep:sunrise-official".into()]),
-        );
-    }
-    write(&game.join("Cargo.toml"), &manifest)?;
-    let manifests: Vec<_> = mods
-        .iter()
-        .map(|(_, project)| &project.bundle.manifest)
-        .collect();
-    let mut main = main_rs(&template, &manifests, catalog);
-    if official {
-        main = main.replace(
-            "fn main() {",
-            "fn main() {\n    #[cfg(feature = \"official\")]\n    sunrise_official::register();",
-        );
-    }
-    fs::write(game.join("src/main.rs"), main).map_err(|e| e.to_string())?;
     let root = stage.join("Cargo.toml");
     let mut workspace = read(&root)?;
     let list = workspace
@@ -637,7 +524,6 @@ pub fn stage(
         .and_then(|w| w.get_mut("members"))
         .and_then(toml::Value::as_array_mut)
         .ok_or("workspace has no members")?;
-    members.push(GAME.into());
     list.extend(members.into_iter().map(toml::Value::String));
     write(&root, &workspace)?;
     Ok(true)
@@ -653,6 +539,166 @@ mod tests {
         super::super::tests::write_bundle(&dir, "example", "");
         fs::write(dir.join("Cargo.toml"), "[package]\nname='example-mod'\nversion='9.0.0'\nedition='2024'\n[dependencies]\nsunrise-mod-api={path='.sunrise/sdk/api/crates/sunrise-mod-api'}\n").unwrap();
         dir
+    }
+
+    #[test]
+    fn builtin_library_cargo_dep_requires_matching_manifest_dependency_by_mod_id() {
+        let dir = super::super::tests::dir("builtin-lib-dep-check");
+        // Built-in library whose mod id differs from its crate name (`gecko_id` vs `geckolib`).
+        let mut sdk: super::super::prebuilt::Identity = serde_json::from_str(
+            r#"{
+              "commit": "deadbeef",
+              "rustc": "rustc 1.90.0",
+              "target": "x86_64-unknown-linux-gnu",
+              "side": "client",
+              "registry_lock": "",
+              "registry_patches": {},
+              "native_links": [],
+              "builtin_libraries": [{
+                "id": "gecko_id",
+                "package": "geckolib",
+                "crate": "geckolib",
+                "version": "5.0.0",
+                "side": "both",
+                "dir": "extras/libraries/geckolib"
+              }],
+              "facade_crates": [],
+              "game_features": [],
+              "slices": { "runtime": [], "api": [], "engine": [] }
+            }"#,
+        )
+        .unwrap();
+        let mut libs = std::collections::HashMap::new();
+        libs.insert("geckolib".into(), dir.join("libgeckolib.rlib"));
+
+        // 1. Declaring the crate name (`geckolib`) instead of the mod id (`gecko_id`) is refused.
+        super::super::tests::write_bundle(&dir, "addon_wrong_key", "");
+        let base_toml = fs::read_to_string(dir.join("sunrise-mod.toml")).unwrap();
+        fs::write(
+            dir.join("sunrise-mod.toml"),
+            format!("{base_toml}\n[dependencies]\ngeckolib = \"^5\"\n"),
+        )
+        .unwrap();
+        let cargo_toml = "[package]\nname='addon-missing'\nversion='1.0.0'\nedition='2024'\n[dependencies]\nsunrise-mod-api={path='.sunrise/sdk/api/crates/sunrise-mod-api'}\ngeckolib={path='.sunrise/sdk/api/builtin/geckolib'}\n";
+        fs::write(dir.join("Cargo.toml"), cargo_toml).unwrap();
+        let bundle = Bundle {
+            dir: dir.clone(),
+            manifest: sunrise_mod_package::Manifest::parse(
+                &fs::read_to_string(dir.join("sunrise-mod.toml")).unwrap(),
+            )
+            .unwrap(),
+        };
+        let project = Project::read(&bundle).unwrap();
+        let mut identities = super::super::library_record::Identities::default();
+        let err = super::super::prebuilt::validate_and_seed_builtins(
+            &sdk,
+            &[project],
+            &[0],
+            &libs,
+            &mut identities,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("E_BUILTIN_DEP_UNDECLARED"),
+            "expected E_BUILTIN_DEP_UNDECLARED, got: {err}"
+        );
+
+        // 2. Both required and optional built-in deps go through `build_dependencies` ->
+        //    `validate_and_seed_builtins` -> `linked_dependency_ids` -> stamped identity, and
+        //    produce the exact `builtin_identity` hash checked by `native_libraries::verify_dependencies`.
+        sdk.builtin_libraries[0].id = "geckolib".into();
+        for (label, dep_line, expect_in_build_deps) in [
+            ("required", r#"geckolib = "^5""#, false),
+            (
+                "optional",
+                r#"geckolib = { version = "^5", optional = true }"#,
+                true,
+            ),
+        ] {
+            let dir2 = super::super::tests::dir(&format!("builtin-lib-dep-ok-{label}"));
+            super::super::tests::write_bundle(&dir2, "addon_ok", "");
+            let base_toml2 = fs::read_to_string(dir2.join("sunrise-mod.toml")).unwrap();
+            fs::write(
+                dir2.join("sunrise-mod.toml"),
+                format!("{base_toml2}\n[dependencies]\n{dep_line}\n"),
+            )
+            .unwrap();
+            fs::write(dir2.join("Cargo.toml"), cargo_toml).unwrap();
+            let bundle2 = Bundle {
+                dir: dir2.clone(),
+                manifest: sunrise_mod_package::Manifest::parse(
+                    &fs::read_to_string(dir2.join("sunrise-mod.toml")).unwrap(),
+                )
+                .unwrap(),
+            };
+            let project2 = Project::read(&bundle2).unwrap();
+            let declared = sunrise_mod_package::dependencies::build_dependencies(
+                &bundle2.manifest,
+                sunrise_mod_package::manifest::Side::Client,
+                |id| id == bundle2.manifest.id,
+            );
+            assert_eq!(
+                declared.iter().any(|d| d.id == "geckolib"),
+                expect_in_build_deps
+            );
+
+            sdk.builtin_libraries[0].version = "5.0.0".into();
+            let mut id_a = super::super::library_record::Identities::default();
+            super::super::prebuilt::validate_and_seed_builtins(
+                &sdk,
+                std::slice::from_ref(&project2),
+                &[0],
+                &libs,
+                &mut id_a,
+            )
+            .unwrap();
+            let linked = super::super::prebuilt::linked_dependency_ids(&declared, &project2, &sdk);
+            assert_eq!(linked, vec!["geckolib"], "case {label}");
+            let stamped_a = id_a.next(
+                sdk.commit(),
+                "addon_ok",
+                "1.0.0",
+                "src",
+                linked.iter().copied(),
+            );
+            let parsed = sunrise_mod_package::library_identity::LibraryIdentity::parse(
+                id_a.recorded("addon_ok"),
+            )
+            .expect("valid stamped identity");
+            let deps = parsed.dependencies().expect("valid dependencies field");
+            let expected_builtin = sunrise_mod_package::library_identity::builtin_identity(
+                sdk.commit(),
+                "geckolib",
+                "5.0.0",
+            );
+            let expected_hash = format!(
+                "{:x}",
+                <sha2::Sha256 as sha2::Digest>::digest(expected_builtin.as_bytes())
+            );
+            assert_eq!(deps, vec![("geckolib", expected_hash.as_str())]);
+
+            // Changing the built-in version changes the stamped dependent identity.
+            sdk.builtin_libraries[0].version = "5.0.1".into();
+            let mut id_b = super::super::library_record::Identities::default();
+            super::super::prebuilt::validate_and_seed_builtins(
+                &sdk,
+                std::slice::from_ref(&project2),
+                &[0],
+                &libs,
+                &mut id_b,
+            )
+            .unwrap();
+            let linked_b =
+                super::super::prebuilt::linked_dependency_ids(&declared, &project2, &sdk);
+            let stamped_b = id_b.next(
+                sdk.commit(),
+                "addon_ok",
+                "1.0.0",
+                "src",
+                linked_b.iter().copied(),
+            );
+            assert_ne!(stamped_a, stamped_b);
+        }
     }
 
     #[test]
@@ -684,11 +730,7 @@ mod tests {
         );
         let template =
             "fn main() { std::hint::black_box(&sunrise_mod_package::holder::CAPABILITY); }";
-        fs::write(
-            &source,
-            main_rs(template, &[], &internals::Catalog::default()),
-        )
-        .unwrap();
+        fs::write(&source, main_rs(template, &[])).unwrap();
         assert!(
             std::process::Command::new("rustc")
                 .args(["--edition=2021", "-O", "-Cprefer-dynamic", "--extern"])
@@ -774,12 +816,6 @@ mod tests {
                 "{ workspace = true }",
                 Some("example: E_SDK_SOURCE: sunrise-mod-api: workspace does not name the SDK"),
             ),
-            (
-                "{ path = '../sunrise/crates/sunrise-mod-api' }",
-                Some(
-                    "example: E_SDK_SOURCE: sunrise-mod-api: the path must be \".sunrise/sdk/api/crates/sunrise-mod-api\"",
-                ),
-            ),
         ] {
             let text = format!(
                 "[package]\nname='example-mod'\nversion='1.0.0'\n[dependencies]\nsunrise-mod-api = {form}\n"
@@ -794,87 +830,14 @@ mod tests {
                 (result, _) => panic!("{form}: {:?}", result.err()),
             }
         }
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_native_mod_takes_the_games_wasmtime_by_its_path_form_only() {
-        let dir = fixture();
-        let wasmtime = "[dependencies]\nsunrise-mod-api={path='.sunrise/sdk/api/crates/sunrise-mod-api'}\nsunrise-wasmtime={path='.sunrise/sdk/api/crates/sunrise-wasmtime'}\n";
+        // A path to the engine's own source leaves the package, so reading the package refuses it.
         fs::write(
             dir.join("Cargo.toml"),
-            format!("[package]\nname='example-mod'\nversion='1.0.0'\n{wasmtime}"),
+            "[package]\nname='example-mod'\nversion='1.0.0'\n[dependencies]\nsunrise-mod-api = { path = '../sunrise/crates/sunrise-mod-api' }\n",
         )
         .unwrap();
-        // An API-only mod (no [[native.*]] row) installs on any build its surface allows: it may not name the game's wasmtime.
-        let bundle = super::super::bundle_in(&dir).unwrap().unwrap();
-        let error = Project::read(&bundle).err().unwrap().to_string();
-        assert!(
-            error.starts_with(
-                "example: E_NATIVE_ONLY_PACKAGE: sunrise-wasmtime is the game's own wasmtime"
-            ),
-            "{error}"
-        );
-        let path = dir.join(sunrise_mod_package::manifest::MANIFEST);
-        let text = fs::read_to_string(&path).unwrap()
-            + "[[native.module]]\nid='test'\nfile='crates/sunrise-client/src/game.rs'\nname='support'\nsource='src/lib.rs'\n";
-        fs::write(&path, text).unwrap();
-        let api = "sunrise-mod-api={path='.sunrise/sdk/api/crates/sunrise-mod-api'}";
-        for (line, libraries, refusal) in [
-            (
-                "sunrise-wasmtime={path='.sunrise/sdk/api/crates/sunrise-wasmtime'}",
-                Some(("sunrise_wasmtime", "sunrise_wasmtime")),
-                None,
-            ),
-            (
-                "wasmtime={package='sunrise-wasmtime',path='.sunrise/sdk/api/crates/sunrise-wasmtime'}",
-                Some(("wasmtime", "sunrise_wasmtime")),
-                None,
-            ),
-            (
-                "sunrise-wasmtime='50'",
-                None,
-                Some("example: E_SDK_SOURCE: sunrise-wasmtime: a version names no source"),
-            ),
-            (
-                "sunrise-wasmtime={path='../sunrise-wasmtime'}",
-                None,
-                Some(
-                    "example: E_SDK_SOURCE: sunrise-wasmtime: the path must be \".sunrise/sdk/api/crates/sunrise-wasmtime\"",
-                ),
-            ),
-        ] {
-            let text = format!(
-                "[package]\nname='example-mod'\nversion='1.0.0'\n[dependencies]\n{api}\n{line}\n"
-            );
-            fs::write(dir.join("Cargo.toml"), text).unwrap();
-            let bundle = super::super::bundle_in(&dir).unwrap().unwrap();
-            match (Project::read(&bundle), libraries, refusal) {
-                (Ok(project), Some(library), None) => {
-                    assert!(
-                        project
-                            .api_dependencies()
-                            .contains(&(library.0.to_owned(), library.1))
-                    );
-                    // The game's features are the only ones: a mod asking for its own is refused on the prebuilt route.
-                    assert!(super::super::prebuilt::project_refusal(&project).is_none());
-                }
-                (Err(error), None, Some(refusal)) => {
-                    assert!(error.to_string().starts_with(refusal), "{error}")
-                }
-                (result, ..) => panic!("{line}: {:?}", result.err()),
-            }
-        }
-        let own = format!(
-            "[package]\nname='example-mod'\nversion='1.0.0'\n[dependencies]\n{api}\nsunrise-wasmtime={{path='.sunrise/sdk/api/crates/sunrise-wasmtime',features=['wat']}}\n"
-        );
-        fs::write(dir.join("Cargo.toml"), own).unwrap();
-        let bundle = super::super::bundle_in(&dir).unwrap().unwrap();
-        let project = Project::read(&bundle).unwrap();
-        assert!(matches!(
-            super::super::prebuilt::project_refusal(&project),
-            Some(super::super::prebuilt::Refusal::Features { .. })
-        ));
+        let error = super::super::bundle_in(&dir).err().unwrap();
+        assert!(error.contains("leaves the package"), "{error}");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -905,24 +868,21 @@ mod tests {
         let dir = fixture();
         let mut base = sunrise_mod_package::Package::read(&dir).unwrap().manifest;
         base.id = "base".into();
-        base.version = "1.2.3".into();
+        base.version = semver::Version::new(1, 2, 3);
         base.side = mod_vocab::Side::Both;
         let mut extra = base.clone();
         extra.id = "extra".into();
-        extra.version = "2.0.0".into();
+        extra.version = semver::Version::new(2, 0, 0);
         extra.side = mod_vocab::Side::Client;
         let mods = [&base, &extra];
         for count in 0..=2 {
-            let text = main_rs(template, &mods[..count], &internals::Catalog::default());
-            let padded = ["/* MOD_ENTRIES */", "/* MOD_SLOTS */", "/* BUILT_MODS */"]
+            let text = main_rs(template, &mods[..count]);
+            let padded = ["/* MOD_ENTRIES */", "/* BUILT_MODS */"]
                 .into_iter()
                 .fold(template.to_owned(), |text, marker| {
                     text.replace(marker, &format!("    {marker}"))
                 });
-            assert_eq!(
-                main_rs(&padded, &mods[..count], &internals::Catalog::default()),
-                text
-            );
+            assert_eq!(main_rs(&padded, &mods[..count]), text);
             let facts: Vec<_> = text
                 .lines()
                 .filter(|line| line.contains(" => mod_"))
@@ -950,45 +910,92 @@ mod tests {
     }
 
     #[test]
-    fn named_source_without_an_entry_template_is_refused_before_staging() {
+    fn discovery_stages_a_library_and_its_facade_without_a_game_entry_template() {
         let dir = fixture();
-        let stage_dir = dir.with_extension("workspace");
-        let _ = fs::remove_dir_all(&stage_dir);
-        let source = stage_dir.join("crates/sunrise-client/src");
-        fs::create_dir_all(&source).unwrap();
-        let resolution = super::super::dependencies::Resolution {
-            order: vec![0],
-            warnings: Vec::new(),
+        let workspace = tempfile::tempdir_in(dir.parent().unwrap()).unwrap();
+        let stage_dir = workspace.path();
+        fs::write(stage_dir.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+        let cargo = dir.join("Cargo.toml");
+        fs::write(
+            &cargo,
+            format!(
+                "{}sunrise-internals={{path='.sunrise/sdk/api/crates/sunrise-internals'}}\n",
+                fs::read_to_string(&cargo).unwrap()
+            ),
+        )
+        .unwrap();
+        let manifest = dir.join(sunrise_mod_package::manifest::MANIFEST);
+        let source = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            &manifest,
+            format!("{source}\n[dependencies]\ncontent='^1'\n"),
+        )
+        .unwrap();
+        let bundle = super::super::bundle_in(&dir).unwrap().unwrap();
+        let project = Project::read(&bundle).unwrap();
+        let catalog = internals::Catalog {
+            discovery: true,
+            ..Default::default()
         };
-        for text in ["", "pub struct ModEntry { id: &'static str }"] {
-            fs::write(source.join("mod_api.rs"), text).unwrap();
-            let bundle = super::super::bundle_in(&dir).unwrap().unwrap();
-            let project = Project::read(&bundle).unwrap();
-            let error = stage(
-                &stage_dir,
-                &[project],
-                &[vec![]],
-                &resolution,
-                &internals::Catalog::default(),
-            )
-            .unwrap_err();
-            assert!(error.contains("Update Sunrise and rebuild"), "{error}");
-            assert!(!stage_dir.join(GAME).exists());
-            assert!(!stage_dir.join("native-api").exists());
-        }
-        assert!(
-            !stage(
-                &stage_dir,
-                &[],
-                &[],
-                &super::super::dependencies::Resolution {
-                    order: vec![],
-                    warnings: Vec::new(),
-                },
-                &internals::Catalog::default(),
-            )
-            .unwrap()
+        let side = sunrise_mod_package::manifest::Side::Both;
+        let declared =
+            super::super::dependencies::build_dependencies(&bundle.manifest, side, |_| false);
+        let resolution =
+            super::super::dependencies::resolve_links(&[super::super::dependencies::Mod {
+                id: &bundle.manifest.id,
+                version: &bundle.manifest.version,
+                code: true,
+                dependencies: &declared,
+            }])
+            .unwrap();
+        assert!(stage(stage_dir, &[project], &[declared], &resolution, &catalog).unwrap());
+        let root = read(&stage_dir.join("Cargo.toml")).unwrap();
+        assert_eq!(
+            root["workspace"]["members"].as_array().unwrap(),
+            &[
+                "native-internals/example".into(),
+                "native-api/example".into()
+            ]
         );
+        let lib = read(&stage_dir.join("native-api/example/Cargo.toml")).unwrap();
+        assert!(lib["dependencies"].get("content").is_none());
+        assert_eq!(
+            lib["dependencies"]["internals"]["path"].as_str(),
+            Some("../../native-internals/example")
+        );
+        assert!(
+            stage_dir
+                .join("native-internals/example/src/lib.rs")
+                .is_file()
+        );
+        assert!(!stage_dir.join("crates/native-game").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A project's own Cargo configuration folder is left out of the staged copy, not refused,
+    /// while its other files, a toolchain file among them, are staged: the build runs the
+    /// pinned toolchain's own Cargo, which reads no toolchain file.
+    #[test]
+    fn local_cargo_config_stays_out_of_the_staged_mod_and_other_project_files_go_in() {
+        let dir = fixture();
+        fs::create_dir_all(dir.join(".cargo")).unwrap();
+        fs::write(
+            dir.join(".cargo/config.toml"),
+            "[source.crates-io]\nreplace-with='local'\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel='nightly'\n",
+        )
+        .unwrap();
+        let bundle = super::super::bundle_in(&dir).unwrap().unwrap();
+        Project::read(&bundle).unwrap();
+        let staged = tempfile::tempdir().unwrap();
+        super::super::copy_bundle(&bundle, staged.path()).unwrap();
+        assert!(staged.path().join("src/lib.rs").is_file());
+        assert!(!staged.path().join(".cargo").exists());
+        assert!(staged.path().join("rust-toolchain.toml").is_file());
         fs::remove_dir_all(dir).unwrap();
     }
 

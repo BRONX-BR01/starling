@@ -9,5 +9,12 @@ static GAME_IDENTITY: [u8; sunrise_mod_package::game_identity::MARK.len()] =
 fn main() {
     std::hint::black_box(&HOLDER_CAPABILITY);
     std::hint::black_box(&GAME_IDENTITY);
-    sunrise_mod_host::main();
+    #[cfg(feature = "official")]
+    let builtins = {
+        sunrise_official::register();
+        sunrise_official::BUILTINS
+    };
+    #[cfg(not(feature = "official"))]
+    let builtins: &[sunrise_mod_host::BuiltInMod] = &[];
+    sunrise_mod_host::main(builtins);
 }

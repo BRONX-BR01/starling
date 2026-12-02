@@ -2,15 +2,19 @@
 """Compare Creative mining eligibility for every item and tool overrides."""
 import json
 
-try:
-    from . import lab, oracle_harness as harness
-except ImportError:
-    import lab, oracle_harness as harness
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, oracle_harness as harness
 
 
 def make_input(build):
-    resources = lab.LOCAL / 'sunrise-client' / '26.3'
-    items = json.loads((resources / 'items.json').read_text())
+    text = (lab.RESOURCES / 'items.json').read_text()
+    # The oracle reads the same item defaults beside its input, whatever the pinned version.
+    (build / 'items.json').write_text(text)
+    items = json.loads(text)
     rows = [dict(item=item, creative=creative, count=count, tool=tool)
             for item in sorted(items)
             for creative in (False, True)

@@ -83,7 +83,7 @@ pub(super) fn component_type(v: &Value) -> Result<String> {
         Err(err("unknown data component type"))
     }
 }
-fn vector<const N: usize>(v: &Value) -> Result<[f32; N]> {
+pub(super) fn vector<const N: usize>(v: &Value) -> Result<[f32; N]> {
     let values = list(v)?;
     if values.len() != N {
         return Err(err("wrong vector length"));
@@ -117,7 +117,7 @@ pub(super) fn opaque(color: i32) -> i32 {
 }
 
 /// `Transformation.EXTENDED_CODEC`.
-pub(super) fn transformation(v: &Value) -> Result<Mat4> {
+fn transformation(v: &Value) -> Result<Mat4> {
     if v.is_array() {
         return Ok(Mat4::from_row_major(vector::<16>(v)?));
     }
@@ -141,13 +141,10 @@ pub(super) fn transformation(v: &Value) -> Result<Mat4> {
         .scale(scale)
         .rotate(right))
 }
-pub(super) fn optional_transformation(m: &Map<String, Value>) -> Result<Option<Mat4>> {
+pub fn optional_transformation(m: &Map<String, Value>) -> Result<Option<Mat4>> {
     get(m, "transformation").map(transformation).transpose()
 }
-/// `Mth.floor(float)` as `ARGB.as8BitChannel` uses it.
 /// `ARGB.as8BitChannel`: `Mth.floor(value * 255.0F)`.
 fn channel(v: f32) -> i32 {
-    let scaled = v * 255.0;
-    let i = scaled as i32;
-    if (i as f32) > scaled { i - 1 } else { i }
+    sunrise_core::mth::floor_f32(v * 255.0)
 }

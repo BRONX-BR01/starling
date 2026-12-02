@@ -44,6 +44,8 @@ pub enum Argument {
 pub struct LaunchArguments {
     pub context: ModSelectionContext,
     pub rest: Vec<Argument>,
+    /// Whether `--home` or `SUNRISE_HOME` named the home, even as the platform default.
+    pub home_given: bool,
 }
 
 #[derive(Debug)]
@@ -57,6 +59,19 @@ impl fmt::Display for MissingValue {
 impl std::error::Error for MissingValue {}
 
 impl LaunchArguments {
+    /// The private home: the game home `--home` or `SUNRISE_HOME` named, where a host whose game
+    /// folder runs no code (a phone's shared storage) keeps what the game needs. `None` when
+    /// no one named a home.
+    pub fn private_home(&self) -> Option<&Path> {
+        self.home_given.then_some(self.context.home.as_path())
+    }
+
+    /// The folder holding `.sunrise-cache`: the private home when there is one, else the game
+    /// folder, where the caches have always been.
+    pub fn cache_home(&self) -> &Path {
+        self.private_home().unwrap_or(&self.context.game_dir)
+    }
+
     /// The installation receiving dependency declarations: an integrated server
     /// belongs to the client installation; `--dedicated` selects the server one.
     pub fn installation_side(&self) -> crate::manifest::Side {
@@ -120,6 +135,7 @@ impl LaunchArguments {
         default_home: &Path,
         env_home: Option<&OsStr>,
     ) -> Result<Self, MissingValue> {
+        let mut home_given = env_home.is_some_and(|v| !v.is_empty());
         let mut context = ModSelectionContext {
             game_dir: cwd.to_path_buf(),
             home: cwd.join(
@@ -133,7 +149,24 @@ impl LaunchArguments {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--dedicated" => {
-                    rest.push(Argument::Dedicated(args.collect()));
+                    // The server's own arguments follow, but the game folder and the prepared
+                    // resources stay the game's: vanilla's server has neither option, so a
+                    // `--game-dir` or `--resources` after `--dedicated` means what it means before.
+                    let mut server = Vec::new();
+                    while let Some(arg) = args.next() {
+                        match arg.as_str() {
+                            "--game-dir" | "--gameDir" | "--resources" => {
+                                let value = args.next().ok_or_else(|| MissingValue(arg.clone()))?;
+                                if arg == "--resources" {
+                                    rest.push(Argument::Value(arg, value));
+                                } else {
+                                    context.game_dir = cwd.join(value);
+                                }
+                            }
+                            _ => server.push(arg),
+                        }
+                    }
+                    rest.push(Argument::Dedicated(server));
                     break;
                 }
                 "--help" | "-h" | "--launch-api" => {
@@ -161,14 +194,21 @@ impl LaunchArguments {
                     let value = args.next().ok_or_else(|| MissingValue(arg.clone()))?;
                     match arg.as_str() {
                         "--game-dir" | "--gameDir" => context.game_dir = cwd.join(value),
-                        "--home" => context.home = cwd.join(value),
+                        "--home" => {
+                            context.home = cwd.join(value);
+                            home_given = true;
+                        }
                         "--dev-mod" => context.dev_mods.push(cwd.join(value)),
                         _ => rest.push(Argument::Value(arg, value)),
                     }
                 }
             }
         }
-        Ok(Self { context, rest })
+        Ok(Self {
+            context,
+            rest,
+            home_given,
+        })
     }
 }
 
@@ -236,6 +276,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_private_home_is_a_home_someone_named() {
+        let game = Path::new("/start");
+        let implicit = parse(&[], None);
+        assert_eq!(implicit.private_home(), None);
+        assert_eq!(implicit.cache_home(), game);
+        // Named as the platform default, it still counts as given.
+        for launch in [
+            parse(&["--home", "/default"], None),
+            parse(&[], Some("/default")),
+        ] {
+            assert_eq!(launch.private_home(), Some(Path::new("/default")));
+            assert_eq!(launch.cache_home(), Path::new("/default"));
+        }
+        assert_eq!(parse(&[], Some("")).private_home(), None);
+    }
+
     fn parse(args: &[&str], home: Option<&str>) -> LaunchArguments {
         LaunchArguments::parse(
             args.iter().map(|s| s.to_string()),
@@ -284,6 +341,48 @@ mod tests {
             Path::new("/start/relative")
         );
         assert_eq!(parse(&[], None).context.home, Path::new("/default"));
+    }
+
+    /// A dedicated server takes the game's folder and prepared resources after `--dedicated`
+    /// too (#5575), as `cargo sunrise-mod run -- --dedicated --game-dir ... --resources ...`
+    /// passes them; the server's own arguments around them stay the server's.
+    #[test]
+    fn a_dedicated_server_keeps_the_game_folder_and_resources_options() {
+        let parsed = LaunchArguments::parse(
+            [
+                "--dedicated",
+                "--nogui",
+                "--game-dir",
+                "server",
+                "--resources",
+                "prepared",
+                "--port",
+                "25570",
+            ]
+            .into_iter()
+            .map(String::from),
+            Path::new("/start"),
+            Path::new("/default"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(parsed.context.game_dir, Path::new("/start/server"));
+        assert_eq!(
+            parsed.rest,
+            [
+                Argument::Value("--resources".into(), "prepared".into()),
+                Argument::Dedicated(vec!["--nogui".into(), "--port".into(), "25570".into()]),
+            ]
+        );
+        assert!(
+            LaunchArguments::parse(
+                ["--dedicated", "--resources"].into_iter().map(String::from),
+                Path::new("/start"),
+                Path::new("/default"),
+                None,
+            )
+            .is_err()
+        );
     }
 
     #[test]

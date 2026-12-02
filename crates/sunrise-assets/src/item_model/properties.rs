@@ -1,9 +1,10 @@
+use super::json::non_negative;
 use super::{
-    DisplayContext, Result, boolean, component_predicate, component_type, float, foreign, get,
-    ident, is_range_property, is_select_property, is_tint_source, non_negative, object, opaque,
-    required, rgb, string,
+    DisplayContext, ItemModelDecoders, RegisteredRangeProperty, RegisteredSelectProperty,
+    RegisteredTintSource, Result, SwitchCaseValue, boolean, component_predicate, component_type,
+    float, foreign, get, ident, object, opaque, required, rgb, string,
 };
-use crate::json::error as err;
+use crate::json::{DecodeError, error as err};
 use serde_json::{Map, Value};
 use std::sync::{Arc, Mutex};
 
@@ -26,16 +27,27 @@ pub enum TintSource {
     Firework(i32),
     Potion(i32),
     Team(i32),
-    /// A source a native mod registered (`register_tint_sources`), read through
-    /// [`ItemEnv::item_tint_source`] with its entry in the model's `tints`.
-    Mod {
-        id: String,
-        config: Arc<sunrise_core::nbt::Tag>,
-    },
+    /// A source bound by a registered tint decoder (`register_item_tint_sources`), read through
+    /// [`ItemEnv::item_tint_source`].
+    Registered(RegisteredTintSource),
 }
 impl TintSource {
-    pub(super) fn decode(v: &Value) -> Result<Self> {
+    /// Whether this tint source depends only on the item's own components and
+    /// immutable pack tables (never on entity owner, world state, or a mod callback).
+    pub fn is_static(&self) -> bool {
+        !matches!(self, Self::Team(_) | Self::Registered(_))
+    }
+
+    pub(super) fn decode_with(v: &Value, decoders: &ItemModelDecoders<'_>) -> Result<Self> {
         let m = object(v)?;
+        let kind = ident(required(m, "type")?)?;
+        // Registered tint decoders run ahead of built-ins so vanilla overrides take effect.
+        // An error rejects the enclosing item definition and never falls back to a built-in.
+        if let Some(load) = decoders.tint
+            && let Some(bound) = load(&kind, m).map_err(DecodeError)?
+        {
+            return Ok(Self::Registered(bound));
+        }
         let default = || rgb(required(m, "default")?);
         let unit = |v: &Value| -> Result<f32> {
             let f = float(v)?;
@@ -45,7 +57,7 @@ impl TintSource {
                 Err(err("value must be within range [0;1]"))
             }
         };
-        Ok(match ident(required(m, "type")?)?.as_str() {
+        Ok(match kind.as_str() {
             "minecraft:constant" => Self::Constant(opaque(rgb(required(m, "value")?)?)),
             "minecraft:custom_model_data" => Self::CustomModelData {
                 index: get(m, "index").map_or(Ok(0), non_negative)?,
@@ -59,14 +71,7 @@ impl TintSource {
             "minecraft:firework" => Self::Firework(default()?),
             "minecraft:potion" => Self::Potion(default()?),
             "minecraft:team" => Self::Team(default()?),
-            other if is_tint_source(other) => Self::Mod {
-                id: other.to_owned(),
-                config: Arc::new(
-                    sunrise_core::json_nbt::json_to_tag(v)
-                        .map_err(|_| err("unknown item tint source"))?,
-                ),
-            },
-            // A mod's own tint source, which its Java code computes: untinted here.
+            // A mod's own tint source that no mod registered: untinted here.
             other if foreign::is_foreign(other) => Self::Constant(-1),
             _ => return Err(err("unknown item tint source")),
         })
@@ -99,6 +104,26 @@ pub enum ConditionProperty {
     Component(Value),
 }
 impl ConditionProperty {
+    /// Whether this condition reads only the stack's own components and immutable
+    /// pack/registry tables (never owner, world, input, or mod callbacks).
+    pub fn is_static(&self) -> bool {
+        match self {
+            Self::CustomModelData(_)
+            | Self::Broken
+            | Self::Damaged
+            | Self::HasComponent { .. }
+            | Self::BundleHasSelectedItem
+            | Self::Component(_) => true,
+            Self::Custom(_)
+            | Self::UsingItem
+            | Self::FishingRodCast
+            | Self::Selected
+            | Self::Carried
+            | Self::ExtendedView
+            | Self::KeybindDown(_)
+            | Self::ViewEntity => false,
+        }
+    }
     pub(super) fn decode(m: &Map<String, Value>) -> Result<Self> {
         Ok(match ident(required(m, "property")?)?.as_str() {
             "minecraft:custom_model_data" => {
@@ -126,9 +151,9 @@ impl ConditionProperty {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SelectProperty {
-    /// A property a native mod registered (`register_select_properties`), read through
-    /// [`ItemEnv::item_model_select_property`]; its `when` values are strings.
-    Custom(String),
+    /// A property bound by a registered select decoder (`register_select_item_model_property`),
+    /// read through [`ItemEnv::item_model_select_property`]; its `when` values are strings.
+    Registered(RegisteredSelectProperty),
     CustomModelData(i32),
     MainHand,
     ChargeType,
@@ -145,12 +170,40 @@ pub enum SelectProperty {
     Component(String),
 }
 impl SelectProperty {
-    pub(super) fn decode(m: &Map<String, Value>) -> Result<Self> {
-        let property = ident(required(m, "property")?)?;
-        if is_select_property(&property) {
-            return Ok(Self::Custom(property));
+    /// Whether this select property reads only the stack's own components and display
+    /// context (never owner, level, wall-clock time, or mod callbacks).
+    pub fn is_static(&self) -> bool {
+        match self {
+            Self::CustomModelData(_)
+            | Self::ChargeType
+            | Self::TrimMaterial
+            | Self::BlockState(_)
+            | Self::DisplayContext
+            | Self::Component(_) => true,
+            Self::Registered(_)
+            | Self::MainHand
+            | Self::LocalTime { .. }
+            | Self::ContextEntityType
+            | Self::ContextDimension => false,
         }
-        Ok(match property.as_str() {
+    }
+    /// Decode a `minecraft:select` property, checking registered decoders ahead of built-ins.
+    /// Returns `Ok(None)` only for an unregistered foreign property, which collapses to its
+    /// fallback.
+    pub(super) fn decode_with(
+        m: &Map<String, Value>,
+        decoders: &ItemModelDecoders<'_>,
+    ) -> Result<Option<Self>> {
+        let property = ident(required(m, "property")?)?;
+        if let Some(load) = decoders.select_property
+            && let Some(bound) = load(&property, m).map_err(DecodeError)?
+        {
+            return Ok(Some(Self::Registered(bound)));
+        }
+        if foreign::is_foreign(&property) {
+            return Ok(None);
+        }
+        Ok(Some(match property.as_str() {
             "minecraft:custom_model_data" => {
                 Self::CustomModelData(get(m, "index").map_or(Ok(0), non_negative)?)
             }
@@ -170,15 +223,15 @@ impl SelectProperty {
             "minecraft:context_dimension" => Self::ContextDimension,
             "minecraft:component" => Self::Component(component_type(required(m, "component")?)?),
             _ => return Err(err("unknown select property")),
-        })
+        }))
     }
-    /// A `when` value in canonical form (identifiers normalised).
-    pub(super) fn decode_value(&self, v: &Value) -> Result<Value> {
-        Ok(match self {
-            Self::Custom(_)
-            | Self::CustomModelData(_)
-            | Self::BlockState(_)
-            | Self::LocalTime { .. } => Value::String(string(v)?),
+    /// A built-in `when` value in canonical form (identifiers normalised).
+    pub(super) fn decode_value(&self, v: &Value) -> Result<SwitchCaseValue> {
+        Ok(SwitchCaseValue::Json(match self {
+            Self::Registered(_) => unreachable!(),
+            Self::CustomModelData(_) | Self::BlockState(_) | Self::LocalTime { .. } => {
+                Value::String(string(v)?)
+            }
             Self::MainHand => match string(v)?.as_str() {
                 s @ ("left" | "right") => Value::String(s.to_owned()),
                 _ => return Err(err("invalid arm")),
@@ -196,7 +249,7 @@ impl SelectProperty {
                 Value::String(s)
             }
             Self::Component(_) => v.clone(),
-        })
+        }))
     }
 }
 
@@ -261,9 +314,9 @@ impl PartialEq for NeedleState {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum NumericProperty {
-    /// A property a native mod registered (`register_range_properties`), read through
-    /// [`ItemEnv::item_model_range_property`].
-    Custom(String),
+    /// A property bound by a registered range decoder (`register_range_select_item_model_property`),
+    /// read through [`ItemEnv::item_model_range_property`].
+    Registered(RegisteredRangeProperty),
     BundleFullness,
     Compass {
         wobble: bool,
@@ -290,13 +343,40 @@ pub enum NumericProperty {
     },
 }
 impl NumericProperty {
-    pub(super) fn decode(m: &Map<String, Value>) -> Result<Self> {
+    /// Whether this range property reads only the stack's own components
+    /// (never owner, level, needle wobbler state, cooldown, or mod callbacks).
+    pub fn is_static(&self) -> bool {
+        match self {
+            Self::BundleFullness
+            | Self::Count { .. }
+            | Self::CustomModelData(_)
+            | Self::Damage { .. } => true,
+            Self::Registered(_)
+            | Self::Compass { .. }
+            | Self::Cooldown
+            | Self::CrossbowPull
+            | Self::Time { .. }
+            | Self::UseCycle(_)
+            | Self::UseDuration { .. } => false,
+        }
+    }
+    /// Decode a `minecraft:range_dispatch` property, checking registered decoders ahead of
+    /// built-ins. Returns `Ok(None)` only for an unregistered foreign property, which reads 0.
+    pub(super) fn decode_with(
+        m: &Map<String, Value>,
+        decoders: &ItemModelDecoders<'_>,
+    ) -> Result<Option<Self>> {
         let normalize = || get(m, "normalize").map_or(Ok(true), boolean);
         let property = ident(required(m, "property")?)?;
-        if is_range_property(&property) {
-            return Ok(Self::Custom(property));
+        if let Some(load) = decoders.range_property
+            && let Some(bound) = load(&property, m).map_err(DecodeError)?
+        {
+            return Ok(Some(Self::Registered(bound)));
         }
-        Ok(match property.as_str() {
+        if foreign::is_foreign(&property) {
+            return Ok(None);
+        }
+        Ok(Some(match property.as_str() {
             "minecraft:custom_model_data" => {
                 Self::CustomModelData(get(m, "index").map_or(Ok(0), non_negative)?)
             }
@@ -341,6 +421,6 @@ impl NumericProperty {
                 normalize: normalize()?,
             },
             _ => return Err(err("unknown range dispatch property")),
-        })
+        }))
     }
 }

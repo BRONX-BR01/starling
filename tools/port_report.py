@@ -20,13 +20,10 @@ import re
 import subprocess
 import sys
 
-try:
-    from . import class_index, vanilla_map
-except ImportError:
-    import class_index
-    import vanilla_map
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import class_index, vanilla_map
+
 PROTOCOL = "net/minecraft/network/protocol/"
 DATAFIX = "net/minecraft/util/datafix/"
 # Generated tables, what makes them stale, and how to regenerate them (docs/version-ports.md, "Regenerate").
@@ -34,12 +31,12 @@ GENERATORS = [
     ("crates/sunrise-core/src/version.rs", "python3 tools/gen_version_consts.py", lambda d: bool(d["facts"])),
     ("crates/sunrise-protocol/src/ids.rs", "python3 tools/generate_packet_ids.py",
      lambda d: bool(d["packets"])),
-    ("crates/sunrise-client/src/lan/tracking.rs", "python3 tools/generate_entity_tracking.py",
+    ("crates/sunrise-sim/src/lan/tracking.rs", "python3 tools/generate_entity_tracking.py",
      lambda d: "minecraft:entity_type" in d["registries"]["changed"]
      or "net/minecraft/world/entity/EntityType" in d["classes"]["changed"]),
-    ("crates/sunrise-client/src/lan/command_suggestions.rs", "python3 tools/generate_command_suggestions.py",
+    ("crates/sunrise-sim/src/lan/command_suggestions.rs", "python3 tools/generate_command_suggestions.py",
      lambda d: bool(d["commands"]["added"] or d["commands"]["removed"] or d["commands"]["changed"])),
-    ("crates/sunrise-client/src/lan/command_order.rs", "python3 tools/generate_lan_command_order.py",
+    ("crates/sunrise-sim/src/lan/command_order.rs", "python3 tools/generate_lan_command_order.py",
      lambda d: bool(d["commands"]["added"] or d["commands"]["removed"])),
     ("crates/sunrise-command/src/vanilla_order.rs", "python3 tools/generate_command_order.py",
      lambda d: bool(d["commands"]["added"] or d["commands"]["removed"])),
@@ -56,7 +53,7 @@ def version_sites(facts, root=ROOT):
     for command in (["git", "grep", "-n", "-w"] + pattern,
                     ["git", "grep", "-n", "-F", f'"{facts["id"]}"'],
                     ["git", "grep", "-n", "-F", f"'{facts['id']}'"]):
-        result = subprocess.run(command + ["--", "crates/*.rs", "launcher/*.rs", "tools/*.py"],
+        result = subprocess.run(command + ["--", "crates/*.rs", "tools/*.py"],
                                 cwd=root, capture_output=True, text=True)
         found += [line.split(":", 2)[0] + ":" + line.split(":", 2)[1] for line in result.stdout.splitlines()]
     return sorted({site for site in found if not re.search(r"(^|/)tests?(/|\.rs)|/test_|_tests?\.rs", site)})
@@ -64,7 +61,7 @@ def version_sites(facts, root=ROOT):
 
 def files_containing(text, root=ROOT):
     """Rust and Python files that contain this text (a report's file name)."""
-    command = ["git", "grep", "-l", "-F", text, "--", "crates/*.rs", "launcher/*.rs", "tools/*.py"]
+    command = ["git", "grep", "-l", "-F", text, "--", "crates/*.rs", "tools/*.py"]
     return subprocess.run(command, cwd=root, capture_output=True, text=True).stdout.split()
 
 

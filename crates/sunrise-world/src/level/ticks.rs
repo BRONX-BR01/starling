@@ -4,6 +4,7 @@ use super::{states::BlockId, update::NeighborUpdater};
 use crate::fluid::FluidKind;
 use sunrise_core::fast_hash::FxHashMap;
 use sunrise_core::{
+    geometry::VoxelShape,
     position::{BlockPos, ChunkPos},
     ticks::{
         ChunkTicks, LevelTicks, ScheduleResult, ScheduledTick, TickError, TickPriority, TickTypeId,
@@ -25,8 +26,15 @@ pub struct Ticks {
     /// `ComparatorBlockEntity.output` per comparator position (block-entity
     /// state owned by the level; persist it with the chunk if desired).
     pub comparator_outputs: std::collections::HashMap<BlockPos, i32>,
-    /// `RedstoneTorchBlock.RECENT_TOGGLES` (position, game time).
-    pub torch_toggles: Vec<(BlockPos, i64)>,
+    /// `RedstoneTorchBlock.RECENT_TOGGLES` (position, game time), oldest
+    /// first: a torch's own ticks drop the entries older than 60.
+    pub torch_toggles: std::collections::VecDeque<(BlockPos, i64)>,
+    /// Memoized wire connection states for one `Signals` view; see
+    /// [`super::redstone::WireConnections`].
+    pub(crate) wire_connections: super::redstone::WireConnections,
+    /// Cached wire inputs for the cascade in flight; see
+    /// [`super::redstone::WireGraph`].
+    pub(crate) wire_graph: super::redstone::WireGraph,
     /// Moving-piston block entities in ticker order (render and collide
     /// moving blocks from these; see `piston_shape`).
     pub moving_pistons: Vec<(BlockPos, super::pistons::MovingPiston)>,
@@ -49,7 +57,30 @@ pub struct Ticks {
     /// Worldgen shape updates collect the ticks they schedule here, for the
     /// proto chunks of their region, instead of scheduling them.
     pub(crate) capture: Option<Vec<CapturedTick>>,
+    /// Explicit `Block.setPlacedBy` operations on a tentative placement. The
+    /// write's onPlace and neighbour passes run on publication, not in capture.
+    pub(crate) placement: Option<Vec<PlacementOperation>>,
+    /// Fluid passage results between published shapes, by the shapes' identity (a publish makes
+    /// a new shape, so a changed shape never finds an old result). Each entry keeps its shapes
+    /// alive, so an identity is never reused while it is here; the list is cleared when it fills.
+    pub(crate) published_passages: Vec<(VoxelShape, VoxelShape, u8, bool)>,
 }
+/// Operations of `Block.setPlacedBy`, in call order, on a tentative level.
+#[derive(Debug)]
+pub enum PlacementOperation {
+    Write(BlockPos, crate::registry::BlockStateId, i32),
+    Effect(PlacementEffect),
+}
+
+/// Work to publish only after the placement writes are accepted.
+#[derive(Debug)]
+pub enum PlacementEffect {
+    Neighbors(BlockPos, BlockId, Option<super::orientation::Orientation>),
+    LevelEvent(super::LevelEvent),
+    BlockEvent(super::pistons::BlockEventData),
+    BlockTick(BlockPos, BlockId, i32, TickPriority),
+}
+
 /// A tick scheduled while `Ticks::capture` is set.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CapturedTick {
@@ -75,7 +106,9 @@ impl Ticks {
             random_tick_value: random_tick_seed,
             updater: NeighborUpdater::default(),
             comparator_outputs: Default::default(),
-            torch_toggles: Vec::new(),
+            torch_toggles: std::collections::VecDeque::new(),
+            wire_connections: Default::default(),
+            wire_graph: Default::default(),
             moving_pistons: Vec::new(),
             moving_piston_ids: FxHashMap::default(),
             piston_pushes: Vec::new(),
@@ -84,6 +117,8 @@ impl Ticks {
             block_event_keys: Default::default(),
             handling_tick: false,
             capture: None,
+            placement: None,
+            published_passages: Vec::new(),
         }
     }
     /// Register a loaded chunk's saved block and fluid ticks.
@@ -143,6 +178,12 @@ impl Ticks {
     /// `ServerLevel.blockEvent`'s dedupe: queue `event` at the back unless the
     /// same event is already queued. Returns whether it was queued.
     pub fn queue_block_event(&mut self, event: super::pistons::BlockEventData) -> bool {
+        if let Some(placement) = &mut self.placement {
+            placement.push(PlacementOperation::Effect(PlacementEffect::BlockEvent(
+                event,
+            )));
+            return true;
+        }
         if self.block_event_keys.insert(event) {
             self.block_events.push_back(event);
             true
@@ -185,6 +226,12 @@ impl Ticks {
         delay: i32,
         priority: TickPriority,
     ) -> ScheduleResult {
+        if let Some(placement) = &mut self.placement {
+            placement.push(PlacementOperation::Effect(PlacementEffect::BlockTick(
+                pos, block, delay, priority,
+            )));
+            return ScheduleResult::Added;
+        }
         if let Some(captured) = &mut self.capture {
             captured.push(CapturedTick {
                 fluid: false,
@@ -203,12 +250,24 @@ impl Ticks {
         };
         self.blocks.schedule(tick)
     }
+    /// `scheduleTick(pos, fluid, delay)`: [`Self::schedule_fluid_with_priority`] at `NORMAL`.
     pub fn schedule_fluid(
         &mut self,
         game_time: i64,
         pos: BlockPos,
         fluid: FluidKind,
         delay: i32,
+    ) -> ScheduleResult {
+        self.schedule_fluid_with_priority(game_time, pos, fluid, delay, TickPriority::Normal)
+    }
+    /// `scheduleTick(pos, fluid, delay, priority)`.
+    pub fn schedule_fluid_with_priority(
+        &mut self,
+        game_time: i64,
+        pos: BlockPos,
+        fluid: FluidKind,
+        delay: i32,
+        priority: TickPriority,
     ) -> ScheduleResult {
         if let Some(captured) = &mut self.capture {
             captured.push(CapturedTick {
@@ -223,7 +282,7 @@ impl Ticks {
             kind: TickTypeId(fluid.tick_id()),
             pos,
             trigger_tick: game_time.wrapping_add(i64::from(delay)),
-            priority: TickPriority::Normal,
+            priority,
             sub_tick_order: self.next_sub_tick(),
         };
         self.fluids.schedule(tick)

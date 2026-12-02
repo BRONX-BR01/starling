@@ -1,7 +1,7 @@
-//! Load-phase condition handlers shared by native and wasm mods.
+//! Load-phase condition handlers registered via
+//! [`Registrar::register_load_condition`](crate::Registrar::register_load_condition).
 use crate::Identifier;
-use std::{collections::BTreeMap, sync::Arc};
-type Entries = BTreeMap<Identifier, (String, Arc<dyn LoadCondition>)>;
+use std::sync::Arc;
 
 /// A condition's invalid arguments or a registration refusal.
 // exhaustive: mods construct this error with a diagnostic message.
@@ -36,88 +36,50 @@ impl From<(Identifier, String)> for ConditionError {
 }
 
 /// A handler that reads the condition's JSON from a borrowed raw value.
-/// Arguments are the JSON object without `type`; validate their shape and
-/// return `ConditionError` for invalid mod input, never panic while decoding it.
-/// Called once per entry per candidate reload, before publication. Return false
-/// to omit the entry, or an error to keep the previous usable generation.
-/// Registering a condition owns its namespace: unknown names there refuse the
-/// reload. Foreign unknown ids anywhere inside `not`, `and` or `or` omit the
-/// file, even in `or(true, unknown)`, with one ERROR-level log entry per file
-/// per candidate reload naming its distinct unknown ids. The vanilla view, which
-/// has no candidate store, logs on each evaluation instead.
-/// A returned error or native panic refuses the candidate reload, naming the
-/// file, condition and owner. Handlers must not mutate published data.
+/// Arguments are the JSON object without the key that named it: `type` in a
+/// `neoforge:conditions` list, `condition` under Fabric API's `fabric:load_conditions`.
+/// Validate their shape and return `ConditionError` for invalid mod input, never
+/// panic while decoding it.
+/// A loader first selects the winning file and decodes its entire condition list,
+/// including children of `not`, `and` and `or`. Only built-in registry and tag reads
+/// order the dependencies between registry files; custom arguments are just JSON.
+/// An unknown ID, malformed condition list, returned error, or native panic refuses
+/// registry-backed data before publication. A simple JSON listener or data map logs
+/// the error and skips the offending file instead. A panic is logged and queues an
+/// error toast naming the mod, and disables only that handler for the session, across
+/// loads. Evaluations that reach it report an error without calling it again. A returned
+/// `ConditionError` or an ordinary phase refusal is reported without disabling the
+/// handler. Handlers must not mutate published data.
 pub trait LoadCondition: Send + Sync + 'static {
-    /// Read and validate the raw JSON arguments for one entry.
+    /// Read and validate the raw JSON arguments when testing reaches this condition.
+    /// Return `Ok(false)` when the condition does not hold: the winner is omitted, not
+    /// replaced by a lower pack. Return `Err` for invalid arguments. Testing stops as
+    /// soon as the enclosing list, `and`, or `or` is decided.
     fn test(&self, args: &serde_json::Value) -> Result<bool, ConditionError>;
 }
 
-/// Registrar borrowed during `register_load_conditions`.
-pub trait LoadConditions {
-    /// Register a handler under the dispatching mod's namespace.
-    /// Duplicate names are refused with both owners in the diagnostic.
-    fn register_handler(
-        &mut self,
-        name: Identifier,
-        condition: Arc<dyn LoadCondition>,
-    ) -> Result<(), ConditionError>;
-}
-impl dyn LoadConditions + '_ {
-    /// Store a concrete handler through the shared native and wasm route.
-    pub fn register(
-        &mut self,
-        name: Identifier,
-        condition: impl LoadCondition,
-    ) -> Result<(), ConditionError> {
-        self.register_handler(name, Arc::new(condition))
-    }
+/// Startup-validated, frozen load condition handler held by an
+/// [`Installed`](crate::parts::Installed) epoch.
+///
+/// Engine plumbing only: exposed via `__private`, never re-exported from `mod_api`.
+// no wire: engine-internal frozen registration holding mod callback.
+// exhaustive: constructed only after startup validation.
+#[derive(Clone)]
+pub struct RegisteredLoadCondition {
+    /// Canonical namespaced condition identifier.
+    pub id: Identifier,
+    /// Owning mod ID.
+    pub owner_mod: &'static str,
+    /// Condition handler.
+    pub condition: Arc<dyn LoadCondition>,
 }
 
-// no wire: process-local callback storage; handlers cross through generated dispatch.
-/// Engine-owned declarations retaining the dispatch owner of each handler.
-// exhaustive: private fields prevent mod construction or destructuring.
-#[derive(Default)]
-pub struct LoadConditionDeclarations {
-    entries: Entries,
-    errors: Vec<ConditionError>,
-}
-impl LoadConditionDeclarations {
-    /// Finish registration, refusing even errors a listener ignored.
-    // hidden: engine preparation consumes the declaration table.
-    #[doc(hidden)]
-    pub fn finish(self) -> Result<Entries, ConditionError> {
-        if let Some(error) = self.errors.into_iter().next() {
-            return Err(error);
-        }
-        Ok(self.entries)
-    }
-}
-impl LoadConditions for LoadConditionDeclarations {
-    fn register_handler(
-        &mut self,
-        name: Identifier,
-        condition: Arc<dyn LoadCondition>,
-    ) -> Result<(), ConditionError> {
-        let owner = crate::content::crash::current_native_mod()
-            .expect("load condition registration inside mod dispatch");
-        if let Some((previous, _)) = self.entries.get(&name) {
-            let error = ConditionError {
-                message: format!("condition {name} registered by both {previous} and {owner}"),
-            };
-            self.errors.push(error.clone());
-            return Err(error);
-        }
-        if name.namespace() != owner {
-            let error = ConditionError {
-                message: format!(
-                    "mod {owner} cannot register condition {name} outside its namespace"
-                ),
-            };
-            self.errors.push(error.clone());
-            return Err(error);
-        }
-        self.entries.insert(name, (owner.to_owned(), condition));
-        Ok(())
+impl std::fmt::Debug for RegisteredLoadCondition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegisteredLoadCondition")
+            .field("id", &self.id)
+            .field("owner_mod", &self.owner_mod)
+            .finish()
     }
 }
 

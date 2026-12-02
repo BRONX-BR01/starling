@@ -125,14 +125,6 @@ impl Op {
         }
     }
 
-    /// Ops that read the samples section.
-    pub fn reads_samples(self) -> bool {
-        matches!(
-            self,
-            Op::Hot | Op::Tree | Op::Callers | Op::Callees | Op::Split | Op::Group | Op::Frames
-        )
-    }
-
     pub fn answered() -> String {
         let names: Vec<&str> = Op::ALL
             .iter()
@@ -444,23 +436,29 @@ vocab! {
     /// A warning's code, spelled as the proto names it.
     WarningCodeName {
         Unspecified = "WARNING_CODE_UNSPECIFIED",
+        SampleTableUnavailable = "WARNING_CODE_SAMPLE_TABLE_UNAVAILABLE",
         ServerNotSunrise = "WARNING_CODE_SERVER_NOT_SUNRISE",
         ServerDenied = "WARNING_CODE_SERVER_DENIED",
         ServerAlreadyRunning = "WARNING_CODE_SERVER_ALREADY_RUNNING",
         ServerPartIncomplete = "WARNING_CODE_SERVER_PART_INCOMPLETE",
         TimelineCapped = "WARNING_CODE_TIMELINE_CAPPED",
         GpuUnavailable = "WARNING_CODE_GPU_UNAVAILABLE",
+        RttimeWallOnly = "WARNING_CODE_RTTIME_WALL_ONLY",
+        SamplerUnavailable = "WARNING_CODE_SAMPLER_UNAVAILABLE",
     }
 }
 mirror!(
     WarningCodeName <- WarningCode {
         Unspecified,
+        SampleTableUnavailable,
         ServerNotSunrise,
         ServerDenied,
         ServerAlreadyRunning,
         ServerPartIncomplete,
         TimelineCapped,
-        GpuUnavailable
+        GpuUnavailable,
+        RttimeWallOnly,
+        SamplerUnavailable
     }
 );
 

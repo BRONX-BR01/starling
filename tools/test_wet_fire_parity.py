@@ -10,10 +10,11 @@ from pathlib import Path
 import re
 import subprocess
 
-try:
-    from . import lab, oracle_harness, test_rust_parity as base
-except ImportError:
-    import lab, oracle_harness, test_rust_parity as base
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, oracle_harness, test_rust_parity as base
 
 
 def vanilla_rows(text):
@@ -48,7 +49,7 @@ def main():
     # parity.py sets no SUNRISE_TEST_RESOURCES: default to the prepared resources, as the other harnesses do.
     resources = Path(os.environ.get("SUNRISE_TEST_RESOURCES", lab.RESOURCES))
     if not (resources / "movement-properties.nbt").is_file():
-        raise RuntimeError("SUNRISE_TEST_RESOURCES must contain prepared 26.3 resources")
+        raise RuntimeError(f"SUNRISE_TEST_RESOURCES must contain prepared {lab.VERSION} resources")
     build = lab.LOCAL / "wet-fire-parity"
     build.mkdir(parents=True, exist_ok=True)
     lock, jars, libraries = base.verify_artifacts()
@@ -56,15 +57,16 @@ def main():
     classes.mkdir(exist_ok=True)
     dependencies = os.pathsep.join(map(str, [jars["server"], *libraries]))
     source = lab.ROOT / "mods/sunrise/src/test/java/dev/sunriselab/parity/VanillaWetFireOracle.java"
-    sources = [Path(__file__), source, lab.ROOT / "crates/sunrise-client/src/mobs/ai.rs",
-               lab.ROOT / "crates/sunrise-client/src/mobs/wet_fire_tests.rs"]
+    sources = [Path(__file__), source, lab.ROOT / "crates/sunrise-sim/src/mobs/ai.rs",
+               lab.ROOT / "crates/sunrise-sim/src/mobs/wet_fire_tests.rs"]
     hashes = base.source_hashes(sources)
     oracle_harness.run_logged(["javac", "--release", lock["minecraft"]["java_major"],
         "-proc:none", "-sourcepath", lab.ROOT / "mods/sunrise/src/test/java", "-cp",
         dependencies, "-d", classes, source], build, "compile-java")
     oracle_harness.java_run(build, classes, dependencies, "VanillaWetFireOracle", [], "vanilla")
-    oracle_harness.run_logged(["cargo", "test", "--locked", "-p", "sunrise-client-lib", "--lib",
-        "wet_fire_damage_and_extinguishing_follow_the_full_mob_tick", "--", "--ignored", "--nocapture"],
+    oracle_harness.run_tests(["cargo", "test", "--locked", "-p", "sunrise-sim", "--lib",
+        "mobs::ai::wet_fire_tests::wet_fire_damage_and_extinguishing_follow_the_full_mob_tick", "--", "--exact", "--ignored",
+        "--nocapture"],
         build, "rust", env=dict(lab.game_env(), SUNRISE_TEST_RESOURCES=str(resources)))
     expected = vanilla_rows((build / "vanilla.log").read_text())
     actual = native_rows((build / "rust.log").read_text())
@@ -80,7 +82,7 @@ def main():
         server_jar_sha256=lab.digest(jars["server"], "sha256"),
         matched_observations=len(actual),
         scope="Full stationary Mob.tick: health, fire timer and extinguish sounds; native contact-boundary RNG assertions. No full movement or rendering."))
-    print("82 full mob-tick wet-fire observations match vanilla 26.3")
+    print(f"82 full mob-tick wet-fire observations match vanilla {lab.VERSION}")
 
 
 if __name__ == "__main__":
