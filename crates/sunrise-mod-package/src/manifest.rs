@@ -586,6 +586,12 @@ impl fmt::Display for Capability {
     }
 }
 
+/// Whether `value` names a game version, as `[native] game` must. An SDK index's `build.game`
+/// is held to the same rule, since a native mod is made for the game its SDK names.
+pub fn game(value: &str) -> bool {
+    !value.is_empty()
+}
+
 /// Whether a source pin is an exact lowercase Git object id.
 pub fn revision(value: &str) -> bool {
     value.len() == 40
@@ -1048,7 +1054,7 @@ impl Manifest {
                     ));
                 }
             }
-            if native.game.is_empty()
+            if !game(&native.game)
                 || !revision(&native.sunrise)
                 || native.mixins.as_deref().is_some_and(|m| !revision(m))
             {

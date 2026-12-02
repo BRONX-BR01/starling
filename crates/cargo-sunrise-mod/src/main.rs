@@ -482,7 +482,8 @@ fn pinned_manifest(dir: &Path) -> Result<(PathBuf, String, Manifest), String> {
     Ok((path, text, manifest))
 }
 
-/// Repins a native mod. Declared internals are checked against the new build before writing.
+/// Repins a native mod, and makes it for the game the new build's SDK names. Declared internals
+/// are checked against the new build before writing.
 /// `Cargo.toml` names the SDK by path, so the next command fetches the new one.
 fn repin(dir: &Path, fetch: FetchSdk, requested: &str, sunrise: &str) -> Result<(), String> {
     let (path, text, manifest) = pinned_manifest(dir)?;
@@ -492,7 +493,8 @@ fn repin(dir: &Path, fetch: FetchSdk, requested: &str, sunrise: &str) -> Result<
         .expect("pinned_manifest checked the pin");
     // The new build's SDK must exist and verify before anything is written; the mixins revision
     // is the SDK's own unless the manifest pins one.
-    fetch(dir, sunrise).map_err(|e| sdk_fetch::named(requested, sunrise, e))?;
+    let sdk = fetch(dir, sunrise).map_err(|e| sdk_fetch::named(requested, sunrise, e))?;
+    let game = sdk.index.build.game.as_str();
     let mut doc: toml_edit::DocumentMut = text
         .parse()
         .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -505,6 +507,10 @@ fn repin(dir: &Path, fetch: FetchSdk, requested: &str, sunrise: &str) -> Result<
     internals::set_string(
         doc["native"]["sunrise"].as_value_mut().expect("native pin"),
         sunrise,
+    );
+    internals::set_string(
+        doc["native"]["game"].as_value_mut().expect("native game"),
+        game,
     );
     // Every check passes before anything is written.
     let text = doc.to_string();
@@ -529,7 +535,14 @@ fn repin(dir: &Path, fetch: FetchSdk, requested: &str, sunrise: &str) -> Result<
     {
         return Err(format!("{}: {e}", sdk_fetch::DIR));
     }
-    println!("Pinned to Sunrise {sunrise}");
+    if native.game == game {
+        println!("Pinned to Sunrise {sunrise}");
+    } else {
+        println!(
+            "Pinned to Sunrise {sunrise}, for Minecraft {game} (was {})",
+            native.game
+        );
+    }
     Ok(())
 }
 
@@ -957,7 +970,7 @@ mod build_script;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sdk_fetch::tests::offline;
+    use crate::sdk_fetch::tests::{offline, offline_for_game};
 
     const OLD_BUILD: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -1106,16 +1119,41 @@ mod tests {
     fn a_new_native_mod_is_made_for_the_game_of_the_build_it_pins() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("greeter");
-        // A build of another game version than this tool's.
-        let other_game = |project: &Path, build: &str| -> Result<sdk_fetch::PinnedSdk, String> {
-            let mut sdk = offline(project, build)?;
-            sdk.index.build.game = "26.2".into();
-            Ok(sdk)
-        };
-        new(&template_args(&path, "native"), &other_game).unwrap();
+        // A signed SDK of another game version than this tool's.
+        new(&template_args(&path, "native"), &offline_for_game("26.2")).unwrap();
         let native = Package::read(&path).unwrap().manifest.native.unwrap();
         assert_eq!(native.game, "26.2");
         assert_eq!(native.sunrise, OLD_BUILD);
+    }
+
+    #[test]
+    fn a_signed_sdk_that_names_no_game_makes_no_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("greeter");
+        let error = new(&template_args(&path, "native"), &offline_for_game("")).unwrap_err();
+        assert!(error.contains("names no game version"), "{error}");
+        // The fetch fails, so the folder it was fetched into goes with it.
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn pin_makes_the_mod_for_the_game_of_the_new_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("greeter");
+        new(&template_args(&path, "native"), &offline).unwrap();
+        let newer = "89abcdef0123456789abcdef0123456789abcdef";
+        repin(&path, &offline_for_game("26.2"), newer, newer).unwrap();
+        let native = Package::read(&path).unwrap().manifest.native.unwrap();
+        assert_eq!(
+            (native.game.as_str(), native.sunrise.as_str()),
+            ("26.2", newer)
+        );
+        // A new build's SDK that names no game is refused before anything is written.
+        let before = std::fs::read(path.join(MANIFEST)).unwrap();
+        let newest = "fedcba9876543210fedcba9876543210fedcba98";
+        let error = repin(&path, &offline_for_game(""), newest, newest).unwrap_err();
+        assert!(error.contains("names no game version"), "{error}");
+        assert_eq!(std::fs::read(path.join(MANIFEST)).unwrap(), before);
     }
 
     fn build_in(root: &Path) -> Result<PathBuf, String> {
