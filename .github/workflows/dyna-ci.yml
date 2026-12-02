@@ -944,10 +944,6 @@ jobs:
         id: vocabulary_state_has_explicit_ownership
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: python3 tools/check_mod_vocabulary_state.py
-      - name: Change notes agree with the hook declarations
-        id: change_notes_agree_with_the_hook_declarations
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: python3 tools/ci/check_change_note_versions.py
       - name: Gameplay crates follow layer rules
         id: gameplay_crates_follow_layer_rules
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}

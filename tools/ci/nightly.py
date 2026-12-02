@@ -17,7 +17,6 @@
     nightly.py sdk-body <sdk.json> <out> [--previous-surface P --surface S]  writes the sdk-<sha> release body (each
                                    hook whose declared version changed, from the two surface.json files, then the
                                    change notes since the previous SDK) to <out>, as Markdown
-    nightly.py sdk-surface <sha> <out>   writes sdk-<sha>'s surface.json to <out>, checked against its signed sums
     nightly.py sdk-previous <sha> <out>  prints the SDK published before <sha> on its history, and writes its
                                    surface.json to <out>, checked; prints nothing when there is none
     nightly.py stable-mod-api <sha> <tag> <notes>  checks the stable mod API step and appends changed mixin targets
@@ -508,6 +507,10 @@ def hook_version_line(id: str, before: int | None, after: int | None) -> str:
     return f"- `{id}`: version {before} → {after}\n"
 
 
+def notes_cut_line(left: int) -> str:
+    return f"\nThe remaining notes ({left}) are in {SDK_INDEX}'s `surface.notes`.\n"
+
+
 def sdk_body(index: dict, previous_surface: dict | None = None, current_surface: dict | None = None) -> str:
     """The release body of the SDK `index` (its sdk.json) describes: what the build is, then, given the surface.json
     of both SDKs, a section of each hook whose version changed ([`hook_versions`]), then the changes section with
@@ -533,6 +536,9 @@ def sdk_body(index: dict, previous_surface: dict | None = None, current_surface:
         lines.append(f"{unnamed} changed records are named by no note below; "
                      "`cargo sunrise-mod sdk diff` lists them.\n")
     section = "\n".join(lines)
+    # The most the notes' cut line can take (all of them left), kept free while the version list is written, so
+    # cutting both lists still keeps the body under the limit and the changes heading in it.
+    notes_cut = notes_cut_line(len(notes)) if notes else ""
     body = head
     if previous_surface is not None and current_surface is not None:
         # Its own section before the change notes', so a note never reads as part of the version list.
@@ -544,8 +550,8 @@ def sdk_body(index: dict, previous_surface: dict | None = None, current_surface:
             entry = hook_version_line(id, before, after)
             cut = (f"\nThe remaining hook versions ({len(changed) - shown}) are in the two SDKs' "
                    f"{SDK_SURFACE} `hooks`.\n")
-            # Room is kept for the change notes' heading after the list.
-            if len(body) + len(entry) + len(cut) + len(section) + 1 > GITHUB_RELEASE_BODY_LIMIT:
+            # Room is kept for the changes section after the list, and for its notes' cut line.
+            if len(body) + len(entry) + len(cut) + len(section) + 1 + len(notes_cut) > GITHUB_RELEASE_BODY_LIMIT:
                 body += cut
                 break
             body += entry
@@ -556,7 +562,7 @@ def sdk_body(index: dict, previous_surface: dict | None = None, current_surface:
             entry += f"  Migrate: {note['migrate']}\n"
         entry += "  " + ", ".join(f"`{id}`" for id in note["ids"]) + "\n"
         left = len(notes) - shown
-        cut = f"\nThe remaining notes ({left}) are in {SDK_INDEX}'s `surface.notes`.\n"
+        cut = notes_cut_line(left)
         # The last note needs no room for the cut line after it.
         after = len(cut) if left > 1 else 0
         if len(body) + len(entry) + after > GITHUB_RELEASE_BODY_LIMIT:
@@ -1316,9 +1322,6 @@ def main() -> None:
     previous = sub.add_parser("sdk-previous")
     previous.add_argument("sha")
     previous.add_argument("out", type=Path)
-    surface = sub.add_parser("sdk-surface")
-    surface.add_argument("sha")
-    surface.add_argument("out", type=Path)
     body = sub.add_parser("sdk-body")
     body.add_argument("index", type=Path)
     body.add_argument("out", type=Path)
@@ -1365,8 +1368,6 @@ def main() -> None:
         surfaces = (json.loads(args.previous_surface.read_text()), json.loads(args.surface.read_text())) \
             if args.previous_surface and args.surface else (None, None)
         args.out.write_text(sdk_body(json.loads(args.index.read_text()), *surfaces))
-    elif args.cmd == "sdk-surface":
-        args.out.write_bytes(released(args.sha, SDK_SURFACE))
     elif args.cmd == "sdk-previous":
         if build := previous_sdk(args.sha):
             args.out.write_bytes(released(build, SDK_SURFACE))

@@ -31,6 +31,27 @@ class SdkPublishTests(unittest.TestCase):
         # Only a Dev build drafts its SDK; the daily run and the hand dispatch publish at once.
         self.assertEqual({name for name, job in callers.items() if "draft" in job["with"]}, {"nightly-build.yml"})
 
+    def test_the_release_body_is_written_from_the_checked_surface_before_any_draft_is_deleted(self):
+        jobs = load("sdk-publish.yml")["jobs"]
+        names = [step.get("name", "") for step in jobs["index"]["steps"]]
+        body = names.index("The release body")
+        # After the previous SDK's surface.json is fetched and checked, and after sdk.json is written.
+        self.assertLess(names.index("Compare the surface with the SDK published before this one"), body)
+        self.assertLess(names.index("Write sdk.json over every asset"), body)
+        run = jobs["index"]["steps"][body]["run"]
+        self.assertIn("--previous-surface previous-surface.json --surface dist/surface.json", run)
+        uploads = [step["with"]["name"] for step in jobs["index"]["steps"][body:]
+                   if step.get("uses", "").startswith("actions/upload-artifact")]
+        self.assertIn("sdk-body", uploads)
+        publish = jobs["publish"]["steps"]
+        self.assertIn("sdk-body", [step["with"]["name"] for step in publish
+                                   if step.get("uses", "").startswith("actions/download-artifact")])
+        # The publish job writes no body of its own: nothing it does after deleting a draft fetches a surface.
+        release = next(step["run"] for step in publish if step.get("name") == "Release sdk-<sha>")
+        self.assertNotIn("nightly.py sdk-body", release)
+        self.assertNotIn("sdk-surface", release)
+        self.assertLess(release.index('gh release delete "$TAG"'), release.index("--notes-file"))
+
     def test_a_dev_build_publishes_its_sdk_only_when_it_is_no_dry_run(self):
         job = load("nightly-build.yml")["jobs"]["sdk-publish"]
         self.assertEqual(job["with"]["publish"], "${{ needs.pick.outputs.publish == 'true' }}")

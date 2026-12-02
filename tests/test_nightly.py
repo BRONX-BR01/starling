@@ -713,6 +713,21 @@ class SdkBodyTests(unittest.TestCase):
         # The change notes' section still follows the cut list, under its own heading.
         self.assertIn("## Changes since sdk-" + "p" * 40, body)
 
+    def test_both_lists_cut_stay_under_the_cap_with_the_changes_heading(self):
+        before = self.surface(**{f"h{n:03}": 1 for n in range(100)})
+        after = self.surface(**{f"h{n:03}": 2 for n in range(100)})
+        changes = [f"item:{n:03}" for n in range(100)]
+        notes = [{"ids": [id], "why": "w" * 40} for id in changes]
+        for limit in (1200, 2000, 3000):
+            with self.subTest(limit=limit), mock.patch.object(nightly, "GITHUB_RELEASE_BODY_LIMIT", limit):
+                body = nightly.sdk_body(self.index(changes=changes, notes=notes), before, after)
+                self.assertLessEqual(len(body), limit)
+                self.assertIn("The remaining hook versions (", body)
+                self.assertIn("## Changes since sdk-" + "p" * 40, body)
+                self.assertIn("The remaining notes (", body)
+                self.assertLess(body.index("The remaining hook versions ("), body.index("## Changes since sdk-"))
+                self.assertLess(body.index("## Changes since sdk-"), body.index("The remaining notes ("))
+
     def test_the_change_notes_have_their_own_section_after_the_hook_versions(self):
         notes = [{"ids": ["hook:tick"], "why": "WHY-TICK"}]
         body = nightly.sdk_body(self.index(changes=["hook:tick"], notes=notes),
