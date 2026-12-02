@@ -1,6 +1,9 @@
 #![cfg(any(test, feature = "parity-fixtures"))]
 
 #[cfg(test)]
+#[path = "mobs/trial_spawner_ominous_tests.rs"]
+mod trial_spawner_ominous_tests;
+#[cfg(test)]
 #[path = "entities/armor_stand_refind_tests.rs"]
 pub(crate) mod armor_stand_refind_tests;
 #[cfg(test)]
