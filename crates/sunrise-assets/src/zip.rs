@@ -22,7 +22,10 @@ use zip::{CompressionMethod, ZipArchive, result::ZipError};
 const MAX_ENTRY: usize = 128 << 20;
 /// The most every entry inflates to together, once per archive: per-entry
 /// limits still let a bomb spend its budget one 128 MiB entry at a time.
-const MAX_TOTAL: usize = 4 << 30;
+/// Starling: a `u64`, as the budget it fills: as a `usize`, 4 << 30 is 0 on a 32-bit
+/// phone, where no zip pack could then read even its `pack.mcmeta` and none was listed
+/// (#1103, Infinix Smart 9 on armeabi-v7a).
+const MAX_TOTAL: u64 = 4 << 30;
 
 use crate::resource_source::metadata_fingerprint;
 
@@ -197,7 +200,7 @@ impl Zip {
             entries,
             folders,
             len,
-            budget: AtomicU64::new(MAX_TOTAL as u64),
+            budget: AtomicU64::new(MAX_TOTAL),
         })
     }
     /// The central directory on, as read at opening: every entry's name, sizes
@@ -723,6 +726,15 @@ mod tests {
             b"{\"pack\":{}}"
         );
         assert!(zip.read_within("a/b.txt", &tight).is_err());
+    }
+
+    /// The shared budget is 4 GiB on every target: as a `usize` it was 0 on 32-bit
+    /// phones, and no zip pack there read anything (#1103).
+    #[test]
+    fn the_total_budget_is_four_gibibytes_on_every_target() {
+        let zip = Zip::from_bytes(archive()).unwrap();
+        assert_eq!(zip.budget.load(Ordering::Relaxed), 4 * 1024 * 1024 * 1024);
+        assert_eq!(zip.read("pack.mcmeta").unwrap(), b"{\"pack\":{}}");
     }
 
     /// The offset of the central-directory header of `name`.
