@@ -218,8 +218,8 @@ impl crate::game::ServerGame<'_> {
     }
 
     /// Publish what gameplay and drawing read of the open world's data-driven registries, from
-    /// the tables just opened: the block transformers, the trial spawner configs, the sulfur cube
-    /// archetypes and the decorated pot patterns, replacing the last world's.
+    /// the tables just opened: the block transformers, the trial spawner configs and the sulfur
+    /// cube archetypes, replacing the last world's.
     pub(in crate::game) fn install_registry_snapshots(&self) {
         if let Some(tables) = self.server.world_tables.0.as_ref() {
             self.publish_registry_snapshots(tables);
