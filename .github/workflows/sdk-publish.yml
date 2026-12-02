@@ -145,8 +145,13 @@ jobs:
         env:
           PREVIOUS: ${{ steps.previous.outputs.build }}
         run: python3 tools/prebuilt_game.py index dist ${PREVIOUS:+--previous "$PREVIOUS" surface-diff.json}
-      # The release body, here where the previous SDK's surface.json was fetched and checked: the hook versions it
-      # lists are the two surfaces' (exported from the declarations), then the change notes sdk.json holds.
+      # The renderer of this workflow's revision, which a dispatched older build commit may predate (daily.yml).
+      - uses: actions/checkout@v4
+        with:
+          path: workflow-tools
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      # Here, where the previous SDK's surface.json was fetched and checked, and before any draft is deleted.
       - name: The release body
         env:
           PREVIOUS: ${{ steps.previous.outputs.build }}
@@ -157,7 +162,7 @@ jobs:
           if [[ -n "$PREVIOUS" ]]; then
             versions=(--previous-surface previous-surface.json --surface dist/surface.json)
           fi
-          python3 tools/ci/nightly.py sdk-body dist/sdk.json "$RUNNER_TEMP/sdk-body/sdk-body.md" "${versions[@]}"
+          python3 workflow-tools/tools/ci/nightly.py sdk-body dist/sdk.json "$RUNNER_TEMP/sdk-body/sdk-body.md" "${versions[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-body

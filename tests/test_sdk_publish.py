@@ -1,5 +1,10 @@
 """The mod SDK is published in one file, sdk-publish.yml, which every publisher calls (#4022, #4108)."""
+import json
+import os
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from tests.test_ci_concurrency import ROOT
 from tools.ci import vendored_yaml
@@ -51,6 +56,35 @@ class SdkPublishTests(unittest.TestCase):
         self.assertNotIn("nightly.py sdk-body", release)
         self.assertNotIn("sdk-surface", release)
         self.assertLess(release.index('gh release delete "$TAG"'), release.index("--notes-file"))
+
+    def test_the_release_body_renders_with_this_revision_s_tool_over_an_older_build_checkout(self):
+        steps = load("sdk-publish.yml")["jobs"]["index"]["steps"]
+        body = [step.get("name") for step in steps].index("The release body")
+        with tempfile.TemporaryDirectory() as scratch:
+            work = Path(scratch)
+            # The build checkout's renderer predates the surface flags, as b8f2e5198d's does.
+            (work / "tools/ci").mkdir(parents=True)
+            (work / "tools/ci/nightly.py").write_text(
+                "import sys\nsys.exit('unrecognized arguments' if '--surface' in sys.argv else 0)\n")
+            (work / "workflow-tools").symlink_to(ROOT)
+            (work / "dist").mkdir()
+            sha = "c" * 40
+            surface = {"schema": 3, "hooks": [{"id": "hook:tick", "version": 2}]}
+            (work / "dist/sdk.json").write_text(json.dumps({"build": {"commit": sha}, "surface": {
+                "hash": "h", "previous": "p" * 40, "source": "breaking", "changes": [], "notes": []}}))
+            (work / "dist/surface.json").write_text(json.dumps(surface))
+            (work / "previous-surface.json").write_text(
+                json.dumps({"schema": 3, "hooks": [{"id": "hook:tick", "version": 1}]}))
+            env = dict(os.environ, RUNNER_TEMP=str(work / "temp"), PREVIOUS="p" * 40)
+            (work / "temp").mkdir()
+            run = subprocess.run(["bash", "-c", steps[body]["run"]], cwd=work, env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            written = (work / "temp/sdk-body/sdk-body.md").read_text()
+        self.assertIn("- `hook:tick`: version 1 → 2", written)
+        tools = next(step for step in steps[:body] if step.get("with", {}).get("path") == "workflow-tools")
+        # This workflow's revision: no `ref`, so not the build commit the first checkout takes.
+        self.assertNotIn("ref", tools["with"])
+        self.assertEqual(tools["with"]["sparse-checkout"], "tools/ci")
 
     def test_a_dev_build_publishes_its_sdk_only_when_it_is_no_dry_run(self):
         job = load("nightly-build.yml")["jobs"]["sdk-publish"]

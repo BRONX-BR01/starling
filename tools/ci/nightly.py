@@ -515,7 +515,9 @@ def sdk_body(index: dict, previous_surface: dict | None = None, current_surface:
     """The release body of the SDK `index` (its sdk.json) describes: what the build is, then, given the surface.json
     of both SDKs, a section of each hook whose version changed ([`hook_versions`]), then the changes section with
     the change notes since the SDK it was compared with, those naming the earliest of `surface.changes` (breaking
-    first) first. Each list stops at a whole line (a version line, a note) before GitHub's limit."""
+    first) first. Each list stops at a whole line (a version line, a note) before GitHub's limit, with a notice of
+    what it left out where the notice fits. The fixed text (what the build is, the two headings and the verdict) is
+    always written: a few hundred characters, far under the limit."""
     commit = index["build"]["commit"]
     surface = index["surface"]
     head = (f"The mod SDK of game build {commit}: {SDK_INDEX} lists every asset; "
@@ -536,8 +538,7 @@ def sdk_body(index: dict, previous_surface: dict | None = None, current_surface:
         lines.append(f"{unnamed} changed records are named by no note below; "
                      "`cargo sunrise-mod sdk diff` lists them.\n")
     section = "\n".join(lines)
-    # The most the notes' cut line can take (all of them left), kept free while the version list is written, so
-    # cutting both lists still keeps the body under the limit and the changes heading in it.
+    # The notes' longest cut line, kept free while the version list is written.
     notes_cut = notes_cut_line(len(notes)) if notes else ""
     body = head
     if previous_surface is not None and current_surface is not None:
@@ -552,7 +553,9 @@ def sdk_body(index: dict, previous_surface: dict | None = None, current_surface:
                    f"{SDK_SURFACE} `hooks`.\n")
             # Room is kept for the changes section after the list, and for its notes' cut line.
             if len(body) + len(entry) + len(cut) + len(section) + 1 + len(notes_cut) > GITHUB_RELEASE_BODY_LIMIT:
-                body += cut
+                # The notice only where it fits: the changes section must still follow.
+                if len(body) + len(cut) + len(section) + 1 <= GITHUB_RELEASE_BODY_LIMIT:
+                    body += cut
                 break
             body += entry
     body += "\n" + section
@@ -566,7 +569,7 @@ def sdk_body(index: dict, previous_surface: dict | None = None, current_surface:
         # The last note needs no room for the cut line after it.
         after = len(cut) if left > 1 else 0
         if len(body) + len(entry) + after > GITHUB_RELEASE_BODY_LIMIT:
-            return body + cut
+            return body + cut if len(body) + len(cut) <= GITHUB_RELEASE_BODY_LIMIT else body
         body += entry
     return body
 

@@ -728,6 +728,22 @@ class SdkBodyTests(unittest.TestCase):
                 self.assertLess(body.index("The remaining hook versions ("), body.index("## Changes since sdk-"))
                 self.assertLess(body.index("## Changes since sdk-"), body.index("The remaining notes ("))
 
+    def test_every_cap_the_fixed_text_fits_holds_the_body_with_its_notices_dropped_first(self):
+        before = self.surface(**{f"h{n:03}": 1 for n in range(100)})
+        after = self.surface(**{f"h{n:03}": 2 for n in range(100)})
+        changes = [f"item:{n:03}" for n in range(100)]
+        index = self.index(changes=changes, notes=[{"ids": [id], "why": "w" * 40} for id in changes])
+        with mock.patch.object(nightly, "GITHUB_RELEASE_BODY_LIMIT", 0):
+            fixed = nightly.sdk_body(index, before, after)
+        # What the build is, both headings and the verdict: no notice, no line of either list.
+        self.assertNotIn("The remaining", fixed)
+        self.assertIn("## Changes since sdk-", fixed)
+        for limit in range(len(fixed), len(fixed) + 1500, 7):
+            with self.subTest(limit=limit), mock.patch.object(nightly, "GITHUB_RELEASE_BODY_LIMIT", limit):
+                body = nightly.sdk_body(index, before, after)
+                self.assertLessEqual(len(body), limit)
+                self.assertIn("## Changes since sdk-", body)
+
     def test_the_change_notes_have_their_own_section_after_the_hook_versions(self):
         notes = [{"ids": ["hook:tick"], "why": "WHY-TICK"}]
         body = nightly.sdk_body(self.index(changes=["hook:tick"], notes=notes),
