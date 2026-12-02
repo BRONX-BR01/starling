@@ -400,11 +400,12 @@ mod tests {
 
     #[test]
     #[ignore = "daily"]
-    #[cfg(any())]
     fn teams_are_written_joined_synced_saved_and_stale_once_removed() {
         use super::super::native_entity_refs::tests::with_game;
         use crate::game::server_side::native_scoreboard::tests::open_lan;
         use mod_api::prelude::ScoreboardServerHost;
+        use sunrise_gameplay_common::game::native_lifecycle_common::NativeLifecycleCommonGameExt1 as _;
+        use sunrise_gameplay_common::game::native_server::NativeServerGameExt1 as _;
         use sunrise_gameplay_common::game::server_side::native_scoreboard::tests::guest;
 
         with_game(|game| {

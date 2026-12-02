@@ -184,6 +184,9 @@ mod fertile_part_tests;
 #[cfg(test)]
 #[path = "game/interface/fluid_interaction_tests.rs"]
 mod fluid_interaction_tests;
+#[cfg(all(test, feature = "client"))]
+#[path = "game/network/remote/frozen_screen_effects_tests.rs"]
+mod frozen_screen_effects_tests;
 #[cfg(test)]
 #[path = "game/items/glide_wear_tests.rs"]
 mod glide_wear_tests;

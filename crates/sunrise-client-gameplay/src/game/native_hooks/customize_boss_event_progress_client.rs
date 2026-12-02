@@ -1,22 +1,44 @@
-#[cfg(any())]
-#[cfg(any(test, feature = "test-support"))]
-pub mod customize_boss_event_progress_tests {
-    use sunrise_gameplay_common::game::native_hooks::customize_boss_event_progress::customize_boss_event_progress_tests::backgrounds;
+#[cfg(test)]
+mod customize_boss_event_progress_tests {
+    use crate::game::native_entity_refs::tests::{run_fresh_cases, with_client_game};
+    use mod_api::{
+        BossBarColor, ClientHost, CustomizeBossEventProgressEvent, Flow, Hooks, ModEntry,
+        text::TextFormError,
+    };
+    use mod_platform::testing::with_mods;
+    use std::sync::{Arc, Mutex};
+    use sunrise_client::hud_layout::GuiDraw;
+    use sunrise_core::nbt::Tag;
+    use sunrise_protocol::packets::play::{BossAction, BossEvent};
 
-    use crate::game::native_entity_refs::tests::run_fresh_cases;
-use mod_api::{
-             ModEntry,
-        text::TextFormError};
-use mod_platform::testing::with_mods;
-use std::sync::{Arc};
-use sunrise_core::nbt::Tag;
-use sunrise_protocol::packets::play::{BossAction, BossEvent};
-use sunrise_gameplay_common::game::native_hooks::customize_boss_event_progress::customize_boss_event_progress_tests::Seen;
-use sunrise_gameplay_common::game::native_hooks::customize_boss_event_progress::customize_boss_event_progress_tests::Rearrange;
-use sunrise_gameplay_common::game::native_hooks::customize_boss_event_progress::customize_boss_event_progress_tests::backgrounds;
+    type Seen = Arc<Mutex<Vec<(u128, BossBarColor, i32, i32, i32)>>>;
+
+    /// Spaces the pink bar 30 pixels from the next, hides the blue one and moves the red one
+    /// 10 pixels right, logging what it was told.
+    struct Rearrange(Seen);
+    #[mod_api::__subscriptions]
+    impl Hooks for Rearrange {
+        fn customize_boss_event_progress(
+            &self,
+            _: &dyn ClientHost,
+            event: &mut CustomizeBossEventProgressEvent<'_>,
+        ) -> Flow {
+            let bar = event.bar;
+            self.0
+                .lock()
+                .unwrap()
+                .push((bar.uuid, bar.color, event.x, event.y, event.increment));
+            match bar.color {
+                BossBarColor::Pink => event.increment = 30,
+                BossBarColor::Blue => return Flow::Cancel,
+                _ => event.x += 10,
+            }
+            Flow::Continue
+        }
+    }
 
     /// Pink, blue and red bars, in that order.
-    pub fn add_bars(game: &mut crate::game::ClientGame<'_>) {
+    fn add_bars(game: &mut crate::game::ClientGame<'_>) {
         for (id, color) in [(1, 0), (2, 1), (3, 2)] {
             let packet = BossEvent {
                 id,
@@ -34,7 +56,19 @@ use sunrise_gameplay_common::game::native_hooks::customize_boss_event_progress::
         }
     }
 
-    #[cfg(test)]
+    /// Each bar background's sprite and top-left corner.
+    fn backgrounds(draws: &[GuiDraw]) -> Vec<(String, i32, i32)> {
+        draws
+            .iter()
+            .filter_map(|draw| match draw {
+                GuiDraw::Sprite { sprite, x, y, .. } if sprite.ends_with("_background") => {
+                    Some((sprite.to_string(), *x, *y))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     #[ignore = "daily"]
     fn an_unconvertible_boss_bar_keeps_vanilla_draws_without_dispatch() {
@@ -45,7 +79,7 @@ use sunrise_gameplay_common::game::native_hooks::customize_boss_event_progress::
         ) {
             return;
         }
-        super::super::super::native_entity_refs::tests::with_client_game(|game| {
+        with_client_game(|game| {
             // Inject a malformed local component without the packet codec. Its UUID has
             // three words instead of the four required by vanilla's UUIDUtil.CODEC.
             let name = Tag::compound([
@@ -58,7 +92,7 @@ use sunrise_gameplay_common::game::native_hooks::customize_boss_event_progress::
                     ]),
                 ),
             ]);
-            game.side.boss_overlay.apply(
+            game.client.boss_overlay.apply(
                 &BossEvent {
                     id: 1,
                     action: BossAction::Add {
@@ -75,7 +109,7 @@ use sunrise_gameplay_common::game::native_hooks::customize_boss_event_progress::
             );
             assert!(matches!(
                 crate::game::client_side::api_values_client::mod_bar_value(
-                    &game.side.boss_overlay.mod_bar(0, 0).unwrap()
+                    &game.client.boss_overlay.mod_bar(0, 0).unwrap()
                 ),
                 Err(TextFormError::Malformed)
             ));
@@ -90,6 +124,57 @@ use sunrise_gameplay_common::game::native_hooks::customize_boss_event_progress::
             with_mods(mods, || {
                 assert_eq!(game.boss_bar_draws(480, 270), vanilla);
                 assert!(seen.lock().unwrap().is_empty());
+            });
+        });
+    }
+
+    /// `CustomizeGuiOverlayEvent.BossEventProgress`: with no mod the bars sit 19 pixels apart from
+    /// y = 12; a mod hears each bar at vanilla's place, and hides one, spaces the next and moves
+    /// another without touching the rest.
+    #[test]
+    #[ignore = "daily"]
+    fn a_client_mod_hides_and_spaces_boss_bars() {
+        let (w, h) = (480, 270);
+        let left = w / 2 - 91;
+        with_client_game(|game| {
+            add_bars(game);
+            assert_eq!(
+                backgrounds(&game.boss_bar_draws(w, h)),
+                [
+                    ("boss_bar/pink_background".to_owned(), left, 12),
+                    ("boss_bar/blue_background".to_owned(), left, 31),
+                    ("boss_bar/red_background".to_owned(), left, 50),
+                ]
+            );
+        });
+        let seen = Seen::default();
+        let mods: mod_api::Mods = vec![ModEntry::new(
+            "rearrange",
+            Box::new(Rearrange(Arc::clone(&seen))),
+        )]
+        .into();
+        with_mods(mods, || {
+            with_client_game(|game| {
+                add_bars(game);
+                assert_eq!(
+                    backgrounds(&game.boss_bar_draws(w, h)),
+                    [
+                        ("boss_bar/pink_background".to_owned(), left, 12),
+                        (
+                            "boss_bar/red_background".to_owned(),
+                            left + 10,
+                            12 + 30 + 19
+                        ),
+                    ]
+                );
+                assert_eq!(
+                    *seen.lock().unwrap(),
+                    [
+                        (1, BossBarColor::Pink, left, 12, 19),
+                        (2, BossBarColor::Blue, left, 42, 19),
+                        (3, BossBarColor::Red, left, 61, 19),
+                    ]
+                );
             });
         });
     }
