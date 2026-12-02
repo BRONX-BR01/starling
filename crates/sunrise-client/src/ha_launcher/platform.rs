@@ -266,17 +266,22 @@ pub fn clipboard_get() -> Option<String> {
     })
 }
 
+/// The app's cache folder. Starling: through the process's activity (`android::with_activity`),
+/// not the launcher's `APP`, which is empty once the game runs: the game's Import Cape and Import
+/// Skin stopped at "Could not access Android's import cache" (#840, #bugs 01/12).
 pub fn cache_dir() -> Option<std::path::PathBuf> {
-    with_context(|env, activity| {
-        let file = env
-            .call_method(activity, "getCacheDir", "()Ljava/io/File;", &[])?
-            .l()?;
-        let path = jni::objects::JString::from(
-            env.call_method(&file, "getAbsolutePath", "()Ljava/lang/String;", &[])?
-                .l()?,
-        );
-        let text: String = env.get_string(&path)?.into();
-        Ok(std::path::PathBuf::from(text))
+    crate::android::with_activity(|env, activity| {
+        env.with_local_frame(8, |env| {
+            let file = env
+                .call_method(activity, "getCacheDir", "()Ljava/io/File;", &[])?
+                .l()?;
+            let path = jni::objects::JString::from(
+                env.call_method(&file, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+                    .l()?,
+            );
+            let text: String = env.get_string(&path)?.into();
+            Ok(std::path::PathBuf::from(text))
+        })
     })
 }
 
