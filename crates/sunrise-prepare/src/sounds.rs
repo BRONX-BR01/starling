@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 /// not know is still used, with a line in the log, since every object copied from it is
 /// checked against its own SHA-1.
 fn launcher_assets(
-    lock: &Lock,
     manifest: &Value,
     files: &artifacts::GameFiles,
     cached_index: &Path,
@@ -49,9 +48,9 @@ fn launcher_assets(
     }
     let bytes = fs::read(&index).map_err(|e| format!("{}: {e}", index.display()))?;
     let checksum = crate::hex(&<sha1::Sha1 as sha1::Digest>::digest(&bytes));
-    if checksum != sha1 && !lock.asset_index_accepted(&checksum) {
+    if checksum != sha1 {
         log(&format!(
-            "{} is an asset index Sunrise does not know yet (sha1 {checksum}); Mojang may have \
+            "{} is not the asset index the version file names (sha1 {checksum}); Mojang may have \
              republished it. Using it: every file is still checked against its own SHA-1.",
             index.display()
         ));
@@ -260,13 +259,8 @@ impl Assets {
         let files = artifacts::game_files(minecraft, &lock.version).with(inputs, &lock.version);
         let manifest = artifacts::import_manifest(&lock, &files)?;
         let target = crate::resources_dir(root, &lock.version, output);
-        let (store, index, bytes) = launcher_assets(
-            &lock,
-            &manifest,
-            &files,
-            &target.join("asset-index.json"),
-            log,
-        )?;
+        let (store, index, bytes) =
+            launcher_assets(&manifest, &files, &target.join("asset-index.json"), log)?;
         let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
         let objects = crate::pyjson::loads(text)?;
         let objects = objects
@@ -382,6 +376,14 @@ fn copy_indexed(
         copies.push((import, destination));
         total += size;
     }
+    // A prepared-data cache otherwise shadows loose assets, even when a previous import updated them.
+    let data = assets.target.join(crate::extras::DATA_FILE);
+    match fs::remove_file(&data) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("{}: {e}", data.display()));
+        }
+        _ => {}
+    }
     // Check the entire set before replacing any placeholders: a missing late face
     // must not leave a mixture of real textures and gray faces in either entry point.
     for (import, destination) in copies {
@@ -494,8 +496,10 @@ mod tests {
                 root.join("research-lock.json"),
                 format!(
                     "{{\"minecraft\": {{\"version\": \"9.9\", \"java_major\": 25, \
-                     \"client_sha1\": \"c\", \"server_sha1\": \"s\", \"manifest_sha1\": \"{}\"}}}}",
-                    sha1_hex(manifest.as_bytes())
+                     \"client_sha1\": \"c\", \"server_sha1\": \"s\", \"manifest_sha1\": \"{}\", \
+                     \"libraries_sha256\": \"{}\"}}}}",
+                    sha1_hex(manifest.as_bytes()),
+                    crate::artifacts::libraries_digest(&crate::pyjson::loads(&manifest).unwrap())
                 ),
             )
             .unwrap();
@@ -619,8 +623,8 @@ mod tests {
     }
 
     /// #1076: the launcher holds an index Mojang republished under the same id, so its SHA-1
-    /// is not the one in the version JSON. A known one is used quietly, an unknown one with a
-    /// line in the log; the sounds come through either way.
+    /// is not the one in the version JSON. It is used with a line in the log; the sounds come
+    /// through.
     #[test]
     fn republished_asset_indexes_still_give_sounds() {
         let f = Fixture::new("republished");
@@ -628,39 +632,25 @@ mod tests {
         let republished = format!("{}\n", fs::read_to_string(&index).unwrap());
         fs::write(&index, &republished).unwrap();
         let checksum = sha1_hex(republished.as_bytes());
-        let lock = f.root.join("research-lock.json");
-        let pinned = fs::read_to_string(&lock).unwrap();
         let sound = f
             .root
             .join(".local/sunrise-client/9.9/assets/minecraft/sounds/dig/stone1.ogg");
-        for known in [true, false] {
-            let accepted = if known { checksum.as_str() } else { "0" };
-            fs::write(
-                &lock,
-                pinned.replace(
-                    "\"manifest_sha1\"",
-                    &format!("\"accepted_asset_index_sha1\": [\"{accepted}\"], \"manifest_sha1\""),
-                ),
-            )
-            .unwrap();
-            let _ = fs::remove_file(&sound);
-            let lines = std::cell::RefCell::new(Vec::new());
-            sounds(&f.root, Some(&f.minecraft), &|l| {
-                lines.borrow_mut().push(l.to_string())
-            })
-            .unwrap();
-            assert_eq!(fs::read(&sound).unwrap(), b"OggS stone");
-            let lines = lines.into_inner();
-            assert_eq!(lines.last().unwrap(), "Sound assets ready: 3 files, 0.0 MB");
-            assert_eq!(lines.len(), if known { 1 } else { 2 }, "{lines:?}");
-            if !known {
-                assert!(
-                    lines[0].contains(&format!("does not know yet (sha1 {checksum})")),
-                    "{}",
-                    lines[0]
-                );
-            }
-        }
+        let lines = std::cell::RefCell::new(Vec::new());
+        sounds(&f.root, Some(&f.minecraft), &|l| {
+            lines.borrow_mut().push(l.to_string())
+        })
+        .unwrap();
+        assert_eq!(fs::read(&sound).unwrap(), b"OggS stone");
+        let lines = lines.into_inner();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].contains(&format!(
+                "not the asset index the version file names (sha1 {checksum})"
+            )),
+            "{}",
+            lines[0]
+        );
+        assert_eq!(lines[1], "Sound assets ready: 3 files, 0.0 MB");
     }
 
     #[test]
@@ -681,6 +671,7 @@ mod tests {
     fn panorama_replaces_jar_placeholders_and_repairs_repeated_preparations() {
         let f = Fixture::new("panorama");
         let target = f.root.join(".local/sunrise-client/9.9");
+        let cache = target.join(crate::extras::DATA_FILE);
         for _ in 0..2 {
             // Full preparation extracts the JAR before importing the asset store.
             for (name, _) in &f.objects[FIRST_FACE..] {
@@ -688,10 +679,12 @@ mod tests {
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(path, b"1x1 gray placeholder").unwrap();
             }
+            fs::write(&cache, b"cache of the original placeholders").unwrap();
             assert_eq!(
                 panorama(&f.root, Some(&f.minecraft), &|_| {}).unwrap(),
                 target
             );
+            assert!(!cache.exists(), "the cache would shadow the imported faces");
             for (name, data) in &f.objects[FIRST_FACE..] {
                 assert_eq!(&fs::read(target.join("assets").join(name)).unwrap(), data);
             }
@@ -1022,7 +1015,7 @@ mod tests {
             )
             .unwrap();
             let (_, count) =
-                crate::extract_client_resources(&jar, &target, Some(&mut assets)).unwrap();
+                crate::extract_resources(&jar, &target, Some(&mut assets), false).unwrap();
             assert_eq!(count, 5);
             optional_imports(Ok(&mut assets), &|_| {});
             assert_eq!(fs::read(&face).unwrap(), PANORAMA[0].as_bytes());

@@ -44,11 +44,23 @@ pub enum PlayerWorldRefusal {
     },
     /// `place_block` of the state already standing there: `setBlock` writes nothing.
     Unchanged,
+    /// The origin or a cell the placement would write directly is held by a carrier transfer.
+    Fenced,
+    /// This placement completes a wither pattern and cannot run inside a Host transaction.
+    InTransaction,
+    /// An `entity_place` listener vetoed `place_block`.
+    Canceled,
+    /// A cell the placement writes no longer holds its tentative state, is unloaded or is fenced.
+    PlacementChanged,
 }
 
 impl crate::NoBackend for PlayerWorldRefusal {
     fn no_backend() -> Self {
         Self::Stale
+    }
+
+    fn wrong_side() -> Self {
+        Self::Client
     }
 }
 

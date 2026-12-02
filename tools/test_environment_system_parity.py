@@ -6,10 +6,12 @@ import json
 import random
 import struct
 
-try:
-    from . import lab, oracle_harness as harness
-except ImportError:
-    import lab, oracle_harness as harness
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, oracle_harness as harness
 
 # Biomes with modifiers, so the mix and the weather blend modified values, not only plain ones.
 SYNTHETIC = {
@@ -37,7 +39,7 @@ def f32(x):
 
 
 def cases(build):
-    data_root = lab.LOCAL / 'sunrise-client/26.3/data/minecraft'
+    data_root = lab.RESOURCES / 'data/minecraft'
     data = {}
     for path in sorted((data_root / 'worldgen/biome').glob('*.json')):
         data['biome:' + path.stem] = json.loads(path.read_text()).get('attributes', {})

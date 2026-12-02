@@ -28,8 +28,8 @@ Duration and bar reads need an engine backend and return `None` for an unknown i
 
 `ItemResource::tooltip(client, advanced, creative)` returns styled text and line colours
 for overlays that need the ordinary inventory tooltip. It uses the client's current viewer
-and the requested flags. The base lines do not call mod listeners or lay out a tooltip, so
-calling this from a tooltip listener does not dispatch that listener again.
+and the requested flags. Queries include mod edits, except during item tooltip line construction,
+when they return base lines. A query never gathers images or lays out or draws a tooltip.
 
 `ItemResource::enchant_randomly(server, level, power, pool)` rolls from the specified
 enchantment tag with the active server level's random source and the stack's effective
@@ -48,6 +48,14 @@ including damage-resistant component overrides, removals and damage type tags. I
 calculate the wearer's protection.
 `attack_damage_bonus(host, attacker, target, base_damage)` previews enchantment and item bonuses
 with a cloned RNG snapshot. A read never consumes world RNG; a later attack may roll differently.
+`modify_knockback(host, victim, damage_type, direct, causing, base)` is
+`EnchantmentHelper.modifyKnockback`: `base` after the stack's `minecraft:knockback` effects, with
+the damage source built as `EntityRef::hurt` builds it from a type id and its two entities. As in
+vanilla, requirements are checked on the level's random and values applied on the victim's own;
+the read runs on a copy of each, so neither stream moves, and it never equips the stack. The
+victim's, attacker's and direct entity's fall distance and flying state are read as an attack
+reads them. It is server only: a client, a stale victim, an unknown item, an unregistered damage
+type, or a victim, `direct` or `causing` in another level than the one in place returns `None`.
 `hurt_and_break` remains the durability write."#]
     fn item_components_note4();
 }

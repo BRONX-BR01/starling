@@ -7,7 +7,6 @@ use super::{
     update::{HORIZONTAL, above, below, rel},
 };
 use crate::{fluid::FluidKind, registry::BlockStateId};
-use std::rc::Rc;
 use std::sync::Arc;
 use sunrise_core::{
     geometry::Direction,
@@ -73,6 +72,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                         self.emit(LevelEvent::Sound {
                             pos,
                             sound: "minecraft:block.composter.ready".into(),
+                            source: None,
                             volume: 1.0,
                             pitch: 1.0,
                         });
@@ -284,6 +284,11 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     /// `BlockState.randomTick` followed by the fluid's random tick.
     pub fn random_tick_at(&mut self, pos: BlockPos) {
         let state = self.state(pos);
+        self.random_tick_at_state(pos, state);
+    }
+
+    /// [`Self::random_tick_at`] with the caller's already-read block state at `pos`.
+    pub fn random_tick_at_state(&mut self, pos: BlockPos, state: BlockStateId) {
         sunrise_threads::work::set_block(self.b.block(state).0);
         if self.b.is_randomly_ticking(state) {
             let (mut current, mut handled) = (state, false);
@@ -540,8 +545,8 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     }
     fn leaves_update_distance(&self, state: BlockStateId, pos: BlockPos) -> BlockStateId {
         let mut distance = 7;
-        for direction in Direction::ALL {
-            distance = distance.min(self.leaf_distance_at(self.rel_state(pos, direction)) + 1);
+        for neighbour in self.level.cardinal_blocks(pos) {
+            distance = distance.min(self.leaf_distance_at(neighbour) + 1);
             if distance == 1 {
                 break;
             }
@@ -605,6 +610,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         self.emit(LevelEvent::Sound {
             pos,
             sound: "minecraft:block.big_dripleaf.tilt_down".into(),
+            source: None,
             volume: 1.0,
             pitch,
         });
@@ -1567,7 +1573,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             self.level_event(1034, pos, 0);
         }
     }
-    /// `ServerLevel.tickPrecipitation` at a column whose top (motion-blocking
+    /// The effects of `ServerLevel.tickPrecipitation` at a column whose top (motion-blocking
     /// heightmap) position and biome answers are supplied by the caller.
     pub(crate) fn precipitation_tick(&mut self, info: Precipitation) {
         let b = self.b;
@@ -1695,74 +1701,10 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let chance = (older + 1) as f32 / (older + same + 1) as f32;
         let modifier = if own == 0 { 0.75 } else { 1.0 };
         if self.random().next_float() < chance * chance * modifier
-            && let Some(next) = self.copper_next(state)
+            && let Some(next) = b.weathering_next(state)
         {
             self.set_block_and_update(pos, next);
         }
-    }
-    /// `WeatheringCopper.getNext`: the world's `neoforge:oxidizables` value
-    /// (`DataMapHooks.getNextOxidizedStage`), else by registry naming.
-    pub(crate) fn copper_next(&self, state: BlockStateId) -> Option<BlockStateId> {
-        let b = self.b;
-        let name = &*b.table.info(b.block(state)).name;
-        if let Some(next) = b.read_block_maps(|maps| {
-            maps.next_oxidation(name)
-                .and_then(|n| b.table.block_by_name(n))
-        }) {
-            return Some(b.table.with_properties_of(next, state));
-        }
-        let path = name.strip_prefix("minecraft:")?;
-        let next = if path == "copper_block" {
-            "exposed_copper".to_owned()
-        } else if let Some(rest) = path.strip_prefix("exposed_") {
-            format!("weathered_{rest}")
-        } else if let Some(rest) = path.strip_prefix("weathered_") {
-            format!("oxidized_{rest}")
-        } else if path.starts_with("oxidized_") || path.starts_with("waxed_") {
-            return None;
-        } else {
-            format!("exposed_{path}")
-        };
-        let block = b.table.block_by_name(&format!("minecraft:{next}"))?;
-        Some(b.table.with_properties_of(block, state))
-    }
-    /// `WeatheringCopper.getPrevious` (and `getFirst` by repeating it) by
-    /// registry naming: the block one oxidation step back.
-    fn copper_previous_name(path: &str) -> Option<String> {
-        if let Some(rest) = path.strip_prefix("oxidized_") {
-            Some(format!("weathered_{rest}"))
-        } else if let Some(rest) = path.strip_prefix("weathered_") {
-            Some(format!("exposed_{rest}"))
-        } else {
-            path.strip_prefix("exposed_").map(|rest| {
-                if rest == "copper" {
-                    "copper_block".to_owned()
-                } else {
-                    rest.to_owned()
-                }
-            })
-        }
-    }
-    /// One oxidation step back, or all of them: the world's
-    /// `neoforge:oxidizables` inverse (`DataMapHooks.getPreviousOxidizedStage`)
-    /// first, else by registry naming.
-    fn copper_stepped(&self, state: BlockStateId, all_the_way: bool) -> Option<BlockStateId> {
-        let b = self.b;
-        let previous = |name: &str| -> Option<String> {
-            b.read_block_maps(|maps| maps.previous_oxidation(name).map(str::to_owned))
-                .or_else(|| {
-                    let path = Self::copper_previous_name(name.strip_prefix("minecraft:")?)?;
-                    Some(format!("minecraft:{path}"))
-                })
-        };
-        let start: &str = &b.table.info(b.block(state)).name;
-        let name = if all_the_way {
-            first_stage(start, previous)?
-        } else {
-            previous(start)?
-        };
-        let block = b.table.block_by_name(&name)?;
-        Some(b.table.with_properties_of(block, state))
     }
     /// `LightningBolt.clearCopperOnLightningStrike`: the struck copper goes
     /// back to unoxidized, then 3 to 5 random walks of up to 8 steps each
@@ -1778,7 +1720,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         if !(weathering || waxed) {
             return;
         }
-        if weathering && let Some(first) = self.copper_stepped(state, true) {
+        if weathering && let Some(first) = b.first_weathering_stage(state) {
             self.set_block_and_update(struck, first);
         }
         for _ in 0..self.rand_int(3) + 3 {
@@ -1796,7 +1738,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     if b.data(state)
                         .implements(super::classes::Interface::WeatheringCopper)
                     {
-                        if let Some(previous) = self.copper_stepped(state, false) {
+                        if let Some(previous) = b.weathering_previous(state) {
                             self.set_block_and_update(candidate, previous);
                         }
                         self.level_event(3002, candidate, -1);
@@ -1850,6 +1792,79 @@ pub struct Precipitation {
 }
 
 impl Behaviours {
+    /// `WeatheringCopper.getAge`, in vanilla weather-state order. No age for
+    /// a block that does not implement WeatheringCopper, including waxed variants.
+    pub fn weathering_age(&self, state: BlockStateId) -> Option<u8> {
+        let data = self.data(state);
+        data.implements(super::classes::Interface::WeatheringCopper)
+            .then_some(data.weather)
+    }
+
+    /// `WeatheringCopper.getNext`: the world's `neoforge:oxidizables` mapping
+    /// first; otherwise the next vanilla stage, with shared properties copied.
+    pub fn weathering_next(&self, state: BlockStateId) -> Option<BlockStateId> {
+        if let Some(next) = self.mapped(state, super::BlockMaps::next_oxidation) {
+            return Some(next);
+        }
+        self.weathering_age(state)?;
+        let path = self.table.name(state).strip_prefix("minecraft:")?;
+        let next = if path == "copper_block" {
+            "exposed_copper".to_owned()
+        } else if let Some(rest) = path.strip_prefix("exposed_") {
+            format!("weathered_{rest}")
+        } else if let Some(rest) = path.strip_prefix("weathered_") {
+            format!("oxidized_{rest}")
+        } else if path.starts_with("oxidized_") || path.starts_with("waxed_") {
+            return None;
+        } else {
+            format!("exposed_{path}")
+        };
+        let block = self.table.block_by_name(&format!("minecraft:{next}"))?;
+        Some(self.table.with_properties_of(block, state))
+    }
+
+    /// `WeatheringCopper.getPrevious`: the world's `neoforge:oxidizables`
+    /// inverse first; otherwise the previous vanilla stage, with shared properties copied.
+    pub fn weathering_previous(&self, state: BlockStateId) -> Option<BlockStateId> {
+        let name = self.weathering_previous_name(self.table.name(state))?;
+        let block = self.table.block_by_name(&name)?;
+        Some(self.table.with_properties_of(block, state))
+    }
+
+    fn weathering_previous_name(&self, name: &str) -> Option<String> {
+        if let Some(mapped) =
+            self.read_block_maps(|maps| maps.previous_oxidation(name).map(str::to_owned))
+        {
+            return Some(mapped);
+        }
+        let path = name.strip_prefix("minecraft:")?;
+        let data = self.block_data(self.table.block_by_name(name)?);
+        if !data.implements(super::classes::Interface::WeatheringCopper) {
+            return None;
+        }
+        let previous = if let Some(rest) = path.strip_prefix("oxidized_") {
+            format!("weathered_{rest}")
+        } else if let Some(rest) = path.strip_prefix("weathered_") {
+            format!("exposed_{rest}")
+        } else {
+            let rest = path.strip_prefix("exposed_")?;
+            if rest == "copper" {
+                "copper_block".to_owned()
+            } else {
+                rest.to_owned()
+            }
+        };
+        Some(format!("minecraft:{previous}"))
+    }
+
+    fn first_weathering_stage(&self, state: BlockStateId) -> Option<BlockStateId> {
+        let name = first_stage(self.table.name(state), |name| {
+            self.weathering_previous_name(name)
+        })?;
+        let block = self.table.block_by_name(&name)?;
+        Some(self.table.with_properties_of(block, state))
+    }
+
     /// Run due scheduled ticks for the level's current game time, in vanilla
     /// order: block ticks then fluid ticks (65536 each at most).
     pub fn tick_scheduled<L: LevelAccess + ?Sized>(&self, level: &mut L, ticks: &mut Ticks) {
@@ -1962,28 +1977,37 @@ impl Behaviours {
     /// is the minimum Y of the lowest such section from `min_y` up, as the
     /// chunk is now: vanilla asks as it reaches each section, so the ticks of
     /// the sections below count.
-    pub fn tick_chunk_random<L: LevelAccess + ?Sized>(
+    pub fn tick_chunk_random<L: LevelAccess>(
         &self,
         level: &mut L,
         ticks: &mut Ticks,
         chunk: ChunkPos,
         mut next_ticking: impl FnMut(&mut L, i32) -> Option<i32>,
     ) {
-        self.tick_chunk_random_masked(level, ticks, chunk, |level, from| {
-            next_ticking(level, from).map(|min_y| (min_y, RandomTickMaskUpdate::Replace(None)))
-        });
+        let speed = level.game_rules().random_tick_speed;
+        if speed <= 0 {
+            return;
+        }
+        let (min_x, min_z) = (chunk.x * 16, chunk.z * 16);
+        self.tick_chunk_precipitation(level, ticks, chunk);
+        let mut from = level.min_y();
+        while let Some(min_y) = next_ticking(level, from) {
+            if min_y >= level.max_y() {
+                break;
+            }
+            for _ in 0..speed {
+                let pos = ticks.block_random_pos(min_x, min_y, min_z, 15);
+                self.sim(level, ticks).random_tick_at(pos);
+            }
+            from = min_y + 16;
+        }
     }
-    /// [`Self::tick_chunk_random`], where `next_ticking` may also give the
-    /// section's [`RandomTickMask`]: a drawn position outside it is not read,
-    /// as its random tick would do nothing. The draws are the same. After a
-    /// position that did tick, the section is asked for again (its blocks may
-    /// have changed): a mask is only trusted for the blocks as they are.
-    pub fn tick_chunk_random_masked<L: LevelAccess + ?Sized>(
+    /// `ServerLevel.tickChunk` precipitation draws (before section random ticks).
+    pub fn tick_chunk_precipitation<L: LevelAccess>(
         &self,
         level: &mut L,
         ticks: &mut Ticks,
         chunk: ChunkPos,
-        mut next_ticking: impl FnMut(&mut L, i32) -> Option<(i32, RandomTickMaskUpdate)>,
     ) {
         let speed = level.game_rules().random_tick_speed;
         if speed <= 0 {
@@ -1994,44 +2018,12 @@ impl Behaviours {
         for _ in 0..speed {
             if level.random().next_int_bound(48).unwrap_or(1) == 0 {
                 let pos = ticks.block_random_pos(min_x, 0, min_z, 15);
-                if let Some(info) = level.precipitation(pos) {
-                    self.sim(level, ticks).precipitation_tick(info);
-                }
+                self.tick_precipitation(level, ticks, pos);
             }
-        }
-        let mut from = level.min_y();
-        let mut mask = None;
-        while let Some((min_y, update)) = next_ticking(level, from) {
-            if min_y >= level.max_y() {
-                break;
-            }
-            if let RandomTickMaskUpdate::Replace(next) = update {
-                mask = next;
-            }
-            for _ in 0..speed {
-                let pos = ticks.block_random_pos(min_x, min_y, min_z, 15);
-                if mask.as_ref().is_none_or(|m| m.may_tick(pos)) {
-                    self.sim(level, ticks).random_tick_at(pos);
-                    // The same section as it is now; one that stopped
-                    // ticking still gets the rest of its draws, unfiltered.
-                    if let Some((y, update)) = next_ticking(level, min_y) {
-                        if y == min_y {
-                            if let RandomTickMaskUpdate::Replace(next) = update {
-                                mask = next;
-                            }
-                        } else {
-                            mask = None;
-                        }
-                    } else {
-                        mask = None;
-                    }
-                }
-            }
-            from = min_y + 16;
         }
     }
-    /// Whether a random tick at a block of `state` can do anything: what
-    /// [`Self::tick_chunk_random_masked`]'s masks hold. `random_tick_at`
+    /// Whether a random tick at a block of `state` can do anything: what a
+    /// [`RandomTickMask`] holds. `random_tick_at`
     /// ticks a randomly ticking block, then lava's fluid.
     pub fn random_tick_candidate(&self, state: BlockStateId) -> bool {
         self.facts(state).random_tick_candidate()
@@ -2049,6 +2041,16 @@ impl Behaviours {
         pos: BlockPos,
     ) {
         self.sim(level, ticks).random_tick_at(pos);
+    }
+    /// [`Self::random_tick`] with the caller's already-read block state at `pos`.
+    pub fn random_tick_state<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        pos: BlockPos,
+        state: BlockStateId,
+    ) {
+        self.sim(level, ticks).random_tick_at_state(pos, state);
     }
     /// `LightningBolt.clearCopperOnLightningStrike` for the block at `struck`.
     pub fn lightning_clear_copper<L: LevelAccess + ?Sized>(
@@ -2092,15 +2094,6 @@ impl Behaviours {
     ) {
         self.sim(level, ticks).fluid_tick(pos);
     }
-}
-
-/// How [`Behaviours::tick_chunk_random_masked`] should update the current
-/// section mask. `Keep` reuses the mask already held by the tick loop, so a
-/// callback can answer repeated asks without cloning its `Rc`.
-#[derive(Debug)]
-pub enum RandomTickMaskUpdate {
-    Keep,
-    Replace(Option<Rc<RandomTickMask>>),
 }
 
 /// Which of a section's 4,096 blocks a random tick can do anything for

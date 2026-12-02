@@ -186,10 +186,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     } else {
                         data.gate_close[super::data::GateSoundSite::Use as usize].clone()
                     };
-                    let pitch = self.random().next_float() * 0.1 + 0.9;
-                    if let Some(sound) = sound {
-                        self.sound(pos, &sound, 1.0, pitch);
-                    }
+                    self.fence_gate_sound(pos, sound);
                     self.game_event(
                         pos,
                         if opens {
@@ -231,6 +228,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     self.emit(LevelEvent::Sound {
                         pos,
                         sound: "minecraft:block.comparator.click".into(),
+                        source: None,
                         volume: 0.3,
                         pitch,
                     });
@@ -321,6 +319,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     self.emit(LevelEvent::Sound {
                         pos,
                         sound: "minecraft:block.cave_vines.pick_berries".into(),
+                        source: None,
                         volume: 1.0,
                         pitch,
                     });
@@ -342,6 +341,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     self.emit(LevelEvent::Sound {
                         pos,
                         sound: "minecraft:block.sweet_berry_bush.pick_berries".into(),
+                        source: None,
                         volume: 1.0,
                         pitch,
                     });
@@ -571,6 +571,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         self.emit(LevelEvent::Sound {
             pos,
             sound: "minecraft:block.composter.empty".into(),
+            source: None,
             volume: 1.0,
             pitch: 1.0,
         });
@@ -759,8 +760,21 @@ impl Behaviours {
             sim.note_play(pos, state, true);
             return true;
         }
-        if chain.contains(&Class::RedStoneOre) && !self.table.bool(state, self.props.lit) {
-            sim.set_block_and_update(pos, self.table.set_bool(state, self.props.lit, true));
+        if chain.contains(&Class::RedStoneOre) {
+            // RedStoneOreBlock.interact: spawnParticles first, lit or not. A server level's
+            // addParticle sends nothing, but every face (Direction.values() order) whose
+            // neighbour is not isSolidRender still draws the dust's two in-face offsets from
+            // the level random. The client's own dust is the game's (`redstone_ore_particles`).
+            for d in Direction::ALL {
+                let [dx, dy, dz] = d.normal();
+                if !self.solid_render(sim.state(pos.offset(dx, dy, dz))) {
+                    sim.random().next_float();
+                    sim.random().next_float();
+                }
+            }
+            if !self.table.bool(state, self.props.lit) {
+                sim.set_block_and_update(pos, self.table.set_bool(state, self.props.lit, true));
+            }
         }
         false
     }
@@ -834,10 +848,7 @@ impl Behaviours {
         };
         let mut sim = self.sim(level, ticks);
         sim.set_block_and_update(pos, self.table.set_bool(state, self.props.open, !open));
-        let pitch = sim.random().next_float() * 0.1 + 0.9;
-        if let Some(sound) = sound {
-            sim.sound(pos, &sound, 1.0, pitch);
-        }
+        sim.fence_gate_sound(pos, sound);
         sim.game_event_state(
             pos,
             if open {

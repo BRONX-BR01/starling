@@ -15,8 +15,8 @@ use std::collections::BTreeSet;
 use crate::config::{self, Config};
 use crate::custom::Custom;
 use crate::{
-    ComputeProgram, eval_condition, preprocess, translate_composite, translate_compute,
-    translate_gbuffers, translate_shadow,
+    ComputeProgram, eval_condition, preprocess, translate_composite, translate_gbuffers,
+    translate_shadow,
 };
 use crate::{GbuffersInputs, Macros, Pack, Preprocessed, Program, Properties, Target};
 
@@ -238,6 +238,202 @@ const GROUPS: [(Group, &str); 6] = [
     (Group::Final, "final"),
 ];
 
+/// The path of program `name`'s `ext` stage in `folder` (`""`: the base folder): how the loader
+/// and the identity scan (`identity::asked`) name a stage file, whose presence both test with
+/// `Pack::exists`.
+pub(crate) fn stage_path(folder: &str, name: &str, ext: &str) -> String {
+    match folder {
+        "" => format!("{name}.{ext}"),
+        f => format!("{f}/{name}.{ext}"),
+    }
+}
+
+/// How `Loader::load` reads a program, by the stage files there are (`has` tells whether a path
+/// is there, as `Pack::exists` does); whether `program.<name>.enabled` turns it off is the
+/// loader's to look at. The loader takes its course from here, and the identity scan the stages
+/// it reads (`program_stages`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProgramRead {
+    /// Nothing: no vertex or fragment stage, in a group with no compute programs alone.
+    Nothing,
+    /// Its compute programs alone (`compute_paths`): a `setup` program, or one of a
+    /// composite-style group without both its vertex and fragment stages.
+    Compute,
+    /// Skipped unread for its tessellation stage.
+    Tessellated,
+    /// Skipped unread for a geometry stage where the pass reads no geometry.
+    NoGeometry,
+    /// Its vertex, geometry and fragment stages.
+    Geometry,
+    /// Its vertex and fragment stages, then its compute programs in a composite-style group or
+    /// `final` (`computes_after_drawing`).
+    Drawn,
+}
+
+/// The groups whose programs may be compute programs alone.
+fn compute_only(group: Group) -> bool {
+    matches!(
+        group,
+        Group::Setup
+            | Group::Begin
+            | Group::Prepare
+            | Group::Deferred
+            | Group::Composite
+            | Group::ShadowComp
+    )
+}
+
+/// The groups whose drawn programs also run their compute programs.
+fn computes_after_drawing(group: Group) -> bool {
+    compute_only(group) || group == Group::Final
+}
+
+/// How `Loader::load` reads program `name` of `group` in `folder` (`ProgramRead`), `geometry`
+/// whether the pass reads a geometry stage (the shadow pass, with the renderer's geometry inputs).
+pub(crate) fn program_read(
+    has: impl Fn(&str) -> bool,
+    folder: &str,
+    name: &str,
+    group: Group,
+    geometry: bool,
+) -> ProgramRead {
+    let has = |ext: &str| has(&stage_path(folder, name, ext));
+    if group == Group::Setup || !has("fsh") || !has("vsh") {
+        return if compute_only(group) {
+            ProgramRead::Compute
+        } else {
+            ProgramRead::Nothing
+        };
+    }
+    if has("tcs") || has("tes") {
+        ProgramRead::Tessellated
+    } else if has("gsh") && !geometry {
+        ProgramRead::NoGeometry
+    } else if has("gsh") {
+        ProgramRead::Geometry
+    } else {
+        ProgramRead::Drawn
+    }
+}
+
+/// The compute stages `Loader::compute` reads for program `name` in `folder`: `<name>.csh` and
+/// `<name>_a.csh` to `<name>_z.csh`, those `has` finds.
+pub(crate) fn compute_paths(
+    has: impl Fn(&str) -> bool,
+    folder: &str,
+    name: &str,
+) -> Vec<(String, String)> {
+    let names = std::iter::once(name.to_owned()).chain(('a'..='z').map(|c| format!("{name}_{c}")));
+    names
+        .map(|n| {
+            let path = stage_path(folder, &n, "csh");
+            (n, path)
+        })
+        .filter(|(_, path)| has(path))
+        .collect()
+}
+
+/// The stage files `load_post` may read in `folder`, as paths in the pack, sorted: for each
+/// program it loads (the composite-style groups and their numbered programs, `final`,
+/// `shadowcomp` and its numbered programs, the gbuffers programs and their fallbacks, the
+/// shadow programs and the programs mods request, `mod_programs`), the stages `program_read`
+/// and `compute_paths` give, as `Loader::load` reads them; and for the shadow programs and
+/// `shadowcomp`, also the fragment stage `Loader::read_formats` reads when the shadow pass is
+/// off. Files are found as `Pack::exists` finds them (`Pack::files_in`). What depends on the
+/// pack's code or settings is not looked at, so every stage the loader may read is listed:
+/// whether `program.<name>.enabled` turns a program off, whether the shadow pass runs and with
+/// geometry inputs, which program of a fallback list draws, and whether a drawn program
+/// translates before its compute programs are read.
+pub fn program_stages(pack: &Pack, folder: &str, mod_programs: &[String]) -> Vec<String> {
+    let files: std::collections::HashSet<String> = (pack.files_in(folder).into_iter())
+        .map(|f| match folder {
+            "" => f,
+            d => format!("{d}/{f}"),
+        })
+        .collect();
+    let has = |path: &str| files.contains(path);
+    let numbered = |group: Group, base: &'static str| {
+        std::iter::once(base.to_owned())
+            .chain((1..=99).map(move |n| format!("{base}{n}")))
+            .map(move |name| (name, group))
+    };
+    let composite = (GROUPS.iter())
+        .flat_map(|&(group, base)| match group {
+            Group::Final => vec![(base.to_owned(), group)],
+            _ => numbered(group, base).collect(),
+        })
+        .chain(numbered(Group::ShadowComp, "shadowcomp"));
+    let gbuffers = (GBUFFERS.iter().flat_map(|list| list.iter()))
+        .filter(|name| !SHADOW_PROGRAMS.contains(name))
+        .map(|name| ((*name).to_owned(), Group::Gbuffers))
+        .chain(
+            mod_programs
+                .iter()
+                .map(|name| (name.clone(), Group::Gbuffers)),
+        );
+    let shadow = SHADOW_PROGRAMS.map(|name| (name.to_owned(), Group::Shadow));
+    let mut stages = Vec::new();
+    for (name, group) in composite.chain(gbuffers).chain(shadow) {
+        let path = |ext: &str| stage_path(folder, &name, ext);
+        let compute = || {
+            compute_paths(has, folder, &name)
+                .into_iter()
+                .map(|(_, p)| p)
+        };
+        match program_read(has, folder, &name, group, group == Group::Shadow) {
+            ProgramRead::Compute => stages.extend(compute()),
+            ProgramRead::Drawn => {
+                stages.extend([path("vsh"), path("fsh")]);
+                if computes_after_drawing(group) {
+                    stages.extend(compute());
+                }
+            }
+            ProgramRead::Geometry => stages.extend([path("vsh"), path("gsh"), path("fsh")]),
+            ProgramRead::Nothing | ProgramRead::Tessellated | ProgramRead::NoGeometry => {}
+        }
+        // `read_formats`, with the shadow pass off.
+        let formats = matches!(group, Group::Shadow | Group::ShadowComp);
+        if formats && has(&path("vsh")) && has(&path("fsh")) {
+            stages.push(path("fsh"));
+        }
+    }
+    stages.sort();
+    stages.dedup();
+    stages
+}
+
+/// The gbuffers and shadow programs, each list a program and the ones it falls back to.
+const GBUFFERS: [&[&str]; 18] = [
+    &WATER,
+    &TERRAIN,
+    &TERRAIN_SOLID,
+    &TERRAIN_CUTOUT,
+    &LINES,
+    &SKY,
+    &SKY_TEXTURED,
+    &ENTITIES,
+    &BLOCK,
+    &CLOUDS,
+    &HAND,
+    &HAND_WATER,
+    &WEATHER,
+    &ENTITIES_TRANSLUCENT,
+    &BEACON_BEAM,
+    &PARTICLES,
+    &DRAWN_ALONE,
+    &SHADOW_PROGRAMS,
+];
+
+/// The gbuffers programs with no fallback.
+const DRAWN_ALONE: [&str; 3] = [
+    "gbuffers_damagedblock",
+    "gbuffers_block_translucent",
+    "gbuffers_particles_translucent",
+];
+
+/// The shadow pass's programs (2.5).
+const SHADOW_PROGRAMS: [&str; 4] = ["shadow", "shadow_water", "shadow_entities", "shadow_block"];
+
 /// The stars' blend: added to the sky, their own alpha replacing the buffer's, as vanilla draws
 /// them (`RenderPipelines.STARS`, `BlendFunction.OVERLAY`). Iris 1.11.7 drew them so with a probe
 /// pack of ours (#10490): colour 0.25 × 0.5 over the disc's 1.0 read 1.125, alpha 0.5.
@@ -310,6 +506,54 @@ impl BufferSize {
 
     /// The largest side a buffer may have, the size every device takes for a 2D texture.
     pub const MAX: u32 = 8192;
+}
+
+/// `indirect.<pass>` (spec 3.2): the compute shader `<pass>` takes its work-group counts, three
+/// `uint`s, from storage buffer `buffer` at byte `offset`, as written there when it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Indirect {
+    pub buffer: u32,
+    pub offset: u32,
+}
+
+impl Indirect {
+    /// The bytes the three counts take.
+    pub const BYTES: u64 = 12;
+
+    /// `value` (`<buffer> <byte offset>`) against the pack's `objects`: an error names what is
+    /// wrong with it. A buffer of fixed size must hold the three counts at `offset`; one sized
+    /// by the render size is checked as each frame runs (decision D-10).
+    fn parse(
+        value: &str,
+        objects: &std::collections::BTreeMap<u32, BufferObject>,
+    ) -> Result<Self, String> {
+        let words: Vec<&str> = value.split_whitespace().collect();
+        let [buffer, offset] = words[..] else {
+            return Err("not a buffer object and a byte offset".to_owned());
+        };
+        let (Ok(buffer), Ok(offset)) = (buffer.parse::<u32>(), offset.parse::<u32>()) else {
+            return Err("not a buffer object and a byte offset".to_owned());
+        };
+        let Some(object) = objects.get(&buffer) else {
+            return Err(format!("`bufferObject.{buffer}` is not declared"));
+        };
+        // The counts are 4-byte words, and wgpu reads an indirect dispatch at a multiple of 4.
+        if offset % 4 != 0 {
+            return Err(format!("byte offset {offset} is not a multiple of 4"));
+        }
+        let fixed = match object {
+            BufferObject::Bytes(bytes) | BufferObject::File { bytes, .. } => Some(*bytes),
+            BufferObject::PerPixel { .. } => None,
+        };
+        if let Some(bytes) = fixed
+            && u64::from(offset) + Self::BYTES > bytes
+        {
+            return Err(format!(
+                "the three counts at byte {offset} end past `bufferObject.{buffer}`'s {bytes} bytes"
+            ));
+        }
+        Ok(Self { buffer, offset })
+    }
 }
 
 /// `bufferObject.<n>`: an SSBO's size in bytes, or bytes per pixel of the render size scaled.
@@ -451,6 +695,45 @@ impl CustomImage {
     }
 }
 
+/// `sky`, `stars`, `sun` and `moon` (3.2): which parts of the vanilla sky draw, whether the
+/// pack's `gbuffers_skybasic` and `gbuffers_skytextured` or the game draws them. Each is on unless
+/// its key is `false`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkySwitches {
+    /// The sky disc, the sunset fan and the void disc (`sky`).
+    pub sky: bool,
+    pub stars: bool,
+    pub sun: bool,
+    pub moon: bool,
+}
+
+impl Default for SkySwitches {
+    fn default() -> Self {
+        Self {
+            sky: true,
+            stars: true,
+            sun: true,
+            moon: true,
+        }
+    }
+}
+
+impl SkySwitches {
+    fn parse(properties: &Properties) -> Self {
+        Self {
+            sky: on_unless_false(properties, "sky"),
+            stars: on_unless_false(properties, "stars"),
+            sun: on_unless_false(properties, "sun"),
+            moon: on_unless_false(properties, "moon"),
+        }
+    }
+}
+
+/// A boolean key that is on by default: only `false` turns it off.
+fn on_unless_false(properties: &Properties, key: &str) -> bool {
+    properties.get(key).is_none_or(|v| v.trim() != "false")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ShadowCulling {
     On,
@@ -516,6 +799,8 @@ pub struct Post {
     pub hand_water: Option<PostProgram>,
     /// `clouds=off`: no clouds at all, neither the game's nor the pack's program for them.
     pub clouds_off: bool,
+    /// `sky`, `stars`, `sun` and `moon`: the parts of the vanilla sky left out.
+    pub sky_switches: SkySwitches,
     /// Some program reads a shadow buffer, or `shadow.enabled=true`: the shadow pass runs (2.5).
     pub shadow_pass: bool,
     /// When it runs: what draws solid and cutout terrain from the light (`shadow`), and
@@ -538,6 +823,10 @@ pub struct Post {
     pub shadow_only_lit_blocks: bool,
     /// `shadowcomp`..`shadowcomp99`, after the shadow pass (2.1).
     pub shadow_comp: Vec<PostProgram>,
+    /// Mod-declared render pipelines resolved against this pack (`GameInputs::mod_programs`),
+    /// in request order. `program: None` means no candidate in the pipeline's fallback chain
+    /// existed or translated cleanly, so the pipeline falls back to its own shader.
+    pub mod_programs: Vec<ModPackProgram>,
     /// Translucent entities draw after deferred (`separateEntityDraws`, 3.2).
     pub translucent_late: bool,
     /// Particles draw after deferred (`particles.ordering`, `particles.before.deferred`, 3.2).
@@ -561,12 +850,16 @@ pub struct Post {
     pub config: Config,
     /// Programs skipped and why, as `program: message` or `file:line: message`.
     pub notes: Vec<String>,
+    /// Sunrise's HDR extension as this pack was served it (`GameInputs::hdr`): its `final`,
+    /// or the colortex0 copy that stands for it, writes linear light, and who owns the tone
+    /// curve. `None`: not served, the picture is the pack's as on any loader.
+    pub hdr: Option<crate::Tonemap>,
 }
 
 impl Post {
     /// Every program that loaded: the passes', what draws the game's geometry, the shadow
-    /// pass's and its composites.
-    fn every_program(&self) -> impl Iterator<Item = &PostProgram> {
+    /// pass's and its composites, and bound mod pipeline programs.
+    pub fn every_program(&self) -> impl Iterator<Item = &PostProgram> {
         let draws = [
             &self.terrain,
             &self.terrain_cutout,
@@ -579,12 +872,16 @@ impl Post {
             &self.entities_translucent,
             &self.particles,
             &self.particles_translucent,
+            &self.beacon_beam,
             &self.damaged_block,
             &self.clouds,
+            &self.lines,
             &self.weather,
             &self.hand,
+            &self.hand_water,
             &self.shadow,
             &self.shadow_water,
+            &self.shadow_water_plain,
             &self.shadow_entities,
             &self.shadow_block,
         ];
@@ -592,6 +889,7 @@ impl Post {
             .iter()
             .chain(draws.into_iter().flatten())
             .chain(&self.shadow_comp)
+            .chain(self.mod_programs.iter().filter_map(|m| m.program.as_ref()))
     }
 
     /// The fewest bytes each storage buffer (`bufferObject.<n>`, set 4) needs for every stage
@@ -665,6 +963,50 @@ pub fn dimension_folder_named(pack: &Pack, id: &str, legacy_id: i32) -> String {
     }
 }
 
+/// The stage interface limits to translate with where there is no device: core shaders, which
+/// load with the resource packs, before and apart from any device, and the shader fuzzer. It is
+/// no device's own limit but the largest that wgpu-hal 30's backends give for real devices: a
+/// bound on the translation's work, while pipeline creation still applies the device's own limit.
+/// - Inter-stage variables: D3D12 31 (`D3D12_VS_OUTPUT_REGISTER_COUNT - 1`,
+///   `dx12/adapter.rs:933`); Metal 31 or 30 (`metal/adapter.rs:989`); Vulkan
+///   `min(maxVertexOutputComponents, maxFragmentInputComponents) / 4 - 1`
+///   (`vulkan/adapter.rs:1731`), 31 for Mesa 26.3 RADV's 128; GLES `MAX_VARYING_COMPONENTS / 4`
+///   (`gles/adapter.rs:856`), 32 for Mesa 26.3 radeonsi's 128. The largest: 32.
+/// - Vertex attributes: D3D12 30 (`dx12/adapter.rs:928`); Metal 31 (`metal/adapter.rs:1441`);
+///   Vulkan `maxVertexInputAttributes` (`vulkan/adapter.rs:1729`), 32 for RADV; GLES
+///   `MAX_VERTEX_ATTRIBS` (`gles/adapter.rs:817`), 16 for radeonsi. The largest: 32.
+pub const DEVICELESS_INTERFACE_LIMITS: naga::front::glsl::InterfaceLimits =
+    naga::front::glsl::InterfaceLimits {
+        inter_stage_variables: 32,
+        vertex_attributes: 32,
+    };
+
+/// A mod-declared render pipeline asking [`load_post`] to resolve the first available
+/// program from its ordered fallback chain (`programs`) for a pack pass `group`.
+#[derive(Clone, Debug)]
+pub struct ModPackProgramRequest {
+    /// Mod pipeline slot index echoed back in [`ModPackProgram::slot`].
+    pub slot: usize,
+    /// Ordered candidate program stems (`RenderPipeline::effective_pack_programs`).
+    pub programs: Vec<String>,
+    /// Pack pass group (`Group::Gbuffers`, `Group::Translucent`, or `Group::Shadow`).
+    pub group: Group,
+    /// Default blend state when `shaders.properties` sets no `blend.<program>`.
+    pub default_blend: Option<Blend>,
+    /// Vertex-stage inputs matching the pipeline's vertex format and GLSL bindings.
+    pub inputs: GbuffersInputs,
+}
+
+/// Resolution result for one [`ModPackProgramRequest`].
+#[derive(Clone)]
+pub struct ModPackProgram {
+    /// Mod pipeline slot index from [`ModPackProgramRequest::slot`].
+    pub slot: usize,
+    /// First program in the request's chain that existed and translated cleanly, or `None` when
+    /// none matched or all failed to translate.
+    pub program: Option<PostProgram>,
+}
+
 /// The game's geometry a pack may draw with its gbuffers programs: each kind's vertex inputs,
 /// when the game can draw it with a pack.
 #[derive(Clone, Debug, Default)]
@@ -692,6 +1034,51 @@ pub struct GameInputs {
     pub terrain_geometry: Option<crate::GeometryInputs>,
     /// Entities and block entities read vertex by vertex, for the same.
     pub entity_geometry: Option<crate::GeometryInputs>,
+    /// Mod-declared pipelines requesting pack program discovery and translation.
+    pub mod_programs: Vec<ModPackProgramRequest>,
+    /// The device's stage interface limits (`wgpu::Limits::max_inter_stage_shader_variables` and
+    /// `max_vertex_attributes`): a program whose varyings or vertex inputs take more is refused
+    /// with a note, as the device could never build its pipeline. Default: wgpu's defaults.
+    pub interface_limits: naga::front::glsl::InterfaceLimits,
+    /// Sunrise's HDR extension served to this pack (`Macros::define_sunrise_hdr`): `final`
+    /// writes linear light, translated as `Target::LinearWindow`, and the copy of colortex0
+    /// that stands for a missing `final` reads it so too (`Post::hdr`). `None`: not served.
+    pub hdr: Option<crate::Tonemap>,
+}
+
+/// `inputs` with `mc_chunkFade` (spec 5.1) at `-1.0` on every draw that isn't terrain: sky,
+/// celestial bodies, entities and block entities (with their particles, translucent and shadow
+/// draws), clouds, weather, lines, the hand, entities read vertex by vertex and mods' pipelines.
+/// Terrain's own inputs give the section's fade, and a terrain draw without it stays an error.
+/// A draw that gives its own value keeps it, and a program that declares the name keeps its
+/// declaration (`implicit_inputs`).
+fn off_terrain_fade(inputs: &GameInputs) -> GameInputs {
+    let mut out = inputs.clone();
+    let fade = |i: &mut GbuffersInputs| {
+        if !i.attributes.iter().any(|(n, _)| n == "mc_chunkFade") {
+            i.attributes
+                .push(("mc_chunkFade".to_owned(), "-1.0".to_owned()));
+        }
+    };
+    let draws = [
+        &mut out.sky,
+        &mut out.celestial,
+        &mut out.entities,
+        &mut out.clouds,
+        &mut out.weather,
+        &mut out.lines,
+        &mut out.hand,
+    ];
+    for i in draws.into_iter().flatten() {
+        fade(i);
+    }
+    if let Some(g) = &mut out.entity_geometry {
+        fade(&mut g.inputs);
+    }
+    for request in &mut out.mod_programs {
+        fade(&mut request.inputs);
+    }
+    out
 }
 
 /// Loads the post-processing programs of `folder` and, for the geometry `inputs` describes, the
@@ -724,6 +1111,8 @@ pub fn load_post(
     macros: &Macros,
     inputs: &GameInputs,
 ) -> Post {
+    let inputs = &off_terrain_fade(inputs);
+    let limits = inputs.interface_limits;
     let mut post = Post {
         folder: folder.to_owned(),
         programs: Vec::new(),
@@ -750,6 +1139,7 @@ pub fn load_post(
         hand: None,
         hand_water: None,
         clouds_off: false,
+        sky_switches: SkySwitches::parse(properties),
         shadow_pass: false,
         shadow: None,
         shadow_water: None,
@@ -759,6 +1149,7 @@ pub fn load_post(
         shadow_only_player: false,
         shadow_only_lit_blocks: false,
         shadow_comp: Vec::new(),
+        mod_programs: Vec::new(),
         translucent_late: false,
         particles_late: false,
         custom: Custom::parse(properties),
@@ -778,9 +1169,17 @@ pub fn load_post(
         },
         config: Config::default(),
         notes: Vec::new(),
+        hdr: inputs.hdr,
     };
-    let options = crate::with_options(pack, macros);
+    // One file's work for every size's options, as for the file itself.
+    let options = crate::with_options(pack, macros).for_file();
+    // `indirect.<pass>`, by pass, read as each compute shader loads.
+    let mut indirect = std::collections::BTreeMap::new();
     for e in &properties.entries {
+        if let Some(pass) = e.key.strip_prefix("indirect.") {
+            indirect.insert(pass, e.value.as_str());
+            continue;
+        }
         if let Some(n) = e.key.strip_prefix("bufferObject.") {
             match (n.parse(), BufferObject::parse(&e.value)) {
                 (Ok(n), Some(b)) => match buffer_object_file(pack, b) {
@@ -792,16 +1191,30 @@ pub fn load_post(
             continue;
         }
         if let Some(name) = e.key.strip_prefix("image.") {
-            match CustomImage::parse(name, &options.expand(&e.value)) {
-                Some(i) => post.images.push(i),
-                None => post.notes.push(format!("`{}`: not an image", e.key)),
+            // `Properties::parse` expanded the file's own macros at the line; the options again
+            // here, for a file read without them.
+            match options
+                .try_expand(&e.value)
+                .map(|v| CustomImage::parse(name, &v))
+            {
+                Ok(Some(i)) => post.images.push(i),
+                Ok(None) => post.notes.push(format!("`{}`: not an image", e.key)),
+                Err(why) => post.notes.push(format!("`{}`: {why}", e.key)),
             }
             continue;
         }
         let Some(name) = e.key.strip_prefix("size.buffer.") else {
             continue;
         };
-        match (crate::buffer_index(name), BufferSize::parse(&e.value)) {
+        // As for `image.*`: the options again, for a file read without them.
+        let value = match options.try_expand(&e.value) {
+            Ok(value) => value,
+            Err(why) => {
+                post.notes.push(format!("`{}`: {why}", e.key));
+                continue;
+            }
+        };
+        match (crate::buffer_index(name), BufferSize::parse(&value)) {
             (Some(b), Some(size)) => post.sizes[b] = Some(size),
             _ => post
                 .notes
@@ -819,6 +1232,8 @@ pub fn load_post(
         switches: crate::switches_on(pack),
         options,
         geometry: None,
+        limits: inputs.interface_limits,
+        indirect,
         post: &mut post,
     };
     for (group, base) in GROUPS {
@@ -830,12 +1245,14 @@ pub fn load_post(
                 .collect()
         };
         let target = match group {
+            Group::Final if inputs.hdr.is_some() => Target::LinearWindow,
             Group::Final => Target::Window,
             _ => Target::Buffers,
         };
         for name in names {
-            if let Some(mut p) = loader.load(name, group, |v, f| translate_composite(v, f, target))
-            {
+            if let Some(mut p) = loader.load(name, group, |v, f| {
+                translate_composite(v, f, target, limits)
+            }) {
                 // `blend.<program>` blends every buffer the program writes. Iris 1.11.7, probed:
                 // it applies to begin, prepare, deferred and composite programs, and
                 // `blend.<program>.<buffer>` doesn't apply to deferred and composite ones; the
@@ -866,7 +1283,7 @@ pub fn load_post(
                 }
             }
             loader.load(name.to_string(), group, |v, f| {
-                translate_gbuffers(v, f, Target::Buffers, &inputs)
+                translate_gbuffers(v, f, Target::Buffers, &inputs, limits)
             })
         })
     };
@@ -908,7 +1325,7 @@ pub fn load_post(
     let damaged_block = inputs
         .entities
         .as_ref()
-        .and_then(|i| gbuffers(&["gbuffers_damagedblock"], Group::Gbuffers, i))
+        .and_then(|i| gbuffers(&DRAWN_ALONE[..1], Group::Gbuffers, i))
         .map(|mut p| {
             p.blend = blend(properties, &p.name).unwrap_or(Some([
                 Factor::DstColor,
@@ -940,10 +1357,10 @@ pub fn load_post(
     let particles = translucent(&PARTICLES, 0.1, &mut gbuffers_dyn);
     // Optional slots deliberately have no fallback chain: an absent, disabled or rejected
     // variant must leave the legacy material grouping and state intact.
-    let block_translucent = translucent(&["gbuffers_block_translucent"], 0.0, &mut gbuffers_dyn);
+    let block_translucent = translucent(&DRAWN_ALONE[1..2], 0.0, &mut gbuffers_dyn);
     let mixed = properties.get("particles.ordering").map(str::trim) == Some("mixed");
     let particles_translucent = mixed
-        .then(|| translucent(&["gbuffers_particles_translucent"], 0.1, &mut gbuffers_dyn))
+        .then(|| translucent(&DRAWN_ALONE[2..], 0.1, &mut gbuffers_dyn))
         .flatten();
     let beacon_beam = translucent(&BEACON_BEAM, 0.0, &mut gbuffers_dyn);
     // Clouds blend, as vanilla's do (OQ-23).
@@ -991,6 +1408,27 @@ pub fn load_post(
             p.blend = blend(properties, &p.name).unwrap_or(Some(TRANSLUCENT_BLEND));
             p
         });
+    // Resolve non-shadow mod pipeline requests against the pack's gbuffers/translucent programs.
+    // Shadow-slot mod requests resolve inside `load_shadow` only when `shadow_pass` is active.
+    let mod_programs: Vec<ModPackProgram> = inputs
+        .mod_programs
+        .iter()
+        .map(|req| {
+            let program = if req.group.shadow() {
+                None
+            } else {
+                let names: Vec<&str> = req.programs.iter().map(String::as_str).collect();
+                gbuffers(&names, req.group, &req.inputs).map(|mut p| {
+                    p.blend = blend(properties, &p.name).unwrap_or(req.default_blend);
+                    p
+                })
+            };
+            ModPackProgram {
+                slot: req.slot,
+                program,
+            }
+        })
+        .collect();
     if let Some(terrain) = &inputs.terrain {
         // Cutout terrain's alpha test, unless `alphaTest.*` says otherwise (3.2): alpha above
         // 0.5, which `alphaTestRef` reads. Iris 1.11.7 with probe packs of ours (#9307), through
@@ -1086,6 +1524,11 @@ pub fn load_post(
             }
         }
         loader.post.terrain = solid;
+        // Translucent terrain blends every buffer it writes with the translucent default (3.2),
+        // encoded data included. A pack keeps a buffer exact with its own
+        // `blend.<program>.<buffer>=off`, keyed by the program that draws water
+        // (`gbuffers_water`, or the `gbuffers_terrain` chain it falls back to); see
+        // sunrise-client-render's `gfx::pack_post::water_blend_tests`.
         loader.post.water = water.map(|mut p| {
             p.blend = blend(properties, &p.name).unwrap_or(Some(TRANSLUCENT_BLEND));
             p
@@ -1121,11 +1564,13 @@ pub fn load_post(
         Some(_) => true,
         None => !flag("particles.before.deferred").unwrap_or(false),
     };
+    loader.post.mod_programs = mod_programs;
     load_shadow(
         &mut loader,
         inputs.terrain.as_ref(),
         inputs.entities.as_ref(),
         [&inputs.terrain_geometry, &inputs.entity_geometry].map(Option::as_ref),
+        &inputs.mod_programs,
     );
     post
 }
@@ -1140,6 +1585,7 @@ fn load_shadow(
     terrain: Option<&GbuffersInputs>,
     entities: Option<&GbuffersInputs>,
     geometry: [Option<&crate::GeometryInputs>; 2],
+    mod_requests: &[ModPackProgramRequest],
 ) {
     let post = &*loader.post;
     let gbuffers = [
@@ -1165,6 +1611,7 @@ fn load_shadow(
     // for a probe pack of ours whose only reader of it was `prepare.csh` (#10490).
     let reads = (post.programs.iter())
         .chain(gbuffers.into_iter().flatten())
+        .chain(post.mod_programs.iter().filter_map(|m| m.program.as_ref()))
         .flat_map(|p| {
             let stages = p.program.iter().map(|q| &q.interface);
             stages.chain(p.compute.iter().map(|(_, c)| &c.interface))
@@ -1189,7 +1636,7 @@ fn load_shadow(
         // (`shadowDistance` and `sunPathRotation` probed, #10490), and nothing else of them
         // (nothing else was probed). The other shadow programs' files were not probed; they are
         // read as `shadow`, formats only.
-        let names = ["shadow", "shadow_water", "shadow_entities", "shadow_block"]
+        let names = SHADOW_PROGRAMS
             .map(str::to_owned)
             .into_iter()
             .chain(std::iter::once("shadowcomp".to_owned()))
@@ -1203,9 +1650,10 @@ fn load_shadow(
     }
     let names =
         std::iter::once("shadowcomp".to_owned()).chain((1..=99).map(|n| format!("shadowcomp{n}")));
+    let limits = loader.limits;
     for name in names {
         let program = loader.load(name, Group::ShadowComp, |v, f| {
-            translate_composite(v, f, Target::Buffers)
+            translate_composite(v, f, Target::Buffers, limits)
         });
         loader.post.shadow_comp.extend(program);
     }
@@ -1233,7 +1681,7 @@ fn load_shadow(
                     g
                 });
                 let p = loader.load(name.to_string(), Group::Shadow, |v, f| {
-                    translate_shadow(v, f, &inputs)
+                    translate_shadow(v, f, &inputs, limits)
                 });
                 p.map(|mut p| {
                     p.blend = blend(properties, &p.name).flatten();
@@ -1245,7 +1693,7 @@ fn load_shadow(
     // leave their part out of the shadow pass; all are on by default (OQ-19). `shadowPlayer`
     // and `shadowLightBlockEntities` (E, off by default) keep the player, and block entities
     // that emit light, when the first two are off.
-    let keep = |key: &str| properties.get(key).is_none_or(|v| v.trim() != "false");
+    let keep = |key: &str| on_unless_false(properties, key);
     let set = |key: &str| properties.get(key).is_some_and(|v| v.trim() == "true");
     let only_player = !keep("shadowEntities") && set("shadowPlayer");
     let only_lit = !keep("shadowBlockEntities") && set("shadowLightBlockEntities");
@@ -1273,12 +1721,29 @@ fn load_shadow(
     let shadow_block = (keep("shadowBlockEntities") || only_lit)
         .then(|| load(&["shadow_block", "shadow"], entities, false, true))
         .flatten();
-    let water_plain = water
-        .as_ref()
-        .and_then(|_| load(&["shadow_water", "shadow"], terrain, true, false));
+    // Loaded with the patched one, for a GPU that refuses that at pipeline creation; and without
+    // it, when the patched one takes more of the stage interface than the device has (the
+    // patches' output is one more than a pack writing as many as the GPU takes has room for).
+    let water_plain = (keep("shadowTranslucent"))
+        .then(|| load(&["shadow_water", "shadow"], terrain, true, false))
+        .flatten();
     // The plain one's notes are the patched one's again: each once.
     let mut seen = std::collections::HashSet::new();
     loader.post.notes.retain(|n| seen.insert(n.clone()));
+    // Said as what it is, not as a program skipped: the plain one draws translucent terrain.
+    if let Some(name) = water_plain
+        .as_ref()
+        .filter(|_| water.is_none())
+        .map(|p| &p.name)
+    {
+        let skipped = format!("{name}: skipped");
+        if let Some(n) = loader.post.notes.iter_mut().rev().find(|n| **n == skipped) {
+            *n = format!(
+                "{name}: translucent terrain without the boats' water patches, as the device's stage \
+                 interface has no room for them"
+            );
+        }
+    }
     if shadow.is_none() && terrain.is_some() {
         loader
             .post
@@ -1293,6 +1758,30 @@ fn load_shadow(
     loader.post.shadow_block = shadow_block;
     loader.post.shadow_only_player = only_player;
     loader.post.shadow_only_lit_blocks = only_lit;
+    for (idx, req) in mod_requests.iter().enumerate() {
+        if !req.group.shadow() {
+            continue;
+        }
+        let resolved = req.programs.iter().find_map(|name| {
+            let test = match properties.get(&format!("alphaTest.{name}")) {
+                Some(v) => crate::AlphaTest::parse(v.trim()).flatten(),
+                None => req.inputs.alpha_test,
+            };
+            let mut mod_inputs = req.inputs.clone();
+            mod_inputs.alpha_test = test;
+            loader
+                .load(name.clone(), Group::Shadow, |v, f| {
+                    translate_shadow(v, f, &mod_inputs, limits)
+                })
+                .map(|mut p| {
+                    p.blend = blend(properties, &p.name).unwrap_or(req.default_blend);
+                    p
+                })
+        });
+        if let Some(entry) = loader.post.mod_programs.get_mut(idx) {
+            entry.program = resolved;
+        }
+    }
 }
 
 struct Loader<'a> {
@@ -1305,6 +1794,10 @@ struct Loader<'a> {
     options: Macros,
     /// The game's geometry read vertex by vertex, while loading shadow programs.
     geometry: Option<crate::GeometryInputs>,
+    /// The device's stage interface limits ([`GameInputs::interface_limits`]).
+    limits: naga::front::glsl::InterfaceLimits,
+    /// `indirect.<pass>` values by pass, as `properties` holds them.
+    indirect: std::collections::BTreeMap<&'a str, &'a str>,
     post: &'a mut Post,
 }
 
@@ -1312,32 +1805,40 @@ impl Loader<'_> {
     /// The pack has both stages of the program `name` in this folder, and doesn't turn it off
     /// (`program.<name>.enabled`), as `load` reads them.
     fn has(&self, name: &str) -> bool {
-        ["vsh", "fsh"].iter().all(|ext| match self.folder {
-            "" => self.pack.exists(&format!("{name}.{ext}")),
-            f => self.pack.exists(&format!("{f}/{name}.{ext}")),
-        }) && enabled(
-            self.properties,
-            self.folder,
-            name,
-            &self.options,
-            &self.switches,
-        )
+        ["vsh", "fsh"]
+            .iter()
+            .all(|ext| self.pack.exists(&stage_path(self.folder, name, ext)))
+            && enabled(
+                self.properties,
+                self.folder,
+                name,
+                &self.options,
+                &self.switches,
+            )
     }
 
     /// The program `name` translated by `translate`, or `None` when it is missing, disabled or
-    /// fails (with a note).
+    /// fails (with a note naming the authored position and stage when known).
     fn load(
         &mut self,
         name: String,
         group: Group,
         translate: impl FnOnce(&Preprocessed, &Preprocessed) -> Result<Program, Vec<crate::Error>>,
     ) -> Option<PostProgram> {
-        let path = |ext: &str| match self.folder {
-            "" => format!("{name}.{ext}"),
-            f => format!("{f}/{name}.{ext}"),
-        };
+        let path = |ext: &str| stage_path(self.folder, &name, ext);
         let (vsh, fsh) = (path("vsh"), path("fsh"));
-        if group == Group::Setup || !self.pack.exists(&fsh) || !self.pack.exists(&vsh) {
+        let read = program_read(
+            |p| self.pack.exists(p),
+            self.folder,
+            &name,
+            group,
+            self.geometry.is_some(),
+        );
+        if read == ProgramRead::Nothing {
+            return None;
+        }
+        if read == ProgramRead::Compute {
+            // A program of compute stages only (`.csh` without `.vsh` and `.fsh`).
             let on = enabled(
                 self.properties,
                 self.folder,
@@ -1345,17 +1846,7 @@ impl Loader<'_> {
                 &self.options,
                 &self.switches,
             );
-            // A program of compute stages only (`.csh` without `.vsh` and `.fsh`).
-            let composite = matches!(
-                group,
-                Group::Setup
-                    | Group::Begin
-                    | Group::Prepare
-                    | Group::Deferred
-                    | Group::Composite
-                    | Group::ShadowComp
-            );
-            if !on || !composite {
+            if !on {
                 return None;
             }
             let compute = self.compute(&name);
@@ -1383,21 +1874,24 @@ impl Loader<'_> {
         ) {
             return None;
         }
-        let tessellated = self.pack.exists(&path("tcs")) || self.pack.exists(&path("tes"));
-        if tessellated {
-            self.post.notes.push(format!(
-                "{name}: uses a tessellation stage (unsupported); skipped"
-            ));
-            return None;
-        }
-        if self.pack.exists(&path("gsh")) {
-            let Some(inputs) = self.geometry.clone() else {
+        match read {
+            ProgramRead::Tessellated => {
+                self.post.notes.push(format!(
+                    "{name}: uses a tessellation stage (unsupported); skipped"
+                ));
+                return None;
+            }
+            ProgramRead::NoGeometry => {
                 self.post.notes.push(format!(
                     "{name}: uses a geometry stage (supported for the shadow pass's terrain and entities only); skipped"
                 ));
                 return None;
-            };
-            return self.load_geometry(name.clone(), group, &vsh, &path("gsh"), &fsh, &inputs);
+            }
+            ProgramRead::Geometry => {
+                let inputs = self.geometry.clone()?;
+                return self.load_geometry(name.clone(), group, &vsh, &path("gsh"), &fsh, &inputs);
+            }
+            ProgramRead::Nothing | ProgramRead::Compute | ProgramRead::Drawn => {}
         }
         let vertex = self.preprocess(&vsh);
         let fragment = self.preprocess(&fsh);
@@ -1415,21 +1909,12 @@ impl Loader<'_> {
         let program = match translate(&vertex, &fragment) {
             Ok(p) => p,
             Err(errors) => {
-                notes.extend(
-                    errors
-                        .iter()
-                        .map(|e| format!("{}:{}: {}", e.file, e.line, e.message)),
-                );
+                notes.extend(errors.iter().map(ToString::to_string));
                 notes.push(format!("{name}: skipped"));
                 return None;
             }
         };
-        notes.extend(
-            program
-                .notes
-                .iter()
-                .map(|e| format!("{}:{}: {}", e.file, e.line, e.message)),
-        );
+        notes.extend(program.notes.iter().map(ToString::to_string));
         self.post.config.read_vertex(&vertex);
         self.post.config.read(&fragment);
         let mut buffers =
@@ -1452,15 +1937,10 @@ impl Loader<'_> {
                     .fold(0, |m, (i, _)| m | 1 << i)
             }
         };
-        let compute = match group {
-            Group::Setup
-            | Group::Begin
-            | Group::Prepare
-            | Group::Deferred
-            | Group::Composite
-            | Group::Final
-            | Group::ShadowComp => self.compute(&name),
-            _ => Vec::new(),
+        let compute = if computes_after_drawing(group) {
+            self.compute(&name)
+        } else {
+            Vec::new()
         };
         Some(PostProgram {
             buffer_blends: buffer_blends(self.properties, &name),
@@ -1482,10 +1962,7 @@ impl Loader<'_> {
     /// enabled: those of its fragment shader, as [`Self::load`] reads them; with `shadow`, its
     /// shadow settings too.
     fn read_formats(&mut self, name: &str, shadow: bool) {
-        let path = |ext: &str| match self.folder {
-            "" => format!("{name}.{ext}"),
-            f => format!("{f}/{name}.{ext}"),
-        };
+        let path = |ext: &str| stage_path(self.folder, name, ext);
         let (vsh, fsh) = (path("vsh"), path("fsh"));
         let on = enabled(
             self.properties,
@@ -1506,13 +1983,16 @@ impl Loader<'_> {
     }
 
     /// Stage file `path` through the preprocessor; the pack's images declared without a format
-    /// (GLSL lets a write-only image omit it) get the one `image.*` gives them.
+    /// (GLSL lets a write-only image omit it) get the one `image.*` gives them. A rewrite that
+    /// changes the line count is recorded as a refusal on the stage file.
     fn preprocess(&self, path: &str) -> Preprocessed {
+        #[cfg(test)]
+        tests::STAGES_READ.with_borrow_mut(|read| read.push(path.to_owned()));
         let mut pp = preprocess(self.pack, path, self.macros);
-        if self.post.images.is_empty() || !pp.code.contains("image") {
+        if self.post.images.is_empty() || !pp.code().contains("image") {
             return pp;
         }
-        let source: Vec<&str> = pp.code.split('\n').collect();
+        let source: Vec<&str> = pp.code().split('\n').collect();
         let lines: Vec<String> = source
             .iter()
             .enumerate()
@@ -1548,11 +2028,17 @@ impl Loader<'_> {
                 }
             })
             .collect();
-        pp.code = lines.join("\n");
-        pp
+        match pp.with_code("image format rewrite", lines.join("\n")) {
+            Ok(out) => out,
+            Err(error) => {
+                pp.refuse(error.message);
+                pp
+            }
+        }
     }
 
-    /// A program with a geometry stage, folded into its vertex stage.
+    /// A program with a geometry stage, folded into its vertex stage. A refusal notes the
+    /// authored position and stage when known.
     fn load_geometry(
         &mut self,
         name: String,
@@ -1570,26 +2056,19 @@ impl Loader<'_> {
             notes.push(format!("{name}: skipped"));
             return None;
         }
+        // Conditions read as false, as the other programs' (`load`).
+        notes.extend(stages.iter().flat_map(warnings));
         let [vertex, geometry, fragment] = &stages;
         let (program, triangles) =
-            match crate::translate_geometry(vertex, geometry, fragment, inputs) {
+            match crate::translate_geometry(vertex, geometry, fragment, inputs, self.limits) {
                 Ok(p) => p,
                 Err(errors) => {
-                    notes.extend(
-                        errors
-                            .iter()
-                            .map(|e| format!("{}:{}: {}", e.file, e.line, e.message)),
-                    );
+                    notes.extend(errors.iter().map(ToString::to_string));
                     notes.push(format!("{name}: skipped"));
                     return None;
                 }
             };
-        notes.extend(
-            program
-                .notes
-                .iter()
-                .map(|e| format!("{}:{}: {}", e.file, e.line, e.message)),
-        );
+        notes.extend(program.notes.iter().map(ToString::to_string));
         self.post.config.read_vertex(vertex);
         self.post.config.read(fragment);
         let mut buffers =
@@ -1627,24 +2106,18 @@ impl Loader<'_> {
     }
 
     /// The compute programs of composite-style program `name` that are on and translate.
+    /// Translation refusals are noted with their authored position and stage when known.
     fn compute(&mut self, name: &str) -> Vec<(String, ComputeProgram)> {
         let mut out = Vec::new();
-        let names =
-            std::iter::once(name.to_owned()).chain(('a'..='z').map(|c| format!("{name}_{c}")));
-        for name in names {
-            let path = match self.folder {
-                "" => format!("{name}.csh"),
-                f => format!("{f}/{name}.csh"),
-            };
-            if !self.pack.exists(&path)
-                || !enabled(
-                    self.properties,
-                    self.folder,
-                    &name,
-                    &self.options,
-                    &self.switches,
-                )
-            {
+        let paths = compute_paths(|p| self.pack.exists(p), self.folder, name);
+        for (name, path) in paths {
+            if !enabled(
+                self.properties,
+                self.folder,
+                &name,
+                &self.options,
+                &self.switches,
+            ) {
                 continue;
             }
             let pp = self.preprocess(&path);
@@ -1655,22 +2128,30 @@ impl Loader<'_> {
                 notes.push(format!("{name}: skipped"));
                 continue;
             }
-            match translate_compute(&pp) {
+            // Conditions read as false, as the other programs' (`load`).
+            notes.extend(warnings(&pp));
+            let indirect = match self.indirect.get(name.as_str()) {
+                None => None,
+                Some(value) => match self
+                    .options
+                    .try_expand(value)
+                    .and_then(|v| Indirect::parse(&v, &self.post.buffer_objects))
+                {
+                    Ok(indirect) => Some(indirect),
+                    Err(why) => {
+                        notes.push(format!("`indirect.{name}`: {why}"));
+                        notes.push(format!("{name}: skipped"));
+                        continue;
+                    }
+                },
+            };
+            match crate::translate::translate_compute_with(&pp, indirect) {
                 Ok(program) => {
-                    notes.extend(
-                        program
-                            .notes
-                            .iter()
-                            .map(|e| format!("{}:{}: {}", e.file, e.line, e.message)),
-                    );
+                    notes.extend(program.notes.iter().map(ToString::to_string));
                     out.push((name, program));
                 }
                 Err(errors) => {
-                    notes.extend(
-                        errors
-                            .iter()
-                            .map(|e| format!("{}:{}: {}", e.file, e.line, e.message)),
-                    );
+                    notes.extend(errors.iter().map(ToString::to_string));
                     notes.push(format!("{name}: skipped"));
                 }
             }
@@ -1688,24 +2169,19 @@ fn default_draw_buffers(shadow: bool) -> Vec<u32> {
     if shadow { (0..8).collect() } else { vec![0] }
 }
 
+/// `pp`'s refusals, located.
 fn diagnostics(pp: &Preprocessed) -> Vec<String> {
-    located(pp, &pp.diagnostics)
+    located(pp, pp.diagnostics())
 }
 
 /// `pp`'s warnings (conditions read as false, unbalanced conditionals), located.
 fn warnings(pp: &Preprocessed) -> Vec<String> {
-    located(pp, &pp.warnings)
+    located(pp, pp.warnings())
 }
 
 fn located(pp: &Preprocessed, list: &[crate::preprocess::Diagnostic]) -> Vec<String> {
     list.iter()
-        .map(|d| {
-            let file = pp
-                .files
-                .get(d.origin.file as usize)
-                .map_or("?", String::as_str);
-            format!("{file}:{}: {}", d.origin.line, d.message)
-        })
+        .map(|d| format!("{}:{}: {}", pp.file_of(d.origin), d.origin.line, d.message))
         .collect()
 }
 
@@ -1797,13 +2273,7 @@ fn scale(properties: &Properties, program: &str, group: Group) -> [f32; 3] {
 
 /// Whether the pack names the `HIGHER_SHADOWCOLOR` feature, required or optional, in any case.
 fn higher_shadowcolor(properties: &Properties) -> bool {
-    ["iris.features.required", "iris.features.optional"]
-        .iter()
-        .filter_map(|k| properties.get(k))
-        .any(|v| {
-            v.split_whitespace()
-                .any(|w| w.eq_ignore_ascii_case("HIGHER_SHADOWCOLOR"))
-        })
+    crate::macros::listed_features(properties).any(|f| f == "HIGHER_SHADOWCOLOR")
 }
 
 /// `flip.<program>.<buffer>=<bool>` keys of one program.
@@ -1834,4 +2304,13 @@ mod lifecycle_tests;
 mod buffer_blend_tests;
 
 #[cfg(test)]
+mod blend_key_tests;
+
+#[cfg(test)]
 mod material_variant_tests;
+
+#[cfg(test)]
+mod sky_switch_tests;
+
+#[cfg(test)]
+mod indirect_tests;

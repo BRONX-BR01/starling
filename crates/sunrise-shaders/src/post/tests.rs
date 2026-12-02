@@ -1,15 +1,16 @@
+
 use super::*;
 
 #[test]
 fn unsupported_defaults_are_notes_without_skipping_render_or_compute() {
     let pack = Pack::from_zip_bytes(
-        "original-default-control",
-        crate::pack::tests::zip(&[
-            ("shaders/composite.vsh", "#version 430\nvoid main() { gl_Position = vec4(0.0); }"),
-            ("shaders/composite.fsh", "#version 430\nuniform double unknown = double(2.0);\nout vec4 color; void main() { color = vec4(1.0); }"),
-            ("shaders/composite.csh", "#version 430\nlayout(local_size_x=1) in; uniform double unknown = double(2.0); void main() {}"),
-        ]),
-    ).unwrap();
+            "original-default-control",
+            crate::pack::tests::zip(&[
+                ("shaders/composite.vsh", "#version 430\nvoid main() { gl_Position = vec4(0.0); }"),
+                ("shaders/composite.fsh", "#version 430\nuniform double unknown = double(2.0);\nout vec4 color; void main() { color = vec4(1.0); }"),
+                ("shaders/composite.csh", "#version 430\nlayout(local_size_x=1) in; uniform double unknown = double(2.0); void main() {}"),
+            ]),
+        ).unwrap();
     let post = load_post(
         &pack,
         "",
@@ -240,13 +241,128 @@ fn image_dimensions_keep_literals_and_reject_unknown_macros() {
     assert!(post.images.is_empty());
     assert!(!post.notes.is_empty());
 }
+
+/// `image.*` sizes written as macros `shaders.properties` defines above them, inside and
+/// outside `#if` blocks (#675), read as the game reads the pack. A `#define` reaches the
+/// lines after it only, so the macros an image line sees are the ones at that line.
+#[test]
+fn image_dimensions_expand_the_macros_the_properties_file_defines_above_them() {
+    let properties = "\
+            #if MC_VERSION >= 10000\n#define WIDTH 192\n#define HEIGHT 128\n#endif\n\
+            image.sky = none RGBA RGBA16F HALF_FLOAT false false WIDTH HEIGHT\n\
+            #ifdef NOT_DEFINED\n#define DEPTH 5\n#else\n#define DEPTH 7\n#endif\n\
+            image.volume = none RGBA RGBA8 BYTE false false WIDTH 3 DEPTH\n\
+            #define WIDE SIZE\n\
+            image.option = none RGBA RGBA8 BYTE false false WIDE 24\n\
+            #define SHORT 40\n\
+            image.at_its_line = none RGBA RGBA8 BYTE false false 9 SHORT\n\
+            #undef SHORT\n#define SHORT 41\n\
+            image.late = none RGBA RGBA8 BYTE false false LATER 2\n\
+            #define LATER 6\n\
+            #define GONE 11\n#undef GONE\n\
+            image.gone = none RGBA RGBA8 BYTE false false GONE 2\n";
+    let bytes = zip(&[
+        ("shaders/options.glsl", "#define SIZE 16 // [8 16]\n"),
+        ("shaders/shaders.properties", properties),
+    ]);
+    for (chosen, option) in [(None, 16), (Some("8"), 8)] {
+        let mut pack = Pack::from_zip_bytes("image.zip", bytes.clone()).unwrap();
+        if let Some(value) = chosen {
+            pack = pack.with_chosen(std::collections::BTreeMap::from([(
+                "SIZE".into(),
+                value.into(),
+            )]));
+        }
+        let mut macros = Macros::standard();
+        let (properties, _) = crate::read_properties(&pack, &mut macros);
+        let post = load_post(&pack, "", &properties, &macros, &GameInputs::default());
+        let images: Vec<_> = post
+            .images
+            .iter()
+            .map(|i| (i.name.as_str(), i.size))
+            .collect();
+        assert_eq!(
+            images,
+            [
+                ("sky", ImageSize::Absolute([192, 128])),
+                ("volume", ImageSize::Volume([192, 3, 7])),
+                ("option", ImageSize::Absolute([option, 24])),
+                ("at_its_line", ImageSize::Absolute([9, 40])),
+            ]
+        );
+        // Only the two lines left unresolved are noted, each naming its key.
+        let named = |n: &String, key: &str| n.contains(&format!("`{key}`"));
+        assert!(
+            post.notes.len() == 2
+                && named(&post.notes[0], "image.late")
+                && named(&post.notes[1], "image.gone"),
+            "{:?}",
+            post.notes
+        );
+    }
+}
+/// `size.buffer.*` sizes written as macros, as `image.*` ones (#675; spec 1.5 item 2 names
+/// buffer sizes first): each value sees the macros of its line.
+#[test]
+fn buffer_sizes_expand_the_macros_the_properties_file_defines_above_them() {
+    let properties = "\
+            #if MC_VERSION >= 10000\n#define WIDTH 64\n#define HEIGHT 48\n#endif\n\
+            size.buffer.colortex4 = WIDTH HEIGHT\n\
+            #define SIDE SIZE\n\
+            size.buffer.colortex5 = SIDE SIDE\n\
+            #define SHORT 40\n\
+            size.buffer.colortex6 = 9 SHORT\n\
+            #undef SHORT\n#define SHORT 41\n\
+            size.buffer.colortex7 = LATER 2\n\
+            #define LATER 6\n\
+            #define GONE 11\n#undef GONE\n\
+            size.buffer.colortex8 = GONE 2\n\
+            #ifdef NOT_DEFINED\n#define TALL 5\n#else\n#define TALL 7\n#endif\n\
+            size.buffer.colortex9 = 3 TALL\n";
+    let bytes = zip(&[
+        ("shaders/options.glsl", "#define SIZE 16 // [8 16]\n"),
+        ("shaders/shaders.properties", properties),
+    ]);
+    for (chosen, option) in [(None, 16), (Some("8"), 8)] {
+        let mut pack = Pack::from_zip_bytes("sizes.zip", bytes.clone()).unwrap();
+        if let Some(value) = chosen {
+            pack = pack.with_chosen(std::collections::BTreeMap::from([(
+                "SIZE".into(),
+                value.into(),
+            )]));
+        }
+        let mut macros = Macros::standard();
+        let (properties, _) = crate::read_properties(&pack, &mut macros);
+        let post = load_post(&pack, "", &properties, &macros, &GameInputs::default());
+        assert_eq!(
+            post.sizes[4..10],
+            [
+                Some(BufferSize::Absolute([64, 48])),
+                Some(BufferSize::Absolute([option, option])),
+                Some(BufferSize::Absolute([9, 40])),
+                None,
+                None,
+                Some(BufferSize::Absolute([3, 7])),
+            ]
+        );
+        // Only the two lines left unresolved are noted, each naming its key.
+        let named = |n: &String, key: &str| n.contains(&format!("`{key}`"));
+        assert!(
+            post.notes.len() == 2
+                && named(&post.notes[0], "size.buffer.colortex7")
+                && named(&post.notes[1], "size.buffer.colortex8"),
+            "{:?}",
+            post.notes
+        );
+    }
+}
 use crate::pack::tests::zip;
 
 const VSH: &str = "#version 120\nvarying vec2 uv;\nvoid main() {\n\
-                   gl_Position = ftransform();\nuv = gl_MultiTexCoord0.xy;\n}\n";
+                       gl_Position = ftransform();\nuv = gl_MultiTexCoord0.xy;\n}\n";
 const FSH: &str = "#version 120\nuniform sampler2D colortex0;\nvarying vec2 uv;\n\
-                   void main() {\n/* DRAWBUFFERS:3 */\n\
-                   gl_FragData[0] = texture2D(colortex0, uv);\n}\n";
+                       void main() {\n/* DRAWBUFFERS:3 */\n\
+                       gl_FragData[0] = texture2D(colortex0, uv);\n}\n";
 
 #[test]
 fn a_buffer_object_can_name_the_file_it_starts_with() {
@@ -410,10 +526,10 @@ fn buffer_objects_and_images_parse() {
 fn a_1d_image_and_its_sampler_load() {
     let properties = "image.imgTable = texTable RED_INTEGER R32UI UNSIGNED_INT false false 64\n";
     let csh = "#version 430\nlayout(local_size_x = 64) in;\nwriteonly uniform uimage1D imgTable;\n\
-               void main() { imageStore(imgTable, int(gl_GlobalInvocationID.x), uvec4(gl_GlobalInvocationID.x)); }\n";
+                   void main() { imageStore(imgTable, int(gl_GlobalInvocationID.x), uvec4(gl_GlobalInvocationID.x)); }\n";
     let fsh = "#version 430\nuniform usampler1D texTable;\nuniform int blockId;\n\
-               /* RENDERTARGETS: 0 */\nlayout(location = 0) out vec4 color;\n\
-               void main() { color = vec4(texelFetch(texTable, blockId % 64, 0).r); }\n";
+                   /* RENDERTARGETS: 0 */\nlayout(location = 0) out vec4 color;\n\
+                   void main() { color = vec4(texelFetch(texTable, blockId % 64, 0).r); }\n";
     let vsh =
         "#version 430\nout vec2 uv;\nvoid main() { uv = vec2(0.0); gl_Position = ftransform(); }\n";
     let pack = Pack::from_zip_bytes(
@@ -454,13 +570,13 @@ fn a_1d_image_and_its_sampler_load() {
 #[test]
 fn storage_buffers_need_their_blocks_size() {
     let compute = "#version 430\nlayout(local_size_x = 1) in;\n\
-                   layout(std430, binding = 0) buffer Sums { vec4 a; vec4 b; float c; } sums;\n\
-                   layout(std430, binding = 1) buffer Cells { uint count; uvec4 cells[3]; } grid;\n\
-                   void main() {\n    sums.c = sums.a.x + float(grid.count + grid.cells[0].x);\n}\n";
+                       layout(std430, binding = 0) buffer Sums { vec4 a; vec4 b; float c; } sums;\n\
+                       layout(std430, binding = 1) buffer Cells { uint count; uvec4 cells[3]; } grid;\n\
+                       void main() {\n    sums.c = sums.a.x + float(grid.count + grid.cells[0].x);\n}\n";
     let fsh = "#version 430\nlayout(std430, binding = 0) buffer Sums { vec4 a; } sums;\n\
-               uniform sampler2D colortex0;\nvarying vec2 uv;\n\
-               void main() {\n/* DRAWBUFFERS:3 */\n\
-               gl_FragData[0] = texture2D(colortex0, uv) + sums.a;\n}\n";
+                   uniform sampler2D colortex0;\nvarying vec2 uv;\n\
+                   void main() {\n/* DRAWBUFFERS:3 */\n\
+                   gl_FragData[0] = texture2D(colortex0, uv) + sums.a;\n}\n";
     let pack = Pack::from_zip_bytes(
         "t",
         zip(&[
@@ -522,10 +638,10 @@ fn composite_programs_blend_as_their_program_says() {
         "blend.deferred = ONE ONE ZERO ONE
 blend.composite = SRC_ALPHA ONE_MINUS_SRC_ALPHA ONE ZERO
 \
-         blend.composite.colortex3 = off
+             blend.composite.colortex3 = off
 blend.composite1.colortex3 = ONE ONE ONE ONE
 \
-         blend.composite2 = off
+             blend.composite2 = off
 ",
         &Macros::default(),
     );
@@ -570,7 +686,7 @@ fn programs_load_in_order_with_their_settings() {
             (
                 "shaders/deferred.fsh",
                 "#version 120\nconst bool colortex5MipmapEnabled = true;\n\
-                 void main() { gl_FragColor = vec4(1.0); }\n",
+                     void main() { gl_FragColor = vec4(1.0); }\n",
             ),
             ("shaders/composite1.fsh", FSH),
             ("shaders/composite3.vsh", VSH),
@@ -595,7 +711,7 @@ fn programs_load_in_order_with_their_settings() {
     .unwrap();
     let properties = Properties::parse(
         "program.composite3.enabled = HQ && !LOW\nflip.composite2.gaux1=true\n\
-         flip.composite.colortex3 = false\nflip.composite_pre.colortex1=true\n",
+             flip.composite.colortex3 = false\nflip.composite_pre.colortex1=true\n",
         &Macros::default(),
     );
     assert_eq!(dimension_folder(&pack, 0), "");
@@ -619,16 +735,19 @@ fn programs_load_in_order_with_their_settings() {
     assert_eq!(p[3].group, Group::Final);
     let notes = post.notes.join("\n");
     assert!(
-        notes.contains(
-            "composite4: uses a geometry stage (supported for the shadow pass's terrain and entities only)"
-        ),
-        "{notes}"
-    );
+            notes.contains(
+                "composite4: uses a geometry stage (supported for the shadow pass's terrain and entities only)"
+            ),
+            "{notes}"
+        );
     assert!(
         notes.contains("composite6: uses a tessellation stage (unsupported); skipped"),
         "{notes}"
     );
-    assert!(notes.contains("composite5.fsh:2:"), "{notes}");
+    assert!(
+        notes.contains("composite5.fsh:2: fragment shader: "),
+        "{notes}"
+    );
     assert!(notes.contains("composite5: skipped"), "{notes}");
 
     let mut macros = Macros::standard();
@@ -669,7 +788,7 @@ fn scale_keys_give_composite_style_programs_a_viewport() {
     let pack = Pack::from_zip_bytes("t", zip(&files)).unwrap();
     let properties = Properties::parse(
         "scale.deferred = 0.5\nscale.composite = 0.25 0.5 0.25\nscale.composite1 = 2\n\
-         scale.composite2 = 0.5 0.5\nscale.final = 0.5\n",
+             scale.composite2 = 0.5 0.5\nscale.final = 0.5\n",
         &Macros::default(),
     );
     let post = load_post(
@@ -745,35 +864,35 @@ fn image_declarations_get_their_format_once() {
 #[test]
 fn a_program_without_a_directive_writes_buffer_0_only() {
     let full = "#version 120\nvarying vec2 uv;\nvoid main() {\n\
-                gl_Position = ftransform();\nuv = gl_MultiTexCoord0.xy;\n}\n";
+                    gl_Position = ftransform();\nuv = gl_MultiTexCoord0.xy;\n}\n";
     let deferred = "#version 120\nuniform sampler2D colortex0;\nvarying vec2 uv;\nvoid main() {\n\
-                    gl_FragData[0] = texture2D(colortex0, uv);\n\
-                    gl_FragData[3] = vec4(1.1875);\ngl_FragData[7] = vec4(1.4375);\n}\n";
+                        gl_FragData[0] = texture2D(colortex0, uv);\n\
+                        gl_FragData[3] = vec4(1.1875);\ngl_FragData[7] = vec4(1.4375);\n}\n";
     let composite = "#version 330 compatibility\nuniform sampler2D colortex0;\nin vec2 uv;\n\
-                     void main() {\ngl_FragData[0] = texture(colortex0, uv);\n\
-                     gl_FragData[4] = vec4(2.25);\ngl_FragData[5] = vec4(2.3125);\n}\n";
+                         void main() {\ngl_FragData[0] = texture(colortex0, uv);\n\
+                         gl_FragData[4] = vec4(2.25);\ngl_FragData[5] = vec4(2.3125);\n}\n";
     let composite1 = "#version 330 compatibility\nuniform sampler2D colortex0;\nin vec2 uv;\n\
-                      layout(location = 0) out vec4 o0;\nlayout(location = 2) out vec4 o2;\n\
-                      void main() {\no0 = texture(colortex0, uv);\no2 = vec4(3.125);\n}\n";
+                          layout(location = 0) out vec4 o0;\nlayout(location = 2) out vec4 o2;\n\
+                          void main() {\no0 = texture(colortex0, uv);\no2 = vec4(3.125);\n}\n";
     let composite3 = "#version 330 compatibility\nuniform sampler2D colortex0;\nin vec2 uv;\n\
-                      /* RENDERTARGETS: 0,12 */\nvoid main() {\n\
-                      gl_FragData[0] = texture(colortex0, uv);\ngl_FragData[1] = vec4(6.5);\n}\n";
+                          /* RENDERTARGETS: 0,12 */\nvoid main() {\n\
+                          gl_FragData[0] = texture(colortex0, uv);\ngl_FragData[1] = vec4(6.5);\n}\n";
     let terrain_vsh = "#version 120\nvarying vec2 texcoord;\nvarying vec4 color;\nvoid main() {\n\
-                       gl_Position = ftransform();\n\
-                       texcoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;\ncolor = gl_Color;\n}\n";
+                           gl_Position = ftransform();\n\
+                           texcoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;\ncolor = gl_Color;\n}\n";
     let terrain = "#version 120\nuniform sampler2D texture;\nvarying vec2 texcoord;\n\
-                   varying vec4 color;\nvoid main() {\n\
-                   vec4 c = texture2D(texture, texcoord) * color;\nif (c.a < 0.1) discard;\n\
-                   gl_FragData[0] = c;\ngl_FragData[6] = vec4(5.0);\n}\n";
+                       varying vec4 color;\nvoid main() {\n\
+                       vec4 c = texture2D(texture, texcoord) * color;\nif (c.a < 0.1) discard;\n\
+                       gl_FragData[0] = c;\ngl_FragData[6] = vec4(5.0);\n}\n";
     let shadow_vsh = "#version 120\nvoid main() {\ngl_Position = ftransform();\n}\n";
     let shadow = "#version 120\nvoid main() {\n\
-                  gl_FragData[0] = vec4(0.25);\ngl_FragData[1] = vec4(0.5);\n}\n";
+                      gl_FragData[0] = vec4(0.25);\ngl_FragData[1] = vec4(0.5);\n}\n";
     let prepare = "#version 120\nvoid main() {\n\
-                   gl_FragData[0] = vec4(0.375);\ngl_FragData[2] = vec4(8.5);\n}\n";
+                       gl_FragData[0] = vec4(0.375);\ngl_FragData[2] = vec4(8.5);\n}\n";
     let shadowcomp = "#version 120\nvoid main() {\n\
-                      gl_FragData[0] = vec4(0.75);\ngl_FragData[1] = vec4(0.875);\n}\n";
+                          gl_FragData[0] = vec4(0.75);\ngl_FragData[1] = vec4(0.875);\n}\n";
     let reads_shadow = "#version 120\nuniform sampler2D shadowcolor1;\nvarying vec2 uv;\n\
-                        void main() { gl_FragColor = texture2D(shadowcolor1, uv); }\n";
+                            void main() { gl_FragColor = texture2D(shadowcolor1, uv); }\n";
     let pack = Pack::from_zip_bytes(
         "t",
         zip(&[
@@ -839,15 +958,100 @@ fn a_program_without_a_directive_writes_buffer_0_only() {
     );
 }
 
+/// With `FADE_VARIABLE` answered, a pack's entity, block, hand and sky programs that read
+/// `mc_chunkFade` without declaring it translate: off terrain it is `-1.0` (spec 5.1). One
+/// that declares the name keeps its own declaration.
+#[test]
+fn non_terrain_programs_read_the_fade_as_minus_one() {
+    let vsh = "#version 130\nout float fade;\nvoid main() {\n\
+                   gl_Position = gl_Vertex;\n\
+                   #ifdef IRIS_FEATURE_FADE_VARIABLE\nfade = mc_chunkFade;\n#else\nfade = 0.5;\n#endif\n}\n";
+    let fsh = "#version 130\nin float fade;\nvoid main() { gl_FragData[0] = vec4(fade); }\n";
+    let declared = "#version 130\nuniform float mc_chunkFade;\nout float fade;\n\
+                        void main() { gl_Position = gl_Vertex; fade = mc_chunkFade; }\n";
+    let pack = Pack::from_zip_bytes(
+        "fade.zip",
+        zip(&[
+            (
+                "shaders/shaders.properties",
+                "iris.features.optional = FADE_VARIABLE\n",
+            ),
+            ("shaders/gbuffers_entities.vsh", vsh),
+            ("shaders/gbuffers_entities.fsh", fsh),
+            ("shaders/gbuffers_hand.vsh", vsh),
+            ("shaders/gbuffers_hand.fsh", fsh),
+            ("shaders/gbuffers_skybasic.vsh", vsh),
+            ("shaders/gbuffers_skybasic.fsh", fsh),
+            ("shaders/gbuffers_block.vsh", declared),
+            ("shaders/gbuffers_block.fsh", fsh),
+        ]),
+    )
+    .unwrap();
+    let mut macros = Macros::standard();
+    let (properties, _) = crate::read_properties(&pack, &mut macros);
+    assert!(macros.is_defined("IRIS_FEATURE_FADE_VARIABLE"));
+    let game = crate::GbuffersInputs {
+        declarations: "layout(location = 0) in vec3 hz_v_pos;".into(),
+        body: "    hz_Vertex = vec4(hz_v_pos, 1.0);\n    hz_Color = vec4(1.0);\n".into(),
+        ..Default::default()
+    };
+    let inputs = GameInputs {
+        entities: Some(game.clone()),
+        hand: Some(game.clone()),
+        sky: Some(game),
+        ..Default::default()
+    };
+    let post = load_post(&pack, "", &properties, &macros, &inputs);
+    // The vertex stage holds the `-1.0` it reads.
+    let minus_one = |p: &Option<PostProgram>| {
+        let program = p.as_ref().and_then(|p| p.program.as_ref());
+        program.is_some_and(|program| {
+            (program.vertex.entry_points.iter()).any(|e| {
+                    e.function.expressions.iter().any(|(_, x)| {
+                        matches!(x, naga::Expression::Literal(naga::Literal::F32(v)) if *v == -1.0)
+                    })
+                }) || (program.vertex.global_expressions.iter()).any(|(_, x)| {
+                    matches!(x, naga::Expression::Literal(naga::Literal::F32(v)) if *v == -1.0)
+                }) || program.vertex.functions.iter().any(|(_, f)| {
+                    f.expressions.iter().any(|(_, x)| {
+                        matches!(x, naga::Expression::Literal(naga::Literal::F32(v)) if *v == -1.0)
+                    })
+                })
+        })
+    };
+    let read: Vec<(&str, bool)> = [
+        ("entities", &post.entities),
+        ("hand", &post.hand),
+        ("sky", &post.sky),
+    ]
+    .into_iter()
+    .map(|(name, p)| (name, minus_one(p)))
+    .collect();
+    assert_eq!(
+        read,
+        [("entities", true), ("hand", true), ("sky", true)],
+        "{:?}",
+        post.notes
+    );
+    let block = post.block.as_ref().and_then(|p| p.program.as_ref());
+    let own = block.is_some_and(|p| {
+        p.interface
+            .uniforms
+            .iter()
+            .any(|u| u.name == "mc_chunkFade")
+    });
+    assert!(own, "{:?}", post.notes);
+}
+
 /// The shadow pass runs when a program reads a shadow buffer or `shadow.enabled` says so;
 /// then `shadow`, `shadow_water` and the `shadowcomp` series load, writing shadowcolor0/1.
 #[test]
 #[ignore = "daily"]
 fn shadow_programs_load_when_a_shadow_buffer_is_read() {
     let reads = "#version 120\nuniform sampler2D shadowtex0;\nvarying vec2 uv;\n\
-                 void main() { gl_FragColor = texture2D(shadowtex0, uv); }\n";
+                     void main() { gl_FragColor = texture2D(shadowtex0, uv); }\n";
     let shadow = "#version 120\nvarying vec2 uv;\nvoid main() {\n/* RENDERTARGETS: 1,0,4 */\n\
-                  gl_FragData[0] = vec4(1.0); gl_FragData[1] = vec4(0.5); gl_FragData[2] = vec4(0.0);\n}\n";
+                      gl_FragData[0] = vec4(1.0); gl_FragData[1] = vec4(0.5); gl_FragData[2] = vec4(0.0);\n}\n";
     let files = [
         ("shaders/composite.vsh", VSH),
         ("shaders/composite.fsh", reads),
@@ -938,8 +1142,8 @@ fn a_compute_stage_reading_a_shadow_buffer_turns_the_shadow_pass_on() {
     let csh = |sampler: &str| {
         format!(
             "#version 430\nlayout(local_size_x = 1) in;\nconst ivec3 workGroups = ivec3(1, 1, 1);\n\
-             uniform sampler2D {sampler};\nlayout(rgba8) writeonly uniform image2D colorimg5;\n\
-             void main() {{ imageStore(colorimg5, ivec2(0), texture({sampler}, vec2(0.5))); }}\n"
+                 uniform sampler2D {sampler};\nlayout(rgba8) writeonly uniform image2D colorimg5;\n\
+                 void main() {{ imageStore(colorimg5, ivec2(0), texture({sampler}, vec2(0.5))); }}\n"
         )
     };
     let load = |files: &[(&str, &str)]| {
@@ -995,18 +1199,18 @@ fn higher_shadowcolor_gives_shadow_programs_eight_buffers() {
         let directive = targets.map_or(String::new(), |t| format!("/* RENDERTARGETS: {t} */\n"));
         format!(
             "#version 120\nconst vec4 shadowcolor5ClearColor = vec4(0.3, 0.4, 0.5, 0.6);\n\
-             /* const int shadowcolor6Format = RGBA32F; */\n{directive}void main() {{\n\
-             gl_FragData[0] = vec4(0.0625);\ngl_FragData[1] = vec4(0.125);\n\
-             gl_FragData[2] = vec4(0.1875);\ngl_FragData[3] = vec4(0.25);\n\
-             gl_FragData[4] = vec4(0.3125);\n}}\n"
+                 /* const int shadowcolor6Format = RGBA32F; */\n{directive}void main() {{\n\
+                 gl_FragData[0] = vec4(0.0625);\ngl_FragData[1] = vec4(0.125);\n\
+                 gl_FragData[2] = vec4(0.1875);\ngl_FragData[3] = vec4(0.25);\n\
+                 gl_FragData[4] = vec4(0.3125);\n}}\n"
         )
     };
     let full = "#version 120\nvarying vec2 uv;\nvoid main() {\n\
-                gl_Position = ftransform();\nuv = gl_MultiTexCoord0.xy;\n}\n";
+                    gl_Position = ftransform();\nuv = gl_MultiTexCoord0.xy;\n}\n";
     let shadowcomp = "#version 120\n/* RENDERTARGETS: 7 */\n\
-                      void main() {\ngl_FragData[0] = vec4(0.9375);\n}\n";
+                          void main() {\ngl_FragData[0] = vec4(0.9375);\n}\n";
     let reads = "#version 120\nuniform sampler2D shadowcolor7;\nvarying vec2 uv;\n\
-                 void main() { gl_FragColor = texture2D(shadowcolor7, uv); }\n";
+                     void main() { gl_FragColor = texture2D(shadowcolor7, uv); }\n";
     let game = crate::GbuffersInputs {
         declarations: "layout(location = 0) in vec3 hz_v_pos;".into(),
         body: "    hz_Vertex = vec4(hz_v_pos, 1.0);\n".into(),
@@ -1113,12 +1317,12 @@ fn shadow_fsh_settings_count_without_a_shadow_pass() {
 #[test]
 fn a_shadow_geometry_stage_draws_entities_and_block_entities() {
     let reads = "#version 120\nuniform sampler2D shadowtex0;\nvarying vec2 uv;\n\
-                 void main() { gl_FragColor = texture2D(shadowtex0, uv); }\n";
+                     void main() { gl_FragColor = texture2D(shadowtex0, uv); }\n";
     let vsh = "#version 330\nout vec2 vUv;\nvoid main() { gl_Position = ftransform(); vUv = vec2(0.0); }\n";
     let gsh = "#version 330\nlayout(triangles) in;\nlayout(triangle_strip, max_vertices = 3) out;\n\
-               in vec2 vUv[];\nout vec2 gUv;\nvoid main() {\n    for (int i = 0; i < 3; i++) {\n        \
-               gl_Position = gl_in[i].gl_Position;\n        gUv = vUv[i];\n        EmitVertex();\n    }\n    \
-               EndPrimitive();\n}\n";
+                   in vec2 vUv[];\nout vec2 gUv;\nvoid main() {\n    for (int i = 0; i < 3; i++) {\n        \
+                   gl_Position = gl_in[i].gl_Position;\n        gUv = vUv[i];\n        EmitVertex();\n    }\n    \
+                   EndPrimitive();\n}\n";
     let fsh = "#version 330\nin vec2 gUv;\nlayout(location = 0) out vec4 c;\nvoid main() { c = vec4(gUv, 0.0, 1.0); }\n";
     let files = [
         ("shaders/composite.vsh", VSH),
@@ -1130,17 +1334,17 @@ fn a_shadow_geometry_stage_draws_entities_and_block_entities() {
     let pack = Pack::from_zip_bytes("t", zip(&files)).unwrap();
     let game = crate::GbuffersInputs {
         declarations: "layout(location = 0) in vec3 hz_v_pos;\n\
-                       layout(set = 1, binding = 0) readonly buffer V { uint v[]; };\n"
+                           layout(set = 1, binding = 0) readonly buffer V { uint v[]; };\n"
             .into(),
         body: "    hz_Vertex = vec4(hz_v_pos, 1.0);\n".into(),
         ..Default::default()
     };
     let geometry = crate::GeometryInputs {
-        inputs: game.clone(),
-        pull: "        hz_v_pos = uintBitsToFloat(uvec3(v[hz_vertex_index], v[hz_vertex_index], v[hz_vertex_index]));\n"
-            .into(),
-        index: "uint(@)".into(),
-    };
+            inputs: game.clone(),
+            pull: "        hz_v_pos = uintBitsToFloat(uvec3(v[hz_vertex_index], v[hz_vertex_index], v[hz_vertex_index]));\n"
+                .into(),
+            index: "uint(@)".into(),
+        };
     let mut inputs = GameInputs {
         terrain: Some(game.clone()),
         entities: Some(game),
@@ -1429,12 +1633,213 @@ fn a_disabled_split_program_leaves_terrain_whole() {
     );
 }
 
+/// A `program.<name>.enabled` expression nested past `MAX_CONDITION_DEPTH` is read on a
+/// thread of half the 2 MiB Rust gives a spawned thread, as one nested to it is; like any
+/// expression that can't be evaluated, it leaves the program on.
+#[test]
+fn an_enabled_expression_nested_past_the_bound_leaves_the_program_on() {
+    use sunrise_glsl::condition::MAX_CONDITION_DEPTH;
+    let key = |depth: usize| {
+        let value = format!("{}false{}", "(".repeat(depth), ")".repeat(depth));
+        format!("program.final.enabled = {value}\n")
+    };
+    let read = |text: String| {
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                let properties = Properties::parse(&text, &Macros::standard());
+                enabled(
+                    &properties,
+                    "",
+                    "final",
+                    &Macros::standard(),
+                    &BTreeSet::new(),
+                )
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    assert!(!read(key(MAX_CONDITION_DEPTH)));
+    assert!(read(key(MAX_CONDITION_DEPTH + 1)));
+    // Names read as `defined(name)`: 400 calls are 400 parentheses, refused the same way.
+    let calls = format!("{}false{}", "F(".repeat(400), ")".repeat(400));
+    assert!(read(format!("program.final.enabled = {calls}\n")));
+}
+
+/// The options' second expansion of an `image.*` or `size.buffer.*` value stops at
+/// `MAX_ARGUMENT_DEPTH` on a thread of half the 2 MiB Rust gives a spawned thread: 400 nested
+/// calls of a macro are noted by key and dropped, the other entries read.
+#[test]
+fn sizes_nested_past_the_depth_are_noted_by_key() {
+    use sunrise_glsl::macros::{MAX_ARGUMENT_DEPTH, calls_too_deep};
+    let nested =
+        |depth: usize, value: &str| format!("{}{value}{}", "F(".repeat(depth), ")".repeat(depth));
+    let entry = |key: &str, value: String, line: u32| crate::properties::Entry {
+        key: key.into(),
+        value,
+        line,
+    };
+    let properties = Properties {
+        entries: vec![
+            entry(
+                "size.buffer.colortex4",
+                format!("{} 4", nested(MAX_ARGUMENT_DEPTH, "8")),
+                1,
+            ),
+            entry(
+                "size.buffer.colortex5",
+                format!("{} 4", nested(400, "8")),
+                2,
+            ),
+            entry(
+                "image.deep",
+                format!("deep_sampler {} RGBA8 BYTE false false 4", nested(400, "R")),
+                3,
+            ),
+        ],
+        notes: Vec::new(),
+    };
+    let post = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || {
+            let pack = Pack::from_zip_bytes("deep.zip", zip(&[("shaders/x.txt", "")])).unwrap();
+            let mut macros = Macros::standard();
+            macros.define_line("F(x) x").unwrap();
+            load_post(&pack, "", &properties, &macros, &GameInputs::default())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(post.sizes[4], Some(BufferSize::Absolute([8, 4])));
+    assert_eq!(post.sizes[5], None);
+    assert!(post.images.is_empty());
+    let notes: Vec<&str> = post.notes.iter().map(String::as_str).collect();
+    let size = format!("`size.buffer.colortex5`: {}", calls_too_deep());
+    let image = format!("`image.deep`: {}", calls_too_deep());
+    assert!(
+        notes.contains(&size.as_str()) && notes.contains(&image.as_str()),
+        "{notes:?}"
+    );
+}
+
+/// The options' second expansion of the `image.*` and `size.buffer.*` values spends one
+/// file's `MAX_EXPANSION_WORK` (#4135): a doubling call is noted by key and dropped, the size
+/// before it read.
+#[test]
+fn sizes_past_the_work_are_noted_by_key() {
+    let entry = |key: &str, value: String, line: u32| crate::properties::Entry {
+        key: key.into(),
+        value,
+        line,
+    };
+    let properties = Properties {
+        entries: vec![
+            entry("size.buffer.colortex4", "F(8) 4".into(), 1),
+            entry("size.buffer.colortex5", "D23(8) 4".into(), 2),
+            entry(
+                "image.bomb",
+                "bomb_sampler D23(R) RGBA8 BYTE false false 4".into(),
+                3,
+            ),
+        ],
+        notes: Vec::new(),
+    };
+    let pack = Pack::from_zip_bytes("bomb.zip", zip(&[("shaders/x.txt", "")])).unwrap();
+    let mut macros = Macros::standard();
+    macros.define_line("F(x) x").unwrap();
+    for n in 4..=23 {
+        macros
+            .define_line(&format!("D{n}(x) D{m}(x) D{m}(x)", m = n - 1))
+            .unwrap();
+    }
+    let post = load_post(&pack, "", &properties, &macros, &GameInputs::default());
+    assert_eq!(post.sizes[4], Some(BufferSize::Absolute([8, 4])));
+    assert_eq!(post.sizes[5], None);
+    assert!(post.images.is_empty());
+    let why = sunrise_glsl::macros::work_ran_out(crate::macros::MAX_EXPANSION_WORK);
+    let notes: Vec<&str> = post.notes.iter().map(String::as_str).collect();
+    let size = format!("`size.buffer.colortex5`: {why}");
+    let image = format!("`image.bomb`: {why}");
+    assert!(
+        notes.contains(&size.as_str()) && notes.contains(&image.as_str()),
+        "{notes:?}"
+    );
+}
+
+/// A geometry program and a compute program note their conditions read as false, as the
+/// other programs do: an `#elif` past the file's `MAX_EXPANSION_WORK` (#4135) is a note at
+/// its file and line, and the program loads with the branch skipped.
+#[test]
+fn geometry_and_compute_programs_note_conditions_past_the_work() {
+    let mut doubling = "#define FZ_E0 1\n".to_owned();
+    for n in 1..=39 {
+        doubling += &format!("#define FZ_E{n} (FZ_E{m} + FZ_E{m})\n", m = n - 1);
+    }
+    // Lines 42 to 45, after `#version` and the 40 definitions.
+    let elif = "#if 0\n#elif FZ_E39 > 0\nfloat never;\n#endif\n";
+    let gsh = format!(
+        "#version 330\n{doubling}{elif}layout(triangles) in;\n\
+             layout(triangle_strip, max_vertices = 3) out;\n\
+             in vec2 vUv[];\nout vec2 gUv;\nvoid main() {{\n    for (int i = 0; i < 3; i++) {{\n        \
+             gl_Position = gl_in[i].gl_Position;\n        gUv = vUv[i];\n        EmitVertex();\n    }}\n    \
+             EndPrimitive();\n}}\n"
+    );
+    let vsh = "#version 330\nout vec2 vUv;\nvoid main() { gl_Position = ftransform(); vUv = vec2(0.0); }\n";
+    let fsh = "#version 330\nin vec2 gUv;\nlayout(location = 0) out vec4 c;\nvoid main() { c = vec4(gUv, 0.0, 1.0); }\n";
+    let reads = "#version 120\nuniform sampler2D shadowtex0;\nvarying vec2 uv;\n\
+                     void main() { gl_FragColor = texture2D(shadowtex0, uv); }\n";
+    let csh = format!(
+        "#version 430\n{doubling}{elif}layout(local_size_x = 1) in;\n\
+             layout(std430, binding = 0) buffer Sums {{ vec4 a; }} sums;\n\
+             void main() {{ sums.a = vec4(1.0); }}\n"
+    );
+    let files = [
+        ("shaders/composite.vsh", VSH),
+        ("shaders/composite.fsh", reads),
+        ("shaders/composite.csh", csh.as_str()),
+        ("shaders/shadow.vsh", vsh),
+        ("shaders/shadow.gsh", gsh.as_str()),
+        ("shaders/shadow.fsh", fsh),
+    ];
+    let pack = Pack::from_zip_bytes("t", zip(&files)).unwrap();
+    let game = crate::GbuffersInputs {
+        declarations: "layout(location = 0) in vec3 hz_v_pos;\n\
+                           layout(set = 1, binding = 0) readonly buffer V { uint v[]; };\n"
+            .into(),
+        body: "    hz_Vertex = vec4(hz_v_pos, 1.0);\n".into(),
+        ..Default::default()
+    };
+    let geometry = crate::GeometryInputs {
+            inputs: game.clone(),
+            pull: "        hz_v_pos = uintBitsToFloat(uvec3(v[hz_vertex_index], v[hz_vertex_index], v[hz_vertex_index]));\n"
+                .into(),
+            index: "uint(@)".into(),
+        };
+    let inputs = GameInputs {
+        terrain: Some(game),
+        terrain_geometry: Some(geometry),
+        ..Default::default()
+    };
+    let macros = Macros::standard();
+    let properties = Properties::parse("bufferObject.0 = 16\n", &macros);
+    let post = load_post(&pack, "", &properties, &macros, &inputs);
+    let triangles = post.shadow.as_ref().map(|p| p.geometry_triangles);
+    assert_eq!(triangles, Some(1), "{:?}", post.notes);
+    assert_eq!(post.programs[0].compute.len(), 1, "{:?}", post.notes);
+    let why = sunrise_glsl::macros::work_ran_out(crate::macros::MAX_EXPANSION_WORK);
+    let note = |file: &str| format!("{file}:43: `#if FZ_E39 > 0`: {why}; read as false");
+    for file in ["shadow.gsh", "composite.csh"] {
+        assert!(post.notes.contains(&note(file)), "{file}: {:?}", post.notes);
+    }
+}
+
 /// The cutout part's storage blocks count towards the buffers' sizes, like every other
 /// program's.
 #[test]
 fn the_cutout_parts_storage_blocks_size_their_buffers() {
     let fsh = "#version 430\nlayout(std430, binding = 0) buffer Sums { vec4 a[4]; } sums;\n\
-               void main() {\n/* DRAWBUFFERS:0 */\ngl_FragData[0] = sums.a[3];\n}\n";
+                   void main() {\n/* DRAWBUFFERS:0 */\ngl_FragData[0] = sums.a[3];\n}\n";
     let files = [
         ("gbuffers_terrain.vsh".into(), TERRAIN_VSH),
         ("gbuffers_terrain.fsh".into(), TERRAIN_FSH),
@@ -1525,6 +1930,9 @@ fn water_falls_back_to_terrain_and_blends() {
         terrain_one_pass: None,
         terrain_geometry: None,
         entity_geometry: None,
+        mod_programs: Vec::new(),
+        interface_limits: Default::default(),
+        hdr: None,
     };
     let post = load_post(&pack, "", &Properties::default(), &macros, &inputs);
     let (terrain, water) = (post.terrain.unwrap(), post.water.unwrap());
@@ -1643,8 +2051,8 @@ fn formats_come_from_the_fragment_shaders_iris_reads() {
     // settings of those shadow files weren't probed, and Sunrise leaves them out.
     let declare = |n: u32| format!("/*\nconst int colortex{n}Format = RGBA16F;\n*/\n");
     let write = "#version 120\n/* RENDERTARGETS: 1,6,8,12 */\nvoid main() { gl_FragData[0] = \
-                 vec4(2.5); gl_FragData[1] = vec4(2.5); gl_FragData[2] = vec4(2.5); \
-                 gl_FragData[3] = vec4(2.5); }\n";
+                     vec4(2.5); gl_FragData[1] = vec4(2.5); gl_FragData[2] = vec4(2.5); \
+                     gl_FragData[3] = vec4(2.5); }\n";
     let pack = Pack::from_zip_bytes(
         "original-format-files",
         zip(&[
@@ -1671,7 +2079,7 @@ fn formats_come_from_the_fragment_shaders_iris_reads() {
             (
                 "shaders/final.fsh",
                 "#version 120\nuniform sampler2D gdepth;\nvarying vec2 uv;\n\
-                 void main() { gl_FragColor = texture2D(gdepth, uv); }\n",
+                     void main() { gl_FragColor = texture2D(gdepth, uv); }\n",
             ),
         ]),
     )
@@ -1695,12 +2103,144 @@ fn formats_come_from_the_fragment_shaders_iris_reads() {
     assert!(post.config.buffers[12].clear);
 }
 
+thread_local! {
+    /// The stage files the loader preprocessed on this thread (`Loader::preprocess`).
+    pub(super) static STAGES_READ: std::cell::RefCell<Vec<String>> =
+        std::cell::RefCell::default();
+}
+
+/// The stage files the identity scan reads (`program_stages`) are those the loader reads,
+/// with the shadow pass on and off and with geometry inputs and without (`load_post`, its
+/// stages recorded as it preprocesses them): no more, no less. Among them, each the scan once
+/// got wrong one way or the other: a drawn program's compute stage read (`composite_a.csh`,
+/// `final.csh` beside `final.vsh` and `final.fsh`) and a lone `final.csh`'s not; a `setup`
+/// program read as compute programs alone, its `setup.vsh` and `setup.fsh` not; a lone
+/// compute program (`deferred.csh`, `deferred_b.csh`); a shadow program with a tessellation
+/// stage, whose fragment stage the loader reads for its buffer formats while the shadow pass
+/// is off, and a tessellated composite program read not at all; a shadow program's geometry
+/// stage, a gbuffers program's not (skipped whole); a gbuffers program's `csh`, a root file
+/// no program reads, a mod's requested program, and `shadowcomp`.
+#[test]
+fn program_stages_are_the_stages_the_loader_reads() {
+    let vsh = "#version 330\nvoid main() { gl_Position = vec4(0.0); }\n";
+    let fsh = "#version 330\nlayout(location = 0) out vec4 c;\nvoid main() { c = vec4(1.0); }\n";
+    let gsh = "#version 330\nlayout(triangles) in;\nlayout(triangle_strip, max_vertices = 3) out;\n\
+                   void main() {}\n";
+    let csh = "#version 430\nlayout(local_size_x = 1) in;\nvoid main() {}\n";
+    let mut files: Vec<(String, &str)> = Vec::new();
+    for name in [
+        "composite",
+        "final",
+        "setup",
+        "shadow",
+        "composite2",
+        "gbuffers_terrain",
+        "gbuffers_water",
+        "shadow_water",
+        "shadowcomp",
+        "gbuffers_mod_glow",
+    ] {
+        files.push((format!("{name}.vsh"), vsh));
+        files.push((format!("{name}.fsh"), fsh));
+    }
+    for (file, text) in [
+        ("composite_a.csh", csh),
+        ("final.csh", csh),
+        ("setup.csh", csh),
+        ("deferred.csh", csh),
+        ("deferred_b.csh", csh),
+        ("prepare1.fsh", fsh),
+        ("shadow.tcs", vsh),
+        ("composite2.tcs", vsh),
+        ("composite2.csh", csh),
+        ("gbuffers_terrain.gsh", gsh),
+        ("shadow_water.gsh", gsh),
+        ("gbuffers_water.csh", csh),
+        ("unused.vsh", vsh),
+        ("world1/final.csh", csh),
+    ] {
+        files.push((file.to_owned(), text));
+    }
+    let pack = |properties: &str| {
+        let mut all: Vec<(String, &str)> = files
+            .iter()
+            .map(|(p, t)| (format!("shaders/{p}"), *t))
+            .collect();
+        all.push(("shaders/shaders.properties".into(), properties));
+        let all: Vec<(&str, &str)> = all.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+        Pack::from_zip_bytes("P.zip", crate::pack::tests::zip(&all)).unwrap()
+    };
+    let mods = ["gbuffers_mod_glow".to_owned()];
+    let gbuffers = GbuffersInputs::default();
+    let mut read = std::collections::BTreeSet::new();
+    for shadow in ["true", "false"] {
+        for geometry in [true, false] {
+            let pack = pack(&format!("shadow.enabled = {shadow}\n"));
+            let macros = Macros::standard();
+            let (properties, _) = crate::read_properties(&pack, &mut macros.clone());
+            let inputs = GameInputs {
+                terrain: Some(gbuffers.clone()),
+                entities: Some(gbuffers.clone()),
+                terrain_geometry: geometry.then(crate::GeometryInputs::default),
+                entity_geometry: geometry.then(crate::GeometryInputs::default),
+                mod_programs: vec![ModPackProgramRequest {
+                    slot: 0,
+                    programs: mods.to_vec(),
+                    group: Group::Gbuffers,
+                    default_blend: None,
+                    inputs: gbuffers.clone(),
+                }],
+                ..Default::default()
+            };
+            STAGES_READ.with_borrow_mut(Vec::clear);
+            load_post(&pack, "", &properties, &macros, &inputs);
+            read.extend(STAGES_READ.with_borrow_mut(std::mem::take));
+        }
+    }
+    let read: Vec<String> = read.into_iter().collect();
+    let scanned = program_stages(&pack(""), "", &mods);
+    assert_eq!(scanned, read);
+    assert_eq!(
+        scanned,
+        [
+            "composite.fsh",
+            "composite.vsh",
+            "composite_a.csh",
+            "deferred.csh",
+            "deferred_b.csh",
+            "final.csh",
+            "final.fsh",
+            "final.vsh",
+            "gbuffers_mod_glow.fsh",
+            "gbuffers_mod_glow.vsh",
+            "gbuffers_water.fsh",
+            "gbuffers_water.vsh",
+            "setup.csh",
+            "shadow.fsh",
+            "shadow_water.fsh",
+            "shadow_water.gsh",
+            "shadow_water.vsh",
+            "shadowcomp.fsh",
+            "shadowcomp.vsh",
+        ]
+    );
+    // A lone `final.csh` (in `world1`, where `final` has no other stage) isn't read.
+    assert!(program_stages(&pack(""), "world1", &[]).is_empty());
+    assert!(
+        !program_stages(&pack(""), "", &[])
+            .iter()
+            .any(|f| f.contains("mod_glow"))
+    );
+}
+
 #[test]
 fn sunrises_test_pack_loads() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/packs/post-test");
     let pack = Pack::open(&dir).unwrap();
-    let macros = Macros::standard();
-    let properties = Properties::parse(&pack.read_text("shaders.properties").unwrap(), &macros);
+    // As the game reads it: `read_properties`, then the programs with the macros it leaves.
+    let mut macros = Macros::standard();
+    let (properties, notes) = crate::read_properties(&pack, &mut macros);
+    assert!(notes.is_empty(), "{notes:?}");
     let post = load_post(
         &pack,
         &dimension_folder(&pack, 0),
@@ -1716,5 +2256,102 @@ fn sunrises_test_pack_loads() {
     assert_eq!(
         post.config.buffers[2].format,
         crate::Format::parse("RGBA16F").unwrap()
+    );
+}
+
+#[test]
+fn mod_program_requests_resolve_chain_fallback_and_defines_without_panicking() {
+    let mod_vsh = "#version 120\n\
+            void main() {\n\
+                gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;\n\
+            }\n";
+    let mod_fsh_defined = "#version 120\n\
+            #ifdef MOD_CUSTOM_FEATURE\n\
+            void main() { gl_FragData[0] = vec4(0.25, 0.75, 0.5, 1.0); }\n\
+            #else\n\
+            void main() { gl_FragData[0] = vec4(1.0, 0.0, 0.0, 1.0); }\n\
+            #endif\n";
+    let broken_fsh = "#version 120\nvoid main() { gl_FragData[0] = undeclared_symbol; }\n";
+    let pack = Pack::from_zip_bytes(
+        "mod-pack-programs",
+        crate::pack::tests::zip(&[
+            ("shaders/custom_terrain.vsh", mod_vsh),
+            ("shaders/custom_terrain.fsh", mod_fsh_defined),
+            ("shaders/broken_custom.vsh", mod_vsh),
+            ("shaders/broken_custom.fsh", broken_fsh),
+            ("shaders/gbuffers_terrain.vsh", mod_vsh),
+            (
+                "shaders/gbuffers_terrain.fsh",
+                "#version 120\nvoid main() { gl_FragData[0] = vec4(0.5, 0.5, 0.5, 1.0); }\n",
+            ),
+        ]),
+    )
+    .unwrap();
+    let mut macros = Macros::standard();
+    macros.define("MOD_CUSTOM_FEATURE", "");
+    let base_inputs = GbuffersInputs {
+        declarations: "layout(location = 0) in vec3 hz_v_pos;\n".into(),
+        body: "    hz_Vertex = vec4(hz_v_pos, 1.0);\n\
+                   hz_Color = vec4(1.0);\n\
+                   hz_MultiTexCoord0 = vec4(0.0, 0.0, 0.0, 1.0);\n\
+                   hz_MultiTexCoord1 = vec4(240.0, 240.0, 0.0, 1.0);\n\
+                   hz_MultiTexCoord2 = hz_MultiTexCoord1;\n\
+                   hz_Normal = vec3(0.0, 1.0, 0.0);\n"
+            .into(),
+        ..GbuffersInputs::default()
+    };
+    let inputs = GameInputs {
+        mod_programs: vec![
+            // Custom program exists and compiles with injected define.
+            ModPackProgramRequest {
+                slot: 0,
+                programs: vec!["custom_terrain".into(), "gbuffers_terrain".into()],
+                group: Group::Gbuffers,
+                default_blend: None,
+                inputs: base_inputs.clone(),
+            },
+            // Prepended program fails to translate -> falls down chain to gbuffers_terrain.
+            ModPackProgramRequest {
+                slot: 1,
+                programs: vec!["broken_custom".into(), "gbuffers_terrain".into()],
+                group: Group::Gbuffers,
+                default_blend: None,
+                inputs: base_inputs.clone(),
+            },
+            // Every candidate missing or broken -> resolves to None (falls back to mod shader).
+            ModPackProgramRequest {
+                slot: 2,
+                programs: vec!["missing_prog".into(), "broken_custom".into()],
+                group: Group::Translucent,
+                default_blend: Some(TRANSLUCENT_BLEND),
+                inputs: base_inputs,
+            },
+        ],
+        ..GameInputs::default()
+    };
+    let post = load_post(&pack, "", &Properties::default(), &macros, &inputs);
+    assert_eq!(post.mod_programs.len(), 3);
+    assert_eq!(post.mod_programs[0].slot, 0);
+    assert_eq!(
+        post.mod_programs[0]
+            .program
+            .as_ref()
+            .map(|p| p.name.as_str()),
+        Some("custom_terrain")
+    );
+    assert_eq!(post.mod_programs[1].slot, 1);
+    assert_eq!(
+        post.mod_programs[1]
+            .program
+            .as_ref()
+            .map(|p| p.name.as_str()),
+        Some("gbuffers_terrain")
+    );
+    assert_eq!(post.mod_programs[2].slot, 2);
+    assert!(post.mod_programs[2].program.is_none());
+    assert!(
+        post.notes.iter().any(|n| n.contains("broken_custom")),
+        "broken program should be noted without panicking: {:?}",
+        post.notes
     );
 }

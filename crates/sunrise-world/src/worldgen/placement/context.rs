@@ -120,6 +120,10 @@ pub trait PlacementContext {
     fn world_seed(&mut self) -> Result<i64, PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
     }
+    /// `WorldGenLevel.getLevel().dimension()`: the level being decorated or placed in.
+    fn level_key(&mut self) -> Result<sunrise_core::level_key::LevelKey, PlacementQueryError> {
+        Err(PlacementQueryError::Unavailable)
+    }
     /// Set the entity type of the spawner block entity at `position`, when one
     /// exists. The caller has already drawn the native entity choice.
     fn configure_spawner(
@@ -128,6 +132,13 @@ pub trait PlacementContext {
         _entity: &str,
     ) -> Result<(), PlacementQueryError> {
         Ok(())
+    }
+    /// Custom weighted entity-type table from `neoforge:monster_room_mobs` when modified
+    /// from vanilla's starting entries (`None` preserves vanilla's `Util.getRandom(MOBS)` draw).
+    fn monster_room_mobs(
+        &self,
+    ) -> Option<std::sync::Arc<crate::worldgen::weighted::OptionalWeightedList<String>>> {
+        None
     }
     /// Store worldgen beehive occupants (ticks in hive per bee) in the nest
     /// block entity at `position`. Worlds without block-entity storage drop them.
@@ -195,6 +206,23 @@ pub trait PlacementContext {
         _position: [i32; 3],
     ) -> Result<crate::fluid::FluidState, PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
+    }
+
+    /// A live `LiquidBlockContainer.placeLiquid` override can also make a
+    /// non-waterloggable template block a liquid container.
+    fn has_template_liquid_override(&self, _state: crate::registry::BlockStateId) -> bool {
+        false
+    }
+
+    /// Restore fluid directly, without asking the container's acceptance
+    /// predicate. `None` is an unhandled restore; use the vanilla template.
+    fn place_template_liquid(
+        &mut self,
+        _position: [i32; 3],
+        _state: crate::registry::BlockStateId,
+        _fluid: crate::fluid::FluidState,
+    ) -> Option<bool> {
+        None
     }
 
     /// Request destruction with no responsible entity. The world adapter owns
@@ -305,6 +333,12 @@ pub trait PlacementContext {
     ) -> Result<crate::worldgen::biome::BiomeId, PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
     }
+    /// The mod API's key of the biome [`biome_identity`](Self::biome_identity) reads at
+    /// `position`, in the world's published `ModBiomeKeys`: what a mod feature's
+    /// `FeatureContext::biome` answers.
+    fn biome_key(&mut self, _position: [i32; 3]) -> Result<mod_api::BiomeKey, PlacementQueryError> {
+        Err(PlacementQueryError::Unavailable)
+    }
     fn top_feature(&self) -> Option<FeatureIdentity> {
         None
     }
@@ -323,7 +357,7 @@ pub trait PlacementContext {
     ) -> Result<crate::registry::BlockStateId, PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
     }
-    /// Whether `state` is in block tag `tag` (a mod feature's own staged block).
+    /// Whether `state` is in block tag `tag`.
     fn state_matches_tag(
         &mut self,
         _state: crate::registry::BlockStateId,
