@@ -661,7 +661,7 @@ fn toml_error(text: &str, e: &toml::de::Error) -> String {
             (true, "id") => "id = \"my_mod\"".to_owned(),
             (true, "name") => "name = \"My Mod\"".to_owned(),
             (true, "version") => "version = \"0.1.0\"".to_owned(),
-            (_, "game") => "game = \"26.3\"".to_owned(),
+            (_, "game") => format!("game = \"{}\"", sunrise_core::version::VERSION_ID),
             (_, "sunrise") => "sunrise = \"<the 40-character game build commit>\"".to_owned(),
             (_, other) => format!("{other} = …"),
         };

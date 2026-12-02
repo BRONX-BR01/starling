@@ -563,9 +563,11 @@ fn new_native(
             let _ = std::fs::remove_dir_all(dir);
         })
         .map_err(|e| sdk_fetch::named(requested, sunrise, e))?;
+    // The mod is made for the game of the build it pins.
     let manifest = format!(
-        "{}\n[native]\ngame = \"26.3\"\nsunrise = \"{sunrise}\"\n",
+        "{}\n[native]\ngame = {}\nsunrise = \"{sunrise}\"\n",
         include_str!("../template/native/sunrise-mod.toml"),
+        toml_edit::Value::from(sdk.index.build.game.as_str()),
     );
     let files = [
         ("Cargo.toml", include_str!("../template/native/api.toml")),
@@ -1098,6 +1100,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Package::read(&path).unwrap().manifest.name, "-Garden");
+    }
+
+    #[test]
+    fn a_new_native_mod_is_made_for_the_game_of_the_build_it_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("greeter");
+        // A build of another game version than this tool's.
+        let other_game = |project: &Path, build: &str| -> Result<sdk_fetch::PinnedSdk, String> {
+            let mut sdk = offline(project, build)?;
+            sdk.index.build.game = "26.2".into();
+            Ok(sdk)
+        };
+        new(&template_args(&path, "native"), &other_game).unwrap();
+        let native = Package::read(&path).unwrap().manifest.native.unwrap();
+        assert_eq!(native.game, "26.2");
+        assert_eq!(native.sunrise, OLD_BUILD);
     }
 
     fn build_in(root: &Path) -> Result<PathBuf, String> {
