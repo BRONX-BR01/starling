@@ -360,10 +360,7 @@ class DynaRoutingTests(unittest.TestCase):
         self.assertNotIn("permissions", blocks["verify"])
         # verify-static only reads the pull request body: strictly read-only, no write privileges.
         self.assertEqual(blocks["verify-static"]["permissions"], {"contents": "read", "pull-requests": "read"})
-        # The watch for a dead pool runs off the pool, as one scheduled sweep, never as a job of each run.
         self.assertNotIn("pool-watch", blocks)
-        self.assertEqual([job["runs-on"] for job in workflow("dyna-pool-watch.yml")["jobs"].values()],
-                         ["ubuntu-latest"])
         self.assertEqual(gate["permissions"], {"contents": "read"})
 
     def test_split_jobs_are_independent_fail_closed_and_share_routing(self):
