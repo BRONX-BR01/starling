@@ -29,6 +29,8 @@ pub(super) struct MobileControls {
     was_in_menu: Option<bool>,
     /// The options changed the touch settings since they were last written (`mobile_options_apply`).
     touch_unsaved: bool,
+    /// The finger Replay Studio's bars took (`mobile_studio_touch`), until it lifts.
+    studio_finger: Option<u64>,
 }
 
 /// Whether the touch controls draw: their menu state `drawn` is this frame's `now` (not one
@@ -548,6 +550,9 @@ impl Game<'_> {
                 return;
             }
         }
+        if self.mobile_studio_touch(t) {
+            return;
+        }
         if self.mobile.controls.consume_ignored(
             t.id,
             matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
@@ -624,6 +629,51 @@ impl Game<'_> {
             self.turn_player(turn[0] as f64 / 0.15, turn[1] as f64 / 0.15);
         }
         self.android_custom_events();
+    }
+    /// Replay Studio's bars take the touches on them, as its mouse does: the top bar (and a menu
+    /// open from it) and the timeline, drawn under the touch controls, had only the mouse, so a
+    /// tap there went to the controls or the camera and no Studio button worked (#1108, #bugs
+    /// 01/12, vivo Y19 5G). A finger that starts on them plays as the left button at its point,
+    /// drags the playhead or a keyframe as it moves and stays theirs until it lifts.
+    fn mobile_studio_touch(&mut self, t: &Touch) -> bool {
+        let owned = self.mobile.studio_finger == Some(t.id);
+        if !owned
+            && !(t.phase == TouchPhase::Started
+                && crate::game::studio::EDITOR
+                && self.screen == Screen::Playing
+                && self.studio_up())
+        {
+            return false;
+        }
+        let Some(b) = self.gui_batch() else {
+            return false;
+        };
+        let point = self.interface_point([t.location.x as f32, t.location.y as f32], b.scale);
+        match t.phase {
+            TouchPhase::Started => {
+                let on_bars = point.1 <= self.studio.topbar.height
+                    || self.studio.topbar.open_menu.is_some()
+                    || (self.studio.timeline.visible
+                        && point.1 >= b.height - self.studio.timeline.height());
+                if !on_bars {
+                    return false;
+                }
+                self.mobile.studio_finger = Some(t.id);
+                self.cursor = point;
+                self.studio_mouse_input(true, MouseButton::Left);
+            }
+            TouchPhase::Moved => {
+                self.cursor = point;
+                self.studio_mouse_dragged(b.width);
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.cursor = point;
+                self.studio_mouse_input(false, MouseButton::Left);
+                self.mobile.studio_finger = None;
+                self.cursor = (-1., -1.);
+            }
+        }
+        true
     }
     pub(in crate::game) fn mobile_layout_command(
         &mut self,
