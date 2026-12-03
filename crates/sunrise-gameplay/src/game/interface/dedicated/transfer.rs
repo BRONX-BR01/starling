@@ -691,9 +691,20 @@ mod tests {
     /// fires once in order, including `datapack_sync` for the joining player after file load
     /// and before commands. Check player visibility and that commands see saved health at
     /// the prepared spawn position.
+    ///
+    /// In its own process: the client is vanilla, and the server refuses a vanilla client once
+    /// any test in the process has installed a custom item component, consume effect or
+    /// statistic (`content_identity::requires_sunrise`), registries that never empty (#7456).
     #[test]
     #[ignore = "daily"]
     fn prepared_join_calls_login_then_announces_once() {
+        sunrise_gameplay_common::game::in_own_process(
+            "game::server_side::dedicated::transfer::tests::prepared_join_calls_login_then_announces_once",
+            prepared_join_calls_login_then_announces_once_case,
+        );
+    }
+
+    fn prepared_join_calls_login_then_announces_once_case() {
         use std::time::Duration;
         use sunrise_core::prepared_test_support::{SERVER_INPUTS, WORLDGEN_INPUTS};
 
