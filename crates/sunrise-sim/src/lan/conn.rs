@@ -3757,6 +3757,21 @@ mod tests {
                 cfg::Clientbound::CustomPayload(p) if p.channel == CHANNEL => {
                     book_offers.push(p.data);
                 }
+                cfg::Clientbound::CustomPayload(p)
+                    if p.channel == sunrise_protocol::payload_negotiation::CHANNEL =>
+                {
+                    use sunrise_protocol::payload_negotiation::{CHANNEL, Control, Manifest};
+                    if Control::decode(&p.data).unwrap() == Control::Query {
+                        c.send(
+                            &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                                channel: CHANNEL.into(),
+                                data: Control::Offer(Manifest::default()).encode().unwrap(),
+                            })
+                            .encode(),
+                        )
+                        .unwrap();
+                    }
+                }
                 cfg::Clientbound::Ping(p) => {
                     c.send(&cfg::Serverbound::Pong(p).encode()).unwrap();
                 }

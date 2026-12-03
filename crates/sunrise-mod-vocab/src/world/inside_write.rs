@@ -43,9 +43,7 @@ impl<'a> InsideEntityView<'a> {
         self.access.position()
     }
 
-    /// The swept entity's current world-space bounding box (`Entity.getBoundingBox`):
-    /// its lowest and highest corner (`[min, max]` in XYZ order), matching
-    /// `EntityRef::bounding_box`.
+    /// The live world-space box (`Entity.getBoundingBox`) as `[min, max]` in XYZ order.
     pub fn bounding_box(&self) -> [[f64; 3]; 2] {
         self.access.bounding_box()
     }

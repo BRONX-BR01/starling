@@ -2251,7 +2251,7 @@ mod tests {
         let (base, _) = block_base("creative-pack-lang-override", &[]);
         let scratch = base.parent().unwrap().to_path_buf();
         fs::write(
-            base.join("creative_tabs.json"),
+            base.join("creative-inventory.json"),
             r#"{"schema":4,"item_features":{},"potion_features":{},"tabs":[{"id":"minecraft:search","title":"Search Items","type":"SEARCH","build":[],"search_metadata":[]}]}"#,
         )
         .unwrap();
@@ -2272,11 +2272,12 @@ mod tests {
         let out = scratch.join("out");
         build_fixture(&base, &scratch.join("jars"), &[m], &out).unwrap();
         let tabs_doc: Value =
-            serde_json::from_slice(&fs::read(out.join("creative_tabs.json")).unwrap()).unwrap();
+            serde_json::from_slice(&fs::read(out.join("creative-inventory.json")).unwrap())
+                .unwrap();
         let c = fixture(tabs_doc["tabs"].clone());
         let mod_layer = Pack::mod_layer(
             "example".into(),
-            Source::Opened(ResourceSource::directory(&scratch.join("example"))),
+            Source::Opened(ResourceSource::directory(scratch.join("example"))),
         );
         let pack_layer = Pack::mod_layer(
             "override".into(),
@@ -2288,7 +2289,7 @@ mod tests {
                 .into(),
             )),
         );
-        let overlay = resources(ResourceSource::directory(&base), &[mod_layer, pack_layer]);
+        let overlay = resources(ResourceSource::directory(base), &[mod_layer, pack_layer]).unwrap();
         let names = Names::load(&overlay);
         let language = lang::Language::load(&[&overlay], lang::DEFAULT);
         lang::scoped(language, || {

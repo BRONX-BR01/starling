@@ -1688,15 +1688,7 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
-    /// The creative inventory (`creative-inventory.json`): each mod tab after
-    /// vanilla's, ten to a page (the top row's first
-    /// five columns, then the bottom row's), with only the items the game has;
-    /// the mods' new items join the search tab with no prepared lines.
-    ///
-    /// A mod item's `search_metadata` leaves `lines` empty so the creative search resolves its
-    /// display name from the active `Names` / `Language::load` asset stack (JAR layers, runtime
-    /// mod order and selected resource packs) instead of a plan-time English snapshot that a
-    /// higher-priority asset can already override.
+    /// Append mod creative tabs and leave mod search `lines` empty for runtime language resolution.
     fn creative_tabs(&self, doc: &mut J) -> Result<()> {
         let Some(J::Arr(tabs)) = doc.at("tabs") else {
             return Err("no tabs".into());
