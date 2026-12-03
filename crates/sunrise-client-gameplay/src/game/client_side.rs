@@ -1311,6 +1311,7 @@ pub struct ClientState {
     /// stage (0..=9), last refresh time and stored additional display positions.
     pub destroying: HashMap<i32, client_cracks::ClientCrack>,
     pub mining_crack: Option<client_cracks::ClientCrack>,
+    pub clicks: sunrise_sim::first_person_sim::Clicks<Option<ItemStack>>,
     pub keys: sunrise_client::held::HeldKeys,
     // Physical input is separate from remapped and toggled movement keys.
     pub physical_keys: HashSet<KeyCode>,
@@ -1431,6 +1432,7 @@ pub struct ClientState {
     /// The shader pack's entity and block entity ids, while one draws entities.
     pub pack_ids: Option<shader_packs::PackIds>,
     pub started: Instant,
+    pub(in crate::game) previous: Instant,
     /// `SpectatorGui`: the menu a spectator opens with the hotbar keys.
     pub(in crate::game::client_side) spectator_gui: sunrise_client::spectator_menu::SpectatorGui,
     /// FramerateLimitTracker.latestInputTime.
@@ -2067,6 +2069,7 @@ impl ClientState {
             last_quick_moved: None,
             destroying: HashMap::new(),
             mining_crack: None,
+            clicks: Default::default(),
             keys: Default::default(),
             physical_keys: HashSet::new(),
             rejected_keys: HashSet::new(),
@@ -2126,6 +2129,7 @@ impl ClientState {
             pack_ids: None,
             health_hud: effects.health_hud,
             started: now,
+            previous: now,
             spectator_gui: Default::default(),
             last_input: now,
             frames: 0,
@@ -2953,6 +2957,8 @@ impl<'a> ClientGame<'a> {
         session_verifier: sunrise_sim::lan::SessionVerifier,
         profile_resolver: integrated_link::ProfileResolverFactory,
     ) -> Self {
+        #[cfg(test)]
+        let prepared_at = prep.now;
         let (wp, client) = ConstructInit::<true>::wrap_client_prep_and_effects(
             prep,
             effects,
@@ -2961,6 +2967,8 @@ impl<'a> ClientGame<'a> {
             session_verifier,
             profile_resolver,
         );
+        #[cfg(test)]
+        assert_eq!(client.previous, prepared_at);
         crate::game::ClientGame {
             common: sunrise_gameplay_common::game::ConstructInit::<true>::assemble_common(res, wp),
             client: *client,
