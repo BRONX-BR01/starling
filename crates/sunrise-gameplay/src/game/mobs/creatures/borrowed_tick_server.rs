@@ -2381,7 +2381,6 @@ thread_local! {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-#[inline(always)]
 fn count_mob_refresh(refresh: MobRefresh) {
     let slot = match refresh {
         MobRefresh::Baseline => 0,
@@ -2401,7 +2400,6 @@ mod guest_slot_tests {
     use super::{guest_slot_index, refresh_guest_slot_index};
 
     #[test]
-    #[inline(always)]
     fn guest_slot_index_matches_rebuild_after_view_list_changes() {
         let initial = [(11, 1), (12, 2), (13, 3)];
         let mut previous = initial.as_slice();

@@ -35,8 +35,8 @@ ItemEntity.setFluidMovement	inline	crates/sunrise-sim/src/entities.rs::ItemEntit
 ItemEntity.fireImmune	inline	crates/sunrise-gameplay-common/src/game/entities/entity_common.rs::item_can_burn	shared fire-immunity rule (!stack_can_be_hurt_by(in_fire)) used by server item ticks and client renderer dropped_item_is_on_fire; client Mod API entity_is_on_fire checks stack_can_be_hurt_by directly in native_entity_state_client.rs
 ItemEntity.hurtClient	skip:other		client-side hurt prediction; items are not attackable, so there is no client-side hurt path
 ItemEntity.hurtServer	inline	crates/sunrise-gameplay/src/game/entities/explosion.rs::Game::explosion_hurt_entities	gap: minor: explosions destroy items at damage 5 without subtracting health; fire and lava hurt are in environment_tick
-ItemEntity.addAdditionalSaveData	port	crates/sunrise-sim/src/entity_nbt.rs::item_entity_to_nbt
-ItemEntity.readAdditionalSaveData	port	crates/sunrise-sim/src/entity_nbt.rs::item_entity_from_nbt	a missing Item returns None, which matches the discard
+ItemEntity.addAdditionalSaveData	port	crates/sunrise-sim/src/entities/item_nbt.rs::item_entity_to_nbt
+ItemEntity.readAdditionalSaveData	port	crates/sunrise-sim/src/entities/item_nbt.rs::item_entity_from_nbt	a missing Item returns None, which matches the discard
 ItemEntity.getName	inline	crates/sunrise-gameplay-common/src/game/administration/commands_common.rs::Game::target_name	the command target's name for a dropped item: its saved CustomName, else the stack's `item_name` (minecraft:item_name), else the item's display name
 ItemEntity.teleport	port	crates/sunrise-gameplay/src/game/blocks/nether_portal.rs::Game::spawn_teleported_entity	the recreated item immediately calls merge_with_neighbours after either portal arrival or an explicit cross-level teleport, before its first tick
 ItemEntity.getVisualRotationYInDegrees	inline	crates/sunrise-client-gameplay/src/game/interface/item_draw.rs::Game::dropped_item_geometry	spin is applied in radians there; no degree conversion

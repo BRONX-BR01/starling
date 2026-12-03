@@ -338,13 +338,15 @@ fn placement_refusals_are_typed() {
 
         let stone = game.block_key("minecraft:stone").unwrap();
         let stale = LevelRef::new(WorldEpoch::new(level.epoch().get() + 1), level.dimension());
-        let closed = LevelRef::new(level.epoch(), mod_api::DimensionKey::NETHER);
-        for invalid in [stale, closed] {
-            assert_eq!(
-                invalid.state_for_placement(game, stone, &context),
-                Err(PlacementStateError::Stale)
-            );
-        }
+        assert_eq!(
+            stale.state_for_placement(game, stone, &context),
+            Err(PlacementStateError::Stale)
+        );
+        let parked = LevelRef::new(level.epoch(), mod_api::DimensionKey::NETHER);
+        assert_eq!(
+            parked.state_for_placement(game, stone, &context),
+            Err(PlacementStateError::Unavailable)
+        );
         let unknown = mod_api::__private::parts_installation::block_key(u32::MAX);
         assert_eq!(level.state_for_placement(game, unknown, &context), Ok(None));
         context.item = Some(mod_api::__private::parts_installation::item_key(u32::MAX));

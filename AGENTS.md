@@ -135,8 +135,19 @@ already done.
   bit-exact harnesses (add one first if none covers the code) and a before/after benchmark.
 - **A red check isn't always yours.** When `verify` fails in a test your change can't reach, say so in the pull
   request and move on; don't hunt it.
-- **Unsure about a rule? Finish the work.** Take the reading that lets you finish, and say in the pull request
-  which one you took. Don't stop, and don't change direction halfway.
+- **Unsure about a rule? Finish the work.** Within the agreed scope, take the reading that lets you finish and say
+  in the pull request which one you took; this yields to the parking, scope and two-review escalation rules below.
+- **A finding is not a new task.** When your work shows that something else is wrong, or that the proper fix is a
+  wider change than the one you were given, finish or park your own change and write the finding in the pull request
+  or an issue. Don't widen the change, and don't start the wider one: the maintainers decide what happens to it.
+- **No first step without the end state.** A change that takes several pull requests starts from one target the
+  maintainers agreed to, and its steps are derived from that. A first step designed alone gets cut open again by the
+  second; two plans that touch the same code need one target and one order before either is built on.
+- **Don't start a core change to unblock a small one.** If a fix needs shared code changed (the tick loop, player
+  turns, level entry, the entity tracker and store, the transport), park the fix and raise the core change.
+- **Look before you build.** Before writing a tool, a harness or a mechanism, check `tools/` and search the
+  repository for one that already does it, and say in the pull request what you found.
+- **Two reviews failed on the same point? The approach is wrong.** Change the approach or stop, not a third round.
 
 ## Crates
 

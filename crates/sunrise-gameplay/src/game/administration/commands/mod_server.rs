@@ -2298,6 +2298,14 @@ mod persistent_component_tests {
     #[test]
     #[ignore = "daily"]
     fn native_persistent_components_are_available_to_give() {
+        // Keep the process-wide component registry out of the rest of the shard (#7456).
+        sunrise_gameplay_common::game::in_own_process(
+            "game::server_side::commands_server::persistent_component_tests::native_persistent_components_are_available_to_give",
+            native_persistent_components_are_available_to_give_case,
+        );
+    }
+
+    fn native_persistent_components_are_available_to_give_case() {
         sunrise_protocol::item::custom::install(1000, vec!["example:marker".into()]).unwrap();
         crate::game::native_entity_refs::tests::with_game(|game| {
             game.player = Some(sunrise_sim::motion::PlayerMotion::new(
