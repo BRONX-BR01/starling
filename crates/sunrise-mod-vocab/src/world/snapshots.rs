@@ -10,12 +10,17 @@ use crate::{BlockPos, Direction, ItemKey, PlayerRef};
 pub enum PlacementSource {
     /// A player's placement (`BlockPlaceContext`, non-null `getPlayer()`).
     Player {
-        /// Placer yaw in degrees (`getYRot` / `getRotation`).
+        /// Placer yaw in degrees (`getYRot`).
         yaw: f32,
         /// Placer pitch in degrees (`getXRot`).
         pitch: f32,
         /// Whether secondary use is active (`isSecondaryUseActive`).
         sneaking: bool,
+        /// `getRotation` in degrees when it differs from `yaw`, as a fake player's does
+        /// (`PlaneDirectionalPlaceContext.getRotation`). `None` reads `yaw`. Only
+        /// `getRotation` reads it: the horizontal and nearest-looking directions stay
+        /// derived from `yaw` and `pitch`, as `BlockPlaceContext` derives them.
+        rotation: Option<f32>,
     },
     /// A non-player directional placement (`DirectionalPlaceContext`, `getPlayer() == null`),
     /// such as a dispenser placing a shulker box or a falling block checking replaceability.
@@ -69,6 +74,7 @@ impl PlacementContext {
                 yaw: 0.0,
                 pitch: 0.0,
                 sneaking: false,
+                rotation: None,
             },
             item,
             replace_clicked: false,
