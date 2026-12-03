@@ -15,7 +15,6 @@ type Read = fn(&mut Reader) -> Result<()>;
 /// Reads past a component `Component::read` doesn't decode itself.
 pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
     match kind {
-        // Unit.STREAM_CODEC.
         kind::GLIDER | kind::WAXED => Ok(()),
         // Components without a network codec go as their NBT.
         kind::INTANGIBLE_PROJECTILE
@@ -63,27 +62,20 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
         | kind::SHULKER_COLOR
         | kind::PROVIDES_POTTERY_PATTERN
         | kind::CUSHION_COLOR => varint(r),
-        // FLOAT.
         kind::MINIMUM_ATTACK_CHARGE | kind::POTION_DURATION_SCALE => f32(r),
-        // Identifier.STREAM_CODEC.
         kind::NOTE_BLOCK_SOUND => ident(r),
-        // UseEffects: canSprint, interactVibrations, speedMultiplier.
         kind::USE_EFFECTS => {
             r.bool()?;
             r.bool()?;
             f32(r)
         }
-        // AdventureModePredicate: the blocks an adventure player may place on or break.
         kind::CAN_PLACE_ON | kind::CAN_BREAK => list(r, block_predicate),
-        // ItemAttributeModifiers: a list of entries.
         kind::ATTRIBUTE_MODIFIERS => list(r, attribute_modifier),
-        // FoodProperties.DIRECT_STREAM_CODEC: nutrition, saturation, canAlwaysEat.
         kind::FOOD => {
             varint(r)?;
             f32(r)?;
             boolean(r)
         }
-        // Consumable.STREAM_CODEC: consumeSeconds, animation, sound, hasConsumeParticles, onConsumeEffects.
         kind::CONSUMABLE => {
             f32(r)?;
             varint(r)?;
@@ -91,26 +83,20 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
             boolean(r)?;
             list(r, consume_effect)
         }
-        // UseRemainder, SulfurCubeContent: one template.
         kind::USE_REMAINDER | kind::SULFUR_CUBE_CONTENT => template(r),
-        // UseCooldown: seconds, cooldownGroup.
         kind::USE_COOLDOWN => {
             f32(r)?;
             optional(r, ident)
         }
-        // DamageResistant, Repairable, provides_banner_patterns: a holder set.
         kind::DAMAGE_RESISTANT | kind::REPAIRABLE | kind::PROVIDES_BANNER_PATTERNS => holder_set(r),
         kind::TOOL => tool(r),
-        // Weapon: itemDamagePerAttack, disableBlockingForSeconds.
         kind::WEAPON => {
             varint(r)?;
             f32(r)
         }
         kind::EQUIPPABLE => equippable(r),
-        // DeathProtection: deathEffects, the effects a stack runs when it saves its holder.
         kind::DEATH_PROTECTION => list(r, consume_effect),
         kind::BLOCKS_ATTACKS => blocks_attacks(r),
-        // PiercingWeapon: dealsKnockback, dismounts, sound, hitSound.
         kind::PIERCING_WEAPON => {
             boolean(r)?;
             boolean(r)?;
@@ -118,19 +104,15 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
             optional(r, sound)
         }
         kind::KINETIC_WEAPON => kinetic_weapon(r),
-        // SwingAnimation: type, duration.
         kind::ATTACK_ANIMATION | kind::INTERACT_ANIMATION => {
             varint(r)?;
             varint(r)
         }
-        // BundleContents: templates.
         kind::BUNDLE_CONTENTS => list(r, template),
-        // SuspiciousStewEffects: effect, duration.
         kind::SUSPICIOUS_STEW_EFFECTS => list(r, |r| {
             varint(r)?;
             varint(r)
         }),
-        // ArmorTrim: material, then Holder<TrimPattern> (assetId, description, decal).
         kind::TRIM => {
             trim_material(r)?;
             holder(r, |r| {
@@ -139,15 +121,11 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
                 boolean(r)
             })
         }
-        // TypedEntityData: the type id, then a compound.
         kind::ENTITY_DATA | kind::BLOCK_ENTITY_DATA => {
             varint(r)?;
             nbt(r)
         }
-        // CustomData.
         kind::BUCKET_ENTITY_DATA => nbt(r),
-        // InstrumentComponent: Holder<Instrument> (soundEvent, useDuration, range,
-        // durabilityDamage, description).
         kind::INSTRUMENT => holder(r, |r| {
             sound(r)?;
             f32(r)?;
@@ -156,15 +134,12 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
             nbt(r)
         }),
         kind::PROVIDES_TRIM_MATERIAL => trim_material(r),
-        // JukeboxPlayable: Holder<JukeboxSong> (soundEvent, description, lengthInSeconds,
-        // comparatorOutput).
         kind::JUKEBOX_PLAYABLE => holder(r, |r| {
             sound(r)?;
             nbt(r)?;
             f32(r)?;
             varint(r)
         }),
-        // LodestoneTracker: target (GlobalPos: dimension, BlockPos), tracked.
         kind::LODESTONE_TRACKER => {
             optional(r, |r| {
                 ident(r)?;
@@ -173,12 +148,10 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
             boolean(r)
         }
         kind::FIREWORK_EXPLOSION => firework_explosion(r),
-        // Fireworks: flightDuration, explosions.
         kind::FIREWORKS => {
             varint(r)?;
             list(r, firework_explosion)
         }
-        // BannerPatternLayers: Holder<BannerPattern> (assetId, translationKey), colour.
         kind::BANNER_PATTERNS => list(r, |r| {
             holder(r, |r| {
                 ident(r)?;
@@ -186,16 +159,12 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
             })?;
             varint(r)
         }),
-        // PotDecorations: back, left, right, front.
         kind::POT_DECORATIONS => (0..4).try_for_each(|_| optional(r, template)),
-        // ItemContainerContents: optional templates.
         kind::CONTAINER => list(r, |r| optional(r, template)),
-        // BlockItemStateProperties: a string to string map.
         kind::BLOCK_STATE => list(r, |r| {
             string(r)?;
             string(r)
         }),
-        // Bees: Occupant (entity type and data, ticksInHive, minTicksInHive).
         kind::BEES => list(r, |r| {
             varint(r)?;
             nbt(r)?;
@@ -203,19 +172,15 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
             varint(r)
         }),
         kind::BREAK_SOUND => sound(r),
-        // Compostable: layers.
         kind::COMPOSTABLE => resolvable(r, i32),
-        // CookingFuel (burnTime, speedMultiplier), BrewingFuel (uses, speedMultiplier).
         kind::COOKING_FUEL | kind::BREWING_FUEL => {
             resolvable(r, i32)?;
             resolvable(r, f32)
         }
-        // MobVisibility: targetingEntityTypes, visibility.
         kind::MOB_VISIBILITY => {
             holder_set(r)?;
             f32(r)
         }
-        // Holder<PaintingVariant>: width, height, assetId, title, author.
         kind::PAINTING_VARIANT => holder(r, |r| {
             varint(r)?;
             varint(r)?;
@@ -223,7 +188,6 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
             optional(r, nbt)?;
             optional(r, nbt)
         }),
-        // SignText.STREAM_CODEC, one side's text: four messages, four optional filtered ones, colour, glowing.
         kind::SIGN_TEXT_FRONT | kind::SIGN_TEXT_BACK => {
             (0..4).try_for_each(|_| nbt(r))?;
             optional(r, |r| (0..4).try_for_each(|_| nbt(r)))?;
@@ -246,28 +210,23 @@ fn f32(r: &mut Reader) -> Result<()> {
 fn i32(r: &mut Reader) -> Result<()> {
     r.i32().map(drop)
 }
-/// ByteBufCodecs.STRING_UTF8.
 fn string(r: &mut Reader) -> Result<()> {
     r.string(32767).map(drop)
 }
-/// Identifier.STREAM_CODEC, ResourceKey.streamCodec.
 fn ident(r: &mut Reader) -> Result<()> {
     string(r)
 }
-/// A text component or compound (fromCodecWithRegistries, COMPOUND_TAG).
+/// Text components travel as NBT, as compounds do.
 fn nbt(r: &mut Reader) -> Result<()> {
     r.nbt().map(drop)
 }
 fn template(r: &mut Reader) -> Result<()> {
     Template::read(r).map(drop)
 }
-/// ByteBufCodecs.optional: a flag, then the value.
 fn optional(r: &mut Reader, value: Read) -> Result<()> {
     if r.bool()? { value(r) } else { Ok(()) }
 }
-/// ByteBufCodecs.list and map: a VarInt count, then the elements (a map's
-/// key and value each). Every element is at least a byte, so the count
-/// can't pass what is left.
+/// Every element is at least a byte, so the count can't pass what is left.
 fn list(r: &mut Reader, element: Read) -> Result<()> {
     let n = r.count(r.remaining())?;
     (0..n).try_for_each(|_| element(r))
@@ -295,31 +254,25 @@ fn holder_set(r: &mut Reader) -> Result<()> {
         }
     }
 }
-/// SoundEvent.STREAM_CODEC: a holder of a location and an optional fixed range.
 fn sound(r: &mut Reader) -> Result<()> {
     holder(r, |r| {
         ident(r)?;
         optional(r, f32)
     })
 }
-/// ResolvableInt, ResolvableFloat: Either a constant (true) or a context provider's key.
 fn resolvable(r: &mut Reader, constant: Read) -> Result<()> {
     if r.bool()? { constant(r) } else { ident(r) }
 }
-/// TrimMaterial.STREAM_CODEC: a holder of a palette id and a description.
 fn trim_material(r: &mut Reader) -> Result<()> {
     holder(r, |r| {
         ident(r)?;
         nbt(r)
     })
 }
-/// MobEffectInstance: the effect id, then its Details.
 fn mob_effect(r: &mut Reader) -> Result<()> {
     varint(r)?;
     effect_details(r)
 }
-/// MobEffectInstance.Details: amplifier, duration, ambient, showParticles, showIcon, then the
-/// hidden effect's Details, recursively.
 fn effect_details(r: &mut Reader) -> Result<()> {
     let _nested = Nested::enter()?;
     varint(r)?;
@@ -329,20 +282,19 @@ fn effect_details(r: &mut Reader) -> Result<()> {
     boolean(r)?;
     optional(r, effect_details)
 }
-/// ConsumeEffect.STREAM_CODEC: the consume_effect_type id, then that type's fields.
 fn consume_effect(r: &mut Reader) -> Result<()> {
     use super::consume_effects::{Kind, read_kind, skip_native};
     match read_kind(r)? {
-        // apply_effects: effects, probability.
+        // apply_effects.
         Kind::Builtin(0) => {
             list(r, mob_effect)?;
             f32(r)
         }
-        // remove_effects: a mob effect holder set.
+        // remove_effects.
         Kind::Builtin(1) => holder_set(r),
         // clear_all_effects.
         Kind::Builtin(2) => Ok(()),
-        // teleport_randomly: diameter, directionalParticles.
+        // teleport_randomly.
         Kind::Builtin(3) => {
             f32(r)?;
             boolean(r)
@@ -353,15 +305,13 @@ fn consume_effect(r: &mut Reader) -> Result<()> {
         Kind::Native(_, ty) => skip_native(ty, r),
     }
 }
-/// BlockPredicate: blocks, properties, nbt, then DataComponentMatchers (exact, partial).
 fn block_predicate(r: &mut Reader) -> Result<()> {
     optional(r, holder_set)?;
     block_properties_and_nbt(r)?;
     component_matchers(r)
 }
 fn block_properties_and_nbt(r: &mut Reader) -> Result<()> {
-    // StatePropertiesPredicate: PropertyMatchers, each a name and an
-    // Either<ExactMatcher (value), RangedMatcher (min, max)>.
+    // Each property matches an exact value (true) or an optional min and max.
     optional(r, |r| {
         list(r, |r| {
             string(r)?;
@@ -376,21 +326,19 @@ fn block_properties_and_nbt(r: &mut Reader) -> Result<()> {
     optional(r, nbt)
 }
 fn component_matchers(r: &mut Reader) -> Result<()> {
-    // DataComponentExactPredicate: TypedDataComponents, a component type id and its value.
     list(r, |r| {
         let _nested = Nested::enter()?;
         let kind = r.varint()?;
         Component::read(kind, r).map(drop)
     })?;
-    // DataComponentPredicate.STREAM_CODEC: an Either of a predicate type id or a component
-    // type id, then the predicate as NBT (fromCodecWithRegistries).
+    // A predicate type id (true) or a component type id, then the predicate as NBT.
     list(r, |r| {
         boolean(r)?;
         varint(r)?;
         nbt(r)
     })
 }
-/// ItemAttributeModifiers.Entry: attribute, modifier (id, amount, operation), slot, and since 1.21.6 a display.
+/// The display at an entry's end came in 1.21.6.
 fn attribute_modifier(r: &mut Reader) -> Result<()> {
     varint(r)?;
     ident(r)?;
@@ -406,7 +354,6 @@ fn attribute_modifier(r: &mut Reader) -> Result<()> {
         ))),
     }
 }
-/// Tool: rules (blocks, speed, correctForDrops), default speed, damagePerBlock, canDestroyBlocksInCreative.
 fn tool(r: &mut Reader) -> Result<()> {
     list(r, |r| {
         holder_set(r)?;
@@ -417,8 +364,6 @@ fn tool(r: &mut Reader) -> Result<()> {
     varint(r)?;
     boolean(r)
 }
-/// Equippable: slot, equipSound, assetId, cameraOverlay, allowedEntities, dispensable,
-/// swappable, damageOnHurt, equipOnInteract, canBeSheared, shearingSound.
 fn equippable(r: &mut Reader) -> Result<()> {
     varint(r)?;
     sound(r)?;
@@ -428,8 +373,6 @@ fn equippable(r: &mut Reader) -> Result<()> {
     (0..5).try_for_each(|_| boolean(r))?;
     sound(r)
 }
-/// BlocksAttacks: blockDelaySeconds, disableCooldownScale, damageReductions (angle, type,
-/// base, factor), itemDamage (threshold, base, factor), bypassedBy, blockSound, disableSound.
 fn blocks_attacks(r: &mut Reader) -> Result<()> {
     f32(r)?;
     f32(r)?;
@@ -444,9 +387,6 @@ fn blocks_attacks(r: &mut Reader) -> Result<()> {
     optional(r, sound)?;
     optional(r, sound)
 }
-/// KineticWeapon: contactCooldownTicks, delayTicks, the dismount, knockback and damage
-/// conditions (maxDurationTicks, minSpeed, minRelativeSpeed), forwardMovement,
-/// damageMultiplier, sound, hitSound.
 fn kinetic_weapon(r: &mut Reader) -> Result<()> {
     varint(r)?;
     varint(r)?;
@@ -462,13 +402,11 @@ fn kinetic_weapon(r: &mut Reader) -> Result<()> {
     optional(r, sound)?;
     optional(r, sound)
 }
-/// PotionContents' customEffects and customName (`Component::read` reads
-/// the potion and colour before them).
+/// What follows `PotionContents`' potion and colour, which `Component::read` reads.
 pub(super) fn potion_effects_and_name(r: &mut Reader) -> Result<()> {
     list(r, mob_effect)?;
     optional(r, string)
 }
-/// FireworkExplosion: shape, colors, fadeColors, hasTrail, hasTwinkle.
 fn firework_explosion(r: &mut Reader) -> Result<()> {
     varint(r)?;
     list(r, i32)?;

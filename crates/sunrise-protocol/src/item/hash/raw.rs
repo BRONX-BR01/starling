@@ -9,7 +9,6 @@ use crate::buf::{Codec, Reader};
 use crate::item::{Profile, Template};
 use sunrise_core::nbt::Tag;
 
-/// `DyeColor` names by id.
 fn dye_with<O: Ops>(id: i32) -> Option<O::Value> {
     pick_with::<O>(&DYE, id)
 }
@@ -33,7 +32,6 @@ fn float_with<O: Ops>(r: &mut Reader) -> Option<O::Value> {
 fn int_with<O: Ops>(r: &mut Reader) -> Option<O::Value> {
     Some(O::create_int(r.varint().ok()?))
 }
-/// A one-field record `{name: VAR_INT}`.
 fn int_record_with<O: Ops>(name: &str, r: &mut Reader) -> Option<O::Value> {
     Some(Record::<O>::new().field(name, int_with::<O>(r)?).build())
 }
@@ -70,7 +68,6 @@ const TROPICAL: [(i32, &str); 12] = [
     (1281, "clayfish"),
 ];
 
-/// `TypedEntityData.codec`: the NBT with the type's identifier as `id`.
 fn typed_data_with<O: Ops>(registry: &str, names: &dyn Names, r: &mut Reader) -> Option<O::Value> {
     let id = registry_entry_with::<O>(registry, names, r)?;
     let Tag::Compound(mut tag) = r.nbt().ok()? else {
@@ -85,7 +82,6 @@ fn typed_data_with<O: Ops>(registry: &str, names: &dyn Names, r: &mut Reader) ->
     entries.push((string_with::<O>("id"), id));
     Some(O::create_map(entries))
 }
-/// A list written as a count and its elements, hashed as a list.
 fn list_with<O: Ops>(
     r: &mut Reader,
     mut element: impl FnMut(&mut Reader) -> Option<O::Value>,
@@ -111,7 +107,6 @@ fn template_code_with<O: Ops>(r: &mut Reader, names: &dyn Names) -> Option<O::Va
     let stack = <Template as Codec<Stack>>::read(r).ok()?;
     O::template(&stack, names)
 }
-/// `ByteBufCodecs.fixedSizeList(4)` of text components.
 fn four_texts_with<O: Ops>(r: &mut Reader) -> Option<(Vec<Tag>, O::Value)> {
     let tags: Vec<Tag> = (0..4).map(|_| r.nbt().ok()).collect::<Option<_>>()?;
     let code = O::create_list(
@@ -122,9 +117,7 @@ fn four_texts_with<O: Ops>(r: &mut Reader) -> Option<(Vec<Tag>, O::Value)> {
     Some((tags, code))
 }
 
-/// `MobEffectInstance.Details.MAP_CODEC` (the fields of a record, flattened into
-/// `rec`) from `STREAM_CODEC`: amplifier, duration, ambient, show_particles,
-/// show_icon, then the hidden effect's details.
+/// `Details.MAP_CODEC` is flattened into the record that holds it (`rec`).
 fn effect_details_with<O: Ops>(rec: Record<O>, r: &mut Reader) -> Option<Record<O>> {
     let amplifier = r.varint().ok()?;
     let duration = r.varint().ok()?;
@@ -157,7 +150,6 @@ fn effect_details_with<O: Ops>(rec: Record<O>, r: &mut Reader) -> Option<Record<
         rec
     })
 }
-/// `MobEffectInstance.CODEC`: the effect's identifier and its details.
 pub(super) fn mob_effect_with<O: Ops>(r: &mut Reader, names: &dyn Names) -> Option<O::Value> {
     let rec = Record::<O>::new().field(
         "id",
@@ -166,8 +158,7 @@ pub(super) fn mob_effect_with<O: Ops>(r: &mut Reader, names: &dyn Names) -> Opti
     Some(effect_details_with::<O>(rec, r)?.build())
 }
 
-/// `PotionContents` after its potion and colour: the custom effects and name
-/// (`custom_effects` is absent when empty).
+/// What follows `PotionContents`' potion and colour.
 pub(super) fn potion_tail_with<O: Ops>(
     rec: Record<O>,
     rest: &[u8],
@@ -193,15 +184,12 @@ pub(super) fn potion_tail_with<O: Ops>(
     Some(rec.optional("custom_name", name))
 }
 
-/// `ResolvableProfile.CODEC` (`FULL_CODEC`): the game profile's or the partial's
-/// fields, then the skin patch's. Both forms write `id`, `name` and a
-/// `properties` list that is absent when empty.
+/// `ResolvableProfile.FULL_CODEC`: the resolved and the partial form write the same fields.
 pub(super) fn profile_with<O: Ops>(p: &Profile) -> O::Value {
     let rec = Record::<O>::new()
         .optional("name", p.name.as_deref().map(string_with::<O>))
         .optional(
             "id",
-            // `UUIDUtil.CODEC`: an int array.
             p.id.map(|id| {
                 O::create_int_list(&[
                     (id >> 96) as i32,
@@ -251,7 +239,6 @@ fn holder_or_with<O: Ops>(
         id => entry_with::<O>(names, registry, id - 1),
     }
 }
-/// `TrimMaterial.DIRECT_CODEC`.
 pub(super) fn trim_material_with<O: Ops>(r: &mut Reader) -> Option<O::Value> {
     let palette = identifier_with::<O>(&r.string(32767).ok()?)?;
     let description = text_with::<O>(&r.nbt().ok()?)?;
@@ -262,7 +249,7 @@ pub(super) fn trim_material_with<O: Ops>(r: &mut Reader) -> Option<O::Value> {
             .build(),
     )
 }
-/// `TrimPattern.DIRECT_CODEC` (`decal` is always written).
+/// `decal` is always written.
 fn trim_pattern_with<O: Ops>(r: &mut Reader) -> Option<O::Value> {
     let asset = identifier_with::<O>(&r.string(32767).ok()?)?;
     let description = text_with::<O>(&r.nbt().ok()?)?;
@@ -275,7 +262,6 @@ fn trim_pattern_with<O: Ops>(r: &mut Reader) -> Option<O::Value> {
             .build(),
     )
 }
-/// `Instrument.DIRECT_CODEC`.
 fn instrument_with<O: Ops>(r: &mut Reader, names: &dyn Names) -> Option<O::Value> {
     let sound = super::gameplay::sound_with::<O>(r, names)?.code;
     let (duration, range) = (r.f32().ok()?, r.f32().ok()?);
@@ -291,7 +277,6 @@ fn instrument_with<O: Ops>(r: &mut Reader, names: &dyn Names) -> Option<O::Value
             .build(),
     )
 }
-/// `BannerPattern.DIRECT_CODEC`.
 fn banner_pattern_with<O: Ops>(r: &mut Reader) -> Option<O::Value> {
     let asset = identifier_with::<O>(&r.string(32767).ok()?)?;
     let key = string_with::<O>(&r.string(32767).ok()?);
@@ -313,7 +298,6 @@ pub(super) fn code_with<O: Ops>(kind: i32, bytes: &[u8], names: &dyn Names) -> O
     // Keep the much larger leaf decoder's stack frame out of that path.
     let code = match kind {
         kind::USE_REMAINDER | kind::SULFUR_CUBE_CONTENT => template_code_with::<O>(r, names)?,
-        // `PotDecorations`: back, left, right, front.
         kind::POT_DECORATIONS => {
             let mut rec = Record::<O>::new();
             for side in ["back", "left", "right", "front"] {
@@ -324,7 +308,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, bytes: &[u8], names: &dyn Names) -> O
             }
             rec.build()
         }
-        // `ItemContainerContents`: the occupied slots as `{slot, item}`.
+        // Only the occupied slots, each as `{slot, item}`.
         kind::CONTAINER => {
             let n = r.count(256).ok()?;
             let mut slots = O::container_new(n);
@@ -342,11 +326,8 @@ pub(super) fn code_with<O: Ops>(kind: i32, bytes: &[u8], names: &dyn Names) -> O
 #[inline(never)]
 fn code_leaf<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) -> Option<O::Value> {
     Some(match kind {
-        // `Unit.CODEC`: an empty map.
         kind::GLIDER | kind::WAXED => O::empty_map(),
         // Persistent codecs only: the stream form is the codec's NBT.
-        // intangible_projectile, map_decorations, debug_stick_state, recipes,
-        // lock (an `ItemPredicate`) and container_loot.
         kind::INTANGIBLE_PROJECTILE
         | kind::MAP_DECORATIONS
         | kind::DEBUG_STICK_STATE
@@ -355,15 +336,10 @@ fn code_leaf<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) -> Option<O::
         | kind::CONTAINER_LOOT => {
             O::saved_component(persistent::component_name(kind)?, &r.nbt().ok()?)?
         }
-        // `Codec.FLOAT`: minimum_attack_charge, potion_duration_scale.
         kind::MINIMUM_ATTACK_CHARGE | kind::POTION_DURATION_SCALE => float_with::<O>(r)?,
-        // `Identifier.CODEC`: note_block_sound.
         kind::NOTE_BLOCK_SOUND => identifier_with::<O>(&r.string(32767).ok()?)?,
-        // `Enchantable`, `VillagerFood`.
         kind::ENCHANTABLE => int_record_with::<O>("value", r)?,
         kind::VILLAGER_FOOD => int_record_with::<O>("nutrition", r)?,
-        // `DyeColor.CODEC`: dye, wolf/collar, tropical_fish/base_color and
-        // pattern_color, cat/collar, sheep/color, shulker/color, cushion/color.
         kind::DYE
         | kind::WOLF_COLLAR
         | kind::TROPICAL_FISH_BASE_COLOR
@@ -440,11 +416,9 @@ fn code_leaf<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) -> Option<O::
             )?,
             id => entry_with::<O>(names, "minecraft:painting_variant", id - 1)?,
         },
-        // `TypedEntityData` (entity_data, block_entity_data) and `CustomData`.
         kind::ENTITY_DATA => typed_data_with::<O>("minecraft:entity_type", names, r)?,
         kind::BLOCK_ENTITY_DATA => typed_data_with::<O>("minecraft:block_entity_type", names, r)?,
         kind::BUCKET_ENTITY_DATA => O::from_nbt(&r.nbt().ok()?, &[])?,
-        // `BlockItemStateProperties`: a string map.
         kind::BLOCK_STATE => {
             let n = r.count(r.remaining()).ok()?;
             let mut entries = Vec::with_capacity(n);
@@ -454,9 +428,7 @@ fn code_leaf<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) -> Option<O::
             }
             O::create_map(entries)
         }
-        // `ArmorTrim`, `InstrumentComponent`, `provides_trim_material` and
-        // `BannerPatternLayers` holders (a reference stays typed in Sunrise but
-        // a direct one comes here).
+        // A reference stays typed in `Component`; only a direct holder comes here.
         kind::TRIM => {
             let material =
                 holder_or_with::<O>("minecraft:trim_material", names, r, trim_material_with::<O>)?;
@@ -488,7 +460,6 @@ fn code_leaf<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) -> Option<O::
                     .build(),
             )
         })?,
-        // `Bees`: occupants.
         kind::BEES => list_with::<O>(r, |r| {
             let data = typed_data_with::<O>("minecraft:entity_type", names, r)?;
             let ticks = r.varint().ok()?;
@@ -501,7 +472,6 @@ fn code_leaf<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) -> Option<O::
                     .build(),
             )
         })?,
-        // `SignText`: messages, the filtered ones when they differ, colour, glow.
         kind::SIGN_TEXT_FRONT | kind::SIGN_TEXT_BACK => {
             let (messages, code) = four_texts_with::<O>(r)?;
             // `filteredMessagesForSerialization`: absent when equal to the messages.

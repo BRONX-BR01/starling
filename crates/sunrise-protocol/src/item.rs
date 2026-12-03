@@ -334,14 +334,12 @@ impl Component {
             ENCHANTMENT_GLINT_OVERRIDE => Self::Bool(r.bool()?),
             CUSTOM_NAME | ITEM_NAME => Self::Text(r.nbt()?),
             CUSTOM_DATA => Self::Nbt(r.nbt()?),
-            // Identifier.STREAM_CODEC: the item's model, or its tooltip's `tooltip/<path>_background`/`_frame` style.
+            // A tooltip style names the `tooltip/<path>_background` and `_frame` sprites.
             ITEM_MODEL | TOOLTIP_STYLE => Self::Ident(r.string(32767)?),
             LORE => {
                 let n = r.count(256)?;
                 Self::Lore((0..n).map(|_| r.nbt()).collect::<Result<_>>()?)
             }
-            // SuspiciousStewEffects.Entry.STREAM_CODEC: MobEffect.STREAM_CODEC
-            // (the registry id), then the duration, both varints.
             SUSPICIOUS_STEW_EFFECTS => {
                 let n = r.count(r.remaining())?;
                 Self::StewEffects(
@@ -374,7 +372,7 @@ impl Component {
                     rest,
                 }
             }
-            // AttackRange: six floats, in the record's field order.
+            // In the record's field order.
             ATTACK_RANGE => {
                 let mut values = [0.0f32; 6];
                 for v in &mut values {
@@ -398,9 +396,7 @@ impl Component {
                     }
                     Ok(out)
                 }
-                // Either<GameProfile, Partial>: the partial form carries
-                // optional fields, the resolved one a UUID, a name and the
-                // properties.
+                // 0 is the partial profile, anything else the resolved one.
                 let (name, id, properties) = if r.u8()? == 0 {
                     let name = if r.bool()? { Some(r.string(64)?) } else { None };
                     let id = if r.bool()? { Some(r.uuid()?) } else { None };
@@ -410,7 +406,6 @@ impl Component {
                     let name = Some(r.string(64)?);
                     (name, id, properties(r)?)
                 };
-                // PlayerSkin.Patch: three texture ids and the model type.
                 Self::Profile(Profile {
                     name,
                     id,
@@ -475,8 +470,7 @@ impl Component {
                     (material, pattern) => Self::TrimDirect { material, pattern },
                 }
             }
-            // InstrumentComponent.STREAM_CODEC: a holder, a reference's id plus one.
-            // A direct instrument has no registry name: read past.
+            // A direct instrument has no registry name, so it stays raw.
             INSTRUMENT => {
                 let start = r.position();
                 skip::component(INSTRUMENT, r)?;
@@ -487,8 +481,7 @@ impl Component {
                     _ => Self::Raw(bytes.to_vec()),
                 }
             }
-            // Holder<PaintingVariant>: a reference's id plus one, or 0 and
-            // the variant itself (no registry name: read past).
+            // A direct variant has no registry name, so it stays raw.
             PAINTING_VARIANT => {
                 let start = r.position();
                 skip::component(PAINTING_VARIANT, r)?;
@@ -499,10 +492,7 @@ impl Component {
                     _ => Self::Raw(bytes.to_vec()),
                 }
             }
-            // DyeColor.STREAM_CODEC: its id.
             BASE_COLOR => Self::Int(r.varint()?),
-            // BannerPatternLayers.STREAM_CODEC: a list of a pattern holder (a
-            // reference's id plus one, or 0 and the pattern itself) and a dye.
             BANNER_PATTERNS => {
                 let start = r.position();
                 skip::component(BANNER_PATTERNS, r)?;
