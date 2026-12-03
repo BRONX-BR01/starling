@@ -1016,9 +1016,7 @@ pub struct ServerState {
     /// The lethal damage type recorded while a lifted dropped item died with a listening `ItemDestroyed` hook, consumed by its caller once `dropped` is put back.
     pub(in crate::game) item_destroyed_damage: Option<(u32, String)>,
     pub next_entity: u32,
-    /// The last entity id when this level's entity pass began: an item with a
-    /// later one was added during that pass and first ticks on the next
-    /// (`EntityTickList`). `u32::MAX` until a tick has run.
+    /// Simulation's opening ID ceiling for batch bodies and item contact (`u32::MAX` before the first tick).
     pub ticked_entities_through: u32,
     /// The items `tick_blocks` dropped while applying the entities' block
     /// contacts (a boat breaking a lily pad). Vanilla runs those in each
