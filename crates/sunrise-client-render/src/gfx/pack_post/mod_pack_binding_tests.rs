@@ -2,16 +2,18 @@
 //! `PackPost` (custom candidate programs, `gbuffers_*` fallback, lazy auxiliary depth targets,
 //! typed per-frame uniforms with previous-frame tracking, type-mismatch tolerance, and unbound
 //! pipeline reporting).
-use super::depth_test::{Gpu, SIZE, VERTEX, fixture_frame};
+use super::depth_test::{Gpu, SIZE, VERTEX, fixture_frame, pack_of};
 use super::*;
 use crate::gfx::mod_pipelines::PipelineVertex;
 use crate::hud::HudBatch;
 use wgpu::{TextureFormat as T, util::DeviceExt};
 
-fn mod_quad_buffers(device: &wgpu::Device, z_gl: f32) -> (wgpu::Buffer, wgpu::Buffer) {
+const MOD_QUAD_INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
+
+fn mod_quad_vertices(z_gl: f32) -> [PipelineVertex; 4] {
     let color = u32::from_le_bytes([255, 255, 255, 255]);
     // Full-screen quad in clip space (`gl_Position = vec4(mod_position, 1.0)`).
-    let verts = [
+    [
         [-1.0f32, -1.0, z_gl],
         [-1.0, 1.0, z_gl],
         [1.0, 1.0, z_gl],
@@ -21,8 +23,11 @@ fn mod_quad_buffers(device: &wgpu::Device, z_gl: f32) -> (wgpu::Buffer, wgpu::Bu
         pos,
         uv: [0.5, 0.5],
         color,
-    });
-    let indices: [u32; 6] = [0, 1, 2, 0, 2, 3];
+    })
+}
+
+fn mod_quad_buffers(device: &wgpu::Device, z_gl: f32) -> (wgpu::Buffer, wgpu::Buffer) {
+    let verts = mod_quad_vertices(z_gl);
     let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Mod pack test vertices"),
         contents: bytemuck::cast_slice(&verts),
@@ -30,10 +35,20 @@ fn mod_quad_buffers(device: &wgpu::Device, z_gl: f32) -> (wgpu::Buffer, wgpu::Bu
     });
     let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("Mod pack test indices"),
-        contents: bytemuck::cast_slice(&indices),
+        contents: bytemuck::cast_slice(&MOD_QUAD_INDICES),
         usage: wgpu::BufferUsages::INDEX,
     });
     (vbuf, ibuf)
+}
+
+fn mod_quad_vertex_list(device: &wgpu::Device, z_gl: f32) -> wgpu::Buffer {
+    let corners = mod_quad_vertices(z_gl);
+    let vertices = MOD_QUAD_INDICES.map(|index| corners[index as usize]);
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("Mod pack test triangle list"),
+        contents: bytemuck::cast_slice(&vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    })
 }
 
 fn mod_gbuffers_inputs() -> sunrise_shaders::GbuffersInputs {
@@ -83,24 +98,12 @@ fn load_pack_with_mods(
     runtime: &OwnedModPackRuntime,
     stages: &[Option<ModVertexStage>],
 ) -> (PackPost, wgpu::TextureView, wgpu::TextureView) {
-    use std::io::{Cursor, Write};
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, contents) in files {
-        zip.start_file(
-            format!("shaders/{name}"),
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-        zip.write_all(contents.as_bytes()).unwrap();
-    }
-    let pack = sunrise_shaders::Pack::from_zip_bytes(
+    let (post, _) = pack_of(
         "mod-pack-binding-fixture",
-        zip.finish().unwrap().into_inner(),
-    )
-    .unwrap();
-    let mut macros = sunrise_shaders::Macros::standard();
-    let (props, _) = sunrise_shaders::read_properties(&pack, &mut macros);
-    let post = sunrise_shaders::load_post(&pack, "", &props, &macros, &inputs);
+        files,
+        &inputs,
+        sunrise_shaders::Macros::standard(),
+    );
     let color = gpu.texture(T::Rgba8Unorm);
     let depth = gpu.texture(T::Depth32Float);
     gpu.clear(&color, &depth, 0.0);
@@ -173,76 +176,23 @@ fn run_frame_and_sample_at(
         impl FnMut(&mut wgpu::CommandEncoder, WorldBoundary<'_>) -> bool,
     ),
 ) -> Vec<[u8; 4]> {
-    let screen = gpu.texture(T::Rgba8Unorm);
-    let stride = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let read = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Mod pack binding readback"),
-        size: u64::from(stride * SIZE[1]),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
     let hud = HudBatch::scratch(SIZE);
     let frame = Frame {
         shadow_cache,
         ..fixture_frame(&hud)
     };
-    let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    post.run(
-        &gpu.device,
-        &gpu.queue,
-        &mut encoder,
+    let px = gpu.render_with_boundaries(
+        post,
         color,
         depth,
-        &screen,
         &frame,
-        &Default::default(),
-        Default::default(),
-        SIZE,
-        SIZE,
-        &[],
         &mut |_, _, _, _| {},
-        boundaries,
-        boundary,
-        &std::sync::atomic::AtomicBool::new(false),
-        super::super::in_flight::poll_live,
-    )
-    .unwrap();
-    encoder.copy_texture_to_buffer(
-        screen.texture().as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &read,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: None,
-            },
-        },
-        wgpu::Extent3d {
-            width: SIZE[0],
-            height: SIZE[1],
-            depth_or_array_layers: 1,
-        },
+        (boundaries, boundary),
     );
-    gpu.queue.submit([encoder.finish()]);
-    let slice = read.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |_| {});
-    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-    let data = slice.get_mapped_range().unwrap();
-    let px = points
+    points
         .iter()
-        .map(|&[x, y]| {
-            let offset = y as usize * stride as usize + x as usize * 4;
-            [
-                data[offset],
-                data[offset + 1],
-                data[offset + 2],
-                data[offset + 3],
-            ]
-        })
-        .collect();
-    drop(data);
-    read.unmap();
-    px
+        .map(|&[x, y]| px[(y * SIZE[0] + x) as usize])
+        .collect()
 }
 
 #[test]
@@ -865,13 +815,14 @@ fn mod_pack_aux_depth_is_lazy_when_pack_never_samples_it() {
     );
 }
 
+/// The mismatched uniform reads zero, which the sampled pixel shows. The unbound pipeline's
+/// draw lands on the same pixel either way, so for that half the test only shows that the frame
+/// renders without a panic.
 #[test]
 #[ignore = "daily"]
-fn mod_pack_type_mismatch_uniform_and_unbound_pipeline_never_panic() {
+fn mod_pack_type_mismatch_uniform_reads_zero_and_unbound_pipeline_draw_is_skipped() {
     let _gpu_guard = crate::gfx::test_gpu::lock();
-    let Some(gpu) = Gpu::new() else {
-        return;
-    };
+    let gpu = Gpu::new().expect("graphics adapter required for mod pack mismatch draws");
     let files = vec![
         (
             "mod_terrain.vsh".to_owned(),
@@ -939,7 +890,7 @@ fn mod_pack_type_mismatch_uniform_and_unbound_pipeline_never_panic() {
             },
         ],
     };
-    let (post, _, _) = load_with_mods(&gpu, files, requests, &runtime);
+    let (mut post, color, depth) = load_with_mods(&gpu, files, requests, &runtime);
     assert!(post.is_mod_pipeline_bound(0));
     assert!(!post.is_mod_pipeline_bound(1));
     assert!(
@@ -948,6 +899,16 @@ fn mod_pack_type_mismatch_uniform_and_unbound_pipeline_never_panic() {
             .any(|n| n.contains("modScale") && n.contains("left unbound")),
         "expected mismatch diagnostic in notes: {:?}",
         post.notes
+    );
+    assert!(post.set_mod_uniform("modScale", ModUniformValue::Float(0.5)));
+    let (vertices, indices) = mod_quad_buffers(&gpu.device, -0.5);
+    post.set_mod_draws(vec![
+        ModDrawChunk::quads(0, vertices.clone(), indices.clone(), 0..1),
+        ModDrawChunk::quads(1, vertices, indices, 0..1),
+    ]);
+    assert_eq!(
+        run_frame_and_sample_center(&gpu, &mut post, &color, &depth),
+        [255, 255, 0, 255]
     );
 }
 
@@ -1022,15 +983,14 @@ fn mod_pack_frame_uniform_type_mismatch_draws_with_zero() {
 /// A mod pipeline bound to the pack's shadow pass draws into the shadow map, and its geometry
 /// forces the pass to run again while the shadow cache is on: the quad's colour comes from a
 /// per-frame uniform, so a kept map would show the first frame's colour on the second. Covers
-/// the transient quad chunk and the retained non-indexed chunk a `MeshRef` draw makes.
+/// the transient quad chunk and the retained non-indexed (`ModDrawKind::Vertices`) chunk a
+/// non-indexed `MeshRef` draw makes.
 #[test]
 #[ignore = "daily"]
 fn mod_shadow_pass_geometry_is_drawn_and_invalidates_the_shadow_cache() {
     let _gpu_guard = crate::gfx::test_gpu::lock();
-    let Some(gpu) = Gpu::new() else {
-        return;
-    };
-    for retained in [false, true] {
+    let gpu = Gpu::new().expect("graphics adapter required for mod shadow cache draws");
+    for (case, non_indexed) in [("transient quads", false), ("retained non-indexed", true)] {
         let files = vec![
             (
                 "shadow.vsh".to_owned(),
@@ -1090,33 +1050,28 @@ fn mod_shadow_pass_geometry_is_drawn_and_invalidates_the_shadow_cache() {
             "mod_shadow not bound: {:?}",
             post.notes
         );
-        let (vbuf, ibuf) = mod_quad_buffers(&gpu.device, -0.5);
-        let draw = || {
-            if retained {
-                ModDrawChunk {
-                    slot: 0,
-                    vertex_buffers: vec![(0, vbuf.clone(), 0..vbuf.size())],
-                    kind: ModDrawKind::Indexed {
-                        buffer: ibuf.clone(),
-                        format: wgpu::IndexFormat::Uint32,
-                        indices: 0..6,
-                        base_vertex: 0,
-                    },
-                    instances: 0..1,
-                    mod_bind_group: None,
-                    mod_globals: None,
-                }
-            } else {
-                ModDrawChunk::quads(0, vbuf.clone(), ibuf.clone(), 0..1)
+        let draw = if non_indexed {
+            let list = mod_quad_vertex_list(&gpu.device, -0.5);
+            let byte_len = list.size();
+            ModDrawChunk {
+                slot: 0,
+                vertex_buffers: vec![(0, list, 0..byte_len)],
+                kind: ModDrawKind::Vertices { vertices: 0..6 },
+                instances: 0..1,
+                mod_bind_group: None,
+                mod_globals: None,
             }
+        } else {
+            let (vbuf, ibuf) = mod_quad_buffers(&gpu.device, -0.5);
+            ModDrawChunk::quads(0, vbuf, ibuf, 0..1)
         };
         for (value, expected) in [(0.25, 64), (0.75, 191)] {
-            post.set_mod_draws(vec![draw()]);
+            post.set_mod_draws(vec![draw.clone()]);
             assert!(post.set_mod_uniform("modColor", ModUniformValue::Float(value)));
             let px = run_frame_and_sample(&gpu, &mut post, &color, &depth, true);
             assert!(
                 (px[0] as i16 - expected).abs() <= 2,
-                "retained {retained}: shadow map shows {px:?}, expected {expected}"
+                "{case}: shadow map shows {px:?}, expected {expected}"
             );
         }
     }
@@ -1646,5 +1601,157 @@ fn mod_pack_indirect_draw_with_a_count_buffer_draws_only_the_counted_commands() 
         counted[1],
         [16, 16, 16, 255],
         "command 1 is past the count of 1: {counted:?}"
+    );
+}
+
+/// Issue #6709: when a pack's shadow pass (both `shadowcomp` and its attached compute stage) reads
+/// mod frame uniforms in a static scene with no mod shadow draws, changing those mod frame
+/// uniforms — including previous-frame aliases advancing — must invalidate the shadow cache and
+/// redraw the shadow map, while steady values truly skip the shadow pass (proved by a sentinel
+/// clear in `shadowcolor0` that only survives when the shadow pass does not redraw).
+#[test]
+#[ignore = "daily"]
+fn shadow_cache_tracks_mod_frame_uniforms_without_shadow_mod_draws() {
+    let _gpu_guard = crate::gfx::test_gpu::lock();
+    let gpu = Gpu::new().expect("graphics adapter required for shadow cache mod uniform test");
+    let files = [
+        ("shadowcomp.vsh", VERTEX),
+        (
+            "shadowcomp.fsh",
+            "#version 120\n/* RENDERTARGETS:0 */\n\
+             uniform float modScale;\n\
+             uniform float prevModScale;\n\
+             void main(){gl_FragData[0]=vec4(modScale,prevModScale,0.0,1.0);}\n",
+        ),
+        (
+            "shadowcomp.csh",
+            "#version 430\nlayout(local_size_x = 1, local_size_y = 1) in;\n\
+             const ivec3 workGroups = ivec3(1, 1, 1);\n\
+             layout(rgba16f) writeonly uniform image2D shadowcolorimg1;\n\
+             uniform float modComputeScale;\n\
+             void main(){imageStore(shadowcolorimg1,ivec2(0),vec4(modComputeScale,0.0,0.0,1.0));}\n",
+        ),
+        ("final.vsh", VERTEX),
+        (
+            "final.fsh",
+            "#version 330 compatibility\n\
+             /*\nconst int shadowcolor0Format = RGBA16F;\nconst int shadowcolor1Format = RGBA16F;\n*/\n\
+             const int shadowMapResolution = 4;\n\
+             uniform sampler2D shadowcolor0;\n\
+             uniform sampler2D shadowcolor1;\n\
+             void main(){\n\
+                 vec4 c0 = texelFetch(shadowcolor0, ivec2(0), 0);\n\
+                 vec4 c1 = texelFetch(shadowcolor1, ivec2(0), 0);\n\
+                 gl_FragColor = c0.b > 0.5 ? vec4(0.0, 0.0, 1.0, 1.0) : vec4(c0.r, c0.g, c1.r, 1.0);\n\
+             }\n",
+        ),
+    ]
+    .map(|(name, source)| (name.into(), source.into()))
+    .into();
+    let runtime = OwnedModPackRuntime {
+        depth_targets: Vec::new(),
+        uniforms: vec![
+            ModUniformDecl {
+                name: "modScale".into(),
+                ty: ModUniformType::Float,
+                previous_name: Some("prevModScale".into()),
+            },
+            ModUniformDecl {
+                name: "modComputeScale".into(),
+                ty: ModUniformType::Float,
+                previous_name: None,
+            },
+        ],
+        pipelines: Vec::new(),
+    };
+    let (mut post, color, depth) = load_with_mods(&gpu, files, Vec::new(), &runtime);
+    assert!(
+        post.shadow_targets.is_some() && !post.shadow_comp.is_empty(),
+        "shadow pass missing: {:?}",
+        post.notes
+    );
+    // Overwrite shadowcolor0 with a blue sentinel (`b = 1.0`, which `shadowcomp.fsh` never writes).
+    // A real cache hit skips `shadowcomp` so `final.fsh` reads `[0, 0, 255, 255]`; any redraw
+    // overwrites `shadowcolor0` with `b = 0.0`.
+    let paint_sentinel = |post: &PackPost| {
+        let view = post
+            .shadow_targets
+            .as_ref()
+            .expect("shadow targets")
+            .color(0, false)
+            .expect("shadowcolor0");
+        let mut enc = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let _rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow_cache_sentinel"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 1.0,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        }
+        gpu.queue.submit([enc.finish()]);
+    };
+
+    // Frame 1: modScale = 0.25 (prevModScale = 0.25), modComputeScale = 0.25 -> exact [64, 64, 64, 255].
+    assert!(post.set_mod_uniform("modScale", ModUniformValue::Float(0.25)));
+    assert!(post.set_mod_uniform("modComputeScale", ModUniformValue::Float(0.25)));
+    assert_eq!(
+        run_frame_and_sample(&gpu, &mut post, &color, &depth, true),
+        [64, 64, 64, 255]
+    );
+
+    // Frame 2: no mod uniform changes -> real shadow cache hit preserves the sentinel in shadowcolor0.
+    paint_sentinel(&post);
+    assert_eq!(
+        run_frame_and_sample(&gpu, &mut post, &color, &depth, true),
+        [0, 0, 255, 255],
+        "steady frame must hit the shadow cache and skip redrawing shadowcomp"
+    );
+
+    // Frame 3: changing modScale to 0.75 (191) while shadow slot has no mod draws must redraw over the sentinel.
+    assert!(post.set_mod_uniform("modScale", ModUniformValue::Float(0.75)));
+    assert_eq!(
+        run_frame_and_sample(&gpu, &mut post, &color, &depth, true),
+        [191, 64, 64, 255]
+    );
+
+    // Frame 4: current values stay 0.75/0.25, but prevModScale advances 0.25 -> 0.75 and must redraw.
+    paint_sentinel(&post);
+    assert_eq!(
+        run_frame_and_sample(&gpu, &mut post, &color, &depth, true),
+        [191, 191, 64, 255]
+    );
+
+    // Frame 5: changing only the attached compute stage's modComputeScale to 0.75 must redraw.
+    paint_sentinel(&post);
+    assert!(post.set_mod_uniform("modComputeScale", ModUniformValue::Float(0.75)));
+    assert_eq!(
+        run_frame_and_sample(&gpu, &mut post, &color, &depth, true),
+        [191, 191, 191, 255]
+    );
+
+    // Frame 6: steady values again hit the cache and preserve the sentinel.
+    paint_sentinel(&post);
+    assert_eq!(
+        run_frame_and_sample(&gpu, &mut post, &color, &depth, true),
+        [0, 0, 255, 255],
+        "steady frame after redraw must hit the shadow cache"
     );
 }

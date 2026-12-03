@@ -135,6 +135,9 @@ impl SideOps for crate::game::server_side::ServerState {
     fn side_remote_registry_names(&self) -> Option<sunrise_protocol::registry::SyncedNames<'_>> {
         None
     }
+    fn side_remote_fire_damage(&self) -> Option<&sunrise_sim::item_damage::ResolvedDamageType> {
+        None
+    }
     fn side_server_registry_protocol_id(
         &self,
         registry: &Identifier,
@@ -198,8 +201,8 @@ impl SideOps for crate::game::server_side::ServerState {
     fn side_entity_residency(game: &Self::Game<'_>, entity: EntityRef) -> EntityResidency {
         game.server_entity_residency(entity)
     }
-    fn side_entity_velocity(game: &Self::Game<'_>, entity: EntityRef) -> Option<[f64; 3]> {
-        game.server_entity_velocity(entity)
+    fn side_entity_delta_movement(game: &Self::Game<'_>, entity: EntityRef) -> Option<[f64; 3]> {
+        game.server_entity_delta_movement(entity)
     }
     fn side_item_combat_actor(
         game: &Self::Game<'_>,
@@ -483,6 +486,7 @@ use mod_api::EntityRef;
 use mod_api::EntityResidency;
 use mod_api::EntityTypeKey;
 use mod_api::EquipmentSlot;
+use mod_api::Hand;
 use mod_api::ItemEntityRef;
 use mod_api::LevelReadError;
 use mod_api::LevelRef;
@@ -492,7 +496,6 @@ use mod_api::MenuRef;
 use mod_api::PlayerRef;
 use mod_api::SupportType;
 use mod_api::WorldEpoch;
-use mod_api::client::first_person::Hand;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;

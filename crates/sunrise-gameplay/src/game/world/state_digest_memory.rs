@@ -37,7 +37,7 @@ pub(super) fn level(
     retained(game, shared, items).append(out, "retained_entities");
     saved(game, shared).append(out, "entity_memory");
     let mut portals = Group::default();
-    for (&id, &state) in ordered(game.server.portals.entities.iter()) {
+    for (&id, &state) in ordered(game.server.portals.level.entities.iter()) {
         portal_values(state).hash(portals.row(id, JoinSeq::UNJOINED));
     }
     portals.append(out, "entity_portals");
@@ -199,7 +199,13 @@ fn cross_level_entities(game: &ServerGame<'_>) -> Group {
     group.count = attachments.len();
     for (id, data) in attachments {
         (id, data.is_empty(), data.has_live_persistence()).hash(h);
-        tag(h, &Tag::Compound(data.to_staged_nbt()));
+        tag(
+            h,
+            &Tag::Compound(
+                data.try_to_nbt(game.server_attachment_codec_context().as_ref())
+                    .expect("staged attachments encode"),
+            ),
+        );
     }
     group
 }
@@ -252,7 +258,13 @@ fn travel(game: &ServerGame<'_>, items: &Items) -> Group {
                 (row.initialized, row.died, row.transient, row.source).hash(h);
                 row.attachments.is_some().hash(h);
                 if let Some(data) = &row.attachments {
-                    tag(h, &Tag::Compound(data.to_staged_nbt()));
+                    tag(
+                        h,
+                        &Tag::Compound(
+                            data.try_to_nbt(game.server_attachment_codec_context().as_ref())
+                                .expect("staged attachments encode"),
+                        ),
+                    );
                 }
                 row.accepted_hit.is_some().hash(h);
                 if let Some(hit) = &row.accepted_hit {
@@ -296,7 +308,7 @@ fn travel(game: &ServerGame<'_>, items: &Items) -> Group {
         match &arrival.traveller {
             Arriving::Live(id) => id.hash(h),
             Arriving::Pearl(pearl) => {
-                pearl.id.hash(h);
+                pearl.core.id.hash(h);
                 entity(h, pearl.as_ref(), &pearl.random.0);
                 (pearl.owner_uuid, pearl.uuid).hash(h);
             }

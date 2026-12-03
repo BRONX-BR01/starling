@@ -305,7 +305,11 @@ impl crate::game::ServerGame<'_> {
             .is_some()
     }
 
-    fn player_handle_turn(&self, player: PlayerRef, require_living: bool) -> Option<PlayerTurn> {
+    pub(in crate::game) fn player_handle_turn(
+        &self,
+        player: PlayerRef,
+        require_living: bool,
+    ) -> Option<PlayerTurn> {
         match self.player_handle_read(player)? {
             PlayerRead::Acting { body, .. } => {
                 if require_living {
@@ -334,35 +338,39 @@ impl crate::game::ServerGame<'_> {
             .command_source
             .clone()
             .unwrap_or_else(|| self.player_source());
-        let origin = if let Some(id) = self.server.exec.0.functions.last() {
-            CommandSource::Function {
+        use crate::game::state_seam::CommandOrigin;
+        let origin = match CommandOrigin::read(self, &source) {
+            CommandOrigin::Function(id) => CommandSource::Function {
                 id: mod_api::Identifier::parse(id).map_err(|_| err("command.failed", &[]))?,
                 permission,
-            }
-        } else if let Some((x, y, z)) = source.block {
-            CommandSource::CommandBlock {
+            },
+            CommandOrigin::Block((x, y, z), dimension) => CommandSource::CommandBlock {
                 position: [x, y, z],
-                level: source.origin_dimension.key(),
+                level: dimension.key(),
                 permission,
+            },
+            CommandOrigin::Cart(id) => {
+                let entity = self
+                    .with_source(
+                        super::commands::execute::Source {
+                            dimension: source.origin_dimension,
+                            ..source
+                        },
+                        |game| game.entity(id),
+                    )
+                    .ok_or_else(|| err("argument.entity.notfound.entity", &[]))?;
+                CommandSource::CommandBlockMinecart { entity, permission }
             }
-        } else if let Some(id) = source.cart {
-            let entity = self
-                .with_source(
-                    super::commands::execute::Source {
-                        dimension: source.origin_dimension,
-                        ..source
-                    },
-                    |game| game.entity(id),
-                )
-                .ok_or_else(|| err("argument.entity.notfound.entity", &[]))?;
-            CommandSource::CommandBlockMinecart { entity, permission }
-        } else if source.origin_player {
-            let player = self
-                .native_acting_player()
-                .ok_or_else(|| err("argument.entity.notfound.player", &[]))?;
-            CommandSource::Player { player, permission }
-        } else {
-            CommandSource::Console { permission }
+            CommandOrigin::Player(actor) => {
+                #[cfg(test)]
+                crate::game::state_seam::tests::record_command_actor(actor);
+                let _ = actor;
+                let player = self
+                    .native_acting_player()
+                    .ok_or_else(|| err("argument.entity.notfound.player", &[]))?;
+                CommandSource::Player { player, permission }
+            }
+            CommandOrigin::Console => CommandSource::Console { permission },
         };
         Ok(origin)
     }
@@ -528,7 +536,7 @@ impl crate::game::ServerGame<'_> {
     ) -> Result<ActionOutcome, ActionRefused> {
         let acting = Acting::start(&self.server.fake_action.0);
         let failed = std::mem::replace(&mut self.server.use_failed, false);
-        let consumed = (|| match action {
+        let consumed = match action {
             PlayerAction::UseOn { hand, pos, hit } => {
                 let hit = super::Hit {
                     pos,
@@ -544,15 +552,15 @@ impl crate::game::ServerGame<'_> {
                 target,
                 location,
             } => {
-                let id = i32::try_from(target.id()).map_err(|_| ActionRefused::InvalidTarget)?;
+                let id = sunrise_gameplay_common::game::entity_ids::wire_entity_id(target.id());
                 self.guest_interact(conn, gi, id, hand, location)
             }
             PlayerAction::Attack { target } => {
-                let id = i32::try_from(target.id()).map_err(|_| ActionRefused::InvalidTarget)?;
+                let id = sunrise_gameplay_common::game::entity_ids::wire_entity_id(target.id());
                 self.guest_attack(conn, gi, id)
             }
             PlayerAction::BreakBlock { pos } => self.guest_break_block(conn, gi, pos),
-        })();
+        };
         // FAIL ends the click, but is not a consuming InteractionResult.
         let consumed = consumed.map(|used| used && !self.server.use_failed);
         self.server.use_failed = failed;
@@ -979,7 +987,7 @@ impl crate::game::ServerGame<'_> {
     /// tickets keep them only while a mod listens (`update_chunk_tickets`).
     pub(in crate::game::server_side) fn run_chunk_ticket_level_updates(&mut self) {
         use sunrise_sim::ticket_levels::UNLOADED;
-        let changes = self.server.tickets.0.take_changes();
+        let changes = self.server.chunk_ticking.tickets.take_changes();
         if changes.is_empty() {
             return;
         }
@@ -1018,9 +1026,7 @@ impl crate::game::ServerGame<'_> {
                 continue;
             };
             for watch in run.watches {
-                let Ok(id) = u32::try_from(watch.entity_id) else {
-                    continue;
-                };
+                let id = sunrise_gameplay_common::game::entity_ids::entity_id_bits(watch.entity_id);
                 let player = mod_api::__private::game::player_ref(
                     mod_api::EntityRef::new(epoch, id),
                     watch.uuid,
@@ -1183,6 +1189,16 @@ impl crate::game::ServerGame<'_> {
         (self.native_acting_player() == Some(player)).then(|| Arc::clone(&EMPTY))
     }
 
+    pub(in crate::game) fn player_connection_type(
+        &self,
+        player: PlayerRef,
+    ) -> Option<mod_api::ConnectionType> {
+        self.player_connection_record(player)?
+            .sender
+            .payload_transport()
+            .connection_type()
+    }
+
     pub(in crate::game) fn message_player_uuid(&self, player: PlayerRef) -> Option<u128> {
         (self.native_acting_player() == Some(player) || self.online_player_record(player).is_some())
             .then_some(player.uuid())
@@ -1332,6 +1348,13 @@ impl crate::game::ServerGame<'_> {
             return Some(guest.info.text_filtering);
         }
         (self.native_acting_player() == Some(player)).then_some(false)
+    }
+
+    pub(in crate::game) fn player_language(&self, player: PlayerRef) -> Option<&str> {
+        if let Some(guest) = self.online_player_record(player) {
+            return Some(guest.info.language.as_str());
+        }
+        (self.native_acting_player() == Some(player)).then_some("en_us")
     }
 
     pub fn player_set_respawn_config(
@@ -1524,7 +1547,7 @@ impl crate::game::ServerGame<'_> {
         }
         let id = entity.id();
         let target = super::commands::Target::Orb(id);
-        if let Some(orb) = self.common.orbs.iter().find(|o| o.id == id) {
+        if let Some(orb) = self.common.entities.orbs.iter().find(|o| o.core.id == id) {
             return if self.resident_source_target_visible(self.common.dim.key(), target) {
                 Ok(orb)
             } else {
@@ -1532,7 +1555,7 @@ impl crate::game::ServerGame<'_> {
             };
         }
         for (dim, parked) in &self.server.levels.0.parked {
-            if let Some(orb) = parked.orbs.iter().find(|o| o.id == id) {
+            if let Some(orb) = parked.entities.orbs.iter().find(|o| o.core.id == id) {
                 return if self.resident_source_target_visible(dim.key(), target) {
                     Ok(orb)
                 } else {
@@ -1558,15 +1581,16 @@ impl crate::game::ServerGame<'_> {
         }
         let id = entity.id();
         let target = super::commands::Target::Orb(id);
-        if self.common.orbs.iter().any(|o| o.id == id) {
+        if self.common.entities.orbs.iter().any(|o| o.core.id == id) {
             if !self.resident_source_target_visible(self.common.dim.key(), target) {
                 return Err(ExperienceOrbWriteError::Stale);
             }
             return self
                 .common
+                .entities
                 .orbs
                 .iter_mut()
-                .find(|o| o.id == id)
+                .find(|o| o.core.id == id)
                 .ok_or(ExperienceOrbWriteError::Stale);
         }
         let Some(dim) = self
@@ -1575,7 +1599,14 @@ impl crate::game::ServerGame<'_> {
             .0
             .parked
             .iter()
-            .find_map(|(&dim, parked)| parked.orbs.iter().any(|o| o.id == id).then_some(dim))
+            .find_map(|(&dim, parked)| {
+                parked
+                    .entities
+                    .orbs
+                    .iter()
+                    .any(|o| o.core.id == id)
+                    .then_some(dim)
+            })
         else {
             return Err(ExperienceOrbWriteError::Stale);
         };
@@ -1587,7 +1618,7 @@ impl crate::game::ServerGame<'_> {
             .0
             .parked
             .get_mut(&dim)
-            .and_then(|parked| parked.orbs.iter_mut().find(|o| o.id == id))
+            .and_then(|parked| parked.entities.orbs.iter_mut().find(|o| o.core.id == id))
             .ok_or(ExperienceOrbWriteError::Stale)
     }
 
@@ -1617,7 +1648,7 @@ impl crate::game::ServerGame<'_> {
         let epoch = level.epoch();
         let dimension = level.dimension();
         let orbs = if dimension == self.common.dim.key() {
-            &self.common.orbs
+            &self.common.entities.orbs
         } else {
             &self
                 .server
@@ -1625,18 +1656,25 @@ impl crate::game::ServerGame<'_> {
                 .0
                 .parked_of(level.dimension_id())
                 .ok_or(LevelReadError::Stale)?
+                .entities
                 .orbs
         };
         for o in orbs.iter() {
             if o.count == 0
-                || self.server.held_out.contains(&o.id)
-                || !self
-                    .resident_source_target_visible(dimension, super::commands::Target::Orb(o.id))
-                || !orb_meets([o.position.x, o.position.y, o.position.z], min, max)
+                || self.server.held_out.contains(&o.core.id)
+                || !self.resident_source_target_visible(
+                    dimension,
+                    super::commands::Target::Orb(o.core.id),
+                )
+                || !orb_meets(
+                    [o.core.position.x, o.core.position.y, o.core.position.z],
+                    min,
+                    max,
+                )
             {
                 continue;
             }
-            if visit(ExperienceOrbRef::new(EntityRef::new(epoch, o.id))).is_break() {
+            if visit(ExperienceOrbRef::new(EntityRef::new(epoch, o.core.id))).is_break() {
                 return Ok(core::ops::ControlFlow::Break(()));
             }
         }
@@ -1775,7 +1813,7 @@ impl crate::game::ServerGame<'_> {
                 let player = mod_api::__private::game::player_ref(
                     mod_api::EntityRef::new(
                         self.common.native_lifecycle.epoch()?,
-                        u32::try_from(guest.entity_id).ok()?,
+                        sunrise_gameplay_common::game::entity_ids::entity_id_bits(guest.entity_id),
                     ),
                     guest.uuid,
                 );
@@ -1969,7 +2007,7 @@ impl crate::game::ServerGame<'_> {
     ) -> Option<&[sunrise_sim::mobs::Mob]> {
         let dimension = level.dimension();
         if dimension == self.common.dim.key() {
-            Some(&self.common.mobs)
+            Some(&self.common.entities.mobs)
         } else {
             self.server
                 .levels

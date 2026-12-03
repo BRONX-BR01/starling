@@ -20,13 +20,14 @@ pub(crate) mod general_handle_tests {
 
     fn row(id: u32, uuid: [i32; 4], fall: f64) -> GeneralRow {
         GeneralRow {
-            id,
+            core: sunrise_sim::entity_core::EntityCore::new(
+                id,
+                Vec3::new(0.5, 64.0, 0.5),
+                Vec3::ZERO,
+            ),
             uuid,
-            join: sunrise_sim::join_seq::JoinSeq::UNJOINED,
             type_slot: 0,
-            position: Vec3::new(0.5, 64.0, 0.5),
             previous: Vec3::new(0.5, 64.0, 0.5),
-            velocity: Vec3::ZERO,
             rotation: [0.0, 0.0],
             previous_rotation: [0.0, 0.0],
             owner: None,
@@ -67,22 +68,19 @@ pub(crate) mod general_handle_tests {
                 std::sync::Arc::new(sunrise_client::chunk::Chunk::empty(0, 0)),
             );
             let uuid = [21, 22, 23, 24];
-            game.resident_entities.general.rows.push(row(42, uuid, 7.0));
+            game.entities.general.rows.push(row(42, uuid, 7.0));
             let handle = game.entity(42).expect("the row became a handle");
             assert_eq!(handle.id(), 42);
             assert!(game.native_entity_target(handle).is_some());
 
             // The row leaves; the handle refuses.
-            game.resident_entities
-                .general
-                .rows
-                .retain(|row| row.id != 42);
+            game.entities.general.rows.retain(|row| row.core.id != 42);
             assert!(game.entity(42).is_none());
             assert!(game.native_entity_target(handle).is_none());
 
             // The next row is id 43 — the counter moved on, the same UUID
             // notwithstanding — and the old handle still refuses.
-            game.resident_entities.general.rows.push(row(43, uuid, 7.0));
+            game.entities.general.rows.push(row(43, uuid, 7.0));
             let fresh = game.entity(43).expect("the next row became a handle");
             assert_ne!(fresh.id(), handle.id());
             assert!(
@@ -94,11 +92,11 @@ pub(crate) mod general_handle_tests {
                 .expect("the next row's handle resolves");
             assert!(matches!(target, Target::General(43)));
             let next = game
-                .resident_entities
+                .entities
                 .general
                 .rows
                 .iter()
-                .find(|row| row.id == 43)
+                .find(|row| row.core.id == 43)
                 .expect("the next row is in its list");
             assert_eq!(next.fall_distance, 7.0);
         });
@@ -115,7 +113,7 @@ pub(crate) mod general_handle_tests {
                 (0, 0),
                 std::sync::Arc::new(sunrise_client::chunk::Chunk::empty(0, 0)),
             );
-            game.resident_entities
+            game.entities
                 .general
                 .rows
                 .push(row(42, [21, 22, 23, 24], 7.0));
@@ -129,44 +127,62 @@ pub(crate) mod general_handle_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "parity-fixtures"))]
 pub(crate) mod tests {
-
+    pub use sunrise_gameplay::game::native_entity_refs::tests::prepare_entity_ticking_neighborhood;
+    #[cfg(test)]
     pub use sunrise_gameplay::game::native_entity_refs::tests::{
         bind_local_player, collect_all_entities, collect_entities_in, collect_game_entities_in,
-        lever_on, piston_pulls_above, prepare_entity_ticking_neighborhood,
+        lever_on, piston_pulls_above,
     };
     #[cfg(not(feature = "client"))]
     pub use sunrise_gameplay::game::native_entity_refs::tests::{
         with_game, with_game_at, with_game_role, with_resident_game,
     };
+    #[cfg(test)]
     use sunrise_gameplay_common::game::GameGameExt1;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::game_mode_common::GameModeCommonGameExt1;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt5;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::native_level_refs_common::NativeLevelRefsCommonGameExt1;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::native_lifecycle_common::NativeLifecycleCommonGameExt1;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::native_player_food::NativePlayerFoodGameExt1;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::native_server::NativeServerGameExt1;
+    #[cfg(test)]
     use sunrise_gameplay_common::game::native_server::NativeServerGameExt3;
+    #[cfg(test)]
     #[cfg(feature = "client")]
     use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1;
-    #[cfg(feature = "client")]
-    pub use sunrise_gameplay_common::game::test_fixtures::{fixture_facts_mut, resolve_parts};
+    #[cfg(test)]
     pub use sunrise_gameplay_common::game::test_fixtures::{
         fixture_root, record_key, run_fresh_cases,
     };
+    #[cfg(test)]
     use sunrise_gameplay_common::{game_side, world_biomes};
 
+    #[cfg(test)]
     #[allow(unused_imports)]
     use core::ops::ControlFlow;
+    #[cfg(test)]
     #[allow(unused_imports)]
     use mod_api::__private::game::*;
+    #[cfg(test)]
     #[allow(unused_imports)]
     use mod_api::{EntityRef, LevelReadError, LevelRef};
+    #[cfg(test)]
     #[allow(unused_imports)]
     use sunrise_gameplay_common::game::api_values::TryIntoApi;
 
@@ -184,6 +200,7 @@ pub(crate) mod tests {
     }
 
     /// The parent runs and checks an isolated child; the child loads the Part fixtures' types.
+    #[cfg(test)]
     pub(crate) fn declared_part_root(name: &str) -> Option<std::path::PathBuf> {
         if run_fresh_cases(name, "SUNRISE_DECLARED_PART_GAME_CHILD", &["valid"]) {
             return None;
@@ -211,280 +228,14 @@ pub(crate) mod tests {
     }
 
     #[cfg(feature = "client")]
-    pub(crate) fn with_game(test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>)) {
-        with_game_at(fixture_root(), test);
-    }
-
-    /// Boots a server with the origin's entity-ticking neighbourhood loaded.
-    #[cfg(feature = "client")]
-    pub(crate) fn with_resident_game(
-        test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>),
-    ) {
-        with_game(|game| {
-            prepare_entity_ticking_neighborhood(game, sunrise_core::position::ChunkPos::new(0, 0));
-            test(game);
-        });
-    }
-
-    #[cfg(feature = "client")]
-    pub(crate) fn with_game_at(
-        root: std::path::PathBuf,
-        test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>),
-    ) {
-        with_game_role(
-            root,
-            sunrise_gameplay_common::game::execution_role::ExecutionRole::IntegratedServer,
-            test,
-        );
-    }
-
-    #[cfg(feature = "client")]
-    pub(crate) fn with_client_game(
-        test: impl FnOnce(&mut sunrise_client_gameplay::game::ClientGame<'_>),
-    ) {
-        with_game_role_client(
-            fixture_root(),
-            sunrise_gameplay_common::game::execution_role::ExecutionRole::Client,
-            test,
-        );
-    }
-
-    #[cfg(feature = "client")]
-    pub(crate) fn with_uncached_client_game(
-        test: impl FnOnce(&mut sunrise_client_gameplay::game::ClientGame<'_>),
-    ) {
-        with_game_role_and_facts_with_client(
-            fixture_root(),
-            sunrise_gameplay_common::game::execution_role::ExecutionRole::Client,
-            None,
-            false,
-            test,
-        );
-    }
-
-    #[cfg(feature = "client")]
-    pub(crate) fn with_game_role(
-        root: std::path::PathBuf,
-        role: sunrise_gameplay_common::game::execution_role::ExecutionRole,
-        test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>),
-    ) {
-        with_game_role_and_facts(root, role, None, test);
-    }
-
-    #[cfg(feature = "client")]
-    pub(crate) fn with_game_role_client(
-        root: std::path::PathBuf,
-        role: sunrise_gameplay_common::game::execution_role::ExecutionRole,
-        test: impl FnOnce(&mut sunrise_client_gameplay::game::ClientGame<'_>),
-    ) {
-        with_game_role_and_facts_client(root, role, None, test);
-    }
-
-    /// Configure the fixture's owned gameplay facts before constructing the game.
-    #[cfg(feature = "client")]
-    pub(crate) fn with_game_role_and_facts(
-        root: std::path::PathBuf,
-        role: sunrise_gameplay_common::game::execution_role::ExecutionRole,
-        configure: Option<
-            fn(&sunrise_world::registry::BlockRegistry, &mut sunrise_items::blocks::BlockFacts),
-        >,
-        test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>),
-    ) {
-        with_game_role_and_facts_with(root, role, configure, configure.is_none(), test);
-    }
-
-    #[cfg(feature = "client")]
-    pub(crate) fn with_game_role_and_facts_client(
-        root: std::path::PathBuf,
-        role: sunrise_gameplay_common::game::execution_role::ExecutionRole,
-        configure: Option<
-            fn(&sunrise_world::registry::BlockRegistry, &mut sunrise_items::blocks::BlockFacts),
-        >,
-        test: impl FnOnce(&mut sunrise_client_gameplay::game::ClientGame<'_>),
-    ) {
-        with_game_role_and_facts_with_client(root, role, configure, configure.is_none(), test);
-    }
-
-    #[cfg(feature = "client")]
-    fn with_game_role_and_facts_with(
-        root: std::path::PathBuf,
-        role: sunrise_gameplay_common::game::execution_role::ExecutionRole,
-        configure: Option<
-            fn(&sunrise_world::registry::BlockRegistry, &mut sunrise_items::blocks::BlockFacts),
-        >,
-        cached: bool,
-        test: impl FnOnce(&mut sunrise_gameplay::game::ServerGame<'_>),
-    ) {
-        use crate::game::{load_resources, load_resources_uncached};
-        use crate::settings::Settings;
-        use mod_api::Authority;
-        use sunrise_gameplay_common::game::{Options, Progress};
-
-        sunrise_gameplay_common::game::test_fixtures::prepare_game_boot(
-            &root,
-            mod_platform::__private::part_tests::register_game_keys,
-        );
-        let saves = tempfile::tempdir().unwrap();
-        let settings = Settings::default();
-        let mut loaded = if cached {
-            load_resources(
-                sunrise_assets::resource_source::ResourceRoot::directory(root.clone()),
-                Vec::new(),
-                None,
-                &root,
-                &settings,
-                std::time::Instant::now(),
-                false,
-                role,
-                &Progress::new(),
-                &mut |_, _| unreachable!(),
-            )
-            .unwrap()
-        } else {
-            load_resources_uncached(
-                sunrise_assets::resource_source::ResourceRoot::directory(root.clone()),
-                Vec::new(),
-                None,
-                &root,
-                &settings,
-                std::time::Instant::now(),
-                false,
-                role,
-                &Progress::new(),
-                &mut |_, _| unreachable!(),
-            )
-            .unwrap()
-        };
-        if let Some(configure) = configure {
-            configure(
-                loaded.pack.assets.registry,
-                fixture_facts_mut(&mut loaded.resources),
-            );
-        }
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.execution_role = role;
-        options.game_dir = Some(saves.path().to_path_buf());
-        let mut game = sunrise_gameplay::game::ServerGame::new(
-            &loaded.resources,
-            loaded.pack,
-            options,
-            settings.sim_settings(),
-            None,
-            crate::game::profile_resolver,
-        )
-        .unwrap();
-        game.reset_entity_residency();
-        game.native_lifecycle
-            .begin_open(Some(Authority::IntegratedServer));
-
-        // A game that opened its world resolves its parts; the harness stops
-        // short of the open, so do it here for the by-state part table.
-        resolve_parts(&game).unwrap();
-        game.install_root_block_transformers();
-        // The title's save folder is under the working directory: give each test its own, so a
-        // test that saves leaves the checkout clean and parallel tests don't share files.
-        game.server.save.0 = std::sync::Arc::new(sunrise_sim::save::SaveDir::new(
-            saves.path().to_path_buf(),
-            sunrise_sim::save::LevelShape::OVERWORLD,
-            Some(Default::default()),
-        ));
-        test(&mut game);
-    }
-
-    #[cfg(feature = "client")]
-    fn with_game_role_and_facts_with_client(
-        root: std::path::PathBuf,
-        role: sunrise_gameplay_common::game::execution_role::ExecutionRole,
-        configure: Option<
-            fn(&sunrise_world::registry::BlockRegistry, &mut sunrise_items::blocks::BlockFacts),
-        >,
-        cached: bool,
-        test: impl FnOnce(&mut sunrise_client_gameplay::game::ClientGame<'_>),
-    ) {
-        use crate::audio::Audio;
-        use crate::game::{load_resources, load_resources_uncached};
-        use crate::settings::Settings;
-        use mod_api::Authority;
-        use sunrise_gameplay_common::game::execution_role::ExecutionRole;
-        use sunrise_gameplay_common::game::{Options, Progress};
-
-        assert_eq!(role, ExecutionRole::Client);
-        sunrise_gameplay_common::game::test_fixtures::prepare_game_boot(
-            &root,
-            mod_platform::__private::part_tests::register_game_keys,
-        );
-        let saves = tempfile::tempdir().unwrap();
-        let settings = Settings::default();
-        let mut loaded = if cached {
-            load_resources(
-                sunrise_assets::resource_source::ResourceRoot::directory(root.clone()),
-                Vec::new(),
-                None,
-                &root,
-                &settings,
-                std::time::Instant::now(),
-                false,
-                role,
-                &Progress::new(),
-                &mut |_, _| unreachable!(),
-            )
-            .unwrap()
-        } else {
-            load_resources_uncached(
-                sunrise_assets::resource_source::ResourceRoot::directory(root.clone()),
-                Vec::new(),
-                None,
-                &root,
-                &settings,
-                std::time::Instant::now(),
-                false,
-                role,
-                &Progress::new(),
-                &mut |_, _| unreachable!(),
-            )
-            .unwrap()
-        };
-        if let Some(configure) = configure {
-            configure(
-                loaded.pack.assets.registry,
-                fixture_facts_mut(&mut loaded.resources),
-            );
-        }
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.execution_role = role;
-        options.game_dir = Some(saves.path().to_path_buf());
-        let mut game = sunrise_client_gameplay::game::ClientGame::new(
-            &loaded.resources,
-            loaded.client_res.unwrap(),
-            loaded.pack,
-            loaded.client_pack.unwrap(),
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&sunrise_assets::resource_source::ResourceSource::directory(
-                root.to_path_buf(),
-            )),
-            None,
-            sunrise_gameplay::game::server_side::integrated::serve,
-            sunrise_gameplay::game::server_side::integrated::run_component_harness_on_server,
-            crate::game::session_verifier(),
-            crate::game::profile_resolver,
-        )
-        .unwrap();
-
-        game.native_lifecycle
-            .begin_open(Some(Authority::IntegratedServer));
-
-        // A game that opened its world resolves its parts; the harness stops
-        // short of the open, so do it here for the by-state part table.
-        resolve_parts(&game).unwrap();
-        // The title's save folder is under the working directory: give each test its own, so a
-        // test that saves leaves the checkout clean and parallel tests don't share files.
-
-        test(&mut game);
-    }
+    pub(crate) use super::super::super::native_item_places_test_support::{
+        with_client_game, with_game,
+    };
+    #[cfg(all(test, feature = "client"))]
+    pub(crate) use super::super::super::native_item_places_test_support::{
+        with_game_at, with_game_role, with_game_role_client, with_resident_game,
+        with_uncached_client_game,
+    };
 
     #[test]
     #[ignore = "daily"]
@@ -723,9 +474,13 @@ pub(crate) mod tests {
                     1.0 / hardness / divisor,
                     "{block}"
                 );
-                game.dropped.clear();
+                game.entities.dropped.clear();
                 game.break_block(pos).unwrap();
-                let dropped = game.dropped.iter().any(|item| &*item.stack.item == drop);
+                let dropped = game
+                    .entities
+                    .dropped
+                    .iter()
+                    .any(|item| &*item.stack.item == drop);
                 assert_eq!(dropped, harvest, "{block}: drops {drop}");
             }
             std::fs::remove_dir_all(scratch).unwrap();
@@ -1130,6 +885,130 @@ pub(crate) mod tests {
         });
     }
 
+    /// `DiodeBlock.checkTickOnNeighbor` schedules from `neighborChanged` at `HIGH` through
+    /// `level.scheduleTick(pos, block, delay, priority)` (#6354): a part's
+    /// `schedule_block_tick_with_priority` from the in-line level writer, heard while a vanilla
+    /// repeater's scheduled tick powers it, joins the queue `LevelRef::schedule_block_tick`
+    /// writes. It does not run in the tick that scheduled it, and on the tick it is due it runs
+    /// before a `NORMAL` tick due then that was scheduled earlier (`LevelTicks`'s
+    /// trigger tick, priority, then sub-tick order). Its `schedule_fluid_tick_with_priority`
+    /// queues a water tick at `VERY_HIGH` in the fluid queue.
+    #[test]
+    #[ignore = "daily"]
+    fn a_part_schedules_a_high_priority_tick_from_neighbor_changed_that_runs_first_next_tick() {
+        use mod_platform::__private::part_tests::{
+            PriorityTick, priority_tick_game_thread, priority_ticks,
+        };
+        use sunrise_core::{position::BlockPos, ticks::TickPriority};
+
+        // The fixture installs its mod for the process: run it in a child of its own.
+        if run_fresh_cases(
+            "cut_layout::game::server_side::native_entity_refs::tests::a_part_schedules_a_high_priority_tick_from_neighbor_changed_that_runs_first_next_tick",
+            "SUNRISE_PRIORITY_TICK_CHILD",
+            &["repeater"],
+        ) {
+            return;
+        }
+        priority_tick_game_thread();
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            let registry = game.pack.assets.registry;
+            let glass = registry.default_state("minecraft:glass").unwrap();
+            let state = |name: &str, properties: &[(&str, &str)]| {
+                registry
+                    .resolve(&sunrise_world::chunk::BlockState {
+                        name: name.into(),
+                        properties: properties
+                            .iter()
+                            .map(|&(key, value)| (key.into(), value.into()))
+                            .collect(),
+                    })
+                    .unwrap()
+            };
+            let repeater = |powered: &str| {
+                state(
+                    "minecraft:repeater",
+                    &[
+                        ("facing", "west"),
+                        ("delay", "1"),
+                        ("locked", "false"),
+                        ("powered", powered),
+                    ],
+                )
+            };
+            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+                let mut chunk = sunrise_level::chunk::Chunk::empty(x, z);
+                chunk.lit = true;
+                game.world.chunks.insert((x, z), std::sync::Arc::new(chunk));
+            }
+            game.block_ticks
+                .add_empty_chunk(sunrise_core::position::ChunkPos::new(0, 0))
+                .unwrap();
+            // A repeater on stone reading a redstone block west of it, its output glass `a`
+            // east of it; glass `b` far from both.
+            let (a, b) = ([8, 64, 5], [8, 64, 12]);
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            game.world.set(7, 63, 5, stone).unwrap();
+            game.world
+                .set(6, 64, 5, state("minecraft:redstone_block", &[]))
+                .unwrap();
+            game.world.set(7, 64, 5, repeater("false")).unwrap();
+            for [x, y, z] in [a, b] {
+                game.world.set(x, y, z, glass).unwrap();
+            }
+            let start = game.world.game_time;
+            let glass_block = game.res.behaviours().block(glass);
+            let repeater_block = game.res.behaviours().block(repeater("false"));
+            // `b`'s NORMAL tick, due next tick, is queued first; then the repeater's, due now.
+            game.block_ticks.schedule_block(
+                start,
+                BlockPos::new(b[0], b[1], b[2]),
+                glass_block,
+                1,
+                TickPriority::Normal,
+            );
+            game.block_ticks.schedule_block(
+                start,
+                BlockPos::new(7, 64, 5),
+                repeater_block,
+                0,
+                TickPriority::Normal,
+            );
+            assert!(priority_ticks().is_empty());
+
+            // The repeater's tick powers it (`DiodeBlock.tick`), and its `onPlace` updates `a`
+            // (`updateNeighborsInFront`): `a` schedules its HIGH tick, which waits, and a
+            // VERY_HIGH water tick, which the in-line writer queues at that priority.
+            game.tick_scheduled().unwrap();
+            assert_eq!(game.world.block(7, 64, 5), repeater("true"));
+            assert_eq!(
+                priority_ticks(),
+                [
+                    PriorityTick::Scheduled(a, true),
+                    PriorityTick::ScheduledFluid(a, true)
+                ]
+            );
+            let water =
+                sunrise_core::ticks::TickTypeId(sunrise_world::fluid::FluidKind::Water.tick_id());
+            let fluid_ticks: Vec<_> = game
+                .block_ticks
+                .fluids
+                .all_queued()
+                .filter(|tick| tick.pos == BlockPos::new(a[0], a[1], a[2]) && tick.kind == water)
+                .map(|tick| (tick.trigger_tick, tick.priority))
+                .collect();
+            assert_eq!(fluid_ticks, [(start + 5, TickPriority::VeryHigh)]);
+
+            // Both due now: `a`'s HIGH tick runs before `b`'s NORMAL one, queued before it.
+            game.world.game_time = start + 1;
+            game.tick_scheduled().unwrap();
+            assert_eq!(
+                priority_ticks(),
+                [PriorityTick::Ticked(a), PriorityTick::Ticked(b)]
+            );
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn a_level_handle_reads_redstone_through_should_check_weak_power() {
@@ -1300,6 +1179,7 @@ pub(crate) mod tests {
         );
     }
 
+    #[cfg(test)]
     pub(crate) fn block_part_bounce_restitution_in_own_process() {
         use sunrise_core::position::BlockPos;
         use sunrise_sim::block_contact::{Contact, bounce_restitution};
@@ -1599,8 +1479,8 @@ pub(crate) mod tests {
                 held.damage = 7;
                 held.data_mut().custom_name = Some(sunrise_core::nbt::Tag::String("kept".into()));
                 game.common.inventory[game.common.selected] = Some(held.clone());
-                let index = game.mobs.len();
-                game.mobs.push(mob);
+                let index = game.entities.mobs.len();
+                game.entities.mobs.push(mob);
                 let used = match id {
                     12 => game.interact_mount(index, item),
                     13 => game.interact_llama(index, item),
@@ -1610,7 +1490,11 @@ pub(crate) mod tests {
                 assert!(used, "{item}");
                 assert_eq!(game.inventory[game.selected].as_ref().unwrap().count, 2);
                 held.count = 1;
-                assert_eq!(game.mobs[index].equipment_stacks()[6], Some(held), "{item}");
+                assert_eq!(
+                    game.entities.mobs[index].equipment_stacks()[6],
+                    Some(held),
+                    "{item}"
+                );
             }
         });
     }
@@ -1633,13 +1517,18 @@ pub(crate) mod tests {
             let mut held = ItemStack::new(&item, 3);
             held.data_mut().custom_name = Some(sunrise_core::nbt::Tag::String("kept".into()));
             game.common.inventory[game.common.selected] = Some(held.clone());
-            game.mobs.push(Mob::new(12, kind.clone(), Vec3::ZERO, 0.0));
+            game.entities
+                .mobs
+                .push(Mob::new(12, kind.clone(), Vec3::ZERO, 0.0));
             assert!(game.interact_sulfur_cube(0, &item));
             assert_eq!(game.inventory[game.selected].as_ref().unwrap().count, 2);
             held.count = 1;
-            assert_eq!(game.mobs[0].equipment_stacks()[6], Some(held.clone()));
-            game.mobs.clear();
-            game.mobs.push(Mob::new(13, kind, Vec3::ZERO, 0.0));
+            assert_eq!(
+                game.entities.mobs[0].equipment_stacks()[6],
+                Some(held.clone())
+            );
+            game.entities.mobs.clear();
+            game.entities.mobs.push(Mob::new(13, kind, Vec3::ZERO, 0.0));
             game.creatures.ticked.insert(13);
             game.spawn_item(
                 ItemStack {
@@ -1651,8 +1540,8 @@ pub(crate) mod tests {
                 0,
             );
             game.sulfur_cube_pickups();
-            assert_eq!(game.mobs[0].equipment_stacks()[6], Some(held));
-            assert_eq!(game.dropped[0].stack.count, 2);
+            assert_eq!(game.entities.mobs[0].equipment_stacks()[6], Some(held));
+            assert_eq!(game.entities.dropped[0].stack.count, 2);
         });
     }
 
@@ -1674,8 +1563,8 @@ pub(crate) mod tests {
                 stack.damage = 7;
                 stack.data_mut().custom_name = Some(sunrise_core::nbt::Tag::String("kept".into()));
                 mob.extra.set_body_stack(Some(stack.clone()));
-                let index = game.mobs.len();
-                game.mobs.push(mob);
+                let index = game.entities.mobs.len();
+                game.entities.mobs.push(mob);
                 game.common.inventory[game.common.selected] =
                     Some(ItemStack::new("minecraft:shears", 1));
                 let used = if item.ends_with("carpet") {
@@ -1684,8 +1573,8 @@ pub(crate) mod tests {
                     game.interact_happy_ghast(index, "minecraft:shears")
                 };
                 assert!(used);
-                assert!(game.dropped.iter().any(|drop| drop.stack == stack));
-                assert!(game.mobs[index].extra.body_id().is_none());
+                assert!(game.entities.dropped.iter().any(|drop| drop.stack == stack));
+                assert!(game.entities.mobs[index].extra.body_id().is_none());
             }
         });
     }
@@ -2052,7 +1941,7 @@ pub(crate) mod tests {
                 .chunks
                 .insert((0, 0), Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)));
             let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
-            game.mobs.push(sunrise_sim::mobs::Mob::new(
+            game.entities.mobs.push(sunrise_sim::mobs::Mob::new(
                 21,
                 kind,
                 sunrise_core::geometry::Vec3::ZERO,
@@ -2085,10 +1974,12 @@ pub(crate) mod tests {
         use sunrise_sim::entities::ArmorStand;
         with_resident_game(|game| {
             let level = game.level(game.dim.id()).unwrap();
-            game.armor_stands
+            game.entities
+                .armor_stands
                 .push(ArmorStand::new(0, Vec3::new(0.5, 0.0, 0.0), 0.0));
             assert!(game.entity(0).is_none());
-            game.armor_stands
+            game.entities
+                .armor_stands
                 .push(ArmorStand::new(12, Vec3::new(1.0, 0.0, 0.0), 0.0));
             let found =
                 collect_game_entities_in(game, level, [0.0, 0.0, -1.0], [0.8, 1.0, 1.0]).unwrap();
@@ -3276,7 +3167,7 @@ pub(crate) mod tests {
             // hooks run, and before tick_block_entities synchronizes animations.
             // Exercise that producer with both an absent and a closed snapshot.
             for had_snapshot in [false, true] {
-                game.server.be_anims.shulkers.remove(&[0, 64, 0]);
+                game.server.be_anims.level.shulkers.remove(&[0, 64, 0]);
                 game.world.shulkers.remove(&[0, 64, 0]);
                 if had_snapshot {
                     game.world.shulkers.insert([0, 64, 0], Shulker::default());
@@ -3289,7 +3180,7 @@ pub(crate) mod tests {
                 }
                 assert!(game.container_openers_changed((0, 64, 0), true));
                 assert_eq!(
-                    game.server.be_anims.shulkers[&[0, 64, 0]].status,
+                    game.server.be_anims.level.shulkers[&[0, 64, 0]].status,
                     ShulkerStatus::Opening
                 );
                 for parked in [false, true] {
@@ -3326,7 +3217,7 @@ pub(crate) mod tests {
                     );
                 }
             }
-            game.server.be_anims.shulkers.remove(&[0, 64, 0]);
+            game.server.be_anims.level.shulkers.remove(&[0, 64, 0]);
             for status in [
                 ShulkerStatus::Closed,
                 ShulkerStatus::Opening,
@@ -3510,7 +3401,12 @@ pub(crate) mod tests {
                 )
                 .unwrap();
             let mob = game.living(game.entity(id).unwrap()).unwrap();
-            let zombie = game.mobs.iter_mut().find(|m| m.id == id).unwrap();
+            let zombie = game
+                .entities
+                .mobs
+                .iter_mut()
+                .find(|m| m.core.id == id)
+                .unwrap();
             zombie.extra.drop_chances = None;
             assert_eq!(
                 mob.equipment_drop_chance(game, EquipmentSlot::Head),
@@ -3521,7 +3417,12 @@ pub(crate) mod tests {
                 Some(2.0)
             );
             // `EQUIPMENT_SLOTS` order: mainhand, offhand, feet, legs, chest, head, body, saddle.
-            let zombie = game.mobs.iter_mut().find(|m| m.id == id).unwrap();
+            let zombie = game
+                .entities
+                .mobs
+                .iter_mut()
+                .find(|m| m.core.id == id)
+                .unwrap();
             zombie.extra.drop_chances = Some(Box::new([0.1, 0.2, 0.3, 0.4, 0.5, 2.0, 0.7, 0.0]));
             for (slot, chance) in [
                 (EquipmentSlot::MainHand, 0.1),
@@ -3616,8 +3517,12 @@ pub(crate) mod tests {
                             let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
                             let pig_kind =
                                 game.res.mob_types().get("minecraft:pig").unwrap().clone();
-                            game.mobs
-                                .push(Mob::new(42, pig_kind, Vec3::new(0.5, 64.0, 2.5), 0.0));
+                            game.entities.mobs.push(Mob::new(
+                                42,
+                                pig_kind,
+                                Vec3::new(0.5, 64.0, 2.5),
+                                0.0,
+                            ));
                             let pig = game.entity(42).unwrap();
                             assert_eq!(
                                 game.level_set_block(level, [2, 64, 0], sensor, flags),
@@ -3657,7 +3562,7 @@ pub(crate) mod tests {
                                 ),
                                 Some(Vec::new())
                             );
-                            assert!(game.dropped.is_empty());
+                            assert!(game.entities.dropped.is_empty());
                             let info = sensor_vibration(game).expect("sculk sensor heard break");
                             assert_eq!(info.source, None);
 
@@ -3698,7 +3603,8 @@ pub(crate) mod tests {
                             );
                             assert_eq!(game.world.block(0, 64, 0), air);
                             assert!(
-                                game.dropped
+                                game.entities
+                                    .dropped
                                     .iter()
                                     .any(|item| item.stack.item.as_ref()
                                         == "minecraft:chorus_flower")
@@ -3707,7 +3613,7 @@ pub(crate) mod tests {
                             assert_eq!(info.source, Some(EventSource::Mob(42)));
 
                             // Same with a breaker inside a committed transaction.
-                            game.dropped.clear();
+                            game.entities.dropped.clear();
                             assert_eq!(
                                 game.level_set_block(level, [0, 64, 0], chorus_flower, flags),
                                 Ok(true)
@@ -3725,13 +3631,14 @@ pub(crate) mod tests {
                                     ),
                                     Some(Vec::new())
                                 );
-                                assert!(game.dropped.is_empty());
+                                assert!(game.entities.dropped.is_empty());
                                 Ok(())
                             });
                             assert!(ok.is_ok());
                             assert_eq!(game.world.block(0, 64, 0), air);
                             assert!(
-                                game.dropped
+                                game.entities
+                                    .dropped
                                     .iter()
                                     .any(|item| item.stack.item.as_ref()
                                         == "minecraft:chorus_flower")
@@ -3892,6 +3799,7 @@ pub(crate) mod tests {
     }
 
     /// The hit of a ray that found one; any other outcome fails the test.
+    #[cfg(test)]
     fn hit_of(outcome: Result<mod_api::ClipOutcome, mod_api::ClipError>) -> mod_api::ClipHit {
         match outcome {
             Ok(mod_api::ClipOutcome::Hit(hit)) => hit,
@@ -3930,9 +3838,11 @@ pub(crate) mod tests {
                 .get("minecraft:zombie")
                 .unwrap()
                 .clone();
-            game.mobs
+            game.entities
+                .mobs
                 .push(Mob::new(12, zombie.clone(), Vec3::new(1.5, 60.0, 0.5), 0.0));
-            game.mobs
+            game.entities
+                .mobs
                 .push(Mob::new(13, zombie, Vec3::new(1.5, 70.0, 0.5), 0.0));
             let (below, above) = (game.entity(12).unwrap(), game.entity(13).unwrap());
             let (from, to) = ([1.5, 66.0, 0.5], [1.5, 64.5, 0.5]);
@@ -4341,12 +4251,16 @@ pub(crate) mod tests {
                 .get("minecraft:zombie")
                 .unwrap()
                 .clone();
-            game.mobs.push(Mob::new(12, zombie, Vec3::ZERO, 0.0));
-            game.armor_stands.push(ArmorStand::new(13, Vec3::ZERO, 0.0));
+            game.entities
+                .mobs
+                .push(Mob::new(12, zombie, Vec3::ZERO, 0.0));
+            game.entities
+                .armor_stands
+                .push(ArmorStand::new(13, Vec3::ZERO, 0.0));
             let mut dragon =
                 sunrise_gameplay_common::game::dragon_common::Dragon::new(Vec3::ZERO, 0.0, 0);
             dragon.id = 14;
-            game.dragon.replace(dragon);
+            game.entities.dragon.replace(dragon);
             for (id, max) in [(12, 20.0), (13, 20.0), (14, 200.0)] {
                 let living = game.living(game.entity(id).unwrap()).unwrap();
                 assert_eq!(
@@ -4602,7 +4516,8 @@ pub(crate) mod tests {
             .unwrap();
         let flags = BlockUpdateFlags::NEIGHBORS;
         let count = |game: &sunrise_gameplay::game::ServerGame<'_>, item: &str| {
-            game.dropped
+            game.entities
+                .dropped
                 .iter()
                 .filter(|dropped| dropped.stack.item.as_ref() == item)
                 .map(|dropped| dropped.stack.count)
@@ -4620,7 +4535,7 @@ pub(crate) mod tests {
                 .iter()
                 .any(|stack| stack.item.as_ref() == "minecraft:cobblestone")
         );
-        assert!(game.dropped.is_empty(), "collected, not spawned");
+        assert!(game.entities.dropped.is_empty(), "collected, not spawned");
         assert_eq!(game.world.block(0, 64, 0), stone, "the block stays");
         assert_eq!(
             game.level_drop_resources(level, [0, 64, 0], None, None, false),
@@ -4628,7 +4543,7 @@ pub(crate) mod tests {
         );
         assert_eq!(count(&game, "minecraft:cobblestone"), 1);
         assert_eq!(game.world.block(0, 64, 0), stone);
-        game.dropped.clear();
+        game.entities.dropped.clear();
 
         assert_eq!(
             game.level_set_block(level, [0, 64, 0], chest, flags),
@@ -4656,7 +4571,7 @@ pub(crate) mod tests {
             panic!("chest block entity missing")
         };
         assert_eq!(items[0].as_ref().map(|stack| stack.count), Some(3));
-        game.dropped.clear();
+        game.entities.dropped.clear();
 
         // Inside a transaction: rolled now, spawned at commit.
         let host: &mut dyn mod_api::ServerHost = &mut game;
@@ -4672,7 +4587,7 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(count(&game, "minecraft:chest"), 1);
         assert_eq!(game.world.block(0, 64, 0), chest);
-        game.dropped.clear();
+        game.entities.dropped.clear();
 
         assert!(game.ui.rules.set(
             "block_drops",
@@ -4682,7 +4597,7 @@ pub(crate) mod tests {
             game.level_drop_resources(level, [0, 64, 0], None, None, true),
             Some(Vec::new())
         );
-        assert!(game.dropped.is_empty());
+        assert!(game.entities.dropped.is_empty());
 
         assert_eq!(
             game.level_set_block(level, [0, 64, 0], air, flags),
@@ -4952,14 +4867,15 @@ pub(crate) mod tests {
             Ok(true)
         );
         assert_eq!(
-            game.dropped
+            game.entities
+                .dropped
                 .iter()
                 .filter(|item| item.stack.item.as_ref() == "minecraft:diamond")
                 .map(|item| item.stack.count)
                 .sum::<u32>(),
             3
         );
-        game.dropped.clear();
+        game.entities.dropped.clear();
         assert_eq!(
             game.level_set_block(level, [0, 64, 0], chest, flags),
             Ok(true)
@@ -4975,7 +4891,7 @@ pub(crate) mod tests {
             Ok(true)
         );
         assert!(!game.world.block_entities.contains_key(&(0, 64, 0)));
-        assert!(game.dropped.is_empty());
+        assert!(game.entities.dropped.is_empty());
         assert_eq!(
             game.level_set_block(level, [0, 64, 0], stone, flags),
             Ok(true)
@@ -4984,7 +4900,7 @@ pub(crate) mod tests {
             game.level_destroy_block(level, [0, 64, 0], false, None, None, false)
                 .is_some()
         );
-        assert!(game.dropped.is_empty());
+        assert!(game.entities.dropped.is_empty());
         assert_eq!(game.world.block(0, 64, 0), air);
         assert_eq!(
             game.level_set_block(level, [0, 64, 0], stone, flags),
@@ -4995,7 +4911,8 @@ pub(crate) mod tests {
                 .is_some()
         );
         assert!(
-            game.dropped
+            game.entities
+                .dropped
                 .iter()
                 .any(|item| item.stack.item.as_ref() == "minecraft:cobblestone")
         );
@@ -5003,7 +4920,7 @@ pub(crate) mod tests {
             game.level_destroy_block(level, [0, 64, 0], true, None, None, false)
                 .is_none()
         );
-        game.dropped.clear();
+        game.entities.dropped.clear();
         assert_eq!(
             game.level_set_block(level, [0, 64, 0], chest, flags),
             Ok(true)
@@ -5025,7 +4942,7 @@ pub(crate) mod tests {
         });
         assert_eq!(rolled_back, Err(mod_api::TransactionError::Aborted(())));
         assert_eq!(game.world.block(0, 64, 0), chest);
-        assert!(game.dropped.is_empty());
+        assert!(game.entities.dropped.is_empty());
         let Some(sunrise_level::containers::BlockEntity::Chest(restored)) =
             game.world.block_entities.get(&(0, 64, 0))
         else {
@@ -5045,7 +4962,8 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(game.world.block(0, 64, 0), air);
         assert_eq!(
-            game.dropped
+            game.entities
+                .dropped
                 .iter()
                 .filter(|item| item.stack.item.as_ref() == "minecraft:chest")
                 .map(|item| item.stack.count)
@@ -5053,14 +4971,15 @@ pub(crate) mod tests {
             1
         );
         assert_eq!(
-            game.dropped
+            game.entities
+                .dropped
                 .iter()
                 .filter(|item| item.stack.item.as_ref() == "minecraft:diamond")
                 .map(|item| item.stack.count)
                 .sum::<u32>(),
             3
         );
-        game.dropped.clear();
+        game.entities.dropped.clear();
         assert_eq!(
             game.level_set_block(level, [0, 64, 0], stone, flags),
             Ok(true)
@@ -5077,7 +4996,7 @@ pub(crate) mod tests {
             })
             .unwrap();
         assert_eq!(collected.len(), 1);
-        assert!(game.dropped.is_empty());
+        assert!(game.entities.dropped.is_empty());
         assert_eq!(game.world.block(0, 64, 0), air);
         let copper = game
             .pack
@@ -5106,7 +5025,7 @@ pub(crate) mod tests {
             panic!("copper chest entity missing")
         };
         assert_eq!(items[0].as_ref().unwrap().count, 3);
-        assert!(game.dropped.is_empty());
+        assert!(game.entities.dropped.is_empty());
         let sensor = game
             .pack
             .assets
@@ -5286,7 +5205,7 @@ pub(crate) mod tests {
             assert!(
                 [18, 19, 20]
                     .iter()
-                    .all(|id| game.mobs.iter().any(|m| m.id == *id))
+                    .all(|id| game.entities.mobs.iter().any(|m| m.core.id == *id))
             );
             let level = game.level("minecraft:overworld").unwrap();
             let ids = |host: &dyn Host, level: LevelRef, min, max| {

@@ -163,6 +163,7 @@ impl Renderer {
         // A renderer on the same device takes the previous one's shader
         // modules, layouts and pipelines where they come out the same.
         let reuse = previous.map_or_else(Default::default, |r| r.reuse.clone());
+        let device_id = previous.map_or_else(next_device_id, |r| r.device_id);
         let generation = reuse.begin();
         let kept = reuse.on(&device);
         let pipelines_step = crate::spans::startup::step("renderer.pipelines_textures");
@@ -1355,15 +1356,18 @@ impl Renderer {
             alpha_blend,
             false,
         );
-        let cloud_pipeline = entity_pipeline(
-            "Clouds",
-            Some(wgpu::Face::Back),
-            true,
-            wgpu::CompareFunction::GreaterEqual,
-            Default::default(),
-            alpha_blend,
-            true,
-        );
+        let cloud_pipeline = entity_pipeline_with(EntityPipelineOptions {
+            label: "Clouds",
+            cull_mode: Some(wgpu::Face::Back),
+            depth_write: true,
+            compare: wgpu::CompareFunction::GreaterEqual,
+            bias: Default::default(),
+            blend: alpha_blend,
+            clouds: true,
+            vertex: "vs_cloud_plain",
+            fragment: "fs_cloud_plain",
+            write_mask: wgpu::ColorWrites::ALL,
+        });
         let hdr_cloud_mark_pipeline = entity_pipeline_with(EntityPipelineOptions {
             label: "HDR cloud mark",
             cull_mode: Some(wgpu::Face::Back),
@@ -1372,8 +1376,8 @@ impl Renderer {
             bias: Default::default(),
             blend: wgpu::BlendState::REPLACE,
             clouds: true,
-            vertex: "vs_entity",
-            fragment: "fs_hdr_cloud_mark",
+            vertex: "vs_cloud_plain",
+            fragment: "fs_hdr_cloud_mark_plain",
             write_mask: wgpu::ColorWrites::ALPHA,
         });
         // RenderPipelines.TEXT_SEE_THROUGH: translucent, no depth test or
@@ -2320,6 +2324,7 @@ impl Renderer {
             queue: submit::Queue::new(queue, submit::wanted()),
             deferred: None,
             device_lost,
+            device_id,
             config,
             solid,
             solid_opaque,
@@ -2387,6 +2392,7 @@ impl Renderer {
             cloud_pipeline,
             hdr_cloud_mark_pipeline,
             cloud_mesh: Default::default(),
+            cloud_ranges: Vec::new(),
             cloud_buffer,
             cloud_capacity: 4,
             cloud_uniform,
@@ -2546,9 +2552,12 @@ impl Renderer {
             hdr_marker: None,
             hdr_driver,
             pack_post: None,
+            pack_builds: 0,
             pack_loading: None,
             retired_pack_builds: Default::default(),
             pack_generation: 0,
+            #[cfg(feature = "test-support")]
+            test_mark: 0,
             pass_timing: false,
             pass_detail: false,
             pass_timing_gap: std::time::Duration::ZERO,
@@ -2615,4 +2624,11 @@ impl Renderer {
             capture_result: None,
         })
     }
+}
+
+/// The number of a newly opened device: each `RendererDevice::New` or `Opened` (the start, a
+/// device recovery) takes one, never given twice in the process.
+fn next_device_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }

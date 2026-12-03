@@ -99,7 +99,8 @@ use entity_draw::*;
 mod sprite_arrays_tests;
 mod terrain_model;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) mod test_gpu;
+#[doc(hidden)]
+pub mod test_gpu;
 #[cfg(feature = "test-support")]
 pub use test_gpu::lock as lock_test_gpu;
 mod weather;
@@ -550,9 +551,10 @@ fn on_off(on: bool) -> &'static str {
 }
 impl Renderer {
     /// The first-person hand's quads, which follow `first` quads of the entity buffer.
-    /// Unmarks the clouds just drawn (`fs_hdr_cloud_mark`).
-    fn mark_clouds(&self, pass: &mut wgpu::RenderPass<'_>, quads: u32) {
-        if !light_marks(self.output.frame.format, self.hdr.is_some())
+    /// Unmarks the clouds just drawn (`fs_hdr_cloud_mark_plain`).
+    fn mark_clouds(&self, pass: &mut wgpu::RenderPass<'_>, ranges: &[std::ops::Range<u32>]) {
+        if ranges.is_empty()
+            || !light_marks(self.output.frame.format, self.hdr.is_some())
             || self.hdr.as_ref().is_none_or(|h| !h.lighting)
         {
             return;
@@ -562,7 +564,9 @@ impl Renderer {
         pass.set_bind_group(1, &self.cloud_group, &[]);
         pass.set_vertex_buffer(0, self.cloud_buffer.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(0..quads * 6, 0, 0..1);
+        for range in ranges {
+            pass.draw_indexed(range.clone(), 0, 0..1);
+        }
         pass.set_bind_group(0, &self.group, &[]);
     }
     /// Unmarks translucent terrain, over the draws that just blended it (`fs_translucent_mark`).
@@ -934,6 +938,19 @@ impl Renderer {
     pub fn device_lost(&self) -> bool {
         self.device_lost.load(std::sync::atomic::Ordering::Relaxed)
     }
+    /// The device this renderer draws on: equal for two renderers exactly when the later one was
+    /// made on the earlier one's device (`RendererDevice::Reuse`). A recovery after a device loss
+    /// or any other newly opened device gets a new one.
+    pub fn device_id(&self) -> u64 {
+        self.device_id
+    }
+    /// Marks the device lost, as its loss callback does, so a test drives the game's recovery.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn test_mark_device_lost(&self) {
+        self.device_lost
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 /// Encodes the copy of `texture`'s `size` pixels into a mappable buffer.
 pub(crate) fn copy_frame(
@@ -1065,87 +1082,8 @@ mod pack_builds;
 #[cfg(feature = "test-support")]
 pub use pack_builds::PackBuildWatch;
 pub use pack_builds::PackBuilds;
-pub(crate) use pack_builds::{BuildOrigin, PackBuild, Retired, RetiredPackBuilds};
-
-/// What a pack's thread builds (`Renderer::load_shader_pack`): the pack or why it is refused,
-/// its block ids, and the mod pipelines' state for its targets.
-type PackBuilt = (
-    std::result::Result<pack_post::PackPost, pack_post::Refused>,
-    Vec<i32>,
-    Option<mod_pipelines::BuiltPackState>,
-);
-
-/// A `shaders/` pack building on its own thread (`Renderer::load_shader_pack`): the dimension it
-/// is for, the thread (a panic in it contained), and what the game named it with and when.
-/// Dropping it (another pack, none, or another dimension) cancels the build: the thread stops at
-/// the next program instead of compiling the rest for nothing, and goes to the renderer's
-/// [`RetiredPackBuilds`], which joins it once it ends, and before the renderer drops.
-pub(crate) struct PackLoading {
-    dimension: i32,
-    /// Set when it drops: `PackPost::new` checks it per program.
-    cancel: Arc<std::sync::atomic::AtomicBool>,
-    /// `None` once `poll_shader_pack` joined it.
-    thread: Option<PackBuild>,
-    /// Where the thread goes when this drops before it was joined, and where it runs.
-    retired: RetiredPackBuilds,
-    origin: BuildOrigin,
-    label: String,
-    started: std::time::Instant,
-    /// What its terrain and shadow programs will draw from the game's sections, as the built
-    /// pack's `has_terrain` and `has_shadow` will say (`PackLoading::draws_of`), for the layouts
-    /// the frames drawn meanwhile keep (`Renderer::pack_pending`).
-    draws: PackDraws,
-    /// Sunrise's HDR as served to it (`Post::hdr`).
-    served: Option<sunrise_shaders::Tonemap>,
-    /// Block ids given while it builds (`Renderer::set_pack_block_ids`), which it runs with in
-    /// place of those it was built with.
-    block_ids: Option<Vec<i32>>,
-}
-
-impl Drop for PackLoading {
-    fn drop(&mut self) {
-        self.cancel
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            self.retired.retire(Retired {
-                thread,
-                origin: self.origin.clone(),
-            });
-        }
-    }
-}
+pub(crate) use pack_builds::{BuildOrigin, PackDraws, PackLoading, RetiredPackBuilds};
 
 /// A running `shaders/` pack's block ids (`Renderer::pack_block_ids`).
 #[derive(Debug)]
 pub(crate) struct PackBlockIds(pub(crate) Vec<i32>);
-
-/// What a pack's programs will draw, as the built pack's `has_terrain`, `has_shadow` and
-/// `draws_sections` will say.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PackDraws {
-    pub(crate) terrain: bool,
-    pub(crate) shadow: bool,
-    pub(crate) sections: bool,
-}
-
-impl PackLoading {
-    /// What `post`'s programs draw once built, with terrain geometry (`atlas`, the pack's block
-    /// atlas) or without: `PackPost::has_terrain` (a solid or cutout terrain program, built with
-    /// that geometry, or terrain the pack leaves undrawn), `has_shadow` (the shadow pass, with a
-    /// terrain or translucent shadow program built with it) and `draws_sections` (a solid,
-    /// cutout or translucent terrain program, or that shadow pass). A program the device then
-    /// refuses to build is not foreseen: the layouts follow the built pack once it runs.
-    pub(crate) fn draws_of(post: &sunrise_shaders::Post, atlas: bool) -> PackDraws {
-        let shadow = atlas
-            && post.shadow_pass
-            && (post.shadow.is_some()
-                || post.shadow_water.is_some()
-                || post.shadow_water_plain.is_some());
-        let programs = post.terrain.is_some() || post.terrain_cutout.is_some();
-        PackDraws {
-            terrain: atlas && programs || post.terrain_undrawn,
-            shadow,
-            sections: atlas && (programs || post.water.is_some()) || shadow,
-        }
-    }
-}

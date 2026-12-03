@@ -27,7 +27,9 @@ the runner has a Vulkan driver (an ICD file), and must pass there.
 A row marked `daily` (`PACKAGE TEST TARGET daily REASON`, in `daily-<package>.txt`) is a test moved out of
 `verify` into the daily run with `#[ignore = "daily"]` (tools/ci/move_to_daily.py): not a known failure, it must
 pass, and its row must name a test that still runs. Daily shards and `daily-rows` require an adapter for GPU
-fixtures, including rows with reason `gpu`. A package's shard runs the daily rows of the targets it already runs (its library; every target for the packages in INTEGRATION_TESTS); the shard `daily-rows`
+fixtures, including rows with reason `gpu`. Rows with reason `hardware-gpu` are selected only when the Vulkan
+probe reports a non-CPU adapter. A package's shard runs the daily rows of the targets it already runs (its
+library; every target for the packages in INTEGRATION_TESTS); the shard `daily-rows`
 (tools/ci/ignored_shards.py) runs every other daily row: the root workspace's tests are built once with verify's command
 (WORKSPACE_TEST_BUILD) and each package's test executables then run with `--ignored --exact TEST...`; a package that
 build didn't make, or one in OWN_BUILD, runs `cargo test -p PACKAGE TARGET... -- --ignored --exact TEST...`, from the
@@ -41,10 +43,10 @@ runs sunrise-mod-package's with `-- --ignored --exact`).
 `--windows-rows` prints every `windows` daily row as `PACKAGE TARGET TEST`, one per line. With `--run`, it runs
 those rows by exact name, one Cargo process per row (windows-runtime-leases.yml). No Linux leg runs or expects them.
 `--report FILE` also writes the run's verdict as JSON for the daily run's summary (tools/ci/daily_summary.py): each
-problem's package, test identity, kind, panic location and policy file, the tests that passed, and the runs that
-did not complete with why (stopped()). It is written before each run too, naming that run as in progress, so a job
-stopped at its time limit still leaves one. It holds only names and numbers this script prints anyway, never test
-output.
+problem's package, test identity, kind, panic location and policy file, the tests that passed or were skipped for
+lack of a hardware GPU, and the runs that did not complete with why (stopped()). It is written before each run
+too, naming that run as in progress, so a job stopped at its time limit still leaves one. It holds only names
+and numbers this script prints anyway, never test output.
 
 Every reader refuses a malformed row, a test listed twice, a folder with no rows or with a file other than `*.txt`
 and README.md, and a file at the retired single-list path (tools/ci/check_ignored_test_rows.py checks this alone).
@@ -94,6 +96,10 @@ RETIRED = Path(__file__).with_name("ignored-tests-known-failures.txt")
 RESULT = re.compile(r"^test (\S+)(?: - should panic)? \.\.\. (ok|FAILED)$")
 # libtest's header over a failed test's captured output.
 CAPTURE = re.compile(r"^---- (\S+) stdout ----$")
+# The boundaries a fixture that reruns this test binary prints around one child's transcript (its libtest report, then
+# the log it wrote to stderr): `---- <test>: <case> child output ----` and `... child output end ----`.
+CHILD_OUTPUT_START = re.compile(r"^---- (.+) child output ----$")
+CHILD_OUTPUT_END = re.compile(r"^---- (.+) child output end ----$")
 SUMMARY = re.compile(r"^test result: \S+\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured;")
 # Cargo's line as a test executable starts: `Running unittests src/lib.rs (…)`, `Running tests/x.rs (…)`, or a
 # target whose source lives in another package's folder (`Running ../sunrise-client/tests/lan_bot.rs (…)`).
@@ -117,7 +123,9 @@ LISTED = re.compile(r"^(\S+): test$")
 DAILY_TARGET = re.compile(r"^(?:lib|(?:bin|test):[\w-]+)$")
 # Why a test is a daily test (CONTRIBUTING.md "CI tiers"): slower than 2 s, or what it needs. `stable-line` is a check
 # `verify` runs too, repeated in the daily because a stable release needs a green daily of its commit to hold it.
-DAILY_REASONS = ("slow", "game-boot", "resources", "child-process", "network", "gpu", "windows", "own-sdk", "stable-line")
+HARDWARE_GPU_REASON = "hardware-gpu"
+DAILY_REASONS = ("slow", "game-boot", "resources", "child-process", "network", "gpu", HARDWARE_GPU_REASON,
+                 "windows", "own-sdk", "stable-line")
 # A test that needs the daily head's SDK in book-quickstart.yml, not a previous Nightly.
 OWN_SDK_REASON = "own-sdk"
 # A daily reason for a test whose target compiles only on Windows (`#![cfg(windows)]`): no Linux shard or `daily-rows`
@@ -221,7 +229,7 @@ VULKAN_PROBE_SCRIPT = "import sys; sys.path.insert(0, sys.argv[1]); from tools.c
 VULKAN_UNAVAILABLE_TAGS = frozenset({"loader-missing", "instance-init-failed", "no-physical-devices", "query-failed",
                                      "probe-timed-out", "probe-crashed", "probe-output-capped"})
 # What vulkan_adapter_line prints; anything else a driver writes to the child's stdout is dropped.
-VULKAN_ADAPTER_LINE = re.compile(r"^vulkan adapter\[[0-3]\]: name=[\x20-\x7e]{1,80} type=[a-z-]+ api=\d+\.\d+\.\d+ max_storage_buffer_binding_size=\d+ \(\d+ MiB\) max_storage_buffers_per_shader_stage=\d+ max_texture_dimension_2d=\d+$")
+VULKAN_ADAPTER_LINE = re.compile(r"^vulkan adapter\[[0-3]\]: name=[\x20-\x7e]{1,80} type=(?P<type>[a-z-]+) api=\d+\.\d+\.\d+ max_storage_buffer_binding_size=\d+ \(\d+ MiB\) max_storage_buffers_per_shader_stage=\d+ max_texture_dimension_2d=\d+$")
 
 
 def vulkan_adapter_line(index, properties):
@@ -376,6 +384,11 @@ def vulkan_adapter_summaries():
                 and unavailable[1] in VULKAN_UNAVAILABLE_TAGS:
             return [line]
     return adapters or ["vulkan adapter: unavailable (query-failed)"]
+
+
+def has_hardware_vulkan(summaries):
+    """Whether the probe reported a Vulkan adapter that is not a CPU device."""
+    return any(match["type"] != "cpu" for line in summaries if (match := VULKAN_ADAPTER_LINE.fullmatch(line)))
 
 
 def parse_shard(shard):
@@ -731,7 +744,12 @@ def failure_diagnostics(output, remaining=None):
     Panic contexts use libtest's name model. Within the first failed-test capture kept for a name (libtest's
     `---- <name> stdout ----` block), its last panic wins: the one the test failed on, after any it caught. Across
     targets the first kept context wins for every occurrence of the name, and so does the first panic of output
-    outside a failed test's capture (a fatal run's).
+    outside a failed test's capture (a fatal run's). A test that reruns its own executable prints each child's
+    libtest report inside that capture, so a passing child's caught panic is read as part of its run and the next
+    failing child's nested capture still replaces it. A child that ran with `--nocapture` has no nested capture: its
+    panic text follows its report on stderr, so the wrapper brackets the transcript (`---- <name>: <case> child output
+    ----`) and inside those boundaries the child's last panic is kept when its report failed and none when it passed,
+    while the wrapper's own assertion after them never replaces it.
     Beside the classified reason, a record shows the statement that panicked and any part of the payload (a
     message, an operand) that occurs verbatim in the tracked source around it (public_text): the checkout's own text,
     never a computed or prepared value.
@@ -746,18 +764,27 @@ def failure_diagnostics(output, remaining=None):
     # rustc's own output does.
     compiler_codes = {}
     pending_codes = None
-    # Which captured-output block a line is in (a result line or libtest's capture header starts the next), the test
-    # whose failed-test capture it is (None outside one), and the block each kept context came from.
+    # Which captured-output block a line is in (a result line, libtest's capture header or a child transcript's
+    # boundary starts the next), the test whose failed-test capture the output is inside (None outside one), and the
+    # block each kept context came from.
     block = 0
-    capture = None
+    outer = None
     kept_block = {}
     # A test that reruns its own executable prints the child's libtest report inside its own capture: its `running N
     # tests` after a capture began, then a failed result and capture header for that same name. `child_parent` is the
     # capture active at that `running`, `child_failed` the name the child reported failed, and `nested_block` the block
-    # of its nested capture, whose panic replaces the wrapper's. A summary or a new target ends the child run.
+    # of its nested capture, whose panic replaces the wrapper's. `in_child` is the child run being read: its summary
+    # ends the run while the enclosing capture stays, so the next child's report is read as a child too.
     child_parent = None
     child_failed = None
     nested_block = None
+    in_child = False
+    # Such a fixture brackets each child's transcript because it prints the child's stdout report before the log the
+    # child wrote to stderr (its `--nocapture` panic text): `in_child_transcript` is that block, and `child_ok` its
+    # report's verdict (None before the report, and for a child that died without one). A passing child's contained
+    # panic is not this wrapper's failure, and a failing child's last panic is the one it died on.
+    in_child_transcript = False
+    child_ok = None
     # The tracked (path, line) of the current panic, and whether its `left:`/`right:` operand lines may follow.
     where = None
     operands_pending = False
@@ -773,6 +800,19 @@ def failure_diagnostics(output, remaining=None):
             panic_reason_pending = False
             continue
         line = line.rstrip("\r\n")
+        # A fixture that reruns this test binary brackets one child's transcript: everything inside is that child's, so
+        # a panic there is read as the child's and never as the wrapper's own assertion.
+        if start := CHILD_OUTPUT_START.match(line):
+            if outer is not None and start[1].startswith(f"{outer}: "):
+                in_child_transcript, child_ok = True, None
+                block += 1
+            continue
+        if CHILD_OUTPUT_END.match(line):
+            if in_child_transcript:
+                in_child_transcript, child_ok = False, None
+                in_child, child_parent, child_failed, nested_block = False, None, None, None
+                block += 1
+            continue
         abort = next((label for pattern, label in ABORTS if pattern.match(line.strip())), None)
         if abort:
             thread = re.match(r"thread '([^']*)'", line.strip())
@@ -785,10 +825,28 @@ def failure_diagnostics(output, remaining=None):
         if RESULT.match(line) or SUMMARY.match(line) or TARGET.match(line) or panic:
             panic_reason_pending = operands_pending = False
             pending_codes = None
-        if COUNT.match(line) and capture is not None:
-            child_parent, child_failed, nested_block = capture, None, None
-        elif SUMMARY.match(line) or TARGET.match(line):
-            child_parent, child_failed, nested_block = None, None, None
+        summary = SUMMARY.match(line)
+        target = TARGET.match(line)
+        if COUNT.match(line) and outer is not None:
+            in_child = True
+            child_parent, child_failed, nested_block = outer, None, None
+        elif summary or target:
+            # A child's summary ends only its run: the enclosing capture is still being read, so a later child's
+            # `running N tests` (and its failed result) belong to the same wrapper. A summary outside a child run or
+            # a new target ends the capture itself.
+            if target or not in_child:
+                outer = None
+            if target:
+                # A new target ends a transcript whose child was killed before its end boundary: a report that only
+                # said `ok` must not silence the next target's own panics.
+                in_child_transcript, child_ok = False, None
+            elif in_child_transcript and summary:
+                # The report ends the child's libtest run, not its transcript: the panic text it wrote to stderr
+                # (`--nocapture`) follows it, inside the fixture's boundaries.
+                child_ok = summary[2] == "0"
+            if target or not in_child_transcript:
+                in_child = False
+                child_parent, child_failed, nested_block = None, None, None
         if pending_codes is not None and len(pending_codes) < 3 and (code := RUSTC_ERROR.match(line)):
             if code[1] not in pending_codes:
                 pending_codes.append(code[1])
@@ -846,24 +904,35 @@ def failure_diagnostics(output, remaining=None):
                 else:
                     failures.append(found[1])
         header = CAPTURE.match(line)
-        # A summary or a new target ends the capture it follows: a child run's summary locks the panic kept for it.
-        if header or RESULT.match(line) or SUMMARY.match(line) or TARGET.match(line):
+        # A result line, a summary, a target or a capture header starts the next captured-output block.
+        if header or RESULT.match(line) or summary or target:
             block += 1
-            capture = header[1] if header else None
             if header:
+                outer = header[1]
                 nested_block = block if child_parent is not None and header[1] == child_parent == child_failed else None
         if panic:
             context = []
             thread_name = panic[1]
-            if (thread_name in contexts and capture == thread_name
-                    and block in (kept_block[thread_name], nested_block)):
+            if in_child_transcript:
+                # Inside a child's own transcript: the child's last panic is the one it died on (a test that catches
+                # one it raises on purpose fails on its last), unless its report says it passed, in which case the
+                # contained panic is not this wrapper's failure.
+                replace = thread_name == outer
+                keep = replace or thread_name not in contexts
+                if child_ok is True:
+                    replace = keep = False
+            else:
+                replace = (thread_name in contexts and outer == thread_name
+                           and block in (kept_block[thread_name], nested_block))
+                keep = replace or thread_name not in contexts
+            if replace:
                 # A test that catches a panic it raises on purpose (a listener's) fails on its last one: a later
                 # panic in the same failed-test capture replaces the earlier. So does a panic in a child's own
                 # report embedded in the capture: it is the real failure, the wrapper only names it.
                 contexts[thread_name] = context
                 kept_block[thread_name] = block
                 compiler_codes.pop(thread_name, None)
-            elif thread_name not in contexts:
+            elif keep:
                 if len(contexts) < DIAGNOSTIC_CONTEXTS:
                     contexts[thread_name] = context
                     kept_block[thread_name] = block
@@ -1425,27 +1494,52 @@ def main(shards, report=None):
     global _active_budget
     _active_budget = [FAILURE_TOTAL_BYTES]
     _panic_locations.clear()
-    verdict = {"shards": list(shards), "problems": [], "passed": [], "incomplete": []}
+    verdict = {"shards": list(shards), "problems": [], "passed": [], "skipped": [], "incomplete": []}
 
     def problem(package, test, kind, policy=None):
         verdict["problems"].append({"package": package, "test": safe_identity(test), "kind": kind,
                                     "panic": _panic_locations.get(test), "policy": policy})
     known = known_failures()
     inputs = harness_inputs()
-    files = {(row.package, row.test): row.file for row in listed_entries()}
-    skipped = {"harness", "manual"} if has_vulkan() else {"harness", "manual", "gpu"}
-    if "gpu" in skipped:
-        print("no Vulkan driver on this runner: the tests marked `gpu` are skipped")
-    else:
-        for line in vulkan_adapter_summaries():
+    rows = listed_entries()
+    files = {(row.package, row.test): row.file for row in rows}
+    skipped = {"harness", "manual"}
+    summaries = []
+    if has_vulkan():
+        summaries = vulkan_adapter_summaries()
+        for line in summaries:
             print(line)
+    else:
+        skipped.add("gpu")
+        print("no Vulkan driver on this runner: the tests marked `gpu` are skipped")
+    hardware_vulkan = has_hardware_vulkan(summaries)
+    grouped_legs = ignored_shards.DAILY_ROWS_LEGS.values()
+    package_shards = [parse_shard(shard) for shard in shards if shard not in grouped_legs]
+    daily, skipped_daily = [], []
+    for row in rows:
+        if row.mark != "daily":
+            continue
+        if kept_out(row):
+            skipped_daily.append(row)
+        elif row.reason == HARDWARE_GPU_REASON and not hardware_vulkan:
+            skipped_daily.append(row)
+            if shard_runs(row.package, row.reference):
+                selected = any(row.package == package and in_leg(row.test, number, count)
+                               for package, number, count in package_shards)
+            else:
+                selected = ignored_shards.daily_rows_leg(row.package) in shards
+            if selected:
+                test = safe_identity(row.test)
+                verdict["skipped"].append({"package": row.package, "test": test, "reason": row.reason})
+                print(f"{row.package} {test}: SKIPPED ({row.reason}: no hardware Vulkan adapter)", flush=True)
+        else:
+            daily.append(row)
+    groups = daily_rows_groups(daily)
     problems = []
     accepted_unshown = 0
     # Reuse the hash selection in two consecutive processes on the same runner.
     # Resource-backed client-lib families retain registries across tests; releasing
     # the process between halves bounds that retention without another CI leg.
-    daily = daily_rows()
-    groups = daily_rows_groups(daily)
     selections = [
         selection
         for shard in shards
@@ -1454,7 +1548,7 @@ def main(shards, report=None):
             if shard == "sunrise-client-lib" else
             [f"{shard}:{package}" for package in sorted({package for package, _ in groups})
              if ignored_shards.daily_rows_leg(package) == shard]
-            if shard in ignored_shards.DAILY_ROWS_LEGS.values() else (shard,)
+            if shard in grouped_legs else (shard,)
         )
     ]
     binaries = None
@@ -1463,7 +1557,7 @@ def main(shards, report=None):
         # names the run in progress; the run's own outcome replaces it.
         write_report(report, dict(verdict, incomplete=[*verdict["incomplete"], {
             "shard": shard, "in_progress": True, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}]))
-        daily_group = shard.split(":", 1)[0] in ignored_shards.DAILY_ROWS_LEGS.values()
+        daily_group = shard.split(":", 1)[0] in grouped_legs
         if daily_group:
             _, package = shard.split(":", 1)
             # Every target of the package in one cargo run: one build that links its test binaries in parallel,
@@ -1487,9 +1581,8 @@ def main(shards, report=None):
                 if listed == package and in_leg(test, number, count) and not os.environ.get(variable):
                     print(f"{package} {safe_identity(test)}: refused, needs {variable}; run by the parity harness")
                     skip.append(test)
-            # The daily rows another job runs never run here.
-            skip += [row.test for row in listed_entries() if row.mark == "daily" and kept_out(row)
-                     and row.package == package and in_leg(row.test, number, count)]
+            # --include-ignored would otherwise run daily rows excluded on this runner.
+            skip += [row.test for row in skipped_daily if row.package == package and in_leg(row.test, number, count)]
             if package == "sunrise-client" and count == 2:
                 # Half `number` of 2 is legs number, number + 2, ... of 2 * CLIENT_BATCHES (in_leg's crc32 modulo).
                 runs = [lambda sub=number + 2 * batch: run(package, skip, sub, 2 * CLIENT_BATCHES)
