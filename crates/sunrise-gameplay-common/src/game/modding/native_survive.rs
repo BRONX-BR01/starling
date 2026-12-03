@@ -422,7 +422,10 @@ impl<'g, G: crate::game::SideGame<'g>> LevelAccess for SurvivalReadLevel<'_, 'g,
     }
     fn fence_gate_in_wall(&self, state: BlockStateId) -> Option<bool> {
         let mut answer = None;
-        if mod_api::__private::listened(mod_api::HookId::FenceGateInWall)
+        // A block's Part answers `isWall` as a listener does (#7463): the live placement path
+        // asks both, so a read-only placement query must too.
+        if (mod_api::__private::listened(mod_api::HookId::FenceGateInWall)
+            || mod_api::__private::has_part_hook(mod_api::HookId::FenceGateInWall))
             && let Ok(api_state) = state.try_into_api()
         {
             let side = if self.client_side() {
