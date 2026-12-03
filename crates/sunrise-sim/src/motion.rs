@@ -4801,6 +4801,22 @@ mod tests {
             (respawn.health.health(), respawn.health.food.food),
             (20.0, 20)
         );
+        // Pending restore with missing `Fire` sets the owner's fire counter to zero.
+        let missing_fire = crate::save::Level {
+            player_extra: Some(sunrise_core::nbt::Tag::compound([(
+                "Air",
+                sunrise_core::nbt::Tag::Short(12),
+            )])),
+            ..Default::default()
+        };
+        let mut restored_missing = PlayerMotion::new(resources, Vec3::new(20.5, 4.0, 20.5));
+        restored_missing.fire_ticks = 99;
+        let mut pending_missing = true;
+        restored_missing
+            .load_saved_state_once(&mut pending_missing, &missing_fire)
+            .unwrap();
+        assert_eq!((restored_missing.fire_ticks, restored_missing.air), (0, 12));
+        assert!(!pending_missing);
         // Reopening another world restores its state, including a saved death.
         pending = true;
         level.health = 0.0;

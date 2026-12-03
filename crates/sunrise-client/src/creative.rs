@@ -2192,9 +2192,7 @@ mod tests {
         assert_eq!(q("anvil", true), [0]);
     }
 
-    /// `Plan::creative_tabs` leaves a mod item's search `lines` empty, so the search names it
-    /// from the active asset stack: the overlay `packs::resources` builds, where a pack's `en_us`
-    /// beats the mod's, read as `Names` and as the language the client names stacks with.
+    /// Verifies creative search names mod items with empty `lines` from the active language overlay.
     #[test]
     fn search_names_a_mod_item_from_the_active_language_not_prepared_lines() {
         use std::collections::BTreeMap;
@@ -2239,6 +2237,65 @@ mod tests {
             assert_eq!(c.search_results("overridden", &names), [0]);
             assert!(c.search_results("mod ruby", &names).is_empty());
         });
+    }
+
+    /// Generated mod search rows use a higher-priority pack's English name through `packs::resources`.
+    #[test]
+    fn pack_overriding_mod_english_name_wins_in_generated_creative_search() {
+        use crate::mod_content::test_fixtures::{block_base, build_fixture, folder_mod, manifest};
+        use crate::packs::{Pack, resources};
+        use std::fs;
+        use sunrise_assets::resource_source::{Resource, ResourceSource};
+        use sunrise_level::pack_meta::Source;
+
+        let (base, _) = block_base("creative-pack-lang-override", &[]);
+        let scratch = base.parent().unwrap().to_path_buf();
+        fs::write(
+            base.join("creative_tabs.json"),
+            r#"{"schema":4,"item_features":{},"potion_features":{},"tabs":[{"id":"minecraft:search","title":"Search Items","type":"SEARCH","build":[],"search_metadata":[]}]}"#,
+        )
+        .unwrap();
+        let m = folder_mod(
+            &scratch.join("example"),
+            &[
+                ("sunrise-mod.toml", &manifest("example", "")),
+                (
+                    "data/example/sunrise/item/ruby.json",
+                    r#"{"template":"minecraft:test"}"#,
+                ),
+                (
+                    "assets/example/lang/en_us.json",
+                    r#"{"item.example.ruby":"Mod Ruby"}"#,
+                ),
+            ],
+        );
+        let out = scratch.join("out");
+        build_fixture(&base, &scratch.join("jars"), &[m], &out).unwrap();
+        let tabs_doc: Value =
+            serde_json::from_slice(&fs::read(out.join("creative_tabs.json")).unwrap()).unwrap();
+        let c = fixture(tabs_doc["tabs"].clone());
+        let mod_layer = Pack::mod_layer(
+            "example".into(),
+            Source::Opened(ResourceSource::directory(&scratch.join("example"))),
+        );
+        let pack_layer = Pack::mod_layer(
+            "override".into(),
+            Source::Opened(ResourceSource::indexed(
+                [(
+                    "assets/example/lang/en_us.json".to_owned(),
+                    Resource::bytes(br#"{"item.example.ruby":"Overridden Ruby"}"#.to_vec()),
+                )]
+                .into(),
+            )),
+        );
+        let overlay = resources(ResourceSource::directory(&base), &[mod_layer, pack_layer]);
+        let names = Names::load(&overlay);
+        let language = lang::Language::load(&[&overlay], lang::DEFAULT);
+        lang::scoped(language, || {
+            assert_eq!(c.search_results("overridden", &names), [0]);
+            assert!(c.search_results("mod ruby", &names).is_empty());
+        });
+        let _ = fs::remove_dir_all(&scratch);
     }
 
     #[test]

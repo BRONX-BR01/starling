@@ -903,9 +903,7 @@ fn live_damage_and_blast_ghast_reflected_fireball() {
             0.0
         );
 
-        // The player's blast took over the pig's fireball, which sat in it: a blast hurts the
-        // redirectable projectiles it reaches, and `AbstractHurtingProjectile.hurtServer` makes the
-        // blast's cause their owner (#7454). The mob-owned blast needs a fireball the pig still owns.
+        // Spawn a fresh pig-owned fireball because the player's blast claimed the original.
         let pig_large_after = spawn_test_projectile(
             game,
             ProjectileKind::LargeFireball { power: 1 },

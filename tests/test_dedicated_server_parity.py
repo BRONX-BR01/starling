@@ -101,6 +101,23 @@ class DedicatedServerConventionTagsTest(unittest.TestCase):
             reg = f'minecraft:{reg}'
         self.assertIn('c:synthetic_test_tag', tags[reg])
 
+    def test_empty_transcript_without_config_tags_reports_error(self):
+        expected = {
+            'minecraft:block': {'c:ores'},
+        }
+        _, errors = check_convention_tags(['config minecraft:finish_configuration'], expected_tags=expected)
+        self.assertEqual(errors, ['error: transcript contains no config-tags rows'])
+
+    def test_unmatched_config_tags_registries_report_error(self):
+        expected = {
+            'minecraft:block': {'c:ores'},
+        }
+        _, errors = check_convention_tags(['config-tags minecraft:banner_pattern 1 aaa'], expected_tags=expected)
+        self.assertEqual(
+            errors,
+            ['error: no expected built-in convention tags matched synced config-tags registries'],
+        )
+
 
 if __name__ == '__main__':
     unittest.main()

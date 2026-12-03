@@ -7793,9 +7793,7 @@ fn spawn_rule_sets_the_valid_spawn_flags_of_every_declared_state() {
     }
 }
 
-/// A mod item's search row carries no prepared name: the creative search resolves its display
-/// from the active asset stack (JAR layers, runtime mod order and selected packs), so the plan
-/// must not snapshot the mods' own `en_us` files.
+/// Mod items leave creative search `lines` empty so the active asset stack names them.
 #[test]
 fn creative_search_leaves_mod_item_names_to_the_language_consumer() {
     let (base, _) = block_base("plan-search-lines", &[]);

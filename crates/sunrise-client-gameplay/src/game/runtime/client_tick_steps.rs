@@ -179,8 +179,8 @@ mod tests {
                 game.client.frame_ticks,
                 frame_ticks_at(game.client.previous)
             );
-            let expected_ticks = (elapsed.as_millis() / 50) as i32;
-            assert!((2..10).contains(&expected_ticks));
+            let expected_ticks = (elapsed.as_millis() / 50).min(10) as i32;
+            assert!(expected_ticks >= 2);
             assert_eq!(game.client.gui_ticks - gui_ticks, expected_ticks);
 
             game.client.previous = Instant::now() - Duration::from_secs(2);

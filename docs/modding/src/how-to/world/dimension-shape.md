@@ -437,7 +437,7 @@ level's entity inside a Host transaction.
 use core::ops::ControlFlow;
 use mod_api::{EntityRef, LevelRef, ServerHost};
 
-/// Moves every entity in `min..max` of `from` to the same offset from `to_min` in `to`.
+/// Attempts to move every entity in `min..max` of `from` to the same offset from `to_min` in `to`, ignoring refusals.
 fn move_entities(
     host: &mut dyn ServerHost,
     from: LevelRef,
@@ -457,8 +457,7 @@ fn move_entities(
 }
 ```
 
-An entity moved into another level is recreated there with its data and UUID under a new handle,
-as `EntityRef::teleport_to_level` says.
+An entity moved into another level keeps its data and UUID, and recreated families such as dropped items receive a new handle (general-entity trees retain their ID), as `EntityRef::teleport_to_level` says.
 
 ## Chunk generators
 

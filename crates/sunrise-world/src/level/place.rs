@@ -28,10 +28,7 @@ pub enum PlacementSource {
         pitch: f32,
         /// `isSecondaryUseActive` (sneaking).
         sneaking: bool,
-        /// `getRotation` in degrees when it differs from `yaw`, as a fake player's does
-        /// (`PlaneDirectionalPlaceContext.getRotation`). `None` reads `yaw`. Only
-        /// `getRotation` uses it: the horizontal and nearest-looking directions stay
-        /// derived from `yaw` and `pitch`, as `BlockPlaceContext` derives them.
+        /// Optional `getRotation` in degrees, defaulting to `yaw`; horizontal and nearest-looking directions still use `yaw` and `pitch`.
         rotation: Option<f32>,
     },
     /// `DirectionalPlaceContext` (`getPlayer() == null`): a non-player placement
@@ -2721,9 +2718,6 @@ mod placed_against_tests {
         }
     }
 
-    /// A fake player's placement rotation (`PlaneDirectionalPlaceContext.getRotation`) acts on
-    /// `getRotation` alone: standing signs, banners and skulls face it, while the horizontal and
-    /// nearest-looking directions stay derived from the yaw, as `BlockPlaceContext` derives them.
     #[test]
     fn player_rotation_override_changes_only_get_rotation() {
         let pos = BlockPos::new(2, 64, 6);

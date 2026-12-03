@@ -16,10 +16,7 @@ pub enum PlacementSource {
         pitch: f32,
         /// Whether secondary use is active (`isSecondaryUseActive`).
         sneaking: bool,
-        /// `getRotation` in degrees when it differs from `yaw`, as a fake player's does
-        /// (`PlaneDirectionalPlaceContext.getRotation`). `None` reads `yaw`. Only
-        /// `getRotation` reads it: the horizontal and nearest-looking directions stay
-        /// derived from `yaw` and `pitch`, as `BlockPlaceContext` derives them.
+        /// Optional `getRotation` in degrees, defaulting to `yaw`; horizontal and nearest-looking directions still use `yaw` and `pitch`.
         rotation: Option<f32>,
     },
     /// A non-player directional placement (`DirectionalPlaceContext`, `getPlayer() == null`),

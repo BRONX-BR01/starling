@@ -431,13 +431,7 @@ public final class VanillaProtocolClient {
             } else if (r.packet instanceof ClientboundCustomPayloadPacket p) {
                 record("config", r.type + " " + text(p.payload()));
             } else if (r.packet instanceof net.minecraft.network.protocol.common.ClientboundUpdateTagsPacket p) {
-                // Each registry's tags and what they hold. Vanilla sends the
-                // registries and tags in the order of maps keyed by interned
-                // ResourceKeys (identity hashes), which changes between runs.
-                // Split minecraft: tags (compared verbatim against vanilla) from
-                // non-minecraft: tags (e.g. built-in c:/neoforge: convention tags
-                // forwarded to vanilla clients per NeoForge's
-                // VanillaConnectionNetworkFilter.filterCustomTagTypes).
+                // Sort registries/tags deterministically and separate minecraft: from built-in extra tags (#7515).
                 var registries = new TreeMap<String, String>();
                 var extraRegistries = new TreeMap<String, String>();
                 for (var e : p.tags().entrySet()) {

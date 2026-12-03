@@ -96,10 +96,6 @@ fn open(game: &crate::game::ServerGame<'_>, gi: usize) -> bool {
         .is_some()
 }
 
-/// A Pre that cancels a player's tick skips its `ServerPlayer.tick` for that player alone: the
-/// container check, run for every guest at once, closes the other guest's far chest and leaves
-/// its own open, and the warden spawn tracker of the world's owner (the canceled player) does
-/// not count; the family hears one Pre and the Post of the player it let through.
 #[test]
 #[ignore = "daily"]
 fn a_fresh_guest_starts_with_zero_fire_ticks() {
@@ -116,6 +112,10 @@ fn a_fresh_guest_starts_with_zero_fire_ticks() {
     });
 }
 
+/// A Pre that cancels a player's tick skips its `ServerPlayer.tick` for that player alone: the
+/// container check, run for every guest at once, closes the other guest's far chest and leaves
+/// its own open, and the warden spawn tracker of the world's owner (the canceled player) does
+/// not count; the family hears one Pre and the Post of the player it let through.
 #[test]
 #[ignore = "daily"]
 fn a_canceled_player_skips_its_server_player_tick_while_the_others_run_it() {

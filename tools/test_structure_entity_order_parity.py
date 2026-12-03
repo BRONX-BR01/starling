@@ -41,7 +41,7 @@ def main():
                            cwd=scratch, env=env, stdout=log, stderr=subprocess.STDOUT,
                            timeout=180, check=True)
         expected = json.loads(vanilla.read_text(encoding='utf-8'))
-    h.run_logged([lab.parity_fixtures(client=False), TEST, '--exact', '--ignored', '--nocapture'],
+    h.run_logged([lab.parity_fixtures(), TEST, '--exact', '--ignored', '--nocapture'],
                  build, 'rust', env=env)
     [actual] = [json.loads(row.split('structure-order: ', 1)[1])
                 for row in (build / 'rust.log').read_text(encoding='utf-8').splitlines()

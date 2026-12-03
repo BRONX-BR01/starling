@@ -87,8 +87,7 @@ pub struct Names {
 impl Names {
     pub fn load(root: &sunrise_assets::resource_source::ResourceSource) -> Self {
         Self {
-            // The client's English, by the language loader's own rules for the root's pack order,
-            // its `en_us` base and its lenient reader, instead of a second reader here.
+            // Share Language::english pack-order and lenient reader rules instead of duplicating them.
             map: sunrise_game_data::lang::Language::english(&[root]),
             item_names: HashMap::new(),
             blocks: None,

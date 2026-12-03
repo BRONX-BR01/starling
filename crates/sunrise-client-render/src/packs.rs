@@ -778,9 +778,7 @@ fn unpack_budget(packs: &[Pack]) -> u64 {
 fn merge(kind: Merge, layers: &[Vec<u8>]) -> Option<Vec<u8>> {
     use serde_json::{Map, Value};
     if kind == Merge::Lang {
-        // The language loader reads a file's layers (the client reads each original file in its
-        // own order; a non-primitive ends that file, not the rest of the stack), so the overlay
-        // leaves that rule to it instead of merging JSON objects first.
+        // Delegate lang files to the lenient layer reader so a non-primitive ends only its layer.
         return sunrise_game_data::lang::merge_lang_file(layers);
     }
     let mut parsed: Vec<Map<String, Value>> = layers

@@ -651,9 +651,7 @@ pub fn read_lang_file(bytes: &[u8], map: &mut HashMap<String, String>) {
     }
 }
 
-/// One `lang/<code>.json` over its layers, lowest priority first, as [`Language::load`] reads it:
-/// each layer through [`read_lang_file`], so a malformed layer adds nothing and the layers above
-/// it still load. The bytes a merged pack holds for the file, which the loader then reads.
+/// Merges `lang/<code>.json` layers lowest-first via [`read_lang_file`]: unparseable files add nothing, and a non-primitive keeps earlier entries.
 pub fn merge_lang_file(layers: &[Vec<u8>]) -> Option<Vec<u8>> {
     let mut strings = HashMap::new();
     for layer in layers {
@@ -825,9 +823,7 @@ impl Language {
         Self::load_with(sources, code, crate_files)
     }
 
-    /// The English entries `sources` give, built by [`Language::load`]'s rules: pack order, `en_us`
-    /// as the base, and the lenient reader for a malformed file. For the callers that only need
-    /// the strings (item names) rather than a language to publish.
+    /// Loads the English string map from `sources` using [`Language::load`]'s pack-order and lenient rules.
     pub fn english(sources: &[&dyn ResourceSource]) -> HashMap<String, String> {
         Self::load(sources, DEFAULT).map
     }

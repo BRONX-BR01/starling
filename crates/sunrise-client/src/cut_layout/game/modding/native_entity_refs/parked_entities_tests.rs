@@ -1,7 +1,4 @@
-//! `LevelRef::visit_entities_in_parked` (`server.getLevel(key).getEntities(...)` on a level no
-//! player is in) and the moves and removals its handles reach (`Entity.teleportCrossDimension`,
-//! `Entity.discard`): a hook in the Overworld lists and empties a box of the parked Nether, as
-//! Applied Energistics 2's spatial storage swap does (`CachedPlane`).
+//! Tests `LevelRef::visit_entities_in_parked` and parked `EntityRef` moves and removals.
 use super::tests::{prepare_entity_ticking_neighborhood, with_game};
 use core::ops::ControlFlow;
 use mod_api::{EntityRef, LevelReadError};
@@ -11,18 +8,15 @@ use sunrise_gameplay_common::game::Dim;
 
 /// The ids of the dropped items whose UUID ends in `last`, in the level in place.
 fn items_with_uuid(game: &sunrise_gameplay::game::ServerGame<'_>, last: i32) -> Vec<u32> {
-    game.dropped
+    game.entities
+        .dropped
         .iter()
-        .filter(|e| game.persist.uuids.get(&e.id) == Some(&[7, 0, 0, last]))
-        .map(|e| e.id)
+        .filter(|e| game.persist.uuids.get(&e.core.id) == Some(&[7, 0, 0, last]))
+        .map(|e| e.core.id)
         .collect()
 }
 
-/// From the Overworld, `visit_entities_in_parked` finds the two items of the parked Nether's box
-/// with their positions, where `visit_entities_in` refuses that level. `teleport_to_level` brings
-/// the first into the Overworld with its stack and UUID, its old handle then refused, and
-/// `discard` removes the second in the Nether, so a second visit finds nothing. The Nether stays
-/// parked throughout.
+/// Lists parked Nether items from the Overworld, moves one in, and removes the rest.
 #[test]
 #[ignore = "daily"]
 fn a_hook_lists_a_parked_levels_entities_and_moves_them_into_the_level_in_place() {
@@ -34,6 +28,9 @@ fn a_hook_lists_a_parked_levels_entities_and_moves_them_into_the_level_in_place(
                 "execute in minecraft:the_nether run summon item {x} 70 8.5 {{UUID:[I;7,0,0,{uuid}],Item:{{id:\"minecraft:diamond\",count:7}},NoGravity:1b}}"
             ))));
         }
+        let back = game.enter_command_level(Dim::Nether).unwrap();
+        prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 0));
+        game.enter_command_level(back);
         assert_eq!(game.dim, Dim::Overworld);
         prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 0));
         let nether = game.level("minecraft:the_nether").unwrap();
@@ -79,12 +76,17 @@ fn a_hook_lists_a_parked_levels_entities_and_moves_them_into_the_level_in_place(
         let [moved] = items_with_uuid(game, 1)[..] else {
             panic!("the Overworld holds the moved item once");
         };
-        let item = game.dropped.iter().find(|e| e.id == moved).unwrap();
+        let item = game
+            .entities
+            .dropped
+            .iter()
+            .find(|e| e.core.id == moved)
+            .unwrap();
         assert_eq!(
             (&*item.stack.item, item.stack.count),
             ("minecraft:diamond", 7)
         );
-        assert_eq!(item.position, Vec3::new(2.5, 80.0, 2.5));
+        assert_eq!(item.core.position, Vec3::new(2.5, 80.0, 2.5));
         assert!(!first.teleport_to_level(game, "minecraft:overworld", [2.5, 80.0, 2.5], None));
 
         assert!(second.discard(game));
