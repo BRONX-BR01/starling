@@ -2458,9 +2458,7 @@ pub(in crate::game) mod native_pack_tests {
         path
     }
 
-    /// Makes pack `path`'s identity scan land before the test's first read of it, so a read the
-    /// test keeps isn't made again when the scan lands (`PickHdr::answer`): every read below is
-    /// the one a frame after the scan gets.
+    /// Settles the fixture's identity scan before the first HDR read can cache a provisional answer.
     fn settle_identity_scan(path: &std::path::Path) {
         let name = path.to_string_lossy();
         let _ = super::identity(IrisCompat::Auto, path, &name, true);

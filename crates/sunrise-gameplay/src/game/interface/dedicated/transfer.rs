@@ -691,10 +691,7 @@ mod tests {
     /// fires once in order, including `datapack_sync` for the joining player after file load
     /// and before commands. Check player visibility and that commands see saved health at
     /// the prepared spawn position.
-    ///
-    /// In its own process: the client is vanilla, and the server refuses a vanilla client once
-    /// any test in the process has installed a custom item component, consume effect or
-    /// statistic (`content_identity::requires_sunrise`), registries that never empty (#7456).
+    // Isolate the vanilla join from custom registries installed by other tests (#7456).
     #[test]
     #[ignore = "daily"]
     fn prepared_join_calls_login_then_announces_once() {

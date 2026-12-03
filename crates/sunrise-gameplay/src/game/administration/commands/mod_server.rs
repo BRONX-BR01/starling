@@ -2298,8 +2298,7 @@ mod persistent_component_tests {
     #[test]
     #[ignore = "daily"]
     fn native_persistent_components_are_available_to_give() {
-        // In its own process: the installed component types never leave the process, and a
-        // server that has any refuses vanilla clients (#7456).
+        // Keep the process-wide component registry out of the rest of the shard (#7456).
         sunrise_gameplay_common::game::in_own_process(
             "game::server_side::commands_server::persistent_component_tests::native_persistent_components_are_available_to_give",
             native_persistent_components_are_available_to_give_case,

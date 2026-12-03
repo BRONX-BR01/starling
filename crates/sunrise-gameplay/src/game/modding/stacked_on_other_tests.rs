@@ -212,9 +212,7 @@ fn with_local_furnace(
     with_local(|game| {
         use sunrise_level::containers::{BlockEntity, Furnace, FurnaceKind};
         let game_mode = if game.common.creative { 1 } else { 0 };
-        // Vanilla opens a furnace whose block entity already exists, so the menu's
-        // `stillValidBlockEntity` identity is captured here. A later `insert` of the
-        // same kind keeps that generation.
+        // Capture the furnace identity now so later payload inserts can preserve it.
         game.world.block_entities.insert(
             pos,
             BlockEntity::Furnace(Furnace {

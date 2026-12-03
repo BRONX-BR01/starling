@@ -434,8 +434,7 @@ fn menu_links_keep_past_sixty_four_and_preserve_order_without_duplicates_or_self
             STATION,
             BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:bedrock", 1)); 80]),
         );
-        // The chest is a new block-entity generation: capture the opener identity again, as
-        // reopening the block would, so `stillValidBlockEntity` keeps the menu open.
+        // Refresh the opener after changing the station's block entity type.
         let openers = Slots::Block(STATION).block_openers(&game.world, Some(STATION));
         game.server
             .lan

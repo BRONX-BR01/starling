@@ -54,7 +54,7 @@ pub(crate) mod tests {
                 )));
                 assert!(game.run_command(&format!("summon experience_orb {x} 70 12 {{Value:1}}")));
             }
-            // Both ordered bodies belong to the early simulation pass.
+            // Put all TNT and falling blocks in the early simulation pass.
             game.server.ordered.late_from = sunrise_sim::join_seq::JoinSeq::MAX;
             game.server.chunk_ticking.tickets.update(None);
             game.begin_ordered_ticks();

@@ -9,9 +9,7 @@ use sunrise_gameplay_common::game::Dim;
 use sunrise_gameplay_common::game::execution_role::ExecutionRole;
 use sunrise_level::chunk::Chunk;
 
-/// The guest stands in `key` and already tracks the view around it, so a broadcast's view pass
-/// (`Hub::update_view`, `ChunkMap.move`) leaves its sent chunks alone: a guest elsewhere would
-/// be moved to its own chunk, forgetting these (#7451, #7452, #7461).
+// Match the guest's tracked view to its position so broadcasts keep the seeded chunks.
 fn settle_view(g: &mut sunrise_sim::lan::guest::Guest, key: (i32, i32)) {
     g.position = [
         f64::from(key.0 * 16) + 8.0,

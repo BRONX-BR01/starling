@@ -337,9 +337,6 @@ fn placement_refusals_are_typed() {
         }
 
         let stone = game.block_key("minecraft:stone").unwrap();
-        // A handle from another world is stale; a current handle to a level that isn't in play
-        // (the parked Nether) is unavailable, as `PlacementStateError` documents and as a
-        // parked level answers below (#7464).
         let stale = LevelRef::new(WorldEpoch::new(level.epoch().get() + 1), level.dimension());
         assert_eq!(
             stale.state_for_placement(game, stone, &context),

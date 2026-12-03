@@ -206,8 +206,7 @@ pub(crate) mod tests {
         let speed_two = serde_json::json!({"minecraft:speed": {"amplifier": 2}});
         assert!(!matches(&game, 32300, speed_two.clone()));
         game.entities.mobs[0].add_effect_with("minecraft:speed", -1, 2, false, false);
-        // `new MobEffectInstance(effect, duration, amplifier, ambient, visible)` shows its icon
-        // exactly when its particles show: this hidden one has no icon.
+        // Vanilla's five-argument effect constructor uses particle visibility for the icon.
         let mut hidden_speed = sunrise_sim::mobs::StoredEffect::new("minecraft:speed", -1, 2);
         hidden_speed.show_icon = false;
         assert_eq!(game.entities.mobs[0].extra.effects, vec![hidden_speed]);

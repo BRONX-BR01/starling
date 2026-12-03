@@ -699,8 +699,6 @@ pub(crate) mod tests {
         use ModifierLifetime::*;
         use sunrise_sim::motion::PlayerMotion;
         with_game(|game| {
-            // Entity handles resolve only where the entity's column is accessible, as the
-            // other fixtures here load it (#7462).
             fixture_resident_column(&mut game.world, (0, 0));
             spawn(game);
             let health = "minecraft:max_health";

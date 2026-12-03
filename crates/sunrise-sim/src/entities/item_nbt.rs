@@ -47,7 +47,7 @@ pub fn item_entity_to_nbt(
     } else if let Tag::Compound(map) = &mut tag {
         map.remove(&"Owner".into());
     }
-    // NeoForge lifespan is saved only for extended items to preserve vanilla's tag set.
+    // Omit the default lifespan so vanilla items keep their original tag set.
     if e.lifespan != ItemEntity::LIFETIME {
         put(&mut tag, "Lifespan", Tag::Int(e.lifespan));
     } else if let Tag::Compound(map) = &mut tag {

@@ -135,8 +135,8 @@ already done.
   bit-exact harnesses (add one first if none covers the code) and a before/after benchmark.
 - **A red check isn't always yours.** When `verify` fails in a test your change can't reach, say so in the pull
   request and move on; don't hunt it.
-- **Unsure about a rule? Finish the work.** Take the reading that lets you finish, and say in the pull request
-  which one you took. Don't stop, and don't change direction halfway.
+- **Unsure about a rule? Finish the work.** Within the agreed scope, take the reading that lets you finish and say
+  in the pull request which one you took; this yields to the parking, scope and two-review escalation rules below.
 - **A finding is not a new task.** When your work shows that something else is wrong, or that the proper fix is a
   wider change than the one you were given, finish or park your own change and write the finding in the pull request
   or an issue. Don't widen the change, and don't start the wider one: the maintainers decide what happens to it.

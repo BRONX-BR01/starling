@@ -1172,8 +1172,7 @@ fn a_panicking_live_quick_move_rolls_back_and_disables_only_its_callback() {
             game.world
                 .block_entities
                 .replace(POS, BlockEntity::Mod(Box::new(healthy)));
-            // The replacement is a new block-entity generation, so the old menu's opener
-            // identity is stale: reopen the block before clicking again.
+            // Reopen to capture the replacement depot's generation.
             assert_eq!(
                 game.open_block_menu(12, POS),
                 sunrise_gameplay_common::game::lan_actions::MenuOpen::Opened

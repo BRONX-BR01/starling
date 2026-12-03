@@ -104,10 +104,7 @@ pub(in crate::game) fn with_frame_scene(
     mod_platform::testing::with_mods(mods, || {
         super::super::native_entity_refs::tests::with_client_game(|game| {
             let _event_loop = frame_scene(game);
-            // The section the scene's entities stand in is compiled (an empty mesh) and whole
-            // (no fade): entities draw only in a compiled, visible section
-            // (`entity_section_visible`, `LevelRenderer.isSectionCompiledAndVisible`), and
-            // nothing meshes the scene's chunk (#7458).
+            // The fixture never meshes the torch's section, which must be compiled for the torch to draw.
             game.client.settings.chunk_fade = 0.0;
             let sy = game.common.world.shape.column().section_index(65).unwrap() as i32;
             game.client

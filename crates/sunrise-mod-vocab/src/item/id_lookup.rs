@@ -7,7 +7,7 @@ use crate::{Identifier, ItemKey};
 /// process-local key.
 ///
 /// A hook often lends a context that is not a [`Host`](crate::Host): a crafting recipe's
-/// `dyn LoopContext` (`CraftingRecipeKind::assemble` and `remaining_items`), a reload
+/// `dyn LoopContext` (`CraftingRecipeKind::assemble`) or `dyn CraftingRemainders` (`remaining_items`), a reload
 /// listener's `dyn ReloadContext`, or a level view (`dyn LevelHost` and its sub-traits,
 /// including the `&mut dyn LevelRandomHost` of `pre_remove_side_effects`). Besides the
 /// blanket impl for every `Host`, only those `dyn` forms implement this trait, so a concrete
@@ -44,8 +44,7 @@ macro_rules! item_id_lookup_through_registry {
     };
 }
 
-// Coherence rules out a second blanket impl beside the `H: crate::Host` one, so each
-// context trait that is not a `Host` names its own `dyn` form here by hand.
+// A second blanket impl would overlap the `Host` impl, so list each context object.
 item_id_lookup_through_registry!(
     dyn crate::LoopContext + '_,
     dyn crate::CraftingRemainders + '_,
