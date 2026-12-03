@@ -106,7 +106,7 @@ impl ModPipelines {
         }
     }
 
-    /// Build the three OIT sub-passes of `id`'s pipeline, one per [`Stage`].
+    /// Build the three OIT sub-passes of `id`'s pipeline, one per [`super::super::oit::Stage`].
     pub(super) fn build_oit_stages(
         device: &wgpu::Device,
         id: &Identifier,

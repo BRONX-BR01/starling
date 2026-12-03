@@ -9,7 +9,7 @@ use mod_api::{BindingKind, Sampler, SamplerAddress, SamplerFilter};
 use std::sync::Arc;
 use sunrise_mod_pipeline::SPRITE_RECT_BINDING;
 
-/// One resolved set-1 binding entry for a [`PipelineDraw`] (`#5428`).
+/// One resolved set-1 binding entry for a [`super::PipelineDraw`] (`#5428`).
 #[derive(Clone, Debug)]
 pub enum ResolvedSet1Entry {
     /// Retained GPU uniform buffer (`UniformBufferRef`).
@@ -46,13 +46,13 @@ pub enum ResolvedSet1Entry {
         mips: TargetMips,
     },
     /// Transient frame-graph target colour attachment, resolved to a pooled GPU texture view
-    /// right before executing the pass in [`super::mod_frame_graph`].
+    /// right before executing the pass in [`super::super::mod_frame_graph`].
     TransientColor {
         target: mod_api::TransientTargetId,
         attachment: u8,
     },
     /// Transient frame-graph target depth attachment, resolved to a pooled GPU texture view
-    /// right before executing the pass in [`super::mod_frame_graph`].
+    /// right before executing the pass in [`super::super::mod_frame_graph`].
     TransientDepth { target: mod_api::TransientTargetId },
 }
 
@@ -127,7 +127,7 @@ impl SamplerLayout {
     }
 }
 
-/// Resolved set-1 resource bindings for one [`PipelineDraw`] in exact declaration order.
+/// Resolved set-1 resource bindings for one [`super::PipelineDraw`] in exact declaration order.
 #[derive(Clone, Debug, Default)]
 pub struct ResolvedDrawBindings {
     /// Sampler layout chosen from the submitted texture formats.
@@ -783,8 +783,7 @@ impl From<Set1Refusal> for String {
 mod tests {
     use super::Set1Counts;
 
-    /// The storage-image count must refuse at the device limit and above it, since the layout
-    /// arm increments it (a dropped increment silently makes the check always pass).
+    /// The check accepts the device limit and refuses counts above it (a dropped increment would pass every count).
     #[test]
     fn storage_image_count_is_refused_at_and_above_the_device_limit() {
         let limits = wgpu::Limits::default();

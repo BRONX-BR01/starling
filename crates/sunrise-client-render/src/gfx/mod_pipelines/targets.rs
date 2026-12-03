@@ -1,6 +1,4 @@
-//! Offscreen mod-pipeline passes: the payload one pass draws, the target state a pipeline is
-//! built for, the persistent staging buffers a frame's passes carve ranges out of, and the
-//! pass's recording and encoding.
+//! Offscreen mod-pipeline passes: the payload one pass draws, its target state, its staging buffers and its recording.
 
 use super::super::mod_render_targets::{ResolvedOffscreenTarget, TargetMips};
 use super::super::world_primitives::Upload;

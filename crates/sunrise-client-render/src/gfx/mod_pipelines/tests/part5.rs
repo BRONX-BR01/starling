@@ -823,4 +823,3 @@ void main() {
             crate::gfx::mod_uniforms::DYNAMIC_VIEW_ID_BIT | 2,
         );
     }
-

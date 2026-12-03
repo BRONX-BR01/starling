@@ -808,4 +808,3 @@ void main() {
             mod_api::PipelineDrawError::Buffer(mod_api::BufferError::Stale)
         );
     }
-

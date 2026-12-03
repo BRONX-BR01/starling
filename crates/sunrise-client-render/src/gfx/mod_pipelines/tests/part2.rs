@@ -760,4 +760,3 @@ void main() {
             "depthless DebugLines draws horizontal blue line",
         );
     }
-

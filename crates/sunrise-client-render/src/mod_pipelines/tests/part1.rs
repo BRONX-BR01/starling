@@ -350,4 +350,3 @@ void main() {
             Err("required render pipeline test:glow from mod  refused: its texture: NotASpriteKey: the id names a file, not a sprite key".into())
         );
     }
-

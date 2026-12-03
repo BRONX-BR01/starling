@@ -758,4 +758,3 @@
             "submitted run 2 must draw slot 2 (green) instead of clamping past self.runs.len()"
         );
     }
-

@@ -96,6 +96,7 @@ impl ModPipelines {
         }
     }
 
+    /// Upload the frame's quads and vanilla blocks (`core_lines::uniforms` layout or `view_proj`/`viewport`/`batch.time`), returning the largest page's index count.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -145,9 +146,6 @@ impl ModPipelines {
         max_index_quads
     }
 
-    /// Upload the frame's quads and vanilla uniform blocks (`vanilla` as `core_lines::uniforms`
-    /// lays them out, or synthesized from `view_proj`/`viewport`/`batch.time` when `None`),
-    /// returning the number of indices needed for its largest page.
     /// Push `batch.runs` as prepared runs, building the modifier variants they need.
     fn prepare_runs(
         &mut self,

@@ -838,4 +838,3 @@ void main() {
         let at = render_target(&gpu, &mut primitives, format, batch, STAGES - 1, true);
         assert_eq!(at(32, 32), [64.0, 0.0, 0.0, 255.0]);
     }
-
