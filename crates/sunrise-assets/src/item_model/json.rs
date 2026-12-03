@@ -5,10 +5,6 @@ use crate::{
 };
 use serde_json::{Map, Value};
 
-// ---------------------------------------------------------------------------
-// Decoding helpers (DataFixerUpper `JsonOps` semantics)
-// ---------------------------------------------------------------------------
-
 pub(super) fn object(v: &Value) -> Result<&Map<String, Value>> {
     v.as_object().ok_or_else(|| err("expected object"))
 }
@@ -30,8 +26,7 @@ pub(super) fn float(v: &Value) -> Result<f32> {
         _ => Err(err("expected float")),
     }
 }
-/// `Codec.INT`: `Number.intValue`, truncating toward zero and saturating
-/// like a Java narrowing of a double (longs keep their low 32 bits).
+/// `Codec.INT`: `Number.intValue` narrowing (truncates toward zero; longs keep low 32 bits).
 pub(super) fn int(v: &Value) -> Result<i32> {
     match v {
         Value::Number(n) => {

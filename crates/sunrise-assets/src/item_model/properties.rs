@@ -8,10 +8,6 @@ use crate::json::{DecodeError, error as err};
 use serde_json::{Map, Value};
 use std::sync::{Arc, Mutex};
 
-// ---------------------------------------------------------------------------
-// Tint sources
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum TintSource {
     Constant(i32),
@@ -27,13 +23,11 @@ pub enum TintSource {
     Firework(i32),
     Potion(i32),
     Team(i32),
-    /// A source bound by a registered tint decoder (`register_item_tint_sources`), read through
-    /// [`ItemEnv::item_tint_source`].
+    /// Bound by `register_item_tint_sources`, read through [`super::ItemEnv::item_tint_source`].
     Registered(RegisteredTintSource),
 }
 impl TintSource {
-    /// Whether this tint source depends only on the item's own components and
-    /// immutable pack tables (never on entity owner, world state, or a mod callback).
+    /// True when this tint depends only on the stack's components and immutable pack tables.
     pub fn is_static(&self) -> bool {
         !matches!(self, Self::Team(_) | Self::Registered(_))
     }
@@ -41,8 +35,7 @@ impl TintSource {
     pub(super) fn decode_with(v: &Value, decoders: &ItemModelDecoders<'_>) -> Result<Self> {
         let m = object(v)?;
         let kind = ident(required(m, "type")?)?;
-        // Registered tint decoders run ahead of built-ins so vanilla overrides take effect.
-        // An error rejects the enclosing item definition and never falls back to a built-in.
+        // Registered tint decoders precede built-ins; errors reject the enclosing item without fallback.
         if let Some(load) = decoders.tint
             && let Some(bound) = load(&kind, m).map_err(DecodeError)?
         {
@@ -78,10 +71,6 @@ impl TintSource {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Properties
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConditionProperty {
     Custom(String),
@@ -104,8 +93,7 @@ pub enum ConditionProperty {
     Component(Value),
 }
 impl ConditionProperty {
-    /// Whether this condition reads only the stack's own components and immutable
-    /// pack/registry tables (never owner, world, input, or mod callbacks).
+    /// True when this condition reads only the stack's components and immutable pack/registry tables.
     pub fn is_static(&self) -> bool {
         match self {
             Self::CustomModelData(_)
@@ -151,8 +139,7 @@ impl ConditionProperty {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SelectProperty {
-    /// A property bound by a registered select decoder (`register_select_item_model_property`),
-    /// read through [`ItemEnv::item_model_select_property`]; its `when` values are strings.
+    /// Bound by `register_select_item_model_property`, read via [`super::ItemEnv::item_model_select_property`].
     Registered(RegisteredSelectProperty),
     CustomModelData(i32),
     MainHand,
@@ -170,8 +157,7 @@ pub enum SelectProperty {
     Component(String),
 }
 impl SelectProperty {
-    /// Whether this select property reads only the stack's own components and display
-    /// context (never owner, level, wall-clock time, or mod callbacks).
+    /// True when this select property reads only the stack's components and display context.
     pub fn is_static(&self) -> bool {
         match self {
             Self::CustomModelData(_)
@@ -187,9 +173,7 @@ impl SelectProperty {
             | Self::ContextDimension => false,
         }
     }
-    /// Decode a `minecraft:select` property, checking registered decoders ahead of built-ins.
-    /// Returns `Ok(None)` only for an unregistered foreign property, which collapses to its
-    /// fallback.
+    /// Decode `minecraft:select`, checking registered decoders first; returns `Ok(None)` for unregistered foreign properties.
     pub(super) fn decode_with(
         m: &Map<String, Value>,
         decoders: &ItemModelDecoders<'_>,
@@ -314,8 +298,7 @@ impl PartialEq for NeedleState {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum NumericProperty {
-    /// A property bound by a registered range decoder (`register_range_select_item_model_property`),
-    /// read through [`ItemEnv::item_model_range_property`].
+    /// Bound by `register_range_select_item_model_property`, read via [`super::ItemEnv::item_model_range_property`].
     Registered(RegisteredRangeProperty),
     BundleFullness,
     Compass {
@@ -343,8 +326,7 @@ pub enum NumericProperty {
     },
 }
 impl NumericProperty {
-    /// Whether this range property reads only the stack's own components
-    /// (never owner, level, needle wobbler state, cooldown, or mod callbacks).
+    /// True when this range property reads only the stack's own components.
     pub fn is_static(&self) -> bool {
         match self {
             Self::BundleFullness
@@ -360,8 +342,7 @@ impl NumericProperty {
             | Self::UseDuration { .. } => false,
         }
     }
-    /// Decode a `minecraft:range_dispatch` property, checking registered decoders ahead of
-    /// built-ins. Returns `Ok(None)` only for an unregistered foreign property, which reads 0.
+    /// Decode `minecraft:range_dispatch`, checking registered decoders first; returns `Ok(None)` for unregistered foreign properties.
     pub(super) fn decode_with(
         m: &Map<String, Value>,
         decoders: &ItemModelDecoders<'_>,
