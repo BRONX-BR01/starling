@@ -102,6 +102,22 @@ fn open(game: &crate::game::ServerGame<'_>, gi: usize) -> bool {
 /// not count; the family hears one Pre and the Post of the player it let through.
 #[test]
 #[ignore = "daily"]
+fn a_fresh_guest_starts_with_zero_fire_ticks() {
+    crate::game::native_guest_turn_tests::with_guests(|game| {
+        game.as_guest(12, |game| {
+            let player = game.common.player.as_ref().unwrap();
+            assert_eq!(player.position, Vec3::new(3.0, 64.0, 5.0));
+            assert_eq!(player.velocity, Vec3::ZERO);
+            assert!(!player.ground.on_ground);
+            assert_eq!(player.fall_distance, 0.0);
+            assert_eq!(player.fire_ticks, 0);
+        })
+        .unwrap();
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn a_canceled_player_skips_its_server_player_tick_while_the_others_run_it() {
     let (heard, cancel) = (Heard::default(), Arc::new(Mutex::new(None)));
     let mods: Mods = vec![ModEntry::new(
