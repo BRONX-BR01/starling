@@ -205,7 +205,7 @@ paths = [
   "crates/sunrise-client/src/cut_layout/game/world/server_travel.rs",
   "crates/sunrise-client/src/cut_layout/game/world/server_travel/changed_dimension_tests.rs",
   "crates/sunrise-sim/src/save.rs", "crates/sunrise-sim/src/save/*", "crates/sunrise-sim/src/entity_nbt.rs",
-  "crates/sunrise-sim/src/entity_nbt/*",
+  "crates/sunrise-sim/src/entity_nbt/*", "crates/sunrise-sim/src/entities/item_nbt.rs",
   "crates/sunrise-gameplay-common/src/game/world/saving.rs", "crates/sunrise-client/src/cut_layout/game/world/persist.rs", "crates/sunrise-client/src/cut_layout/game/world/persist/anger_tests.rs", "crates/sunrise-client/src/cut_layout/game/world/persist/lookup_order_tests.rs", "crates/sunrise-client/src/cut_layout/game/world/persist/object_memory.rs", "crates/sunrise-client/src/cut_layout/game/world/persist/position_load_tests.rs", "crates/sunrise-client/src/cut_layout/game/world/persist/summon_uuid_conflict_tests.rs", "crates/sunrise-client/src/cut_layout/game/world/persist/tests.rs", "crates/sunrise-client/src/cut_layout/game/world/persist/thrown_item_tests.rs", "crates/sunrise-gameplay/src/game/world/persist.rs", "crates/sunrise-gameplay/src/game/world/persist/display.rs", "crates/sunrise-gameplay/src/game/world/persist/hurt_by_refs.rs", "crates/sunrise-gameplay/src/game/world/persist/loaded_pass.rs", "crates/sunrise-gameplay/src/game/world/persist/object_memory.rs", "crates/sunrise-gameplay/src/game/world/persist/spawn_tree.rs", "crates/sunrise-gameplay/src/game/world/persist/unload_sweep.rs",
   "crates/sunrise-client-gameplay/src/game/world/storage.rs", "crates/sunrise-gameplay-common/src/game/world/autosave.rs",
   "crates/sunrise-gameplay/src/game/world/autosave_server.rs",
