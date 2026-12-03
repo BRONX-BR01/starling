@@ -16,4 +16,5 @@ Nothing to change for a mod that already divides by `ScreenSize`; under render s
 now covers `[0, 1]` over the world target rather than over the window. A resource-pack
 `core/rendertype_lines` shader drawn in the world at scale 0.5 now sees the world target's size,
 so its `LineWidth` is world-target pixels like every other world shader (wider on screen by the
-upscale) instead of half that.
+upscale) instead of half that. Sunrise's built-in mod primitive line shader keeps the window
+viewport so nominal primitive line widths are unchanged under render scaling.

@@ -1293,6 +1293,8 @@ impl Renderer {
                 .map_or(frame.world_primitives, |hooks| hooks.prepared_primitives());
             let mod_blocks = (!batch.pipelines.runs.is_empty()
                 || !batch.pipelines.draws.is_empty()
+                || !batch.pipelines.oit_runs.is_empty()
+                || !batch.pipelines.oit_draws.is_empty()
                 || frame_graph.is_some())
             .then(vanilla_blocks);
             // Mods' queued storage buffer writes land in call order before anything draws.
@@ -1306,7 +1308,7 @@ impl Renderer {
                     &mut |buffer, bytes| self.uploads.buffer(&mut encoder, buffer, 0, bytes),
                     &batch,
                     jittered,
-                    world_size,
+                    [self.config.width, self.config.height],
                     &self.entity_atlas,
                     mod_blocks.as_ref(),
                 );
