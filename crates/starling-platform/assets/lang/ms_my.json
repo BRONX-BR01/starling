@@ -39,7 +39,7 @@
   "sunrise.options.stick_prompt.tooltip": "When a server keeps pulling you back while the stick moves you, ask how the stick should move there.",
   "sunrise.server_stick.analog": "Analog",
   "starling.stick_prompt.title": "This Server Pulls You Back",
-  "starling.stick_prompt.body": "Its anticheat (Grim or one like it) takes only the moves Java's keys make, and the stick's own speed and angle are not one of them. Pick how the stick moves here; Options > Controls > Controller Settings changes it any time.",
+  "starling.stick_prompt.body": "Its anticheat (Grim or one like it) takes only the moves Java's keys make, and the stick's own speed and angle are not one of them. Pick how the stick moves here; Options > Controls changes it any time.",
   "Sets distance, particles, shadows, sky and fog; changing one makes it Custom.": "Sets distance, particles, shadows, sky and fog; changing one makes it Custom.",
   "Full Stats": "Full Stats",
   "Your display's darkest black. 0 for OLED; LCDs glow a little.": "Your display's darkest black. 0 for OLED; LCDs glow a little.",

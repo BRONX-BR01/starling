@@ -2726,6 +2726,7 @@ pub(in crate::game) mod native_pack_tests {
             let name = path.to_string_lossy();
             let options = super::read_shader_options(
                 &name,
+                "",
                 "en_us",
                 &sunrise_shaders::Macros::standard(),
                 IrisCompat::Auto,
@@ -2774,6 +2775,7 @@ pub(in crate::game) mod native_pack_tests {
             let mode = settings.sunrise.iris_compat_of(&name);
             let options = super::read_shader_options(
                 &name,
+                "",
                 "en_us",
                 &sunrise_shaders::Macros::standard(),
                 mode,

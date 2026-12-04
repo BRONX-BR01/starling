@@ -17,7 +17,7 @@
   "sunrise.server_stick.free": "Direção livre",
   "sunrise.server_stick.keys": "Direcional (8 direções)",
   "starling.stick_prompt.title": "Este servidor te puxa de volta",
-  "starling.stick_prompt.body": "O anticheat dele (Grim ou parecido) só aceita os movimentos das teclas do Java, e a velocidade e o ângulo do joystick não são um deles. Escolha como o joystick anda aqui; dá pra mudar quando quiser em Opções > Controles > Configurações do controle.",
+  "starling.stick_prompt.body": "O anticheat dele (Grim ou parecido) só aceita os movimentos das teclas do Java, e a velocidade e o ângulo do joystick não são um deles. Escolha como o joystick anda aqui; dá pra mudar quando quiser em Opções > Controles.",
   "starling.stick_prompt.free": "Direção livre (qualquer ângulo, velocidade cheia)",
   "starling.stick_prompt.keys": "Direcional (8 direções, velocidade cheia)",
   "starling.stick_prompt.analog": "Manter analógico",

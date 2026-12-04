@@ -177,6 +177,12 @@ impl Loading {
         ) else {
             return Ok(());
         };
+        // The client's half of the resources (Sunrise split it from the shared pack): the handoff
+        // refuses a start without it ("missing client pack").
+        let Some(client_pack) = loaded.client_pack.as_ref() else {
+            return Ok(());
+        };
+        let generation = client_pack.render.generation;
         // The atlas's pixels go with the thread and come back with the renderer instead of being
         // copied (tens of megabytes): the loading screen draws from its own texture of them.
         let atlas = (!gui.atlas.pixels.is_empty()).then_some(gui.atlas.revision);
@@ -187,7 +193,7 @@ impl Loading {
         let parts = RendererParts::new(
             window.clone(),
             self.options.as_ref().is_some_and(|o| o.offscreen),
-            &loaded.pack,
+            client_pack,
             gui,
             std::borrow::Cow::Owned(pixels),
             loaded.renderer_cpu.take(),
@@ -232,7 +238,6 @@ impl Loading {
             return Ok(());
         }
         let parts = parts.into_owned();
-        let generation = loaded.pack.render.generation;
         let thread = std::thread::Builder::new()
             .name("world-renderer".into())
             .spawn(move || {
@@ -275,7 +280,10 @@ impl Loading {
                     .unwrap_or("no message");
                 Err(format!("the world's renderer panicked: {text}"))
             });
-            let made_for = |loaded: &Loaded| loaded.pack.render.generation == generation;
+            let made_for = |loaded: &Loaded| {
+                (loaded.client_pack.as_ref())
+                    .is_some_and(|pack| pack.render.generation == generation)
+            };
             let current = !self.menu.reload_packs
                 && matches!(&self.loaded, Some(Ok(loaded)) if made_for(loaded));
             match built {

@@ -791,6 +791,10 @@ pub enum Opt {
     TouchSwapJumpSneak,
     TouchAutoSprint,
     TouchAvoidCutout,
+    // Starling: how the touch stick moves on a server (Analog, Free Direction, D-pad) and whether a server
+    // pulling the player back asks (network/remote/starling.rs). Sunrise's controller page had them.
+    ServerStick,
+    StickPrompt,
     AndroidInputSelection,
 
     Fov,

@@ -291,6 +291,8 @@ impl Opt {
             Opt::TouchSwapJumpSneak => "Swap jump / sneak",
             Opt::TouchAutoSprint => "Auto Sprint",
             Opt::TouchAvoidCutout => "Avoid camera cutout",
+            Opt::ServerStick => "sunrise.options.server_stick",
+            Opt::StickPrompt => "sunrise.options.stick_prompt",
 
             Opt::Fov => "options.fov",
             Opt::RenderDistance | Opt::VanillaRenderDistance => "options.renderDistance",
@@ -894,6 +896,8 @@ impl Opt {
     }
     fn value_text(self, s: &Settings) -> Text {
         match self {
+            Opt::ServerStick => tr(&s.controller.server_stick.lang_key()),
+            Opt::StickPrompt => on_off(s.controller.stick_prompt),
             Opt::TextBackground => tr(if s.file.bool("backgroundForChatOnly") {
                 "options.accessibility.text_background.chat"
             } else {
@@ -1229,6 +1233,8 @@ impl Opt {
             Opt::TouchSwapJumpSneak => s.touch.swap_jump_sneak ^= true,
             Opt::TouchAutoSprint => s.touch.sprint_with_joystick ^= true,
             Opt::TouchAvoidCutout => s.touch.avoid_cutout ^= true,
+            Opt::ServerStick => s.controller.server_stick = s.controller.server_stick.next(),
+            Opt::StickPrompt => s.controller.stick_prompt ^= true,
             Opt::AndroidInputSelection => s.touch.input_selection.cycle(back),
 
             Opt::GuiScale => {
@@ -3571,6 +3577,8 @@ impl OptionsUi {
                         ),
                         None,
                     ));
+                    // Starling: the touch stick on a server, which Sunrise's controller page had.
+                    rows.extend(pairs(&[Opt::ServerStick, Opt::StickPrompt]));
                 }
                 rows.push(Row::Buttons(
                     button(

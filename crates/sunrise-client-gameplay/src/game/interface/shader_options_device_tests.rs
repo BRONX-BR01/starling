@@ -28,8 +28,14 @@ fn guarded_pack(root: &std::path::Path) -> std::path::PathBuf {
 
 /// The sliders the Shader Options page shows for the pack at `path`, read with `macros`.
 fn sliders(path: &std::path::Path, macros: &Macros) -> Vec<String> {
-    let options = read_shader_options(&path.to_string_lossy(), "en_us", macros, IrisCompat::Auto)
-        .expect("the pack reads");
+    let options = read_shader_options(
+        &path.to_string_lossy(),
+        "",
+        "en_us",
+        macros,
+        IrisCompat::Auto,
+    )
+    .expect("the pack reads");
     options.screens.sliders.iter().cloned().collect()
 }
 
