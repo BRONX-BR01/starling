@@ -27,7 +27,8 @@ on:
         default: false
 
 concurrency:
-  group: sync-check-${{ github.event_name }}-${{ inputs.compat }}-${{ inputs.tests }}-${{ inputs.spirv_bless }}
+  # Per branch: a sync's branches (its WIP and a port beside it) are checked side by side.
+  group: sync-check-${{ github.ref }}-${{ github.event_name }}-${{ inputs.compat }}-${{ inputs.tests }}-${{ inputs.spirv_bless }}
   cancel-in-progress: true
 
 permissions:
@@ -172,8 +173,10 @@ jobs:
           set +e
           cargo ndk -t arm64-v8a check -p sunrise-android --keep-going --message-format=short > android.log 2>&1
           code=$?
-          # The 32-bit APKs (armeabi-v7a, x86): code that assumes a 64-bit usize shows here.
-          cargo ndk -t armeabi-v7a check -p sunrise-android --keep-going --message-format=short >> android.log 2>&1 || code=1
+          # The 32-bit APKs (armeabi-v7a, x86): code that assumes a 64-bit usize shows here. Checked
+          # as the APK builds it (`fast`, a release profile): code a release build needs that only
+          # `debug_assertions` builds have shows here too (the APK of 63059fc3c76 stopped on two).
+          cargo ndk -t armeabi-v7a check -p sunrise-android --profile fast --keep-going --message-format=short >> android.log 2>&1 || code=1
           if [ $code = 0 ] && [ "${{ github.event_name == 'workflow_dispatch' && inputs.full }}" = true ]; then
             cargo ndk -t arm64-v8a clippy -p sunrise-android --message-format=short -- -D warnings >> android.log 2>&1
             code=$?
