@@ -41,6 +41,9 @@ impl Startup {
 /// and resource marker metadata only: no logging, account loading, mods or worker threads.
 /// Account IO, cwd changes and command registration remain in Options::read, after leases.
 pub fn prepare() -> Startup {
+    // Starling: the player's name is the signed-in account's (launch_options/starling.rs).
+    #[cfg(feature = "client")]
+    sunrise_gameplay_common::game::launch_options::set_account_name(crate::accounts::player_name);
     // The holder (mod lease process) is built for desktop only.
     #[cfg(not(target_os = "android"))]
     sunrise_mod_package::holder::enter();

@@ -1,6 +1,10 @@
 //! The command line the game starts with (`Options`): what it asks for, read once at start,
 //! then the game folder and the account it names.
 use super::*;
+#[path = "launch_options/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 
 #[derive(Clone)]
 pub struct Options {
