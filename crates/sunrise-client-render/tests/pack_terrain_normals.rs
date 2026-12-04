@@ -714,7 +714,7 @@ fn layout(renderer: &Renderer) -> Layout {
         normals,
         translucent,
         renderer.translucent_split(),
-        renderer.packed_layout(),
+        renderer.packed_layout()[0],
     )
 }
 

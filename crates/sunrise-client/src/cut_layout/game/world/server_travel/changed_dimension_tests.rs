@@ -130,6 +130,7 @@ fn with_server_at(
             NetConfig {
                 listen: false,
                 announce: false,
+                lod_distance: 0,
                 ..NetConfig::lan(0, String::new(), 2)
             },
             config,

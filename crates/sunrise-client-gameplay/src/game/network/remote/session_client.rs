@@ -148,6 +148,7 @@ impl crate::game::ClientGame<'_> {
         self.common.border = Default::default();
         self.set_screen(Screen::Playing);
         self.common.container = None;
+        self.clear_lod();
         self.client.pending_uploads.0.clear();
         if let Some(r) = self.client.renderer.0.as_mut() {
             r.clear_sections(self.common.world.layout());
@@ -294,7 +295,8 @@ impl crate::game::ClientGame<'_> {
         let r = self.client.remote.as_mut().unwrap();
         if !same {
             r.collider_shove_start = None;
-            // A same-level respawn keeps the existing ClientLevel's sea level.
+            // A same-level respawn keeps the existing ClientLevel's seed and sea level.
+            r.hashed_seed = spawn.seed;
             r.sea_level = spawn.sea_level;
         }
         let dimension = format.dimension;
@@ -407,6 +409,7 @@ impl crate::game::ClientGame<'_> {
                 r.chunk_center = (0, 0);
                 r.awaiting_viewed_chunk_center = false;
             }
+            self.clear_lod();
             self.client.pending_uploads.0.clear();
             if let Some(renderer) = self.client.renderer.0.as_mut() {
                 renderer.clear_sections(self.common.world.layout());
@@ -561,6 +564,7 @@ impl crate::game::ClientGame<'_> {
         self.set_screen(Screen::Playing);
         self.client.title.0 = None;
         self.common.dim = Dim::Overworld;
+        self.clear_lod();
         self.client.pending_uploads.0.clear();
         if let Some(r) = self.client.renderer.0.as_mut() {
             r.clear_sections(self.common.world.layout());
@@ -578,10 +582,70 @@ impl crate::game::ClientGame<'_> {
             session,
             professions,
             brand: "sunrise-offline".into(),
+<<<<<<< sunrise/main
+=======
+            datapack_vanilla_values: None,
+            particle_packet_random: sunrise_level::random_source::create(),
+            recipe_viewer: Default::default(),
+            features: ["minecraft:vanilla".to_string()].into(),
+            quiet_commands: false,
+            custom_books: false,
+            attachments: HashMap::new(),
+            colliders: HashMap::new(),
+            collider_shove_start: None,
+            carry_age: Default::default(),
+            far_terrain: None,
+>>>>>>> 5c280256782^1
             builtin,
             status: "Offline packet session".into(),
             lang,
             logged_in: true,
+<<<<<<< sunrise/main
+=======
+            has_logical_player: false,
+            logged_out: false,
+            local_entity_silent: false,
+            entity_id: 0,
+            camera: None,
+            detached_camera: None,
+            dimension: DimensionType::vanilla("minecraft:overworld"),
+            level: "minecraft:overworld".into(),
+            level_key: mod_api::DimensionKey::OVERWORLD,
+            level_facts: None,
+            level_environment: None,
+            level_pack_environment: None,
+            synced_type: None,
+            level_environments: Default::default(),
+            facts_cache: Default::default(),
+            added_levels: Default::default(),
+            viewed: Default::default(),
+            hashed_seed: 0,
+            sea_level: 63,
+            chunk_format: Arc::new(ChunkFormat::new(
+                &DimensionType::vanilla("minecraft:overworld"),
+                Vec::new(),
+                7,
+            )),
+            decoder: ChunkDecoder::new(),
+            view_distance: self.client.settings.render_distance,
+            simulation_distance: self.client.settings.simulation_distance,
+            sequence: 0,
+            last_teleport_sequence: -1,
+            position_sender: Default::default(),
+            last_input: 0,
+            was_sprinting: false,
+            was_shared_flags: 0,
+            was_living_flags: 0,
+            last_recorded_pose: None,
+            carried: std::cell::Cell::new(None),
+            abilities: sunrise_sim::lan::abilities::PlayerAbilities::default(),
+            respawn_velocity: None,
+            loaded_sent: false,
+            heard_level: None,
+            datapacks: Default::default(),
+            constructing_level: None,
+            level_load: sunrise_client_render::level_loading::LevelLoadTracker::new(0),
+>>>>>>> 5c280256782^1
             sent_info: info,
             group_count,
             services_keys,
@@ -685,6 +749,7 @@ impl crate::game::ClientGame<'_> {
         self.set_screen(Screen::Playing);
         self.hide_title();
         self.common.dim = Dim::Overworld;
+        self.clear_lod();
         self.client.pending_uploads.0.clear();
         if let Some(r) = self.client.renderer.0.as_mut() {
             r.clear_sections(self.common.world.layout());
@@ -707,10 +772,70 @@ impl crate::game::ClientGame<'_> {
             session,
             professions,
             brand: "unknown".into(),
+<<<<<<< sunrise/main
+=======
+            datapack_vanilla_values: None,
+            particle_packet_random: sunrise_level::random_source::create(),
+            recipe_viewer: Default::default(),
+            features: ["minecraft:vanilla".to_string()].into(),
+            quiet_commands: false,
+            custom_books: false,
+            logged_out: false,
+            attachments: HashMap::new(),
+            colliders: HashMap::new(),
+            collider_shove_start: None,
+            carry_age: Default::default(),
+            far_terrain: None,
+>>>>>>> 5c280256782^1
             builtin,
             status,
             lang,
             logged_in: false,
+<<<<<<< sunrise/main
+=======
+            has_logical_player: false,
+            entity_id: 0,
+            local_entity_silent: false,
+            camera: None,
+            detached_camera: None,
+            dimension: DimensionType::vanilla("minecraft:overworld"),
+            level: "minecraft:overworld".into(),
+            level_key: mod_api::DimensionKey::OVERWORLD,
+            level_facts: None,
+            level_environment: None,
+            level_pack_environment: None,
+            synced_type: None,
+            level_environments: Default::default(),
+            facts_cache: Default::default(),
+            added_levels: Default::default(),
+            viewed: Default::default(),
+            hashed_seed: 0,
+            sea_level: 63,
+            chunk_format: Arc::new(ChunkFormat::new(
+                &DimensionType::vanilla("minecraft:overworld"),
+                Vec::new(),
+                7,
+            )),
+            decoder: ChunkDecoder::new(),
+            view_distance: self.client.settings.render_distance,
+            simulation_distance: self.client.settings.simulation_distance,
+            sequence: 0,
+            last_teleport_sequence: -1,
+            position_sender: Default::default(),
+            last_input: 0,
+            was_sprinting: false,
+            carried: std::cell::Cell::new(None),
+            was_shared_flags: 0,
+            was_living_flags: 0,
+            last_recorded_pose: None,
+            abilities: sunrise_sim::lan::abilities::PlayerAbilities::default(),
+            respawn_velocity: None,
+            loaded_sent: false,
+            heard_level: None,
+            datapacks: Default::default(),
+            constructing_level: None,
+            level_load: sunrise_client_render::level_loading::LevelLoadTracker::new(0),
+>>>>>>> 5c280256782^1
             sent_info: info,
             group_count,
             services_keys,

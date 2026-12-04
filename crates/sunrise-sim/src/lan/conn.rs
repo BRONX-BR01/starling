@@ -1851,6 +1851,28 @@ fn login_and_configure(
         c.ask_viewed_levels().map_err(e)?;
         c.ask_menu_extra_rev().map_err(e)?;
     }
+<<<<<<< sunrise/main
+=======
+    // Any brand can use the book channel. Clients that don't understand this advertisement
+    // ignore it; the server sends no settings or placement data before the play exchange.
+    send(
+        c,
+        cfg::Clientbound::CustomPayload(cfg::CustomPayload {
+            channel: sunrise_protocol::custom_book::CHANNEL.into(),
+            data: sunrise_protocol::custom_book::CAPABILITY.to_vec(),
+        }),
+    )?;
+    // And how far it samples far terrain for it (crate::lod_net).
+    if brand == "sunrise" && shared.config.lod_distance > 0 {
+        send(
+            c,
+            cfg::Clientbound::CustomPayload(cfg::CustomPayload {
+                channel: crate::lod_net::CHANNEL.into(),
+                data: crate::lod_net::Offer::new(shared.config.lod_distance).encode(),
+            }),
+        )?;
+    }
+>>>>>>> 5c280256782^1
     let difference = sunrise_protocol::mod_list::compare(&server_mods, &client_mods);
     if !difference.is_empty() {
         let text = mod_mismatch(&difference);

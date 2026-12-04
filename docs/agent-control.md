@@ -448,7 +448,7 @@ of the frame ([#8750](https://github.com/horizon-rust/horizon/issues/8750)).
   writes it (with its `-hdr.png` under HDR output), and the reply, once it is, names the pack (with
   the dimension and build number the running build has, which its load line in the log names too) and
   the last frame's clock. Without a pack it draws the frames all the same. It needs the world
-  frozen, TAA, frame generation and the shadow cache off and chunk fade
+  frozen, far terrain (LOD Distance), TAA, frame generation and the shadow cache off and chunk fade
   0, and says so otherwise. While it runs, commands that would change the scene are refused, a
   change to the camera (compared with the first extracted frame), the world, the settings, the pack
   or the window's size ends it with an error, `screenshot-sequence cancel` stops it and `quit` quits.

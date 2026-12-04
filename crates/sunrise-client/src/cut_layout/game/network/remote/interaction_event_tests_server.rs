@@ -1496,6 +1496,7 @@ pub(crate) fn setup_interaction_guest(
         NetConfig {
             listen: false,
             announce: false,
+            lod_distance: 0,
             ..NetConfig::lan(0, String::new(), 2)
         },
         HubConfig {
