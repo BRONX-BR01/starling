@@ -11,6 +11,10 @@ use crate::game::commands::texts;
 use crate::game::commands::without_knots;
 use crate::game::commands::wrap_degrees;
 use crate::game::server_side::lan_entities::{advance_entity_id_counter, commit_next_entity_id};
+#[cfg(test)]
+use crate::game::server_side::server_lifecycle::interrupted_turn_tests::{
+    Cut as TurnCut, probe as turn_probe,
+};
 use mod_api::CommandFeedback;
 use sunrise_command::{
     Arg, CommandError, Context,
@@ -1861,6 +1865,8 @@ impl crate::game::ServerGame<'_> {
     /// Commands.performCommand for a line without its slash. A client mod's
     /// `command` hook is the caller's: this also runs on a server.
     pub fn run_command(&mut self, command: &str) -> bool {
+        #[cfg(test)]
+        turn_probe(self, TurnCut::Command);
         let d = self.common.ui.dispatcher.0.clone();
         let parse = d.parse(command, &self.common.ui.registries);
         let result = match parse.executable() {

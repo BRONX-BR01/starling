@@ -636,6 +636,10 @@ pub(in crate::game) mod state_transcript;
 pub mod stats;
 #[path = "administration/structure_blocks.rs"]
 pub(in crate::game) mod structure_blocks;
+
+#[cfg(any(test, feature = "parity-fixtures"))]
+#[path = "administration/structure_entity_order_fixture.rs"]
+pub(in crate::game) mod structure_entity_order_fixture;
 #[path = "mobs/sulfur_cubes.rs"]
 pub(in crate::game) mod sulfur_cubes;
 #[path = "items/table_enchant.rs"]
