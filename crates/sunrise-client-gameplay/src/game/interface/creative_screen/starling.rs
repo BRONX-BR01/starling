@@ -131,3 +131,34 @@ impl crate::game::ClientGame<'_> {
         self.bedrock_show(slot < Creative::DISPLAY, width);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `CreativeModeInventoryScreen.slotClicked` clicks the player's own InventoryMenu on the
+    /// Survival Inventory tab, its crafting result too (Bedrock Inventory shows the grid).
+    #[test]
+    #[ignore = "needs prepared resources in SUNRISE_TEST_RESOURCES"]
+    fn the_inventory_tab_takes_the_crafting_result() {
+        crate::game::client_side::native_entity_refs::tests::with_client_game(|game| {
+            game.client.screen = Screen::Creative;
+            let creative = &mut game.client.creative_screen.0;
+            let inventory = creative
+                .tab_headers()
+                .iter()
+                .position(|tab| tab.inventory)
+                .unwrap();
+            creative.select(inventory);
+            game.common.craft_size = 2;
+            game.common.craft_grid[0] = Some(ItemStack::new("minecraft:oak_log", 1));
+            let pickup = sunrise_sim::menu::Input::Pickup;
+            assert!(game.click_open_inventory(Some(200), 0, pickup));
+            assert_eq!(
+                game.common.carried,
+                Some(ItemStack::new("minecraft:oak_planks", 4))
+            );
+            assert_eq!(game.common.craft_grid[0], None);
+        });
+    }
+}
