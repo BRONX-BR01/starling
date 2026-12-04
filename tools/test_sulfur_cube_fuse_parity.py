@@ -42,8 +42,8 @@ SERVER_WITNESS_NAME = 'sulfur_cube_fuse_server.txt'
 CLIENT_WITNESS_NAME = 'sulfur_cube_fuse_client.txt'
 WITNESS_ENV = 'SUNRISE_SULFUR_CUBE_FUSE_WITNESS_DIR'
 CLIENT_TESTS = [
-    'game::lan::sources_tests::a_loaded_sulfur_cube_fuse_matches_the_pinned_oracle',
-    'game::remote_mob_data::tests::sulfur_cube_max_fuse_sets_the_client_fuse',
+    'game::server_side::lan::sources_tests::a_loaded_sulfur_cube_fuse_matches_the_pinned_oracle',
+    'game::client_side::remote_mob_data::tests::sulfur_cube_max_fuse_sets_the_client_fuse',
 ]
 LIB_TEST = 'mobs::sulfur_cube::tnt_rule_tests::a_loaded_fuse_is_kept_as_it_is_and_leaves_invulnerable_alone'
 
@@ -131,15 +131,15 @@ def main():
                lab.ROOT / 'tools/oracle_harness.py', lab.ROOT / 'tools/test_rust_parity.py',
                lab.ROOT / 'tools/test_model_baking_parity.py',
                lab.ROOT / 'tools/integration_env.py', lab.ROOT / 'Cargo.toml', lab.ROOT / 'Cargo.lock',
-               lab.ROOT / 'crates/sunrise-client/src/mobs.rs',
-               lab.ROOT / 'crates/sunrise-client/src/entity_nbt.rs',
-               lab.ROOT / 'crates/sunrise-client/src/entity_nbt/common.rs',
-               lab.ROOT / 'crates/sunrise-client/src/entity_nbt/mob_read.rs',
-               lab.ROOT / 'crates/sunrise-client/src/entity_nbt/mob_write.rs',
-               lab.ROOT / 'crates/sunrise-client/src/mobs/sulfur_cube.rs',
-               lab.ROOT / 'crates/sunrise-client/src/game/network/lan/mod.rs',
-               lab.ROOT / 'crates/sunrise-client/src/game/network/lan/sulfur_cube_meta_tests.rs',
-               lab.ROOT / 'crates/sunrise-client/src/game/network/remote_mob_data.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/mobs.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/entity_nbt.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/entity_nbt/common.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/entity_nbt/mob_read.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/entity_nbt/mob_write.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/mobs/sulfur_cube.rs',
+               lab.ROOT / 'crates/sunrise-gameplay/src/game/network/lan/mod.rs',
+               lab.ROOT / 'crates/sunrise-gameplay/src/game/network/lan/sulfur_cube_meta_tests.rs',
+               lab.ROOT / 'crates/sunrise-client-gameplay/src/game/network/remote_mob_data.rs',
                lab.ROOT / 'crates/sunrise-world/src/nbt_path.rs']
     hashes = base.source_hashes(sources)
     witness_dir, server_out, client_out, _, _ = record_witness(build, lock, jars, libraries)
@@ -151,18 +151,11 @@ def main():
                    SUNRISE_SULFUR_CUBE_CLIENT_FUSE_OUTPUT=str(build / 'rust_client.txt'))
         env.setdefault('CARGO_BUILD_JOBS', '1')
         env.setdefault('RUST_TEST_THREADS', '2')
-        harness.run_logged([lab.parity_fixtures(), *CLIENT_TESTS, '--exact', '--ignored'],
-                           build, 'rust', env=env)
-        client_log = (build / 'rust.log').read_text(encoding='utf-8')
-        expected_client = f'{len(CLIENT_TESTS)} passed; 0 failed'
-        if expected_client not in client_log:
-            raise AssertionError(f'Expected "{expected_client}" in {build / "rust.log"}')
-        harness.run_logged(['cargo', 'test', '--locked', '-p', 'sunrise-client-lib', '--lib', '--',
+        harness.run_tests([lab.parity_fixtures(), *CLIENT_TESTS, '--exact', '--ignored'],
+                           build, 'rust', env=env, outputs=[build / 'rust_server.txt', build / 'rust_client.txt'])
+        harness.run_tests(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', '--',
                             '--ignored', '--exact', LIB_TEST],
                            build, 'rust-lib', env=env)
-        lib_log = (build / 'rust-lib.log').read_text(encoding='utf-8')
-        if '1 passed; 0 failed' not in lib_log:
-            raise AssertionError(f'Expected "1 passed; 0 failed" for {LIB_TEST} in {build / "rust-lib.log"}')
     matched_server = harness.compare(server_out, build / 'rust_server.txt', SERVER_LINES)
     matched_client = harness.compare(client_out, build / 'rust_client.txt', CLIENT_LINES)
     base.ensure_sources_unchanged(sources, hashes)

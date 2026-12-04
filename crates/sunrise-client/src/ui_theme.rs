@@ -64,10 +64,6 @@ pub mod color {
     pub fn hover() -> u32 {
         hex(p().ink, 36)
     }
-    /// One-pixel rules between rows, slider tracks.
-    pub fn border() -> u32 {
-        hex(p().rule, 255)
-    }
     /// Text and selection (`ink`).
     pub fn text() -> u32 {
         hex(p().ink, 255)
@@ -102,6 +98,7 @@ pub(crate) fn sizes() -> &'static sunrise_client_render::menu_style::Sizes {
 pub(crate) fn small() -> f32 {
     sizes().caption
 }
+#[cfg(test)]
 pub(crate) fn body() -> f32 {
     sizes().label
 }
@@ -111,13 +108,6 @@ fn display() -> f32 {
 }
 fn micro() -> f32 {
     sizes().micro
-}
-/// Fields; plates (hover rows, selection).
-pub(crate) fn radius() -> f32 {
-    sizes().radius
-}
-pub(crate) fn radius_plate() -> f32 {
-    sizes().radius_plate
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -517,6 +507,7 @@ impl<'a> Ui<'a> {
         self.raw_fill(x1 - r, y0 + r, x1, y1 - r, color);
         self.corners(x0, y0, x1, y1, r, false, color);
     }
+<<<<<<< 48ae2be03d6
     /// A 1px rounded border.
     pub fn border(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) {
         if color >> 24 == 0 {
@@ -539,6 +530,8 @@ impl<'a> Ui<'a> {
         self.raw_fill(x1 - 1.0, y0 + r, x1, y1 - r, color);
         self.corners(x0, y0, x1, y1, r, true, color);
     }
+=======
+>>>>>>> 40574922ba3
 
     // ---- text ----
     /// `text` laid out at `px` pixels to the em: its advance in physical pixels.

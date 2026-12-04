@@ -1,5 +1,3 @@
-# Written by tools/ci/parity_fixtures_manifest.py from crates/sunrise-client/Cargo.toml: rerun it after a
-# change there, never edit this file. verify-static checks it is current.
 [package]
 name = "sunrise-parity-fixtures"
 version = "0.1.0"
@@ -14,10 +12,9 @@ autoexamples = false
 autotests = false
 autobenches = false
 
-# sunrise-client's own lib.rs is the program's root: its `main` is cfg(sunrise_parity_fixtures).
 [[bin]]
 name = "sunrise-parity-fixtures"
-path = "../sunrise-client/src/lib.rs"
+path = "src/main.rs"
 required-features = ["fixtures"]
 test = false
 bench = false
@@ -26,12 +23,8 @@ doc = false
 [lints]
 workspace = true
 
-[build-dependencies]
-sunrise-mod-api-gen = { path = "../sunrise-mod-api-gen" }
-sunrise-mod-source = { path = "../sunrise-mod-source" }
-syn = { version = "2", features = ["full"] }
-
 [dependencies]
+<<<<<<< 48ae2be03d6
 cap-fs-ext = { version = "3.4.6", optional = true }
 cap-std = { version = "3.4.6", optional = true }
 sunrise-hooks = { path = "../sunrise-hooks", features = ["test-support"], optional = true }
@@ -131,3 +124,14 @@ alloc-census = ["sunrise-threads/alloc-census"]
 windows-segment-heap = []
 client-defaults = ["audio", "controllers", "sunrise-extras"]
 fixtures = ["dep:cap-fs-ext", "dep:cap-std", "dep:sunrise-hooks", "dep:sunrise-mod-runtime", "dep:mod_api", "dep:sunrise-mod-api-macros", "dep:sunrise-client-lib", "dep:sunrise-gameplay", "dep:sunrise-client-gameplay", "dep:sunrise-assets", "dep:sunrise-client-core", "dep:sunrise-client-input", "dep:sunrise-client-render", "dep:sunrise-command", "dep:sunrise-items", "dep:sunrise-core", "dep:sunrise-optifine", "dep:sunrise-threads", "dep:sunrise-perf-format", "dep:sunrise-world", "dep:sunrise-protocol", "dep:sunrise-server-files", "dep:sunrise-java-properties", "dep:sunrise-shaders", "dep:sunrise-shader-api", "dep:sunrise-narrator", "dep:sunrise-mod-package", "dep:wgpu", "dep:winit", "dep:pollster", "dep:bytemuck", "dep:glam", "dep:png", "dep:sha2", "dep:cipher", "dep:crypto-common", "dep:digest", "dep:fnv", "dep:socket2", "dep:sha1", "dep:serde", "dep:serde_json", "dep:toml", "dep:naga", "dep:ab_glyph", "dep:indexmap", "dep:log", "dep:regex", "dep:chrono", "dep:flate2", "dep:sunrise-theme", "dep:sunrise-system", "dep:sunrise-telemetry", "dep:sunrise-bench", "dep:zip", "dep:ureq", "dep:fs4", "dep:tempfile", "dep:mod_platform", "dep:sunrise-perf", "dep:rustix", "dep:jni", "dep:starling-catalog", "dep:starling-account", "dep:sunrise-port-pack", "dep:url", "dep:image", "dep:libc"]
+=======
+mod_platform = { package = "sunrise-mod-api", path = "../sunrise-mod-api", features = ["engine-test-platform"], optional = true }
+sunrise-client = { path = "../sunrise-client", optional = true, default-features = false }
+sunrise-client-gameplay = { path = "../sunrise-client-gameplay", optional = true, default-features = false }
+sunrise-gameplay = { path = "../sunrise-gameplay", optional = true, default-features = false }
+sunrise-gameplay-common = { path = "../sunrise-gameplay-common", optional = true, default-features = false }
+
+[features]
+client = ["fixtures", "dep:sunrise-client-gameplay", "dep:sunrise-client", "sunrise-client-gameplay/parity-fixtures", "sunrise-client/parity-fixtures", "sunrise-client/audio"]
+fixtures = ["dep:mod_platform", "dep:sunrise-gameplay-common", "dep:sunrise-gameplay", "sunrise-gameplay-common/parity-fixtures", "sunrise-gameplay/parity-fixtures"]
+>>>>>>> 40574922ba3

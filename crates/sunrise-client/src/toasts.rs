@@ -200,8 +200,8 @@ impl SystemToast {
         })
     }
     /// `extractRenderState` at `y`, in from the right edge by the visible
-    /// portion (`Toast.xPos`).
-    pub fn draw(&self, atlas: &HudAtlas, batch: &mut HudBatch, y: f32) {
+    /// portion (`Toast.xPos`). The rectangle drawn, `[x, y, width, height]`.
+    pub fn draw(&self, atlas: &HudAtlas, batch: &mut HudBatch, y: f32) -> [f32; 4] {
         let width = std::iter::once(&self.title)
             .chain(&self.message)
             .map(|line| atlas.font.width_text(line))
@@ -218,6 +218,7 @@ impl SystemToast {
             std::slice::from_ref(&self.title),
             self.message.as_slice(),
         );
+        [x, y, width, 32.0]
     }
 
     /// `SystemToast.update` and `recalculateWidth` for a notification with wrapped text.
@@ -307,6 +308,11 @@ impl SystemToastLayout {
     /// `Toast.occcupiedSlotCount`: one slot per 32 pixels of height, rounding up.
     pub fn slots(&self) -> usize {
         self.height.div_ceil(32)
+    }
+
+    /// The toast's `[width, height]` as drawn.
+    pub fn size(&self) -> [f32; 2] {
+        [self.width, self.height as f32]
     }
 }
 
@@ -542,11 +548,51 @@ fn draw_now_playing_text(
     }
 }
 
+/// `ChatFormatting.RED`.
+fn red() -> u32 {
+    crate::hud::rgba(255, 85, 85, 255)
+}
+
+/// `SystemToast.onLowDiskSpace` (`SystemToastId.LOW_DISK_SPACE`: ten seconds).
+pub fn low_disk_space_toast() -> SystemToast {
+    SystemToast::new(
+        Text::tr("chunk.toast.lowDiskSpace", &[]),
+        Some(Text::tr("chunk.toast.lowDiskSpace.description", &[])),
+    )
+    .with_display_time(SystemToast::LONG_DISPLAY_TIME)
+}
+
+fn chunk_toast(key: &str, x: i32, z: i32) -> SystemToast {
+    // `Component.translationArg(ChunkPos)` is `ChunkPos.toString`.
+    let pos = format!("[{x}, {z}]");
+    SystemToast::new(
+        Text::tr(key, &[&pos]),
+        Some(Text::tr("chunk.toast.checkLog", &[])),
+    )
+    .with_title_color(red())
+}
+
+/// `SystemToast.onChunkLoadFailure`.
+pub fn load_failure_toast(x: i32, z: i32) -> SystemToast {
+    chunk_toast("chunk.toast.loadFailure", x, z)
+}
+
+/// `SystemToast.onChunkSaveFailure`.
+pub fn save_failure_toast(x: i32, z: i32) -> SystemToast {
+    chunk_toast("chunk.toast.saveFailure", x, z)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{MusicNotes, Slide, SystemToast, ToastClock};
-    use crate::text::Text;
+    use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn low_disk_space_toast_stays_ten_seconds() {
+        let toast = low_disk_space_toast();
+        assert_eq!(toast.display_time(), 10000.0);
+        assert_eq!(load_failure_toast(0, 0).display_time(), 5000.0);
+    }
 
     /// Every toast's state that a frame reads.
     fn state(toast: &SystemToast, notes: &MusicNotes) -> (f32, i64, u32) {

@@ -43,9 +43,14 @@ impl<'a> InsideEntityView<'a> {
         self.access.position()
     }
 
+    /// The live world-space box (`Entity.getBoundingBox`) as `[min, max]` in XYZ order.
+    pub fn bounding_box(&self) -> [[f64; 3]; 2] {
+        self.access.bounding_box()
+    }
+
     /// The swept entity's current velocity (`Entity.getDeltaMovement`).
-    pub fn velocity(&self) -> [f64; 3] {
-        self.access.velocity()
+    pub fn delta_movement(&self) -> [f64; 3] {
+        self.access.delta_movement()
     }
 
     /// Remaining fire ticks (`Entity.getRemainingFireTicks`); positive values mean burning.
@@ -77,8 +82,8 @@ impl<'a> InsideEntityView<'a> {
 
     /// Replace the swept entity's velocity (`Entity.setDeltaMovement`). Returns `false` if
     /// any component is non-finite.
-    pub fn set_velocity(&mut self, velocity: [f64; 3]) -> bool {
-        self.access.set_velocity(velocity)
+    pub fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool {
+        self.access.set_delta_movement(velocity)
     }
 
     /// Apply `Entity.makeStuckInBlock` with `speed_multiplier`, resetting fall distance as
@@ -147,13 +152,14 @@ pub trait InsideEntityAccess {
     fn kind(&self) -> &str;
     fn is_alive(&self) -> bool;
     fn position(&self) -> [f64; 3];
-    fn velocity(&self) -> [f64; 3];
+    fn bounding_box(&self) -> [[f64; 3]; 2];
+    fn delta_movement(&self) -> [f64; 3];
     fn fire_ticks(&self) -> i32;
     fn is_on_fire(&self) -> bool;
     fn fall_distance(&self) -> f64;
     fn block_state(&self, pos: [i32; 3]) -> Option<BlockState>;
     fn push(&mut self, delta: [f64; 3]) -> bool;
-    fn set_velocity(&mut self, velocity: [f64; 3]) -> bool;
+    fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool;
     fn make_stuck_in_block(&mut self, speed_multiplier: [f64; 3]) -> bool;
     fn reset_fall_distance(&mut self);
     fn set_remaining_fire_ticks(&mut self, ticks: i32);
@@ -639,7 +645,10 @@ mod tests {
         fn position(&self) -> [f64; 3] {
             [0.0, 64.0, 0.0]
         }
-        fn velocity(&self) -> [f64; 3] {
+        fn bounding_box(&self) -> [[f64; 3]; 2] {
+            [[-0.3, 64.0, -0.3], [0.3, 65.95, 0.3]]
+        }
+        fn delta_movement(&self) -> [f64; 3] {
             [0.0, 0.0, 0.0]
         }
         fn fire_ticks(&self) -> i32 {
@@ -658,7 +667,7 @@ mod tests {
             self.log.push(format!("push:{}", delta[0]));
             true
         }
-        fn set_velocity(&mut self, _: [f64; 3]) -> bool {
+        fn set_delta_movement(&mut self, _: [f64; 3]) -> bool {
             true
         }
         fn make_stuck_in_block(&mut self, _: [f64; 3]) -> bool {
@@ -1077,5 +1086,22 @@ mod tests {
         with_callback.advance_step(0);
         with_callback.run_after(InsideEffect::Extinguish, |_| {});
         assert!(with_callback.needs_live_owner());
+    }
+
+    #[test]
+    fn bounding_box_reads_the_swept_entitys_corners() {
+        let mut effects = InsideEffects::default();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let capture = seen.clone();
+        effects.advance_step(0);
+        effects.run_before(InsideEffect::Freeze, move |view| {
+            *capture.lock().unwrap() = Some((view.position(), view.bounding_box()));
+        });
+        let mut access = RecordingAccess::new();
+        effects.apply_and_clear(&mut access);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            Some(([0.0, 64.0, 0.0], [[-0.3, 64.0, -0.3], [0.3, 65.95, 0.3]]))
+        );
     }
 }

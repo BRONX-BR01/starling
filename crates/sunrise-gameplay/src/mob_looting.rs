@@ -1,14 +1,13 @@
 //! `Mob.aiStep`'s looting block: what a mob that can pick up loot takes and wears, on `MobLevel`.
-use crate::{item_areas::ItemAreas, mob_level::MobLevel};
-use sunrise_client::{
-    items::ItemStack,
-    mobs::{
-        Species,
-        equip::{self, Facts, ItemTags, Slot},
-        finalize::{self, set_drop_chance, set_item_stack, stored_drop_chance},
-    },
-};
+use crate::mob_level::MobLevel;
 use sunrise_core::{geometry::Vec3, random::RandomSource};
+use sunrise_gameplay_common::item_areas::ItemAreas;
+use sunrise_items::items::ItemStack;
+use sunrise_sim::mobs::{
+    Species,
+    equip::{self, Facts, ItemTags, Slot},
+    finalize::{self, set_drop_chance, set_item_stack, stored_drop_chance},
+};
 
 /// What looting asks of the level beyond `MobLevel`: the mod hooks and the tables only the game holds.
 pub trait LootingLevel: MobLevel {
@@ -36,12 +35,12 @@ pub fn tick_mob_looting(level: &mut impl LootingLevel) {
         let (id, reach, species, baby, passenger) = {
             let p = level.parts();
             let m = &p.mobs[i];
-            if !m.can_pick_up_loot() || !m.alive() || m.removed || !p.ticked.contains(&m.id) {
+            if !m.can_pick_up_loot() || !m.alive() || m.removed || !p.ticked.contains(&m.core.id) {
                 continue;
             }
             // `Mob.ITEM_PICKUP_REACH`.
             (
-                m.id,
+                m.core.id,
                 m.bounds().inflate(Vec3::new(1.0, 0.0, 1.0)),
                 m.species(),
                 m.is_baby(),
@@ -91,7 +90,7 @@ pub fn tick_mob_looting(level: &mut impl LootingLevel) {
                 continue;
             };
             let before = level.parts().dropped[j].clone();
-            let id = level.parts().mobs[i].id;
+            let id = level.parts().mobs[i].core.id;
             level.take(id, before.clone());
             level.on_item_pickup(i, &before);
             let p = level.parts();
@@ -120,7 +119,7 @@ pub fn equip_item_if_possible(
     let mut slot = equip::slot_for(worn)?;
     let (id, kind) = {
         let m = &level.parts().mobs[index];
-        (m.id, m.kind.clone())
+        (m.core.id, m.kind.clone())
     };
     let data = level.equippable_in_slot(stack, slot.name(), &kind.id);
     if !level.can_equip(stack, slot.name(), id, &kind.id, data) {
@@ -156,8 +155,8 @@ pub fn equip_item_if_possible(
     // `setItemSlotAndDropWhenKilled`, then `persistenceRequired`.
     set_drop_chance(m, slot.index(), 2.0);
     m.persistent = true;
-    let at = [m.position.x, m.position.y, m.position.z];
-    let id = m.id;
+    let at = [m.core.position.x, m.core.position.y, m.core.position.z];
+    let id = m.core.id;
     if drop_old && let Some(old) = old {
         level.spawn_item_own(old, at, 10);
     }

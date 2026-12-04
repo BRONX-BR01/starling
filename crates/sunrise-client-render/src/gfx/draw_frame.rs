@@ -303,10 +303,8 @@ impl Renderer {
             },
             colored_count: [
                 frame.colored_lights.len().min(crate::dynamic_light::MAX) as u32,
-                // PvP & HUD's hit colour: entity.wgsl's hurt texel, 0 for vanilla's.
-                frame.pvp.hurt_texel,
-                // PvP & HUD's glint colour: entity.wgsl's `tinted_glint`, 0 for vanilla's.
-                frame.pvp.glint,
+                0,
+                0,
                 0,
             ],
             emissive_layers: {
@@ -1301,7 +1299,28 @@ impl Renderer {
             frame.weather_time,
         );
         let live_hooks = !frame.title && hooks.is_some();
-        let pack = self.pack_blocks(frame, fog, globals.fog_ends);
+        // Choose the world target before packing Globals so world passes get its size (#7199).
+        let pack_post = !frame.title && self.pack_post.as_ref().is_some_and(|p| p.1.is_some());
+        #[cfg(feature = "test-support")]
+        let failed = self.test_hooks.fail_scaled_target(&mut self.world_post);
+        #[cfg(not(feature = "test-support"))]
+        let failed = false;
+        let scaled = if failed {
+            None
+        } else {
+            self.world_post.prepare(
+                &self.device,
+                [self.config.width, self.config.height],
+                pack_post || fg,
+            )
+        };
+        // `Globals.ScreenSize` for the world's passes: the world target's size, scaled or not.
+        let world_size = self
+            .world_post
+            .size()
+            .filter(|_| scaled.is_some())
+            .unwrap_or(size);
+        let pack = self.pack_blocks(frame, world_size, fog, globals.fog_ends);
         // Vanilla's four blocks as the pack's world text and GPU particles read them (the block
         // outline's layout), made once a frame and only when one of them asks.
         let vanilla_blocks = std::cell::OnceCell::new();
@@ -1333,13 +1352,11 @@ impl Renderer {
                     lines.push(line);
                 }
             };
-            // A custom outline (PvP & HUD) takes the bright stroke's colour, scales both widths.
-            let (custom, scale) = frame.pvp.outline.map_or((None, 1.0), |(c, s)| (Some(c), s));
             if frame.outline_high_contrast {
-                stroke(0xff00_0000, 7.0 * scale, lines);
-                stroke(custom.unwrap_or(0xff57_ffe1), width * scale, lines);
+                stroke(0xff00_0000, 7.0, lines);
+                stroke(0xff57_ffe1, width, lines);
             } else {
-                stroke(custom.unwrap_or(0x6600_0000), width * scale, lines);
+                stroke(0x6600_0000, width, lines);
             }
             self.uploads
                 .buffer(&mut encoder, &self.outline, 0, bytemuck::cast_slice(lines));
@@ -1386,11 +1403,14 @@ impl Renderer {
             format: Some(self.output.frame.format),
             ..Default::default()
         });
+<<<<<<< 48ae2be03d6
         // The world's targets: the screen, or the scaled target of `post`.
         let pack_post = !frame.title && self.pack_post.as_ref().is_some_and(|p| p.1.is_some());
         // One of Sunrise's own packs reads the same world target.
         let native_post = !frame.title && self.native.as_ref().is_some_and(|n| n.post.is_some());
         let pack_reads_world = pack_post || native_post;
+=======
+>>>>>>> 40574922ba3
         let pack_draws_sky = pack_post
             && self
                 .pack_post
@@ -1411,11 +1431,14 @@ impl Renderer {
             .and_then(|p| p.1.as_ref())
             .map(|p| p.sky_switches())
             .unwrap_or_default();
+<<<<<<< 48ae2be03d6
         let scaled = self.world_post.prepare(
             &self.device,
             [self.config.width, self.config.height],
             pack_reads_world || fg,
         );
+=======
+>>>>>>> 40574922ba3
         let pack_world_runs = pack_post && scaled.is_some();
         let after_pack_features = live_hooks
             && pack_world_runs
@@ -1611,7 +1634,7 @@ impl Renderer {
         {
             let mut warned = self
                 .mod_gpu
-                .warned_frame_graph_cycles
+                .warned_frame_graph
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             mod_frame_graph::FrameGraphRunner::prepare(recorded, hook_oit, &mut warned)
@@ -1626,6 +1649,8 @@ impl Renderer {
                 .map_or(frame.world_primitives, |hooks| hooks.prepared_primitives());
             let mod_blocks = (!batch.pipelines.runs.is_empty()
                 || !batch.pipelines.draws.is_empty()
+                || !batch.pipelines.oit_runs.is_empty()
+                || !batch.pipelines.oit_draws.is_empty()
                 || frame_graph.is_some())
             .then(vanilla_blocks);
             // Mods' queued storage buffer writes land in call order before anything draws.
@@ -1967,7 +1992,7 @@ impl Renderer {
         let cloud_quads = if let Some(input) = native_input {
             let (rebuilt, uniform) =
                 crate::spans::time("clouds", || self.cloud_mesh.prepare(input));
-            let vertices = self.cloud_mesh.vertices.len() as u64;
+            let vertices = self.cloud_mesh.vertex_count() as u64;
             if rebuilt && vertices > 0 {
                 if vertices > self.cloud_capacity {
                     self.cloud_capacity = vertices.next_power_of_two();
@@ -1985,14 +2010,24 @@ impl Renderer {
                     bytemuck::cast_slice(&self.cloud_mesh.vertices),
                 );
             }
+            // The GPU buffer holds them now: the draw reads the count, not the CPU copy.
+            self.cloud_mesh.release_vertices();
             self.uploads.buffer(
                 &mut encoder,
                 &self.cloud_uniform,
                 0,
                 bytemuck::bytes_of(&uniform),
             );
+            let cloud_frustum =
+                Frustum::from_planes(frustum(Mat4::from_cols_array_2d(&globals.view_proj)));
+            self.cloud_mesh.visible_ranges(
+                &cloud_frustum,
+                uniform.offset(),
+                &mut self.cloud_ranges,
+            );
             (vertices / 4) as u32
         } else {
+            self.cloud_ranges.clear();
             0
         };
         self.lightning.prepare(
@@ -3909,12 +3944,17 @@ impl Renderer {
                         );
                     };
                     let clouds = |pass: &mut wgpu::RenderPass<'_>, stage: oit::Stage| {
+                        if self.cloud_ranges.is_empty() {
+                            return;
+                        }
                         pass.set_pipeline(oit.clouds(stage));
                         pass.set_bind_group(0, &self.entity_group, &[]);
                         pass.set_bind_group(1, &self.cloud_group, &[]);
                         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.set_vertex_buffer(0, self.cloud_buffer.slice(..));
-                        pass.draw_indexed(0..cloud_quads * 6, 0, 0..1);
+                        for range in &self.cloud_ranges {
+                            pass.draw_indexed(range.clone(), 0, 0..1);
+                        }
                     };
                     // "Features, World Border, Weather": what follows the opaque
                     // world in the classic pass, one stage at a time.
@@ -4130,7 +4170,7 @@ impl Renderer {
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.stage(self.own_timing.as_mut(), "OIT marks");
                     if cloud_quads > 0 && !pack_draws_clouds {
-                        self.mark_clouds(&mut pass, cloud_quads);
+                        self.mark_clouds(&mut pass, &self.cloud_ranges);
                     }
                     // HDR output's mark on what shines in the stages, as the classic
                     // pass marks it after drawing it: eyes, the dragon's eyes and rays,
@@ -4421,14 +4461,18 @@ impl Renderer {
                 core.draw(&mut pass, !input.fast, &self.indices);
                 pass.set_bind_group(0, &self.group, &[]);
             }
-            if core_clouds::classic_pass_draws(cloud_quads, pack_draws_clouds, oit_on) {
+            if core_clouds::classic_pass_draws(cloud_quads, pack_draws_clouds, oit_on)
+                && !self.cloud_ranges.is_empty()
+            {
                 pass.stage(self.own_timing.as_mut(), "clouds");
                 pass.set_pipeline(&self.cloud_pipeline);
                 pass.set_bind_group(0, &self.entity_group, &[]);
                 pass.set_bind_group(1, &self.cloud_group, &[]);
                 pass.set_vertex_buffer(0, self.cloud_buffer.slice(..));
-                pass.draw_indexed(0..cloud_quads * 6, 0, 0..1);
-                self.mark_clouds(&mut pass, cloud_quads);
+                for range in &self.cloud_ranges {
+                    pass.draw_indexed(range.clone(), 0, 0..1);
+                }
+                self.mark_clouds(&mut pass, &self.cloud_ranges);
             }
             // LevelRenderer.executeClassicTransparency: weather after translucent
             // terrain and clouds, so the water behind the rain is drawn first.
@@ -4551,9 +4595,35 @@ impl Renderer {
             }
             if hand_in_world {
                 pass.stage(self.own_timing.as_mut(), "hand");
-                pass.set_pipeline(&self.depth_reset);
-                pass.set_bind_group(0, &self.group, &[]);
-                pass.draw(0..3, 0..1);
+                let depth_size = [
+                    world_depth.texture().width(),
+                    world_depth.texture().height(),
+                ];
+                let full_scissor = [0, 0, depth_size[0], depth_size[1]];
+                // When depth is discarded at the end of the world pass, nothing reads depth
+                // outside the hand's own footprint, so limit the depth clear to its projected
+                // screen bounds.
+                let reset_scissor = if keep_depth {
+                    Some(full_scissor)
+                } else {
+                    hand_depth_reset_scissor(
+                        &frame.hand[..hand_quads as usize * 4],
+                        hand_view_proj,
+                        depth_size,
+                    )
+                };
+                if let Some(scissor) = reset_scissor {
+                    let narrowed = scissor != full_scissor;
+                    if narrowed {
+                        pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
+                    }
+                    pass.set_pipeline(&self.depth_reset);
+                    pass.set_bind_group(0, &self.group, &[]);
+                    pass.draw(0..3, 0..1);
+                    if narrowed {
+                        pass.set_scissor_rect(0, 0, depth_size[0], depth_size[1]);
+                    }
+                }
                 self.draw_hand(
                     &mut pass,
                     frame.hand,
@@ -4642,6 +4712,7 @@ impl Renderer {
                 sourced_frame,
                 sourced_cpu,
                 lifts_world,
+                display: output.display(),
                 frame_graph,
             },
             if pack_world_runs { hooks } else { None },
@@ -4741,6 +4812,57 @@ pub(super) fn classic_additive_runs(
 pub(super) fn entity_buffer_vertices(vertices: u64, max_buffer_size: u64) -> u64 {
     let most = max_buffer_size / std::mem::size_of::<Vertex>() as u64;
     vertices.next_power_of_two().min(most).max(vertices)
+}
+
+/// Conservative framebuffer scissor `[x, y, w, h]` covering every pixel the first-person hand
+/// vertices can rasterize under `hand_view_proj`, padded by 2 px on each side.
+///
+/// Returns `None` when the viewport is empty or the projected hand lies strictly outside it, and
+/// falls back to the full viewport `[0, 0, width, height]` if any vertex lies on or behind the
+/// camera plane (`clip.w <= 1e-5`) or projects to non-finite coordinates.
+pub(super) fn hand_depth_reset_scissor(
+    hand: &[Vertex],
+    hand_view_proj: Mat4,
+    size: [u32; 2],
+) -> Option<[u32; 4]> {
+    let [width, height] = size;
+    if width == 0 || height == 0 || hand.is_empty() {
+        return None;
+    }
+    let full = [0, 0, width, height];
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for v in hand {
+        let clip = hand_view_proj * glam::Vec4::new(v.pos[0], v.pos[1], v.pos[2], 1.0);
+        if !clip.w.is_finite() || clip.w <= 1e-5 {
+            return Some(full);
+        }
+        let inv_w = 1.0 / clip.w;
+        let ndc_x = clip.x * inv_w;
+        let ndc_y = clip.y * inv_w;
+        if !ndc_x.is_finite() || !ndc_y.is_finite() {
+            return Some(full);
+        }
+        min_x = min_x.min(ndc_x);
+        max_x = max_x.max(ndc_x);
+        min_y = min_y.min(ndc_y);
+        max_y = max_y.max(ndc_y);
+    }
+    let wf = width as f32;
+    let hf = height as f32;
+    let pad = 2.0f32;
+    // wgpu NDC maps x in [-1, 1] left-to-right and y in [1, -1] top-to-bottom.
+    let x0 = (((min_x * 0.5 + 0.5) * wf).floor() - pad).clamp(0.0, wf) as u32;
+    let x1 = (((max_x * 0.5 + 0.5) * wf).ceil() + pad).clamp(0.0, wf) as u32;
+    let y0 = (((0.5 - max_y * 0.5) * hf).floor() - pad).clamp(0.0, hf) as u32;
+    let y1 = (((0.5 - min_y * 0.5) * hf).ceil() + pad).clamp(0.0, hf) as u32;
+    if x0 >= x1 || y0 >= y1 {
+        None
+    } else {
+        Some([x0, y0, x1 - x0, y1 - y0])
+    }
 }
 
 /// A frame's re-sort rotation over the near sections' and the far tiles' combined translucent

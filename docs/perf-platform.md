@@ -25,7 +25,7 @@ in `.local/minecraft/26.3/sources/server/`.
 
 | Tool | What it is | Fate |
 |---|---|---|
-| `sunrise-report [SECONDS\|stop\|status]` (dedicated console) and `sunrise-server report` | parsing and recording bookkeeping in `crates/sunrise-gameplay/src/dedicated/report.rs`, the `.hzperf` capture opened in `crates/sunrise-client/src/game/interface/dedicated/report.rs` (`start_perf_capture`); console parse `game/dedicated.rs:1651-1687`; recorder fed each tick `dedicated.rs:1343-1356`; max 600 s (`report.rs:23`). Writes `reports/perf-<time>.json` (`"format": 2`, keys `report.rs:370-393`) and a 9-line `.txt` (`report.rs:414-533`) in the server folder. `sunrise-server report` POSTs the console line and polls `reports/` (`crates/sunrise-server/src/cli.rs:289-347`). Nothing in `tools/` or CI reads `perf-*.json`. | **Folds.** The command names stay; the output becomes one `.hzperf` (§3). Ticks go to `health` and `span_blocks`; `spans`, `worst_ticks` and `chunk_workers` go to `spans` and `workers`; `mob_costs` and `levels` go to `world`; `network` goes to `net`; `machine`, `config` and `process` go to `Start`; `overhead` goes to `Stop.overhead`. The `.txt` is gone: `sunrise-server report` prints a few lines from the capture (`sunrise_perf_format::server_brief`: TPS, MSPT, CPU, memory, players, heaviest tick phases) and the file's path, and `sunrise-perf summary` is the full text form. |
+| `sunrise-report [SECONDS\|stop\|status]` (dedicated console) and `sunrise-server report` | parsing and recording bookkeeping in `crates/sunrise-gameplay/src/dedicated/report.rs`, the `.hzperf` capture opened in `crates/sunrise-gameplay/src/game/interface/dedicated/report.rs` (`start_perf_capture`); console parse `game/dedicated.rs:1651-1687`; recorder fed each tick `dedicated.rs:1343-1356`; max 600 s (`report.rs:23`). Writes `reports/perf-<time>.json` (`"format": 2`, keys `report.rs:370-393`) and a 9-line `.txt` (`report.rs:414-533`) in the server folder. `sunrise-server report` POSTs the console line and polls `reports/` (`crates/sunrise-server/src/cli.rs:289-347`). Nothing in `tools/` or CI reads `perf-*.json`. | **Folds.** The command names stay; the output becomes one `.hzperf` (§3). Ticks go to `health` and `span_blocks`; `spans`, `worst_ticks` and `chunk_workers` go to `spans` and `workers`; `mob_costs` and `levels` go to `world`; `network` goes to `net`; `machine`, `config` and `process` go to `Start`; `overhead` goes to `Stop.overhead`. The `.txt` is gone: `sunrise-server report` prints a few lines from the capture (`sunrise_perf_format::server_brief`: TPS, MSPT, CPU, memory, players, heaviest tick phases) and the file's path, and `sunrise-perf summary` is the full text form. |
 | `tick_profile.rs` | Mob cost by type, 1 tick in `SAMPLE_EVERY = 4` (`crates/sunrise-gameplay/src/tick_profile.rs:18`); span users bitmask `SPANS_SPIKES/REPORT/MOD` (`:40-56`). | **Stays as a producer** of `world.entity_costs`. Its span-user switch gains `SPANS_CAPTURE`. |
 | `SUNRISE_SPIKES=MS` slow-frame / slow-tick lines | `crates/sunrise-client-render/src/spans.rs`; frame line `game.rs:20055-20058`, tick line `game/levels.rs:631-640`; dedicated default 250 ms (`dedicated.rs:673-676`). Parsed by `tools/pacing_bench.py:103` and by the ad-hoc scripts. | **Leaves the log entirely.** Slow ticks and frames go into the in-memory slow ring, which every capture carries (`slow`, §3). The env var stays as the ring's threshold. Vanilla's "Can't keep up!" warning is untouched (`dedicated.rs:316`, rate limit `:678`; vanilla `MinecraftServer.java:723`). |
 | `SUNRISE_TRACE=FILE`, `sunrise-ctl trace`, console `sunrise-trace` | Chrome-trace JSON writer `spans.rs:303-454`, streamed with a 256 KiB buffer, global mutex per span while on; ctl row `commands.rs:587` (`mcp: false`); console max 300 s (`report.rs:563`). | **Folds.** The span timeline becomes `timeline` chunks of a capture, and Perfetto JSON becomes `sunrise-perf export --perfetto`. The three entry points stay as aliases that start a timeline-only capture. |
@@ -156,6 +156,20 @@ The conversion from `sunrise_threads::Profile` to the `samples` message lives in
 and the web UI's address.
 
 ## 3. The capture: `.hzperf`
+
+Client frame totals count only redraw intervals that start after capture setup. The opening partial frame is outside the frame count, timing totals, and worst-frame list.
+
+The CPU columns preserve measurement availability. Ignore the paired CPU value when `cpu_unmeasured` is
+true on a `SpanCost`, `SpanTotal`, `SlowEvent` or `WorstUnit`, when `SpanSummary.cpu_total_unmeasured`
+is true for the total, or when a zero-based row index occurs in `SpanBlock.cpu_unmeasured_rows`.
+A sum is unmeasured when any of its contributions lacked a CPU measurement. The paired legacy CPU
+field or array element is zero in that case. A measured value is encoded unchanged. Missing flags
+and an empty row list retain the legacy interpretation, including numeric zero. Readers must leave
+both CPU and waited unavailable on a flagged row. Compute waited as `max(wall - CPU, 0)` only when
+CPU is available. The summary calls this “not measured” and JSON queries use null. Older readers
+ignore the flags and see zero CPU, which can make their waited column equal the wall time. Span diff
+compares wall time. Trace export uses wall durations, and stack exports use the selected sampler's
+weights. These paths do not report span CPU or waited values.
 
 ### 3.1 Encoding
 
@@ -328,13 +342,15 @@ message CounterSample { Side side = 1; double t = 2; repeated uint32 ids = 3; re
 message SlowEvent {
   Side side = 1; double t = 2; Unit unit = 3; uint64 counter = 4; float wall_ms = 5; float cpu_ms = 6;
   repeated SpanCost top = 7;               // the 8 largest spans
+  bool cpu_unmeasured = 8;
 }
-message SpanCost { uint32 name = 1; float wall_ms = 2; float cpu_ms = 3; uint32 depth = 4; }
+message SpanCost { uint32 name = 1; float wall_ms = 2; float cpu_ms = 3; uint32 depth = 4; bool cpu_unmeasured = 5; }
 
 message SpanBlock {                        // per thread, per block of block_s (default 5 s)
   Side side = 1; uint32 thread = 2; uint32 block = 3; double t0 = 4; float block_s = 5; uint32 units = 6;
   repeated uint32 span = 7; repeated uint32 parent = 8;
   repeated float wall_ms = 9; repeated float cpu_ms = 10; repeated uint32 seen = 11;
+  repeated uint32 cpu_unmeasured_rows = 12;
 }
 
 message TimelineChunk {                    // columnar events of one thread over about one second
@@ -348,9 +364,11 @@ message Warning { Side side = 1; double t = 2; WarningCode code = 3; repeated do
 
 message SpanSummary {
   Side side = 1; uint32 thread = 2; Unit unit = 3; uint64 count = 4;
-  repeated SpanTotal spans = 5;            // name, parent, depth, wall_ms, cpu_ms, seen
+  repeated SpanTotal spans = 5;            // name, parent, depth, wall_ms, cpu_ms, seen, cpu_unmeasured = 7
   Histogram histogram = 6;                 // edges_ms, counts
-  repeated WorstUnit worst = 7;            // the 16 worst ticks or frames with their full span trees
+  repeated WorstUnit worst = 7;            // the 16 worst units with full span trees and cpu_unmeasured = 6
+  double wall_ms_total = 8; double cpu_ms_total = 9; TimingSummary timing = 10;
+  bool cpu_total_unmeasured = 11;
 }
 
 message Workers { Side side = 1; repeated WorkerKind kinds = 2; }  // kind, jobs, cpu_cores, ms_per_job
@@ -537,6 +555,10 @@ sunrise-ctl profile [server|client] start [--seconds S] [--hz N] [--over MS] [--
 sunrise-ctl profile [server|client] stop|status
 sunrise-ctl profile mark NAME
 ```
+
+On Linux, if either `RLIMIT_RTTIME` limit is zero, a capture that samples stacks uses only the wall clock and records `WARNING_CODE_RTTIME_WALL_ONLY`. Select wall samples rather than the default CPU samples when querying stacks from these captures: a capture can have samples yet return no CPU stacks by design.
+
+A capture that asks for stack samples where no sampler can start (a platform without a sampler backend, or a thread the sampler cannot take) records `WARNING_CODE_SAMPLER_UNAVAILABLE` for that side, which has no samples.
 
 - **No side given:** both sides, as separate sections (`side`) of one capture. In single player the server thread is
   the window's own `serving` Game, so it needs no permission (`game/integrated.rs`). On a remote server, §4.2 applies;

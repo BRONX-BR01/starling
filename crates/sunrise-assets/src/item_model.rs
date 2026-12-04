@@ -8,22 +8,29 @@
 //! model, tints, foil and transformation each layer gets.
 use crate::{
     json::{DecodeError, error as err},
-    math::{Mat4, normalize_quaternion, quaternion_from_axis_angle},
+    math::Mat4,
 };
 use serde_json::{Map, Value};
-use std::{
-    collections::BTreeMap,
-    ops::ControlFlow,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, ops::ControlFlow, sync::Arc};
 
 mod component_predicate;
 mod fluid_container;
 mod foreign;
+mod json;
 mod mod_properties;
+mod properties;
 mod special;
 pub use fluid_container::{FluidAppearance, FluidContainer, FluidContainerTextures};
+use json::{
+    argb, boolean, component_type, float, get, ident, int, list, object, opaque, required, rgb,
+    string,
+};
+pub use json::{identifier, optional_transformation};
 pub use mod_properties::{is_skull_kind, register_skull_kinds};
+pub use properties::{
+    CompassTarget, ConditionProperty, NeedleState, NumericProperty, SelectProperty, TimeSource,
+    TintSource, Wobbler, positive_modulo,
+};
 pub use special::{SpecialKind, SpecialModel};
 
 type Result<T> = std::result::Result<T, DecodeError>;
@@ -207,150 +214,6 @@ impl DisplayContext {
     pub fn left_hand(self) -> bool {
         matches!(self, Self::ThirdPersonLeftHand | Self::FirstPersonLeftHand)
     }
-}
-
-// ---------------------------------------------------------------------------
-// Decoding helpers (DataFixerUpper `JsonOps` semantics)
-// ---------------------------------------------------------------------------
-
-fn object(v: &Value) -> Result<&Map<String, Value>> {
-    v.as_object().ok_or_else(|| err("expected object"))
-}
-/// A present, non-null field (`JsonOps` maps `null` to an absent key).
-fn get<'a>(m: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
-    m.get(key).filter(|v| !v.is_null())
-}
-fn required<'a>(m: &'a Map<String, Value>, key: &str) -> Result<&'a Value> {
-    get(m, key).ok_or_else(|| err(&format!("missing {key}")))
-}
-/// `Codec.FLOAT`: numbers, and booleans as 1 and 0.
-fn float(v: &Value) -> Result<f32> {
-    match v {
-        Value::Number(n) => n
-            .to_string()
-            .parse()
-            .or_else(|_| n.as_f64().map(|f| f as f32).ok_or(()))
-            .map_err(|()| err("invalid float")),
-        _ => Err(err("expected float")),
-    }
-}
-/// `Codec.INT`: `Number.intValue`, truncating toward zero and saturating
-/// like a Java narrowing of a double (longs keep their low 32 bits).
-fn int(v: &Value) -> Result<i32> {
-    match v {
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Ok(i as i32)
-            } else if let Some(u) = n.as_u64() {
-                Ok(u as i32)
-            } else {
-                Ok(n.as_f64().ok_or_else(|| err("invalid int"))? as i32)
-            }
-        }
-        _ => Err(err("expected int")),
-    }
-}
-fn boolean(v: &Value) -> Result<bool> {
-    v.as_bool().ok_or_else(|| err("expected boolean"))
-}
-fn string(v: &Value) -> Result<String> {
-    v.as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| err("expected string"))
-}
-fn list(v: &Value) -> Result<&Vec<Value>> {
-    v.as_array().ok_or_else(|| err("expected list"))
-}
-/// `Identifier.CODEC`: a lowercase `namespace:path`, defaulting the namespace.
-pub fn identifier(name: &str) -> Result<String> {
-    let (namespace, path) = match name.split_once(':') {
-        Some((n, p)) => (if n.is_empty() { "minecraft" } else { n }, p),
-        None => ("minecraft", name),
-    };
-    let valid = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.-".contains(&c);
-    if path.contains(':')
-        || !namespace.bytes().all(valid)
-        || !path.bytes().all(|c| valid(c) || c == b'/')
-    {
-        return Err(err("invalid resource identifier"));
-    }
-    Ok(format!("{namespace}:{path}"))
-}
-fn ident(v: &Value) -> Result<String> {
-    identifier(&string(v)?)
-}
-fn component_type(v: &Value) -> Result<String> {
-    let id = ident(v)?;
-    if DATA_COMPONENT_TYPES.contains(&id.as_str()) {
-        Ok(id)
-    } else {
-        Err(err("unknown data component type"))
-    }
-}
-fn vector<const N: usize>(v: &Value) -> Result<[f32; N]> {
-    let values = list(v)?;
-    if values.len() != N {
-        return Err(err("wrong vector length"));
-    }
-    let mut out = [0.0; N];
-    for (o, v) in out.iter_mut().zip(values) {
-        *o = float(v)?;
-    }
-    Ok(out)
-}
-fn non_negative(v: &Value) -> Result<i32> {
-    let i = int(v)?;
-    if i < 0 {
-        return Err(err("value must be non-negative"));
-    }
-    Ok(i)
-}
-/// `ExtraCodecs.RGB_COLOR_CODEC`: an int, or three floats in 0..1.
-fn rgb(v: &Value) -> Result<i32> {
-    if v.is_array() {
-        let [r, g, b] = vector::<3>(v)?;
-        return Ok(argb(255, channel(r), channel(g), channel(b)));
-    }
-    int(v)
-}
-fn argb(a: i32, r: i32, g: i32, b: i32) -> i32 {
-    (a & 255) << 24 | (r & 255) << 16 | (g & 255) << 8 | (b & 255)
-}
-fn opaque(color: i32) -> i32 {
-    color | (0xFF00_0000u32 as i32)
-}
-
-/// `Transformation.EXTENDED_CODEC`.
-fn transformation(v: &Value) -> Result<Mat4> {
-    if v.is_array() {
-        return Ok(Mat4::from_row_major(vector::<16>(v)?));
-    }
-    let m = object(v)?;
-    let quaternion = |v: &Value| -> Result<[f32; 4]> {
-        if v.is_array() {
-            return Ok(normalize_quaternion(vector::<4>(v)?));
-        }
-        let o = object(v)?;
-        Ok(quaternion_from_axis_angle(
-            float(required(o, "angle")?)?,
-            vector::<3>(required(o, "axis")?)?,
-        ))
-    };
-    let translation = vector::<3>(required(m, "translation")?)?;
-    let left = quaternion(required(m, "left_rotation")?)?;
-    let scale = vector::<3>(required(m, "scale")?)?;
-    let right = quaternion(required(m, "right_rotation")?)?;
-    Ok(Mat4::translation(translation)
-        .rotate(left)
-        .scale(scale)
-        .rotate(right))
-}
-pub fn optional_transformation(m: &Map<String, Value>) -> Result<Option<Mat4>> {
-    get(m, "transformation").map(transformation).transpose()
-}
-/// `ARGB.as8BitChannel`: `Mth.floor(value * 255.0F)`.
-fn channel(v: f32) -> i32 {
-    sunrise_core::mth::floor_f32(v * 255.0)
 }
 
 // ---------------------------------------------------------------------------
@@ -652,6 +515,49 @@ pub enum ItemModelNode {
         models: Vec<(String, ItemModelNode)>,
     },
 }
+
+impl ItemModelNode {
+    /// Whether this model node depends only on the stack's own components,
+    /// `bundle_selected`, display context, and immutable pack/registry tables
+    /// (never on entity owner, world/level state, time, or mod callbacks).
+    pub fn is_static(&self) -> bool {
+        match self {
+            Self::Empty | Self::BundleSelectedItem => true,
+            Self::Model(leaf) => leaf.tints.iter().all(TintSource::is_static),
+            Self::Composite { models, .. } => models.iter().all(Self::is_static),
+            Self::Condition {
+                property,
+                on_true,
+                on_false,
+                ..
+            } => property.is_static() && on_true.is_static() && on_false.is_static(),
+            Self::Select {
+                property,
+                cases,
+                fallback,
+                ..
+            } => {
+                property.is_static()
+                    && cases.iter().all(|c| c.model.is_static())
+                    && fallback.as_deref().is_none_or(Self::is_static)
+            }
+            Self::RangeDispatch {
+                property,
+                entries,
+                fallback,
+                ..
+            } => {
+                property.is_static()
+                    && entries.iter().all(|(_, m)| m.is_static())
+                    && fallback.as_deref().is_none_or(Self::is_static)
+            }
+            Self::Special { .. }
+            | Self::RegisteredSpecial { .. }
+            | Self::FluidContainer(_)
+            | Self::Registered { .. } => false,
+        }
+    }
+}
 /// One `when` value on a [`SwitchCase`]: canonical JSON for built-in properties, or a typed
 /// [`RegisteredSelectKey`] decoded by a registered select property's case decoder.
 #[derive(Clone, Debug)]
@@ -912,363 +818,6 @@ impl SwitchCase {
 }
 
 // ---------------------------------------------------------------------------
-// Tint sources
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum TintSource {
-    Constant(i32),
-    CustomModelData {
-        index: i32,
-        default: i32,
-    },
-    Dye(i32),
-    Grass {
-        temperature: f32,
-        downfall: f32,
-    },
-    Firework(i32),
-    Potion(i32),
-    Team(i32),
-    /// A source bound by a registered tint decoder (`register_item_tint_sources`), read through
-    /// [`ItemEnv::item_tint_source`].
-    Registered(RegisteredTintSource),
-}
-impl TintSource {
-    fn decode_with(v: &Value, decoders: &ItemModelDecoders<'_>) -> Result<Self> {
-        let m = object(v)?;
-        let kind = ident(required(m, "type")?)?;
-        // Registered tint decoders run ahead of built-ins so vanilla overrides take effect.
-        // An error rejects the enclosing item definition and never falls back to a built-in.
-        if let Some(load) = decoders.tint
-            && let Some(bound) = load(&kind, m).map_err(DecodeError)?
-        {
-            return Ok(Self::Registered(bound));
-        }
-        let default = || rgb(required(m, "default")?);
-        let unit = |v: &Value| -> Result<f32> {
-            let f = float(v)?;
-            if (0.0..=1.0).contains(&f) {
-                Ok(f)
-            } else {
-                Err(err("value must be within range [0;1]"))
-            }
-        };
-        Ok(match kind.as_str() {
-            "minecraft:constant" => Self::Constant(opaque(rgb(required(m, "value")?)?)),
-            "minecraft:custom_model_data" => Self::CustomModelData {
-                index: get(m, "index").map_or(Ok(0), non_negative)?,
-                default: default()?,
-            },
-            "minecraft:dye" => Self::Dye(default()?),
-            "minecraft:grass" => Self::Grass {
-                temperature: unit(required(m, "temperature")?)?,
-                downfall: unit(required(m, "downfall")?)?,
-            },
-            "minecraft:firework" => Self::Firework(default()?),
-            "minecraft:potion" => Self::Potion(default()?),
-            "minecraft:team" => Self::Team(default()?),
-            // A mod's own tint source that no mod registered: untinted here.
-            other if foreign::is_foreign(other) => Self::Constant(-1),
-            _ => return Err(err("unknown item tint source")),
-        })
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Properties
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum ConditionProperty {
-    Custom(String),
-    CustomModelData(i32),
-    UsingItem,
-    Broken,
-    Damaged,
-    FishingRodCast,
-    HasComponent {
-        component: String,
-        ignore_default: bool,
-    },
-    BundleHasSelectedItem,
-    Selected,
-    Carried,
-    ExtendedView,
-    KeybindDown(String),
-    ViewEntity,
-    /// A single `component` predicate; external predicate types use the host.
-    Component(Value),
-}
-impl ConditionProperty {
-    fn decode(m: &Map<String, Value>) -> Result<Self> {
-        Ok(match ident(required(m, "property")?)?.as_str() {
-            "minecraft:custom_model_data" => {
-                Self::CustomModelData(get(m, "index").map_or(Ok(0), non_negative)?)
-            }
-            "minecraft:using_item" => Self::UsingItem,
-            "minecraft:broken" => Self::Broken,
-            "minecraft:damaged" => Self::Damaged,
-            "minecraft:fishing_rod/cast" => Self::FishingRodCast,
-            "minecraft:has_component" => Self::HasComponent {
-                component: component_type(required(m, "component")?)?,
-                ignore_default: get(m, "ignore_default").map_or(Ok(false), boolean)?,
-            },
-            "minecraft:bundle/has_selected_item" => Self::BundleHasSelectedItem,
-            "minecraft:selected" => Self::Selected,
-            "minecraft:carried" => Self::Carried,
-            "minecraft:extended_view" => Self::ExtendedView,
-            "minecraft:keybind_down" => Self::KeybindDown(string(required(m, "keybind")?)?),
-            "minecraft:view_entity" => Self::ViewEntity,
-            "minecraft:component" => Self::Component(component_predicate::decode(m)?),
-            _ => return Err(err("unknown condition property")),
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum SelectProperty {
-    /// A property bound by a registered select decoder (`register_select_item_model_property`),
-    /// read through [`ItemEnv::item_model_select_property`]; its `when` values are strings.
-    Registered(RegisteredSelectProperty),
-    CustomModelData(i32),
-    MainHand,
-    ChargeType,
-    TrimMaterial,
-    BlockState(String),
-    DisplayContext,
-    LocalTime {
-        pattern: String,
-        locale: String,
-        time_zone: Option<String>,
-    },
-    ContextEntityType,
-    ContextDimension,
-    Component(String),
-}
-impl SelectProperty {
-    /// Decode a `minecraft:select` property, checking registered decoders ahead of built-ins.
-    /// Returns `Ok(None)` only for an unregistered foreign property, which collapses to its
-    /// fallback.
-    fn decode_with(
-        m: &Map<String, Value>,
-        decoders: &ItemModelDecoders<'_>,
-    ) -> Result<Option<Self>> {
-        let property = ident(required(m, "property")?)?;
-        if let Some(load) = decoders.select_property
-            && let Some(bound) = load(&property, m).map_err(DecodeError)?
-        {
-            return Ok(Some(Self::Registered(bound)));
-        }
-        if foreign::is_foreign(&property) {
-            return Ok(None);
-        }
-        Ok(Some(match property.as_str() {
-            "minecraft:custom_model_data" => {
-                Self::CustomModelData(get(m, "index").map_or(Ok(0), non_negative)?)
-            }
-            "minecraft:main_hand" => Self::MainHand,
-            "minecraft:charge_type" => Self::ChargeType,
-            "minecraft:trim_material" => Self::TrimMaterial,
-            "minecraft:block_state" => {
-                Self::BlockState(string(required(m, "block_state_property")?)?)
-            }
-            "minecraft:display_context" => Self::DisplayContext,
-            "minecraft:local_time" => Self::LocalTime {
-                pattern: string(required(m, "pattern")?)?,
-                locale: get(m, "locale").map_or(Ok(String::new()), string)?,
-                time_zone: get(m, "time_zone").map(string).transpose()?,
-            },
-            "minecraft:context_entity_type" => Self::ContextEntityType,
-            "minecraft:context_dimension" => Self::ContextDimension,
-            "minecraft:component" => Self::Component(component_type(required(m, "component")?)?),
-            _ => return Err(err("unknown select property")),
-        }))
-    }
-    /// A built-in `when` value in canonical form (identifiers normalised).
-    fn decode_value(&self, v: &Value) -> Result<SwitchCaseValue> {
-        Ok(SwitchCaseValue::Json(match self {
-            Self::Registered(_) => unreachable!(),
-            Self::CustomModelData(_) | Self::BlockState(_) | Self::LocalTime { .. } => {
-                Value::String(string(v)?)
-            }
-            Self::MainHand => match string(v)?.as_str() {
-                s @ ("left" | "right") => Value::String(s.to_owned()),
-                _ => return Err(err("invalid arm")),
-            },
-            Self::ChargeType => match string(v)?.as_str() {
-                s @ ("none" | "rocket" | "arrow") => Value::String(s.to_owned()),
-                _ => return Err(err("invalid charge type")),
-            },
-            Self::TrimMaterial | Self::ContextEntityType | Self::ContextDimension => {
-                Value::String(ident(v)?)
-            }
-            Self::DisplayContext => {
-                let s = string(v)?;
-                DisplayContext::by_name(&s).ok_or_else(|| err("invalid display context"))?;
-                Value::String(s)
-            }
-            Self::Component(_) => v.clone(),
-        }))
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CompassTarget {
-    None,
-    Lodestone,
-    Spawn,
-    Recovery,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TimeSource {
-    Random,
-    Daytime,
-    MoonPhase,
-}
-/// A `NeedleDirectionHelper.Wobbler`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Wobbler {
-    pub rotation: f32,
-    pub delta_rotation: f32,
-    pub last_update_tick: i64,
-    /// Without wobble the needle jumps straight to its target.
-    pub target: f32,
-}
-impl Wobbler {
-    pub fn should_update(&self, wobble: bool, tick: i64) -> bool {
-        !wobble || self.last_update_tick != tick
-    }
-    pub fn update(&mut self, wobble: bool, factor: f32, tick: i64, target_rotation: f32) {
-        if !wobble {
-            self.target = target_rotation;
-            return;
-        }
-        self.last_update_tick = tick;
-        let temp = positive_modulo(target_rotation - self.rotation + 0.5, 1.0) - 0.5;
-        self.delta_rotation += temp * 0.1;
-        self.delta_rotation *= factor;
-        self.rotation = positive_modulo(self.rotation + self.delta_rotation, 1.0);
-    }
-    pub fn value(&self, wobble: bool) -> f32 {
-        if wobble { self.rotation } else { self.target }
-    }
-}
-/// `Mth.positiveModulo(float, float)`.
-pub fn positive_modulo(input: f32, modulus: f32) -> f32 {
-    (input % modulus + modulus) % modulus
-}
-/// The mutable state a baked `compass` or `time` property keeps.
-#[derive(Debug, Default)]
-pub struct NeedleState(Mutex<[Wobbler; 2]>);
-impl Clone for NeedleState {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-impl PartialEq for NeedleState {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum NumericProperty {
-    /// A property bound by a registered range decoder (`register_range_select_item_model_property`),
-    /// read through [`ItemEnv::item_model_range_property`].
-    Registered(RegisteredRangeProperty),
-    BundleFullness,
-    Compass {
-        wobble: bool,
-        target: CompassTarget,
-        state: Arc<NeedleState>,
-    },
-    Cooldown,
-    Count {
-        normalize: bool,
-    },
-    CrossbowPull,
-    CustomModelData(i32),
-    Damage {
-        normalize: bool,
-    },
-    Time {
-        wobble: bool,
-        source: TimeSource,
-        state: Arc<NeedleState>,
-    },
-    UseCycle(f32),
-    UseDuration {
-        remaining: bool,
-    },
-}
-impl NumericProperty {
-    /// Decode a `minecraft:range_dispatch` property, checking registered decoders ahead of
-    /// built-ins. Returns `Ok(None)` only for an unregistered foreign property, which reads 0.
-    fn decode_with(
-        m: &Map<String, Value>,
-        decoders: &ItemModelDecoders<'_>,
-    ) -> Result<Option<Self>> {
-        let normalize = || get(m, "normalize").map_or(Ok(true), boolean);
-        let property = ident(required(m, "property")?)?;
-        if let Some(load) = decoders.range_property
-            && let Some(bound) = load(&property, m).map_err(DecodeError)?
-        {
-            return Ok(Some(Self::Registered(bound)));
-        }
-        if foreign::is_foreign(&property) {
-            return Ok(None);
-        }
-        Ok(Some(match property.as_str() {
-            "minecraft:custom_model_data" => {
-                Self::CustomModelData(get(m, "index").map_or(Ok(0), non_negative)?)
-            }
-            "minecraft:bundle/fullness" => Self::BundleFullness,
-            "minecraft:damage" => Self::Damage {
-                normalize: normalize()?,
-            },
-            "minecraft:cooldown" => Self::Cooldown,
-            "minecraft:time" => Self::Time {
-                wobble: get(m, "wobble").map_or(Ok(true), boolean)?,
-                source: match string(required(m, "source")?)?.as_str() {
-                    "random" => TimeSource::Random,
-                    "daytime" => TimeSource::Daytime,
-                    "moon_phase" => TimeSource::MoonPhase,
-                    _ => return Err(err("invalid time source")),
-                },
-                state: Arc::default(),
-            },
-            "minecraft:compass" => Self::Compass {
-                wobble: get(m, "wobble").map_or(Ok(true), boolean)?,
-                target: match string(required(m, "target")?)?.as_str() {
-                    "none" => CompassTarget::None,
-                    "lodestone" => CompassTarget::Lodestone,
-                    "spawn" => CompassTarget::Spawn,
-                    "recovery" => CompassTarget::Recovery,
-                    _ => return Err(err("invalid compass target")),
-                },
-                state: Arc::default(),
-            },
-            "minecraft:crossbow/pull" => Self::CrossbowPull,
-            "minecraft:use_cycle" => {
-                let period = get(m, "period").map_or(Ok(1.0), float)?;
-                if period.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
-                    return Err(err("value must be positive"));
-                }
-                Self::UseCycle(period)
-            }
-            "minecraft:use_duration" => Self::UseDuration {
-                remaining: get(m, "remaining").map_or(Ok(false), boolean)?,
-            },
-            "minecraft:count" => Self::Count {
-                normalize: normalize()?,
-            },
-            _ => return Err(err("unknown range dispatch property")),
-        }))
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Stacks and the world around them
 // ---------------------------------------------------------------------------
 
@@ -1345,6 +894,9 @@ pub struct GlobalPos {
 /// The living entity holding the item (`ItemOwner`).
 #[derive(Clone, Debug, Default)]
 pub struct OwnerState {
+    /// Network entity ID of the actual entity holding or displaying this item, if any.
+    /// `None` for ownerless previews (GUI slots, block entities, fake items).
+    pub entity_id: Option<u32>,
     pub position: [f64; 3],
     pub visual_rotation_y_degrees: f32,
     pub entity_type: String,
@@ -1546,7 +1098,7 @@ pub struct ResolvedItem {
 }
 
 /// All item definitions and the default components of every item.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ItemModels {
     pub definitions: BTreeMap<String, ClientItem>,
     pub prototypes: Arc<BTreeMap<String, Components>>,
@@ -1638,6 +1190,38 @@ impl ItemModels {
     /// `ItemModelResolver.swapAnimationScale`.
     pub fn swap_animation_scale(&self, stack: &StackView) -> f32 {
         self.properties(stack).2
+    }
+    /// Whether the item model definition `model_id` is context-free
+    /// ([`ItemModelNode::is_static`]).
+    pub fn is_static_model(&self, model_id: &str) -> bool {
+        let definition = match model_id.split_once(':') {
+            Some((namespace, _)) if !namespace.is_empty() => self.definitions.get(model_id),
+            _ => identifier(model_id)
+                .ok()
+                .and_then(|k| self.definitions.get(&k)),
+        };
+        definition.is_some_and(|d| d.model.is_static())
+    }
+    /// Whether `item` (with optional `minecraft:item_model` component override) has a
+    /// context-free model tree whose layers depend only on the stack, `bundle_selected`,
+    /// display context, and immutable pack/registry tables.
+    pub fn is_static_item(&self, item: &str, model_override: Option<&str>) -> bool {
+        if let Some(id) = model_override {
+            return self.is_static_model(id);
+        }
+        let Some(Value::String(id)) = self
+            .prototypes
+            .get(item)
+            .and_then(|p| p.get("minecraft:item_model"))
+        else {
+            return false;
+        };
+        self.is_static_model(id)
+    }
+    /// Whether a plain stack of `item` (default components, zero damage) has a
+    /// context-free model tree.
+    pub fn is_static_plain_item(&self, item: &str) -> bool {
+        self.is_static_item(item, None)
     }
     /// The skull kind a `minecraft:head` model at the top of `item`'s default item model names
     /// (`minecraft:item_model`): how a native mod's skull item, whose block the game does not

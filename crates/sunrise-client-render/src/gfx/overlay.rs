@@ -22,6 +22,9 @@ pub(super) struct Overlay {
     pub(super) hand_drawn: bool,
     /// Camera-relative world to clip space for the hand: its own field of view and the bob.
     pub(super) hand_view_proj: Mat4,
+    /// The shader pack whose post passes drew this frame owns the tone curve
+    /// (`pack_owns_tone_curve`).
+    pub(super) pack_tonemap: bool,
 }
 
 impl Renderer {
@@ -226,6 +229,7 @@ impl Renderer {
             // GameRenderer.render -> preparePostEffects(Collections.emptyList()).
             post.clear_active(frame.post_effects.root);
         }
+<<<<<<< 48ae2be03d6
         // The layered frame's light eases into the peak, before the camera overlays draw on it,
         // unless a 0.2 pack's own `[tonemap]` did.
         let pack_tonemap = self
@@ -236,6 +240,15 @@ impl Renderer {
         if sunrise_tone_curve(layered, !frame.title, pack_tonemap)
             && let Some(hdr) = &self.hdr
         {
+=======
+        // The layered frame's light eases into the peak, before the camera overlays draw on it.
+        let curve = sunrise_tone_curve(layered, !frame.title, overlay.pack_tonemap);
+        #[cfg(feature = "test-support")]
+        if overlay.real {
+            self.test_hooks.tone_curve_ran = curve && self.hdr.is_some();
+        }
+        if curve && let Some(hdr) = &self.hdr {
+>>>>>>> 40574922ba3
             hdr.tonemap(encoder, timing.as_mut());
         }
         if !frame.screen.is_empty() {

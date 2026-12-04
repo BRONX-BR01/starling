@@ -596,44 +596,7 @@ pub(crate) fn translucent_batching_offered() -> bool {
     TRANSLUCENT_BATCHING_OFFERED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Parallel Tick's setting, for the worlds this game runs itself (single player, open to LAN):
-/// whether the server tick's phases that give the same result in any order share their work
-/// among helper threads (`parallel`). Auto shares it only while the tick is heavy and sharing
-/// makes it faster; a quiet world stays on one thread and starts no helper.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum ParallelTickMode {
-    #[default]
-    Off = 0,
-    Auto = 1,
-    On = 2,
-}
-impl ParallelTickMode {
-    pub const ALL: [ParallelTickMode; 3] = [
-        ParallelTickMode::Off,
-        ParallelTickMode::Auto,
-        ParallelTickMode::On,
-    ];
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Auto => "auto",
-            Self::On => "on",
-        }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Auto => "Auto",
-            Self::On => "On",
-        }
-    }
-    fn parse(s: &str) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|m| m.name() == s)
-            .unwrap_or_default()
-    }
-}
+pub use sunrise_level::tick_mode::ParallelTickMode;
 
 /// GPU Culling's setting: off, on where it is offered, or Auto, which has it on only where the
 /// CPU limits the frame and it makes the frame faster (`autotune::GpuCullingAuto`).
@@ -770,11 +733,7 @@ impl Graphics {
         lod_distance_capped(self.lod_distance, info, self.far_detail)
     }
     /// Whether the selected packs leave vanilla's block models in place.
-    /// Sunrise's occlusion assumptions (entity and leaf culling) hold only
-    /// for those: a pack can replace an opaque cube's model or a leaf's.
-    pub(crate) fn vanilla_models(&self, resource_packs: &[String]) -> bool {
-        resource_packs.iter().all(|id| id == "vanilla")
-    }
+    /// Entity culling assumes those; leaf culling checks leaf resources separately.
     /// The same check including packs overlaid by the connected server.
     /// Their ids are namespaced as `server/...`, so an active server pack
     /// disables model-dependent occlusion assumptions.
@@ -788,25 +747,13 @@ impl Graphics {
             .chain(server_packs)
             .all(|id| id == "vanilla")
     }
-    /// The leaf culling the mesher may apply. A pack that can replace leaf
-    /// models falls back to `Off`, which draws exactly vanilla's leaves.
-    pub fn leaf_culling_effective(&self, resource_packs: &[String]) -> LeafCullingMode {
-        if self.vanilla_models(resource_packs) {
-            self.leaf_culling
-        } else {
+    /// The leaf culling the mesher may apply. Packs that replace a leaf resource
+    /// (see [`crate::packs::replaces_leaves`]) fall back to `Off`, which draws vanilla's leaves.
+    pub fn leaf_culling_for(&self, leaves_replaced: bool) -> LeafCullingMode {
+        if leaves_replaced {
             LeafCullingMode::Off
-        }
-    }
-    /// The effective mode when local and server resource packs are active.
-    pub fn leaf_culling_effective_with_server_packs<'a>(
-        &self,
-        resource_packs: impl IntoIterator<Item = &'a str>,
-        server_packs: impl IntoIterator<Item = &'a str>,
-    ) -> LeafCullingMode {
-        if self.vanilla_models_with_server_packs(resource_packs, server_packs) {
-            self.leaf_culling
         } else {
-            LeafCullingMode::Off
+            self.leaf_culling
         }
     }
 }
@@ -841,8 +788,8 @@ pub struct Graphics {
     /// Skip particles outside the view or hidden behind opaque terrain.
     pub particle_culling: ParticleCullingMode,
     /// Terrain leaf faces inside a canopy (see [`LeafCullingMode`]); `Off` draws
-    /// vanilla's fancy leaves. Ignored with a resource pack that may replace
-    /// the vanilla leaf models ([`Graphics::leaf_culling_effective`]).
+    /// vanilla's fancy leaves. See [`Graphics::leaf_culling_for`] and
+    /// [`crate::packs::replaces_leaves`].
     pub leaf_culling: LeafCullingMode,
     /// Draw regular ice opaque in the solid pass, without its see-through texture.
     pub opaque_ice: bool,
@@ -965,9 +912,61 @@ pub struct Graphics {
     /// not `shaderPack`, which versions before the clean-room rewrite saved and which stays
     /// ignored.
     pub shader_pack: String,
+<<<<<<< 48ae2be03d6
     /// The picked `shaders/` pack's profile (`profile.<name>`): empty for
     /// `SUNRISE_SHADER_PROFILE`'s, `default` for the pack's own defaults.
     pub shader_profile: String,
+=======
+    /// Iris compatibility (Sunrise Settings › Shaders), by the pack's file or folder name in
+    /// `shaderpacks/`, for the packs where the player chose On or Off; any other pack is on
+    /// Auto. Kept by name, apart from the pack's own options and profiles, so a pack replaced
+    /// under the same name keeps it. Each is a `shaderPackIrisCompat:<on|off>:<name>` line.
+    pub iris_compat: std::collections::BTreeMap<String, IrisCompat>,
+}
+
+/// Whether a shader pack gets `IS_IRIS` and `IRIS_VERSION`, the macros that select its Iris path
+/// (decision D-8 in docs/cleanroom/).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IrisCompat {
+    /// When its programs test them (`sunrise_shaders::asks_for_identity`).
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl IrisCompat {
+    /// The mode after this one, as the switch steps it (before it with `back`).
+    pub fn step(self, back: bool) -> Self {
+        match (self, back) {
+            (Self::Auto, false) | (Self::Off, true) => Self::On,
+            (Self::On, false) | (Self::Auto, true) => Self::Off,
+            (Self::Off, false) | (Self::On, true) => Self::Auto,
+        }
+    }
+    /// Its word in `sunrise-graphics.txt`; Auto is never written.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+}
+
+impl Graphics {
+    /// The Iris compatibility chosen for pack `name`.
+    pub fn iris_compat_of(&self, name: &str) -> IrisCompat {
+        self.iris_compat.get(name).copied().unwrap_or_default()
+    }
+    /// Chooses `mode` for pack `name`; Auto forgets the choice.
+    pub fn set_iris_compat(&mut self, name: &str, mode: IrisCompat) {
+        match mode {
+            IrisCompat::Auto => _ = self.iris_compat.remove(name),
+            mode => _ = self.iris_compat.insert(name.to_owned(), mode),
+        }
+    }
+>>>>>>> 40574922ba3
 }
 impl Default for Graphics {
     fn default() -> Self {
@@ -1030,7 +1029,11 @@ impl Default for Graphics {
             submit_thread: true,
             shader_pack_guard: true,
             shader_pack: String::new(),
+<<<<<<< 48ae2be03d6
             shader_profile: String::new(),
+=======
+            iris_compat: std::collections::BTreeMap::new(),
+>>>>>>> 40574922ba3
         }
     }
 }
@@ -1038,6 +1041,33 @@ fn bool_text(v: bool) -> &'static str {
     if v { "true" } else { "false" }
 }
 impl Graphics {
+    /// Clamp every bounded numeric field to the limits `parse` gives them, for the mod API's
+    /// live writes (`ClientOptionsClientHost::apply_render_controls`).
+    pub fn normalize(&mut self) {
+        self.entity_culling_precheck = self.entity_culling_precheck.min(512);
+        self.chunk_updates = self.chunk_updates.min(512);
+        self.upload_budget_kib = self.upload_budget_kib.min(65536);
+        self.texture_budget_mib = self.texture_budget_mib.min(16384);
+        self.workers = self.workers.min(64);
+        self.resolution_scale = self.resolution_scale.clamp(50, 200);
+        self.target_fps = self.target_fps.clamp(30, 240);
+        self.upscaling_sharpness = self.upscaling_sharpness.min(100);
+        if !SCREENSHOT_QUALITIES.contains(&self.screenshot_quality) {
+            self.screenshot_quality = match self.screenshot_quality {
+                0..=1 => 1,
+                2..=3 => 2,
+                4..=7 => 4,
+                _ => 8,
+            };
+        }
+        self.hdr_paper_white = nits_setting(self.hdr_paper_white);
+        self.hdr_ui_nits = nits_setting(self.hdr_ui_nits);
+        self.hdr_peak = match self.hdr_peak {
+            0 => 0,
+            n => n.clamp(200, 10_000),
+        };
+        self.hdr_black_level = self.hdr_black_level.min(100);
+    }
     pub fn load(dir: &Path) -> Self {
         let text = fs::read_to_string(dir.join(FILE)).unwrap_or_default();
         Self::load_text(dir, &text)
@@ -1260,11 +1290,26 @@ impl Graphics {
                 "shaderPackGuard" => g.shader_pack_guard = flag(g.shader_pack_guard),
                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
                 "pickedShaderPack" => g.shader_pack = value.to_owned(),
+<<<<<<< 48ae2be03d6
                 // Starling's pick before it took this page's key (`off`: none).
                 "shaders" if g.shader_pack.is_empty() && value != "off" => {
                     g.shader_pack = value.to_owned()
                 }
                 "shadersProfile" => g.shader_profile = value.to_owned(),
+=======
+                // The mode, then the pack's name, which may hold `:` itself; a later line wins.
+                "shaderPackIrisCompat" => {
+                    let (mode, name) = value.split_once(':').unwrap_or((value, ""));
+                    let mode = match mode {
+                        "on" => IrisCompat::On,
+                        "off" => IrisCompat::Off,
+                        _ => continue,
+                    };
+                    if !name.is_empty() {
+                        g.set_iris_compat(name, mode);
+                    }
+                }
+>>>>>>> 40574922ba3
                 // Keys older versions saved that no setting or store reads: dropped on the next save.
                 "level" | "shaderPack" | "hdrKey" | "cullLeaves" | "translucentBatching" => {}
                 key => g.unclaimed.push((key.to_owned(), value.to_owned())),
@@ -1360,6 +1405,7 @@ impl Graphics {
         if let Some(driver) = &self.hdr_failed_start {
             text += &format!("hdrFailedStart:{driver}\n");
         }
+<<<<<<< 48ae2be03d6
         if self.mali_fast_terrain {
             text += "maliFastTerrain:true\n";
         }
@@ -1368,6 +1414,10 @@ impl Graphics {
         }
         if !self.shader_pack_guard {
             text += "shaderPackGuard:false\n";
+=======
+        for (name, mode) in &self.iris_compat {
+            text += &format!("shaderPackIrisCompat:{}:{name}\n", mode.key());
+>>>>>>> 40574922ba3
         }
         text += &self.blue_map.serialize();
         text
@@ -1758,7 +1808,15 @@ mod tests {
             submit_thread: false,
             shader_pack_guard: false,
             shader_pack: "Golden Hour".into(),
+<<<<<<< 48ae2be03d6
             shader_profile: "LOW".into(),
+=======
+            iris_compat: [
+                ("Golden Hour".to_owned(), IrisCompat::Off),
+                ("Dawn: v2.zip".to_owned(), IrisCompat::On),
+            ]
+            .into(),
+>>>>>>> 40574922ba3
         };
         assert_eq!(Graphics::parse(&g.serialize()), g);
         // A legacy marker's hold, which names no driver, round-trips too; none writes no line.
@@ -1915,6 +1973,49 @@ mod tests {
                 "workers:abc\nsky:maybe\ncullLeaves:true\nentityCulling:maybe\nleafCulling:maybe\n"
             ),
             Graphics::default()
+        );
+    }
+
+    /// Iris compatibility is kept by pack name, one line each: a name with `:` in it, a
+    /// later line over an earlier one, and Auto chosen again forgets the pack; an unknown mode
+    /// or a line without a name is ignored. Nothing is written while every pack is on Auto.
+    #[test]
+    fn iris_compatibility_is_kept_by_pack_name() {
+        let g = Graphics::parse(
+            "shaderPackIrisCompat:off:A.zip\nshaderPackIrisCompat:on:B: v2\n\
+             shaderPackIrisCompat:on:A.zip\nshaderPackIrisCompat:maybe:C\n\
+             shaderPackIrisCompat:off\nshaderPackIrisCompat:auto:D\n",
+        );
+        assert_eq!(
+            g.iris_compat,
+            [
+                ("A.zip".to_owned(), IrisCompat::On),
+                ("B: v2".to_owned(), IrisCompat::On),
+            ]
+            .into()
+        );
+        assert!(g.unclaimed.is_empty(), "{:?}", g.unclaimed);
+        assert_eq!(g.iris_compat_of("C"), IrisCompat::Auto);
+        let mut g = g;
+        g.set_iris_compat("B: v2", IrisCompat::Off);
+        g.set_iris_compat("A.zip", IrisCompat::Auto);
+        let text = g.serialize();
+        assert!(
+            text.contains("\nshaderPackIrisCompat:off:B: v2\n"),
+            "{text}"
+        );
+        assert!(!text.contains("A.zip"), "{text}");
+        assert_eq!(Graphics::parse(&text).iris_compat, g.iris_compat);
+        assert!(!Graphics::default().serialize().contains("IrisCompat"));
+        // The switch steps Auto, On, Off and back round.
+        let steps: Vec<_> = std::iter::successors(Some(IrisCompat::Auto), |m| Some(m.step(false)))
+            .take(4)
+            .collect();
+        use IrisCompat::{Auto, Off, On};
+        assert_eq!(steps, [Auto, On, Off, Auto]);
+        assert_eq!(
+            (Auto.step(true), Off.step(true), On.step(true)),
+            (Off, On, Auto)
         );
     }
 
@@ -2092,45 +2193,23 @@ mod tests {
     }
 
     #[test]
-    fn custom_packs_turn_leaf_culling_off() {
+    fn leaf_culling_falls_back_to_off_only_when_leaves_are_replaced() {
         let g = Graphics {
             leaf_culling: LeafCullingMode::Hollow,
             ..Graphics::default()
         };
-        assert!(g.vanilla_models(&["vanilla".into()]));
-        assert_eq!(
-            g.leaf_culling_effective(&["vanilla".into()]),
-            LeafCullingMode::Hollow
-        );
-        assert!(!g.vanilla_models(&["vanilla".into(), "My Pack".into()]));
-        assert_eq!(
-            g.leaf_culling_effective(&["vanilla".into(), "My Pack".into()]),
-            LeafCullingMode::Off
-        );
-        assert_eq!(g.leaf_culling_effective(&[]), LeafCullingMode::Hollow);
+        assert_eq!(g.leaf_culling_for(false), LeafCullingMode::Hollow);
+        assert_eq!(g.leaf_culling_for(true), LeafCullingMode::Off);
     }
 
     #[test]
-    fn server_pack_apply_disables_leaf_culling_and_removal_restores_it() {
-        let g = Graphics {
-            leaf_culling: LeafCullingMode::Solid,
-            ..Graphics::default()
-        };
+    fn server_pack_ids_are_not_vanilla_models() {
+        let g = Graphics::default();
         let selected = ["vanilla"];
         let applied_server_pack = ["server/0123456789abcdef/model-pack.zip"];
 
-        assert_eq!(
-            g.leaf_culling_effective_with_server_packs(selected, applied_server_pack),
-            LeafCullingMode::Off,
-            "an applied server pack can replace block models"
-        );
         assert!(!g.vanilla_models_with_server_packs(selected, applied_server_pack));
 
-        assert_eq!(
-            g.leaf_culling_effective_with_server_packs(selected, []),
-            LeafCullingMode::Solid,
-            "removing the server pack restores the selected local mode"
-        );
         assert!(g.vanilla_models_with_server_packs(selected, []));
     }
 
@@ -2173,15 +2252,6 @@ mod tests {
             assert_eq!(mobile.lod_distance_on(&hd620), twice);
             assert_eq!(mobile.lod_distance_on(&discrete), distance);
         }
-        assert!(
-            crate::graphics_ui::rows()
-                .into_iter()
-                .flat_map(|(_, groups)| groups.into_iter().flat_map(|(_, rows)| rows))
-                .any(|r| r
-                    .text
-                    .contains(&format!("{INTEGRATED_LOD_DISTANCE} chunks"))),
-            "the LOD Distance description names the cap"
-        );
     }
 
     #[test]
@@ -2217,12 +2287,6 @@ mod tests {
         }
         for text in ["farDetail:full\n", "farDetail:other\n", ""] {
             assert_eq!(Graphics::parse(text).far_detail, FarDetail::Full);
-        }
-        // No preset changes it.
-        for preset in Preset::ALL {
-            let mut s = crate::settings::Settings::default();
-            apply_preset(preset, &mut s);
-            assert_eq!(s.sunrise.far_detail, FarDetail::Full, "{preset:?}");
         }
     }
 

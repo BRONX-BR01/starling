@@ -63,6 +63,41 @@ impl OptionsUi {
             return std::sync::Arc::clone(layout);
         }
         let (widgets, top, bottom, content) = self.layout(s, w, h);
+        // A live mod setting write can hide a Config row while this page is already
+        // open. Only native setting controls need pruning here; search and other
+        // Options focus is managed by their own screen.
+        let native_setting_focus = matches!(self.page(), Page::NativeMod(_))
+            && self.focus.as_ref().is_some_and(|focus| {
+                matches!(
+                    focus,
+                    FocusId::Slider(Opt::ModSetting(..)) | FocusId::Act(Act::NativeSetting(..))
+                )
+            });
+        if native_setting_focus
+            && self.focus.as_ref().is_some_and(|focus| {
+                !widgets
+                    .iter()
+                    .enumerate()
+                    .any(|(i, widget)| matches_focus(focus, i, widget))
+            })
+        {
+            self.focus = None;
+            self.focus_from_keyboard = false;
+            self.can_change_value = false;
+        }
+        if matches!(self.page(), Page::NativeMod(_))
+            && self.dragging.is_some_and(|opt| {
+                matches!(opt, Opt::ModSetting(..))
+                &&
+            !widgets.iter().any(
+                |widget| matches!(&widget.kind, WKind::Slider { opt: found, .. } if *found == opt),
+            )
+            })
+        {
+            self.dragging = None;
+            self.slider_value = None;
+            self.can_change_value = false;
+        }
         // `layout` clamps the scroll; key the settled value.
         let key = (w, h, self.rev, self.scroll.to_bits());
         let layout = std::sync::Arc::new(OptionsLayout {
@@ -449,7 +484,7 @@ impl OptionsUi {
                     rows.end(&mut out, y);
                 }
                 // Sunrise's own keys, under a category of their own after vanilla's: the same
-                // bindings the Extras and PvP pages set.
+                // bindings the Gameplay page sets.
                 let sunrise: Vec<_> = crate::extras::KEYS
                     .iter()
                     .filter(|(_, caption)| {
@@ -527,39 +562,12 @@ impl OptionsUi {
                             y += 20.0;
                             rows.end(&mut out, y);
                         }
-                        let (key, modifiers) = s.mods.binding(
-                            &m.id,
-                            &mapping.id,
-                            (mapping.key.as_str(), mapping.modifiers),
-                        );
-                        let at_default = key == mapping.key && modifiers == mapping.modifiers;
-                        let mut message = binding_text(&key, modifiers);
-                        if !key_conflicts(
+                        let (_, _, at_default, message) = mod_key_presentation(
                             s,
                             &m.id,
-                            &mapping.id,
-                            &key,
-                            modifiers,
-                            mapping.context,
-                            at_default,
-                        )
-                        .is_empty()
-                        {
-                            message = Text::literal("[ ")
-                                .append(message.with_color(text::WHITE))
-                                .append(" ]")
-                                .with_color(text::YELLOW);
-                        }
-                        if self.selected_mod_key == Some((i, k)) {
-                            message = Text::literal("> ")
-                                .append(message.with_style(&Style {
-                                    color: Some(text::WHITE),
-                                    underlined: Some(true),
-                                    ..Style::default()
-                                }))
-                                .append(" <")
-                                .with_color(text::YELLOW);
-                        }
+                            mapping,
+                            self.selected_mod_key == Some((i, k)),
+                        );
                         rows.begin(&out, y);
                         out.push(Widget {
                             x: row_left + 2.0,

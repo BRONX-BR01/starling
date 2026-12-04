@@ -1,22 +1,8 @@
-//! `sunrise-client --benchmark SCENARIO`: the run `tools/perf_bench.py` drives from outside, driven
-//! from inside, so anyone can measure their machine with nothing but the game. A thread sends the
-//! same control commands `sunrise-ctl` would, through the game's own command queue, and writes a
-//! report (docs/benchmark-report.md) to `benchmarks/` in the game folder.
-//!
-//! The scenes, the world (seed 1234, creative) and every step and figure match `tools/perf_bench.py`,
-//! so reports from the two can be compared.
-
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
-use std::thread;
-use std::time::{Duration, Instant};
-
-use serde_json::Value;
-use sunrise_bench::compare::Ab;
-use sunrise_bench::{App, Frames, Kind, Report};
+use std::sync::mpsc::Sender;
 
 use crate::control::Request;
 
+<<<<<<< 48ae2be03d6
 pub const SEED: i64 = 1234;
 /// The world the benchmark creates under `saves/`, replaced on every run.
 pub const WORLD: &str = "sunrise-benchmark";
@@ -1379,4 +1365,13 @@ mod tests {
         replace_world(&dir).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
+=======
+pub use sunrise_sim::benchmark::{
+    SCENES, SEED, SWITCHES, Scenario, Setup, Switch, WORLD, parse_set,
+};
+
+/// Starts the driver; the game quits when it is done, and the report's path is printed.
+pub fn start(requests: Sender<Request>, setup: Setup) {
+    sunrise_sim::benchmark::start(requests, setup, crate::telemetry::keep_benchmark);
+>>>>>>> 40574922ba3
 }

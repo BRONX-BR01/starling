@@ -4,11 +4,11 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The client's input layer: key bindings and their names, mouse, controllers, clipboard and window options"
+description = "The client's input layer: key bindings and their names, mouse, clipboard and window options"
 
 [dependencies]
 sunrise-mod-api-macros = { path = "../sunrise-mod-api-macros" }
-sunrise-client-core = { path = "../sunrise-client-core" }
+sunrise-game-data = { path = "../sunrise-game-data" }
 sunrise-core = { path = "../sunrise-core" }
 winit = "0.30.13"
 log = "0.4"
@@ -20,6 +20,7 @@ sunrise-dualsense = { path = "../sunrise-dualsense", optional = true }
 # The window icon test decodes Sunrise's icon.
 sunrise-theme = { path = "../sunrise-theme" }
 
+<<<<<<< 48ae2be03d6
 # No Android backend: the platform's clipboard stands in there (clipboard.rs).
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { version = "3.6.1", default-features = false, features = ["wayland-data-control"] }
@@ -27,5 +28,7 @@ arboard = { version = "3.6.1", default-features = false, features = ["wayland-da
 [features]
 controllers = []
 
+=======
+>>>>>>> 40574922ba3
 [lints]
 workspace = true

@@ -8,6 +8,69 @@
 //! encrypts the connection (ClientHandshakePacketListenerImpl.handleHello).
 use crate::auth::AuthSession;
 mod client_inbox;
+
+#[cfg(test)]
+mod client_payload_test_support {
+    use crate::raw_payloads::connection::record_overhead;
+    use crate::raw_payloads::{Side, Transport};
+    use mod_api::{
+        Hooks, IPayloadContext, IPayloadHandler, ModEntry, PayloadBytes, PayloadId, Registrar,
+    };
+    use std::sync::Arc;
+    pub(super) const CHANNEL: &str = "raw_hub_probe:message";
+    struct Probe;
+    impl IPayloadHandler for Probe {
+        fn handle(
+            &self,
+            _: PayloadBytes,
+            _: &mut dyn IPayloadContext,
+        ) -> Result<(), mod_api::PayloadHandleError> {
+            Ok(())
+        }
+    }
+    #[mod_api::__subscriptions]
+    impl Hooks for Probe {
+        fn register(&self, registrar: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+            registrar
+                .payload_handlers()
+                .registrar("1")
+                .play_to_server(PayloadId(CHANNEL.into()), Arc::new(Probe));
+        }
+    }
+    pub(super) fn with_peer<R>(run: impl FnOnce(Arc<Transport>) -> R) -> R {
+        mod_platform::testing::with_mods(
+            vec![ModEntry::new("raw_hub_probe", Box::new(Probe))].into(),
+            || {
+                mod_platform::__private::part_tests::install_parts_fixture(
+                    mod_api::__private::mods(),
+                )
+                .unwrap();
+                let transport = Transport::capture(Side::Server, record_overhead(&[])).unwrap();
+                assert!(
+                    transport.local.owns(CHANNEL),
+                    "fixture declaration was not installed"
+                );
+                transport
+                    .accept(transport.local.manifest.entries())
+                    .unwrap();
+                transport.finish_configuration().unwrap();
+                run(transport)
+            },
+        )
+    }
+    pub(super) fn with_client<R>(run: impl FnOnce(Arc<Transport>) -> R) -> R {
+        mod_platform::testing::with_mods(
+            vec![ModEntry::new("raw_hub_probe", Box::new(Probe))].into(),
+            || {
+                mod_platform::__private::part_tests::install_parts_fixture(
+                    mod_api::__private::mods(),
+                )
+                .unwrap();
+                run(Transport::capture(Side::Client, record_overhead(&[])).unwrap())
+            },
+        )
+    }
+}
 pub use client_inbox::{ClientTask, ClientTasks};
 #[cfg(test)]
 #[path = "net/bundle_tests.rs"]
@@ -24,9 +87,8 @@ pub use play_bundle::{BundleMember, BundleStep, CompletedBundle};
 #[cfg(test)]
 #[path = "net/mod_packet_tests.rs"]
 mod mod_packet_tests;
-pub(crate) mod queued_writer;
-use queued_writer::{PrepareRefusal, QueuedWriter, SendFailure};
-pub use queued_writer::{PreparedPacket, PreparedPayload};
+use crate::raw_payloads::queued_writer::{PrepareRefusal, QueuedWriter, SendFailure};
+pub use crate::raw_payloads::queued_writer::{PreparedPacket, PreparedPayload};
 #[cfg(test)]
 use std::sync::mpsc::channel;
 use std::{
@@ -63,8 +125,7 @@ use sunrise_hooks::tunnel;
 /// connection (`TransferState`), so a proxy's backend switch keeps them.
 pub type Cookies = Arc<Mutex<HashMap<String, Vec<u8>>>>;
 
-/// A recording of the session's packets: the tap a replay recorder plugs into. Replay recording is a
-/// platform feature (docs/layers.md, "Controllers, replays and UI pages"); the engine only
+/// A recording of the session's packets. The engine only
 /// hands it the packets: the network thread what it receives, the game thread what the client makes for
 /// the recording itself (its own movement, pose and swings).
 pub trait PacketRecorder: Send {
@@ -119,6 +180,7 @@ pub enum Event {
     Joined {
         registries: Arc<Dynamic>,
         datapacks: crate::datapack_net::Receiver,
+        custom_registries: crate::custom_registry_net::SyncedCustomRegistries,
         uuid: u128,
         name: String,
     },
@@ -146,6 +208,7 @@ pub enum Event {
     Reconfigured {
         registries: Arc<Dynamic>,
         datapacks: crate::datapack_net::Receiver,
+        custom_registries: crate::custom_registry_net::SyncedCustomRegistries,
     },
     /// ClientboundResourcePackPushPacket, in configuration or in play.
     PackPush(cfg::ResourcePackPush),
@@ -260,15 +323,20 @@ impl Event {
             Self::Joined {
                 registries,
                 datapacks,
+                custom_registries,
                 name,
                 ..
             } => dynamic(registries)
                 .saturating_add(datapacks.owned_heap_bytes())
+                .saturating_add(custom_registries.owned_heap_bytes())
                 .saturating_add(name.capacity()),
             Self::Reconfigured {
                 registries,
                 datapacks,
-            } => dynamic(registries).saturating_add(datapacks.owned_heap_bytes()),
+                custom_registries,
+            } => dynamic(registries)
+                .saturating_add(datapacks.owned_heap_bytes())
+                .saturating_add(custom_registries.owned_heap_bytes()),
             Self::Packet(packet) | Self::ObservePacket(packet) => {
                 size_of::<play::Clientbound>() + packet.owned_heap_bytes()
             }
@@ -431,6 +499,48 @@ fn next_serial() -> u64 {
 }
 use std::path::PathBuf;
 
+/// Mod-declared network inventories and client decode bounds captured for a client session:
+/// synced custom registries, synced data maps, and the receiving client's active block-state
+/// registry size. Production callers pass [`Self::installed`] with
+/// [`Self::with_block_state_count`]; loopback tests pass their own inventories.
+#[derive(Clone, Debug, Default)]
+pub struct LocalInventory {
+    pub custom_registries: crate::custom_registry_net::LocalRegistries,
+    pub data_maps: crate::data_map_net::LocalDataMaps,
+    pub block_state_count: Option<usize>,
+}
+
+impl LocalInventory {
+    /// Snapshot this process's installed custom registries and synced data maps.
+    pub fn installed() -> Self {
+        Self {
+            custom_registries: crate::custom_registry_net::LocalRegistries::installed(),
+            data_maps: crate::data_map_net::LocalDataMaps::installed(),
+            block_state_count: None,
+        }
+    }
+
+    /// Attach the receiving client's active `Block.BLOCK_STATE_REGISTRY` entry count.
+    pub fn with_block_state_count(mut self, count: usize) -> Self {
+        self.block_state_count = Some(count);
+        self
+    }
+}
+
+struct StartRequest<'a> {
+    address: &'a str,
+    name: &'a str,
+    auth: Option<Arc<AuthSession>>,
+    info: cfg::ClientInformation,
+    lang: Arc<Language>,
+    local: Option<sunrise_protocol::connection::Pipe>,
+    transfer_from: Option<Cookies>,
+    resources: Arc<ItemData>,
+    reports: Arc<crate::chunk_io::Reports>,
+    inventory: LocalInventory,
+    lan: bool,
+}
+
 impl Session {
     /// A number of its own for each connection, never 0: entity ids are per connection, so what
     /// is kept by id goes when it changes.
@@ -446,10 +556,21 @@ impl Session {
         lang: Arc<Language>,
         resources: Arc<ItemData>,
         reports: Arc<crate::chunk_io::Reports>,
+        inventory: LocalInventory,
     ) -> Self {
-        Self::start(
-            address, name, auth, info, lang, None, None, resources, reports, false,
-        )
+        Self::start(StartRequest {
+            address,
+            name,
+            auth,
+            info,
+            lang,
+            local: None,
+            transfer_from: None,
+            resources,
+            reports,
+            inventory,
+            lan: false,
+        })
     }
     /// `ClientHandshakePacketListenerImpl.handleHello`: LAN entries can continue
     /// after session authentication fails; the server still decides whether to admit them.
@@ -462,10 +583,21 @@ impl Session {
         lang: Arc<Language>,
         resources: Arc<ItemData>,
         reports: Arc<crate::chunk_io::Reports>,
+        inventory: LocalInventory,
     ) -> Self {
-        Self::start(
-            address, name, auth, info, lang, None, None, resources, reports, true,
-        )
+        Self::start(StartRequest {
+            address,
+            name,
+            auth,
+            info,
+            lang,
+            local: None,
+            transfer_from: None,
+            resources,
+            reports,
+            inventory,
+            lan: true,
+        })
     }
     /// `ConnectScreen.startConnecting` for a `transfer`: the cookies the
     /// server stored carry to the new connection (`TransferState`).
@@ -478,19 +610,21 @@ impl Session {
         cookies: Cookies,
         resources: Arc<ItemData>,
         reports: Arc<crate::chunk_io::Reports>,
+        inventory: LocalInventory,
     ) -> Self {
-        Self::start(
+        Self::start(StartRequest {
             address,
             name,
             auth,
             info,
             lang,
-            None,
-            Some(cookies),
+            local: None,
+            transfer_from: Some(cookies),
             resources,
             reports,
-            false,
-        )
+            inventory,
+            lan: false,
+        })
     }
     /// Join an integrated server through memory (`Connection.connectToLocalServer`). The
     /// hello still names the signed-in account (`Minecraft.handleClientLogin`'s
@@ -504,21 +638,23 @@ impl Session {
         lang: Arc<Language>,
         resources: Arc<ItemData>,
         reports: Arc<crate::chunk_io::Reports>,
+        inventory: LocalInventory,
     ) -> Self {
-        Self::start(
-            "local",
+        Self::start(StartRequest {
+            address: "local",
             name,
             auth,
             info,
             lang,
-            Some(pipe),
-            None,
+            local: Some(pipe),
+            transfer_from: None,
             resources,
             reports,
-            false,
-        )
+            inventory,
+            lan: false,
+        })
     }
-    /// A lightweight session for studio replay playback without background network IO.
+    /// A lightweight offline session without background network IO.
     pub fn replay(name: &str) -> Self {
         let (_send, events) = event_channel();
         Self {
@@ -528,7 +664,7 @@ impl Session {
             configuring: Arc::new(AtomicBool::new(false)),
             thread: None,
             payloads: crate::raw_payloads::Transport::empty(),
-            address: "studio-replay".to_owned(),
+            address: "offline".to_owned(),
             name: name.to_owned(),
             counters: Arc::new(Mutex::new(None)),
             cookies: Default::default(),
@@ -540,18 +676,20 @@ impl Session {
             payload_output: std::sync::OnceLock::new(),
         }
     }
-    fn start(
-        address: &str,
-        name: &str,
-        auth: Option<Arc<AuthSession>>,
-        info: cfg::ClientInformation,
-        lang: Arc<Language>,
-        local: Option<sunrise_protocol::connection::Pipe>,
-        transfer_from: Option<Cookies>,
-        resources: Arc<ItemData>,
-        reports: Arc<crate::chunk_io::Reports>,
-        lan: bool,
-    ) -> Self {
+    fn start(req: StartRequest<'_>) -> Self {
+        let StartRequest {
+            address,
+            name,
+            auth,
+            info,
+            lang,
+            local,
+            transfer_from,
+            resources,
+            reports,
+            inventory,
+            lan,
+        } = req;
         let (send, events) = event_channel();
         let payload_events = send.clone();
         let captured_payloads = crate::raw_payloads::Transport::capture(
@@ -605,6 +743,7 @@ impl Session {
                         &thread_payloads,
                         &thread_pings,
                         &reports,
+                        &inventory,
                         &mut after_login,
                     )
                 });
@@ -732,7 +871,7 @@ impl Session {
         initialize(&recorder);
         *slot = Some(Box::new(recorder));
     }
-    /// Stop recording and finalize the `.mcpr` archive.
+    /// Stop recording and finalize the recorder output.
     pub fn stop_recording(&self) -> Option<std::io::Result<PathBuf>> {
         let rec = self.recorder.lock().unwrap().take()?;
         Some(rec.stop())
@@ -1451,6 +1590,7 @@ fn run(
     payloads: &Arc<crate::raw_payloads::Transport>,
     pings: &PingSamples,
     reports: &Arc<crate::chunk_io::Reports>,
+    inventory: &LocalInventory,
     after_login: &mut bool,
 ) -> Result<Reason, Reason> {
     let singleplayer = local.is_some();
@@ -1624,7 +1764,7 @@ fn run(
         writer.attach_droppable(queue.clone());
     }
     *shared_writer.lock().unwrap() = Some(writer);
-    let (registries, datapacks) = configure(
+    let (registries, datapacks, custom_registries_synced) = configure(
         &mut reader,
         shared_writer,
         configuring,
@@ -1633,11 +1773,13 @@ fn run(
         cookies,
         resources,
         payloads,
+        inventory,
     )?;
     let registries = Arc::new(registries);
     send.send_wait(Event::Joined {
         registries: registries.clone(),
         datapacks,
+        custom_registries: custom_registries_synced,
         uuid: profile.uuid,
         name: profile.name,
     })
@@ -1656,6 +1798,7 @@ fn run(
         payloads,
         pings,
         reports,
+        inventory,
     )
 }
 
@@ -1933,6 +2076,7 @@ impl PlayIo {
 struct ClientboundDecodeNames<'a> {
     registries: &'a dyn Names,
     items: &'a ItemData,
+    block_state_count: Option<usize>,
 }
 impl Names for ClientboundDecodeNames<'_> {
     fn name(&self, registry: &str, id: i32) -> Option<String> {
@@ -1953,6 +2097,9 @@ impl Names for ClientboundDecodeNames<'_> {
         }
         self.registries.contains_entry(registry, name)
     }
+    fn block_state_count(&self) -> Option<usize> {
+        self.block_state_count
+    }
 }
 
 fn receive_play(
@@ -1969,6 +2116,7 @@ fn receive_play(
     payloads: &Arc<crate::raw_payloads::Transport>,
     pings: &PingSamples,
     reports: &Arc<crate::chunk_io::Reports>,
+    inventory: &LocalInventory,
 ) -> Result<Reason, Reason> {
     use play_bundle::{PlayBundle, PlayTurn};
     use sunrise_protocol::payload_negotiation::Phase;
@@ -1985,10 +2133,19 @@ fn receive_play(
     let mut io = new_listener();
     let mut bundle = PlayBundle::default();
     loop {
+        #[cfg(feature = "test-support")]
+        if !bundle.assembling() {
+            // Report only packets whose ingress work (including a complete bundle) has been published.
+            let counters = &reader.counters;
+            counters
+                .play_ingress_received
+                .store(counters.received.load(Ordering::Relaxed), Ordering::Release);
+        }
         let (id, payload) = reader.recv().map_err(|e| connection_lost(e, lang))?;
         let decode_names = ClientboundDecodeNames {
             registries: registries.as_ref(),
             items: resources,
+            block_state_count: inventory.block_state_count,
         };
         let packet = match play::Clientbound::decode_reader(
             id,
@@ -2119,7 +2276,7 @@ fn receive_play(
                     .recv()
                     .map_err(|_| Reason::plain("Disconnected"))?
                     .map_err(|error| connection_lost(error, lang))?;
-                let (snapshot, datapacks) = configure(
+                let (snapshot, datapacks, custom_registries) = configure(
                     reader,
                     shared_writer,
                     configuring,
@@ -2128,12 +2285,14 @@ fn receive_play(
                     cookies,
                     resources,
                     payloads,
+                    inventory,
                 )?;
                 registries = Arc::new(snapshot);
                 io = new_listener();
                 send.send_wait(Event::Reconfigured {
                     registries: registries.clone(),
                     datapacks,
+                    custom_registries,
                 })
                 .map_err(|error| Reason::plain(error.to_string()))?;
             }
@@ -2225,7 +2384,15 @@ fn configure(
     cookies: &Cookies,
     resources: &ItemData,
     payloads: &Arc<crate::raw_payloads::Transport>,
-) -> Result<(Dynamic, crate::datapack_net::Receiver), Reason> {
+    inventory: &LocalInventory,
+) -> Result<
+    (
+        Dynamic,
+        crate::datapack_net::Receiver,
+        crate::custom_registry_net::SyncedCustomRegistries,
+    ),
+    Reason,
+> {
     use sunrise_protocol::payload_negotiation::Phase;
     let io = CommonIo::new(writer, cookies, Phase::Configuration);
     let config = Arc::new(Configuration::default());
@@ -2235,6 +2402,10 @@ fn configure(
     let mut negotiation =
         sunrise_protocol::payload_negotiation::Negotiation::new(payloads.local.manifest.clone());
     let mut datapacks = crate::datapack_net::Receiver::default();
+    let mut custom_registries = crate::custom_registry_net::Receiver::new(
+        inventory.custom_registries.clone(),
+        reader.is_memory(),
+    );
     let reply = |p: cfg::Serverbound| -> Result<(), Reason> {
         match writer.lock().unwrap().as_mut() {
             Some(w) => p
@@ -2247,6 +2418,7 @@ fn configure(
     let decode_names = ClientboundDecodeNames {
         registries: &NoNames,
         items: resources,
+        block_state_count: inventory.block_state_count,
     };
     // Nothing goes out before the server has spoken on the channel (its Query or Offer) or
     // named itself Sunrise by brand: a vanilla server is sent what vanilla's client sends,
@@ -2297,7 +2469,9 @@ fn configure(
                     }))?;
                 }
                 if let Some(accepted) = negotiation.accepted() {
-                    payloads.accept(accepted).map_err(Reason::plain)?;
+                    payloads
+                        .accept_peer(accepted, mod_api::ConnectionType::Sunrise)
+                        .map_err(Reason::plain)?;
                 }
             }
             cfg::Clientbound::CustomPayload(p) if p.channel == crate::content_identity::CHANNEL => {
@@ -2325,6 +2499,24 @@ fn configure(
             }
             cfg::Clientbound::CustomPayload(p) if p.channel == crate::datapack_net::CHANNEL => {
                 datapacks.accept_chunk(&p.data).map_err(Reason::plain)?;
+            }
+            cfg::Clientbound::CustomPayload(p)
+                if p.channel == crate::custom_registry_net::CHANNEL =>
+            {
+                custom_registries
+                    .accept_chunk(&p.data)
+                    .map_err(Reason::plain)?;
+            }
+            cfg::Clientbound::CustomPayload(p)
+                if p.channel == crate::data_map_net::KNOWN_CHANNEL =>
+            {
+                let data =
+                    crate::data_map_net::handle_known_data_maps(&p.data, &inventory.data_maps)
+                        .map_err(Reason::plain)?;
+                reply(cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                    channel: crate::data_map_net::KNOWN_REPLY_CHANNEL.into(),
+                    data,
+                }))?;
             }
             cfg::Clientbound::CustomPayload(p) => {
                 let Some(p) = receive_application(
@@ -2462,12 +2654,13 @@ fn configure(
                     configuring: configuring.clone(),
                     play,
                     datapacks,
+                    custom_registries,
                     content_verified,
                     menu_extra_revision,
                     resume,
                 })))
                 .map_err(|error| Reason::plain(error.to_string()))?;
-                let (registries, datapacks) = match ready.recv() {
+                let (registries, datapacks, custom_registries) = match ready.recv() {
                     Ok(result) => result?,
                     Err(_) => {
                         if let Some(reason) = config.take_packet_error() {
@@ -2479,7 +2672,7 @@ fn configure(
                 if let Some(features) = features {
                     let _ = send.send_wait(Event::Features(features));
                 }
-                return Ok((registries, datapacks));
+                return Ok((registries, datapacks, custom_registries));
             }
             _ => {}
         }
@@ -2655,19 +2848,7 @@ fn json_text_with<'a>(v: &serde_json::Value, lookup: impl Fn(&str) -> Option<&'a
     walk(v, &lookup)
 }
 
-/// The language a session resolves server-sent components with: the selected
-/// one as `lang` loaded it (`en_us` under it, packs included, without mod
-/// run-time overrides so clearing a mod falls back to the packs' values). A
-/// process with no language set (a dedicated server's log) reads en_us.json.
-pub fn load_language(resources: &std::path::Path) -> Language {
-    if let Some(lang) = crate::lang::current() {
-        return lang.pack_map();
-    }
-    // No language screen ran (a dedicated server's log): en_us, with
-    // Sunrise's own strings included — the net thread resolves keys with
-    // this map (`Reason::keyed`).
-    sunrise_client_core::lang::Language::load(&[&resources.to_path_buf()], "en_us").pack_map()
-}
+pub use sunrise_sim::lang_load::load_language;
 
 /// Ask a server for its status (ServerStatusPinger): MOTD, players and the
 /// round trip time in milliseconds.
@@ -2859,6 +3040,7 @@ mod tests {
                             &Cookies::default(),
                             &data,
                             &crate::raw_payloads::Transport::empty(),
+                            &LocalInventory::default(),
                         )
                     },
                     |_| {},
@@ -2911,7 +3093,7 @@ mod tests {
         use sunrise_protocol::payload_negotiation::{CHANNEL, Control};
         for server_asks in [false, true] {
             let (root, data) = empty_item_data(&format!("mod-client-{server_asks}"));
-            let sent = crate::raw_payloads::test_support::with_client(|transport| {
+            let sent = client_payload_test_support::with_client(|transport| {
                 assert!(transport.local.has_mod_declarations());
                 let (client, server) = sunrise_protocol::connection::Pipe::pair();
                 let (mut reader, writer) = Connection::local(client).split();
@@ -2931,6 +3113,7 @@ mod tests {
                                 &Cookies::default(),
                                 &data,
                                 &transport,
+                                &LocalInventory::default(),
                             )
                         },
                         |_| {},
@@ -2991,7 +3174,7 @@ mod tests {
                     manifest
                         .entries()
                         .iter()
-                        .any(|e| e.id() == crate::raw_payloads::test_support::CHANNEL),
+                        .any(|e| e.id() == client_payload_test_support::CHANNEL),
                     "the Offer lists the mod's channel"
                 );
             } else {
@@ -3324,6 +3507,7 @@ mod tests {
                             &Cookies::default(),
                             &data,
                             &crate::raw_payloads::Transport::empty(),
+                            &LocalInventory::default(),
                         )
                     },
                     |_| {},
@@ -3471,8 +3655,7 @@ mod tests {
             );
         }
 
-        // Connection opened with an active override captures the pack-only map, uses the live
-        // overlay while present, and restores the pack value once cleared.
+        // A session opened during an override still captures the pack-only fallback.
         {
             let _isolated = lang::isolate_publication(ClientLanguage::of(
                 "en_us",
@@ -3660,6 +3843,7 @@ mod tests {
                 Arc::new(Language::new()),
                 Arc::clone(&data),
                 Arc::default(),
+                LocalInventory::default(),
             );
             let (stream, _) = listener.accept().unwrap();
             stream
@@ -3897,6 +4081,7 @@ mod tests {
                 &crate::raw_payloads::Transport::empty(),
                 &Arc::default(),
                 &Arc::default(),
+                &LocalInventory::default(),
             ));
         });
         let ended = result
@@ -3960,6 +4145,7 @@ mod tests {
                         &Cookies::default(),
                         &data,
                         &crate::raw_payloads::Transport::empty(),
+                        &LocalInventory::default(),
                     )
                 },
                 |_| {},
@@ -4033,6 +4219,7 @@ mod tests {
                     &Cookies::default(),
                     &data,
                     &crate::raw_payloads::Transport::empty(),
+                    &LocalInventory::default(),
                 )
             },
             |event| {
@@ -4101,6 +4288,7 @@ mod tests {
                     &Cookies::default(),
                     &data,
                     &crate::raw_payloads::Transport::empty(),
+                    &LocalInventory::default(),
                 ),
                 |event| effects.push(event)
             )
@@ -4216,6 +4404,7 @@ mod tests {
                         &Cookies::default(),
                         &resources,
                         &crate::raw_payloads::Transport::empty(),
+                        &LocalInventory::default(),
                     )
                 });
                 // The configuration actor resolves codecs on the same thread that installed
@@ -4231,7 +4420,7 @@ mod tests {
                     panic!("expected the configuration finish task");
                 };
                 change.acknowledge();
-                let (registries, _) = worker.join().unwrap().unwrap();
+                let (registries, _, _) = worker.join().unwrap().unwrap();
                 assert_eq!(registries.consume_effect_id("effect_test:charge"), Some(0));
                 assert_eq!(
                     registries.consume_effect_id("minecraft:apply_effects"),
@@ -4387,6 +4576,7 @@ mod tests {
                     &Cookies::default(),
                     &resources,
                     &crate::raw_payloads::Transport::empty(),
+                    &LocalInventory::default(),
                 )
             },
             |_| {},
@@ -4424,6 +4614,7 @@ mod tests {
                         &Cookies::default(),
                         &data,
                         &crate::raw_payloads::Transport::empty(),
+                        &LocalInventory::default(),
                     )
                 },
                 |_| {},
@@ -4453,7 +4644,7 @@ mod tests {
         let revision = thread
             .join()
             .unwrap()
-            .map(|(registries, _)| registries.menu_extra_revision)
+            .map(|(registries, _, _)| registries.menu_extra_revision)
             .unwrap_or(0);
         drop(writer);
         std::fs::remove_dir_all(root).unwrap();
@@ -4491,6 +4682,7 @@ mod tests {
                         &Cookies::default(),
                         &data,
                         &crate::raw_payloads::Transport::empty(),
+                        &LocalInventory::default(),
                     )
                 },
                 |_| {},
@@ -4627,6 +4819,7 @@ mod tests {
                 &crate::raw_payloads::Transport::empty(),
                 &thread_pings,
                 &Arc::default(),
+                &LocalInventory::default(),
             )
         });
         let mut server = Connection::local(server);
@@ -4721,6 +4914,7 @@ mod tests {
                 &crate::raw_payloads::Transport::empty(),
                 &Arc::default(),
                 &Arc::default(),
+                &LocalInventory::default(),
             );
             report_connection_end(result, &writer, &send, true);
         });
@@ -5204,6 +5398,7 @@ mod tests {
                 &crate::raw_payloads::Transport::empty(),
                 &Arc::default(),
                 &Arc::default(),
+                &LocalInventory::default(),
             )
         });
         let mut server = Connection::local(server);
@@ -5346,6 +5541,7 @@ mod tests {
                 &crate::raw_payloads::Transport::empty(),
                 &Arc::default(),
                 &Arc::default(),
+                &LocalInventory::default(),
             )
         });
         let tick_end = play::Serverbound::ClientTickEnd(Empty);
@@ -5504,6 +5700,7 @@ mod tests {
                 &crate::raw_payloads::Transport::empty(),
                 &Arc::default(),
                 &Arc::default(),
+                &LocalInventory::default(),
             )
         });
 
@@ -5731,6 +5928,7 @@ mod tests {
                 Arc::new(lang),
                 Arc::clone(&data),
                 Arc::default(),
+                LocalInventory::default(),
             );
             let (reason, _credit) = loop {
                 let (event, credit) = session
@@ -5776,7 +5974,7 @@ mod tests {
         fn status(&self) -> RecorderStatus {
             RecorderStatus {
                 active: true,
-                path: PathBuf::from("test.mcpr"),
+                path: PathBuf::from("packets.log"),
                 elapsed: Duration::ZERO,
                 packet_count: self.0.lock().unwrap().len() as u64,
                 bytes_written: 0,
@@ -5784,7 +5982,7 @@ mod tests {
             }
         }
         fn stop(self: Box<Self>) -> std::io::Result<PathBuf> {
-            Ok(PathBuf::from("test.mcpr"))
+            Ok(PathBuf::from("packets.log"))
         }
     }
     impl TestRecorder {
@@ -5799,7 +5997,7 @@ mod tests {
 
     #[test]
     fn session_recorder_gets_the_play_packets_the_network_thread_receives() {
-        let (root, data) = empty_item_data("studio_recording");
+        let (root, data) = empty_item_data("packet_recording");
         let (client, server) = sunrise_protocol::connection::Pipe::pair();
         let (mut reader, writer) = Connection::local(client).split();
         let (send, events) = event_channel();
@@ -5811,7 +6009,7 @@ mod tests {
             configuring: Arc::new(AtomicBool::new(false)),
             thread: None,
             address: "local".into(),
-            name: "StudioTester".into(),
+            name: "PacketTester".into(),
             counters: Arc::new(Mutex::new(None)),
             cookies: Cookies::default(),
             debug: false,
@@ -5845,6 +6043,7 @@ mod tests {
                 &crate::raw_payloads::Transport::empty(),
                 &Arc::default(),
                 &Arc::default(),
+                &LocalInventory::default(),
             )
         });
 
@@ -5867,7 +6066,7 @@ mod tests {
 
         assert_eq!(
             session.stop_recording().unwrap().unwrap(),
-            PathBuf::from("test.mcpr")
+            PathBuf::from("packets.log")
         );
         assert!(!session.is_recording());
         // The recorder is handed both; what a recording keeps is the recorder's choice.
@@ -5879,7 +6078,7 @@ mod tests {
     fn session_recorder_gets_the_packets_the_client_makes() {
         use sunrise_protocol::entity_data::{Value, serializer};
 
-        let session = Session::replay("StudioTester");
+        let session = Session::replay("PacketTester");
         session.record_clientbound(&play::Clientbound::SwingAnimation(play::SwingAnimation {
             id: 1,
             hand: 0,
@@ -6080,6 +6279,7 @@ mod tests {
                 &crate::raw_payloads::Transport::empty(),
                 &Arc::default(),
                 &Arc::default(),
+                &LocalInventory::default(),
             );
             let _ = done_tx.send(result);
         });
@@ -6389,7 +6589,7 @@ mod tests {
         let mut waypoint_extra = play::Clientbound::TrackedWaypoint(play::TrackedWaypoint {
             operation: 1,
             id: play::WaypointId::Uuid(1),
-            style: "minecraft:default".into(),
+            style: sunrise_core::identifier::Identifier::parse("minecraft:default").unwrap(),
             color: None,
             target: play::WaypointTarget::Empty,
         })
@@ -6554,6 +6754,7 @@ mod tests {
                                     &Cookies::default(),
                                     &data,
                                     &crate::raw_payloads::Transport::empty(),
+                                    &LocalInventory::default(),
                                 )
                             },
                             |_| {},
@@ -6615,6 +6816,7 @@ mod tests {
                                 &Cookies::default(),
                                 &data,
                                 &crate::raw_payloads::Transport::empty(),
+                                &LocalInventory::default(),
                             )
                         },
                         |_| {},

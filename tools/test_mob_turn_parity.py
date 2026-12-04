@@ -6,7 +6,7 @@ of motions, pitches and (for the fox) its jumping flag; DragonSittingScanningPha
 with its scan's player at a set of places, from a set of yaws, yRotA values and head positions;
 and Entity.lookAt(FEET) to a set of offsets, including straight up and down and the eye itself.
 Recorded witnesses and meta.json are written into .local/witness/<version>/mob_turn/ (gitignored).
-Sunrise runs the production fox Pounce and dolphin Jump goal ticks (sunrise-client-lib), and the
+Sunrise runs the production fox Pounce and dolphin Jump goal ticks (sunrise-sim), and the
 dragon's scanning turn and the client's look-at rotation (sunrise-parity-fixtures) against that
 directory through SUNRISE_MOB_TURN_WITNESS_DIR. Every case is a fresh observation on both sides,
 and each of the four outputs must be complete.
@@ -30,8 +30,8 @@ LIB_TESTS = [
     'mobs::dolphin::jump_turn_tests::the_jump_turn_matches_the_pinned_oracle',
 ]
 CLIENT_TESTS = [
-    'game::dragon::tests::the_scanning_turn_matches_the_pinned_oracle',
-    'game::remote::tests::client_read_tests::look_at_matches_the_pinned_oracle',
+    'game::server_side::dragon::tests::the_scanning_turn_matches_the_pinned_oracle',
+    'cut_layout::game::remote::tests::client_read_tests::look_at_matches_the_pinned_oracle',
 ]
 
 
@@ -119,11 +119,11 @@ def main():
                lab.ROOT / 'tools/integration_env.py', lab.ROOT / 'Cargo.toml', lab.ROOT / 'Cargo.lock',
                lab.ROOT / 'crates/sunrise-core/src/geometry/trig.rs',
                lab.ROOT / 'crates/sunrise-core/src/jmath.rs',
-               lab.ROOT / 'crates/sunrise-client/src/mobs/fox.rs',
-               lab.ROOT / 'crates/sunrise-client/src/mobs/dolphin.rs',
-               lab.ROOT / 'crates/sunrise-client/src/game/mobs/dragon.rs',
-               lab.ROOT / 'crates/sunrise-client/src/game/network/remote/mod.rs',
-               lab.ROOT / 'crates/sunrise-client/src/game/network/remote/client_read_tests.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/mobs/fox.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/mobs/dolphin.rs',
+               lab.ROOT / 'crates/sunrise-gameplay/src/game/mobs/dragon.rs',
+               lab.ROOT / 'crates/sunrise-gameplay-common/src/game/network/remote/mod.rs',
+               lab.ROOT / 'crates/sunrise-client/src/cut_layout/game/network/remote/client_read_tests.rs',
                parity_data, block_update_oracle]
     hashes = base.source_hashes(sources)
     with tempfile.TemporaryDirectory(prefix='sunrise-mob-turn-') as scratch:
@@ -135,16 +135,11 @@ def main():
         )
         env.setdefault('CARGO_BUILD_JOBS', '1')
         env.setdefault('RUST_TEST_THREADS', '2')
-        harness.run_logged(['cargo', 'test', '--locked', '-p', 'sunrise-client-lib', '--lib',
-                            '--', '--ignored', '--exact', *LIB_TESTS], build, 'rust-lib', env=env)
-        lib_log = (build / 'rust-lib.log').read_text(encoding='utf-8')
-        if f'{len(LIB_TESTS)} passed; 0 failed' not in lib_log:
-            raise SystemExit(f'expected {len(LIB_TESTS)} passed; 0 failed in {build / "rust-lib.log"}')
-        harness.run_logged([lab.parity_fixtures(), '--ignored', '--exact', *CLIENT_TESTS],
-                           build, 'rust-game', env=env)
-        game_log = (build / 'rust-game.log').read_text(encoding='utf-8')
-        if f'{len(CLIENT_TESTS)} passed; 0 failed' not in game_log:
-            raise SystemExit(f'expected {len(CLIENT_TESTS)} passed; 0 failed in {build / "rust-game.log"}')
+        harness.run_tests(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib',
+                            '--', '--ignored', '--exact', *LIB_TESTS], build, 'rust-lib', env=env,
+                           outputs=[rust / 'fox.txt', rust / 'dolphin.txt'])
+        harness.run_tests([lab.parity_fixtures(), '--ignored', '--exact', *CLIENT_TESTS],
+                           build, 'rust-game', env=env, outputs=[rust / 'dragon.txt', rust / 'look_at.txt'])
     matched = {}
     for name, lines in OUTPUTS.items():
         matched[name] = harness.compare(witness_dir / name, rust / name, lines)

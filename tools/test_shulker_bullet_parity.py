@@ -192,9 +192,9 @@ def main():
         'rust-shulker-bullet-parity', 'VanillaShulkerBulletOracle', 'shulker_bullet_probe', make_input,
         'The real 26.3 ShulkerBullet(level, shulker, target, axis) constructor, Level.loadedAndEntityCanStandOn, '
         'and ShulkerBullet.tick rotation via ProjectileUtil.rotateTowardsMovement(this, 0.5F) including Breeze deflection.',
-        sources=[lab.ROOT / 'crates/sunrise-client/src/mobs/shulker.rs',
-                 lab.ROOT / 'crates/sunrise-client/src/projectiles.rs',
-                 lab.ROOT / 'crates/sunrise-client-render/src/collisions.rs',
+        sources=[lab.ROOT / 'crates/sunrise-sim/src/mobs/shulker.rs',
+                 lab.ROOT / 'crates/sunrise-sim/src/projectiles.rs',
+                 lab.ROOT / 'crates/sunrise-level/src/collisions.rs',
                  lab.ROOT / 'crates/sunrise-world/src/block_collision.rs',
                  lab.ROOT / 'crates/sunrise-world/src/collision_context.rs',
                  lab.ROOT / 'mods/sunrise/src/test/java/dev/sunriselab/parity/VanillaBlockUpdateOracle.java',
@@ -216,16 +216,10 @@ def main():
         args.witness, lock, jars, input_path, turn_rows, turn_results,
         'python3 tools/test_shulker_bullet_parity.py',
     )
-    log_path = build / 'turn-witness-test.log'
-    with log_path.open('w', encoding='utf-8') as log:
-        result = subprocess.run(
-            ['cargo', 'test', '--locked', '-p', 'sunrise-client-lib', '--lib',
-             '--', '--ignored', '--exact', TURN_WITNESS_TEST],
-            cwd=lab.ROOT, timeout=3600, stdout=log, stderr=subprocess.STDOUT,
-            env={**os.environ, 'SUNRISE_SHULKER_BULLET_TURN_WITNESS': str(args.witness.resolve())},
-        )
-    if result.returncode != 0 or '1 passed; 0 failed' not in log_path.read_text(encoding='utf-8'):
-        raise SystemExit(f'{TURN_WITNESS_TEST} failed against the recorded witness; see {log_path}')
+    harness.run_tests(
+        ['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib', '--', '--ignored', '--exact', TURN_WITNESS_TEST],
+        build, 'turn-witness-test', timeout=3600,
+        env={**os.environ, 'SUNRISE_SHULKER_BULLET_TURN_WITNESS': str(args.witness.resolve())})
     print(f'Shulker bullet turn witness test passed ({len(turn_rows)} cases against {args.witness})', flush=True)
 
 

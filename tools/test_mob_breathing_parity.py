@@ -37,11 +37,11 @@ def main():
     sources = [Path(__file__), oracle, lab.ROOT / 'tools/lab.py',
                lab.ROOT / 'tools/oracle_harness.py', lab.ROOT / 'tools/test_rust_parity.py',
                lab.ROOT / 'tools/integration_env.py', lab.ROOT / 'Cargo.toml', lab.ROOT / 'Cargo.lock',
-               lab.ROOT / 'crates/sunrise-client/src/mobs.rs',
-               lab.ROOT / 'crates/sunrise-client/src/breathing.rs',
-               lab.ROOT / 'crates/sunrise-client/src/mobs/ai.rs',
-               lab.ROOT / 'crates/sunrise-client/src/mobs/living.rs',
-               lab.ROOT / 'crates/sunrise-client/src/mobs/world.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/mobs.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/breathing.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/mobs/ai.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/mobs/living.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/mobs/world.rs',
                java_root / 'dev/sunriselab/parity/ParityData.java',
                java_root / 'dev/sunriselab/parity/VanillaBlockUpdateOracle.java']
     hashes = base.source_hashes(sources)
@@ -61,9 +61,10 @@ def main():
                    SUNRISE_MOB_BREATHING_OUTPUT=str(build / 'rust.txt'))
         env.setdefault('CARGO_BUILD_JOBS', '1')
         env.setdefault('RUST_TEST_THREADS', '2')
-        harness.run_logged(['cargo', 'test', '--locked', '-p', 'sunrise-client-lib', '--lib',
+        harness.run_tests(['cargo', 'test', '--locked', '-p', 'sunrise-sim', '--lib',
                             'mobs::ai::breathing_effect_tests::breathing_effects_and_bubble_columns_preserve_mob_air',
-                            '--', '--exact', '--ignored'], build, 'rust', env=env)
+                            '--', '--exact', '--ignored'], build, 'rust', env=env,
+                           outputs=[build / 'rust.txt'])
     matched = harness.compare(build / 'server.txt', build / 'rust.txt', 280)
     base.ensure_sources_unchanged(sources, hashes)
     lab.write_json(report, dict(schema=1, minecraft=lock['minecraft']['version'],

@@ -3,7 +3,7 @@
 
 use super::{Found, Item, Source, Visit};
 use crate::source::unraw;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use syn::{Attribute, ItemUse, UseTree, Visibility};
 
@@ -40,6 +40,15 @@ pub(super) struct Imported {
     /// Whether the name is bound in the type namespace, where a module is: `None` when the source
     /// alone can't tell (an external crate, a glob or a cfg-gated declaration).
     pub(super) types: Option<bool>,
+<<<<<<< 48ae2be03d6
+=======
+    /// The same for the value namespace, where a function is.
+    pub(super) values: Option<bool>,
+    /// Whether the path starts at a name the module itself binds, so that from a module inside it
+    /// the path starts with `super::`. A relative `self` or `super` path does too; an external
+    /// crate, `crate` and a leading `::` do not.
+    pub(super) local: bool,
+>>>>>>> 40574922ba3
 }
 
 /// The names `item`, written in `module`, binds one by one: a mirror module decides for each of
@@ -57,11 +66,46 @@ pub(super) fn imported(source: &mut Source, module: &str, item: &ItemUse) -> Vec
     leaves
         .into_iter()
         .map(|(name, path)| {
+<<<<<<< 48ae2be03d6
             let types = walk
                 .path(module, &path, Namespace::Type)
                 .ok()
                 .map(|binding| binding.is_some());
             Imported { name, path, types }
+=======
+            // A leading `::` names an external crate, which the source alone can't read.
+            let import = Import {
+                path,
+                external: item.leading_colon.is_some(),
+                conditional: false,
+                limit: None,
+            };
+            let mut lookup = |space| {
+                walk.import_path(module, &import, space)
+                    .ok()
+                    .map(|binding| binding.is_some())
+            };
+            let (types, values) = (lookup(Namespace::Type), lookup(Namespace::Value));
+            let path = import.path;
+            let local = item.leading_colon.is_none()
+                && path.first().is_some_and(|head| {
+                    !matches!(head.as_str(), "crate" | "self" | "super")
+                        && (walk.scope(module).is_some_and(|scope| {
+                            scope.items[Namespace::Type as usize].contains_key(head)
+                                || scope.imports.contains_key(head)
+                        }) || matches!(
+                            walk.binding(module, head, Namespace::Type),
+                            Ok(Some(_))
+                        ))
+                });
+            Imported {
+                name,
+                path,
+                types,
+                values,
+                local,
+            }
+>>>>>>> 40574922ba3
         })
         .collect()
 }
@@ -96,6 +140,29 @@ enum Blocked {
     Import(String),
     // The mirror cannot re-export a non-public crate-root function.
     RootFunction(String),
+}
+
+/// A lower crate's unlisted modules may carry imports the mirror cannot access.
+pub(super) struct Narrowing<'a> {
+    /// The names the copies and the rows' helpers use: the imports a mirror keeps.
+    pub(super) used: &'a BTreeSet<String>,
+    /// Linked externs can supply traits a copy uses through method syntax.
+    linked: &'a BTreeSet<String>,
+}
+
+impl<'a> Narrowing<'a> {
+    pub(super) fn new(used: &'a BTreeSet<String>, linked: &'a BTreeSet<String>) -> Self {
+        Self { used, linked }
+    }
+
+    /// The patch crate's extern prelude includes the linked crates, std and core.
+    pub(super) fn resolves(&self, root: &syn::Ident) -> bool {
+        root == "std" || root == "core" || self.linked.contains(&root.to_string())
+    }
+}
+
+pub(super) fn preserve_owner_features(layout: crate::source::SourceLayout, module: &str) -> bool {
+    !layout.owns(module)
 }
 
 fn within(module: &str, ancestor: &str) -> bool {

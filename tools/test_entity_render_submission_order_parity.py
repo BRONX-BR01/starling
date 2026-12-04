@@ -34,13 +34,13 @@ def main():
     oracle = "VanillaEntityDrawOrderOracle"
     classes, dependencies, _ = oracle_harness.compile_oracle(
         build, oracle, {"client": client}, libraries, lock["minecraft"]["java_major"])
-    scene = lab.ROOT / "crates/sunrise-client/src/game/modding/entity-draw-order.txt"
+    scene = lab.ROOT / "crates/sunrise-client-gameplay/src/game/modding/entity-draw-order.txt"
     oracle_harness.java_run(build, classes, dependencies, oracle, [scene], "vanilla")
     env = lab.game_env(
         SUNRISE_TEST_RESOURCES=os.environ.get("SUNRISE_TEST_RESOURCES", lab.RESOURCES),
         CARGO_TARGET_DIR=lab.LOCAL / "parity-target",
     )
-    oracle_harness.run_logged(
+    oracle_harness.run_tests(
         [lab.parity_fixtures(),
          "entity_draw_order_after_client_packets", "--ignored", "--nocapture"],
         build, "rust", env=env, timeout=2400)

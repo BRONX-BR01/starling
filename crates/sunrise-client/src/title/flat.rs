@@ -15,11 +15,8 @@ use std::{
     path::Path,
 };
 use sunrise_assets::item_model::{DisplayContext, ItemEnv};
-use sunrise_core::nbt::Tag;
 use sunrise_world::worldgen::overrides::{FLAT_PRESET_TAGS, FLAT_PRESETS, WorldgenOverrides};
 
-/// DimensionType.Y_SIZE: the most blocks a flat generator takes.
-const Y_SIZE: i32 = 4064;
 /// The list's row width (ObjectSelectionList.getRowWidth).
 const ROW_WIDTH: f32 = 220.0;
 /// The header row above the layers.
@@ -28,6 +25,7 @@ const HEADER: f32 = 14.0;
 const LAYER_ROW: f32 = 20.0;
 const PRESET_ROW: f32 = 24.0;
 
+<<<<<<< 48ae2be03d6
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FlatLayer {
     /// A block id such as `minecraft:dirt`.
@@ -227,6 +225,9 @@ fn namespaced(id: &str) -> String {
         format!("minecraft:{id}")
     }
 }
+=======
+pub use sunrise_sim::world_options::{FlatLayer, FlatSettings};
+>>>>>>> 40574922ba3
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Page {
@@ -500,11 +501,11 @@ pub(super) fn buttons(w: f32, h: f32, state: &State) -> Vec<Button> {
         y,
         w,
         label: lang::get_or(key, fallback),
+        text: Some(Text::translate(key, &[])),
         enabled,
         id,
         icon: None,
         trailing: None,
-        action: None,
     };
     match state.page {
         Page::Layers => {
@@ -528,10 +529,8 @@ pub(super) fn buttons(w: f32, h: f32, state: &State) -> Vec<Button> {
                     true,
                     71,
                 ),
-                b(x, h - 28.0, 150.0, "gui.done", "Done", true, 72)
-                    .does(crate::widgets::Action::Done),
-                b(x + 158.0, h - 28.0, 150.0, "gui.cancel", "Cancel", true, 73)
-                    .does(crate::widgets::Action::Cancel),
+                b(x, h - 28.0, 150.0, "gui.done", "Done", true, 72),
+                b(x + 158.0, h - 28.0, 150.0, "gui.cancel", "Cancel", true, 73),
             ]
         }
         Page::Presets => vec![
@@ -552,8 +551,7 @@ pub(super) fn buttons(w: f32, h: f32, state: &State) -> Vec<Button> {
                 "Cancel",
                 true,
                 75,
-            )
-            .does(crate::widgets::Action::Cancel),
+            ),
         ],
     }
 }

@@ -12,23 +12,26 @@ use crate::{
     world::World,
 };
 use glam::{DVec3, Quat, Vec3 as FVec3};
+use mod_api::__private::ParticleProviderFactory;
+use mod_api::{ParticleBlend, ParticleKey};
+use std::{
+    array,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use sunrise_assets::resource_source::ResourceSource;
 use sunrise_core::{
     geometry::{Aabb, Vec3, trig},
     jmath,
     random::{LegacyRandom, RandomSource},
 };
-use sunrise_world::block_collision::BlockCollisionRegistry;
-mod options;
-use mod_api::{__private::ParticleProviderFactory, ParticleBlend, ParticleKey};
-pub use options::ParticleOptions;
-use std::{
-    array,
-    collections::{HashMap, HashSet},
-    sync::Arc,
+pub use sunrise_level::particle_options::{
+    Burst, ParticleOptions, around_self, entity_event_burst, item_use_particles,
 };
+pub use sunrise_level::potent_sulfur_level::SulfurLevel;
+use sunrise_world::block_collision::BlockCollisionRegistry;
 
-pub use sunrise_client_core::particle_type::ParticleType;
+pub use sunrise_game_data::particle_type::ParticleType;
 pub use sunrise_items::firework::{DYE_FIREWORK_COLORS, FireworkExplosion, FireworkShape};
 mod collide;
 mod explosions;
@@ -343,115 +346,6 @@ pub fn breaking_position(
     Some(p)
 }
 
-/// A burst of particles about an entity's box (`around_self`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Burst {
-    pub count: u32,
-    /// Scale of the Gaussian speeds; `None` spawns them at rest without drawing any.
-    pub speed: Option<f64>,
-    /// Added to `getRandomY()`.
-    pub y: f64,
-}
-impl Burst {
-    /// `AbstractVillager.addParticlesAroundSelf`.
-    pub const VILLAGER: Self = Self {
-        count: 5,
-        speed: Some(0.02),
-        y: 1.0,
-    };
-    /// `TamableAnimal`/`AbstractHorse.spawnTamingParticles`,
-    /// `Ocelot.spawnTrustingParticles`, `Animal`'s entity event 18.
-    pub const TAMING: Self = Self {
-        count: 7,
-        speed: Some(0.02),
-        y: 0.5,
-    };
-    /// `Allay`'s entity event 18: three `spawnHeartParticle`.
-    pub const ALLAY: Self = Self {
-        count: 3,
-        speed: Some(0.02),
-        y: 0.5,
-    };
-    /// `Dolphin.addParticlesAroundSelf`.
-    pub const DOLPHIN: Self = Self {
-        count: 7,
-        speed: Some(0.01),
-        y: 0.2,
-    };
-    /// `AbstractHorse.handleEating`'s growth particle.
-    pub const HORSE_EATING: Self = Self {
-        count: 1,
-        speed: None,
-        y: 0.5,
-    };
-}
-/// The particle bursts entity events show on the client: the particle and
-/// burst of `handleEntityEvent(event)` for the entity type `entity`.
-pub fn entity_event_burst(entity: &str, event: u8) -> Option<(&'static str, Burst)> {
-    let entity = entity.strip_prefix("minecraft:").unwrap_or(entity);
-    let tamable = matches!(
-        entity,
-        "wolf" | "cat" | "parrot" | "nautilus" | "zombie_nautilus"
-    );
-    let horse = matches!(
-        entity,
-        "horse"
-            | "donkey"
-            | "mule"
-            | "llama"
-            | "trader_llama"
-            | "camel"
-            | "camel_husk"
-            | "skeleton_horse"
-            | "zombie_horse"
-    );
-    Some(match (entity, event) {
-        ("villager", 12) => ("heart", Burst::VILLAGER),
-        ("villager", 13) => ("angry_villager", Burst::VILLAGER),
-        ("villager", 14) => ("happy_villager", Burst::VILLAGER),
-        ("villager", 42) => ("splash", Burst::VILLAGER),
-        ("allay", 18) => ("heart", Burst::ALLAY),
-        ("dolphin", 38) => ("happy_villager", Burst::DOLPHIN),
-        ("ocelot", 41) => ("heart", Burst::TAMING),
-        ("ocelot", 40) => ("smoke", Burst::TAMING),
-        (_, 7) if tamable || horse => ("heart", Burst::TAMING),
-        (_, 6) if tamable || horse => ("smoke", Burst::TAMING),
-        (_, 18) if !matches!(entity, "villager" | "allay") => ("heart", Burst::TAMING),
-        _ => return None,
-    })
-}
-
-/// Particles about an entity's box, as `AbstractVillager.addParticlesAroundSelf`,
-/// `Animal`'s love hearts (entity event 18), `TamableAnimal` and
-/// `AbstractHorse.spawnTamingParticles`, `Ocelot.spawnTrustingParticles`,
-/// `Allay`'s hearts and `Dolphin.addParticlesAroundSelf` place them: `count`
-/// times three Gaussian speeds scaled by `speed` (none drawn without one), then
-/// `getRandomX(1.0)`, `getRandomY() + y` and `getRandomZ(1.0)`.
-pub fn around_self(
-    random: &mut impl RandomSource,
-    feet: [f64; 3],
-    width: f64,
-    height: f64,
-    burst: Burst,
-    mut emit: impl FnMut([f64; 3], [f64; 3]),
-) {
-    for _ in 0..burst.count {
-        let v = burst.speed.map_or([0.0; 3], |s| {
-            [
-                random.next_gaussian() * s,
-                random.next_gaussian() * s,
-                random.next_gaussian() * s,
-            ]
-        });
-        let p = [
-            feet[0] + width * ((2.0 * random.next_double() - 1.0) * 1.0),
-            feet[1] + height * random.next_double() + burst.y,
-            feet[2] + width * ((2.0 * random.next_double() - 1.0) * 1.0),
-        ];
-        emit(p, v);
-    }
-}
-
 /// `LivingEntity.handleEntityEvent(46)`: 128 `ParticleTypes.PORTAL` samples
 /// from the entity's old position (`xo`, `yo`, `zo`) to its current one,
 /// spread across the bounding box (`getBbWidth() * 2` on x and z, `getBbHeight`
@@ -498,38 +392,6 @@ pub fn destroy_positions(
                 }
             }
         }
-    }
-}
-
-/// `LivingEntity.spawnItemParticles(stack, count)` (eating, drinking, an item
-/// breaking): `count` crumbs in front of the eyes, thrown up and forwards,
-/// both turned by the pitch and yaw in degrees.
-pub fn item_use_particles(
-    random: &mut impl RandomSource,
-    pitch: f32,
-    yaw: f32,
-    position: [f64; 3],
-    eye_y: f64,
-    count: u32,
-    mut emit: impl FnMut([f64; 3], [f64; 3]),
-) {
-    let (x_rot, y_rot) = (-pitch * trig::DEG_TO_RAD, -yaw * trig::DEG_TO_RAD);
-    for _ in 0..count {
-        let d = Vec3::new(
-            (f64::from(random.next_float()) - 0.5) * 0.1,
-            f64::from(random.next_float()) * 0.1 + 0.1,
-            0.0,
-        )
-        .rotate_x(x_rot)
-        .rotate_y(y_rot);
-        let y = f64::from(-random.next_float()) * 0.6 - 0.3;
-        let p = Vec3::new((f64::from(random.next_float()) - 0.5) * 0.3, y, 0.6)
-            .rotate_x(x_rot)
-            .rotate_y(y_rot);
-        emit(
-            [p.x + position[0], p.y + eye_y, p.z + position[2]],
-            [d.x, d.y + 0.05, d.z],
-        );
     }
 }
 
@@ -1006,22 +868,11 @@ impl<'a> ParticleLevel<'a> {
     }
 
     pub(crate) fn block_at(p: [f64; 3]) -> [i32; 3] {
-        [
-            p[0].floor() as i32,
-            p[1].floor() as i32,
-            p[2].floor() as i32,
-        ]
+        sunrise_level::potent_sulfur_level::SulfurLevel::block_at(p)
     }
     #[inline]
     pub(crate) fn chunk(&self, cx: i32, cz: i32) -> Option<&'a crate::chunk::Chunk> {
-        match self.cached_chunk.get() {
-            Some(((ccx, ccz), c)) if ccx == cx && ccz == cz => c,
-            _ => {
-                let c = self.world.chunks.get(&(cx, cz)).map(|c| c.as_ref());
-                self.cached_chunk.set(Some(((cx, cz), c)));
-                c
-            }
-        }
+        sunrise_level::potent_sulfur_level::cached_chunk(self.world, &self.cached_chunk, cx, cz)
     }
     pub fn block(&self, x: i32, y: i32, z: i32) -> sunrise_world::registry::BlockStateId {
         self.chunk(x >> 4, z >> 4)
@@ -1043,8 +894,25 @@ impl<'a> ParticleLevel<'a> {
     }
     /// The fluid at a block and whether it is a source (`FluidState.isSource`).
     pub(crate) fn fluid_source(&self, b: [i32; 3]) -> (Fluid, bool) {
-        let s = self.facts.get(self.block(b[0], b[1], b[2]));
-        (s.fluid, s.fluid_level == 8 && !s.fluid_falling)
+        sunrise_level::potent_sulfur_level::fluid_source_of(
+            self.facts,
+            self.block(b[0], b[1], b[2]),
+        )
+    }
+    #[inline]
+    pub fn with_sulfur_level<R>(
+        &self,
+        f: impl FnOnce(&sunrise_level::potent_sulfur_level::SulfurLevel<'a>) -> R,
+    ) -> R {
+        let view = sunrise_level::potent_sulfur_level::SulfurLevel {
+            world: self.world,
+            facts: self.facts,
+            collision: self.collision,
+            cached_chunk: std::cell::Cell::new(self.cached_chunk.get()),
+        };
+        let out = f(&view);
+        self.cached_chunk.set(view.cached_chunk.get());
+        out
     }
     /// `getCollisionShape(...).max(Y, x, z)` for cached shapes.
     fn collision_top(&self, b: [i32; 3], fx: f64, fz: f64) -> f64 {
@@ -1103,7 +971,7 @@ pub struct ParticleEngine {
     /// `ParticleEngine.random`, handed to every `ParticleProvider`.
     random: LegacyRandom,
     /// `ClientLevel.random` as particle constructors use it (`level.getRandom()`).
-    level_random: LegacyRandom,
+    level_random: std::cell::RefCell<LegacyRandom>,
     /// `SpellParticle.RANDOM`.
     spell_random: LegacyRandom,
     /// The local player's eye while it looks through a spyglass in first person.
@@ -1292,7 +1160,7 @@ impl ParticleEngine {
             pending: Vec::new(),
             spawned_in_tick: None,
             random: LegacyRandom::new(0x7061_7274),
-            level_random: LegacyRandom::new(0x6c65_7665),
+            level_random: std::cell::RefCell::new(LegacyRandom::new(0x6c65_7665)),
             spell_random: LegacyRandom::new(0x7370_656c),
             scope_eye: None,
             seeds: LegacyRandom::new(0x7365_6564),
@@ -1684,7 +1552,11 @@ impl ParticleEngine {
     }
     /// `ClientLevel.random` as client effects use it (`LevelEventHandler`).
     pub fn level_random(&mut self) -> &mut LegacyRandom {
-        &mut self.level_random
+        self.level_random.get_mut()
+    }
+    /// Draw `ClientLevel.random.nextLong()` from a shared borrow (e.g. `ClientHost::play_local_sound`).
+    pub fn next_level_random_long(&self) -> i64 {
+        self.level_random.borrow_mut().next_long()
     }
     /// `ClientLevel.addParticle`: dropped beyond 32 blocks of the camera unless
     /// the type overrides the limiter, and thinned by the Particles option.
@@ -1831,10 +1703,13 @@ impl ParticleEngine {
     /// always-visible particles as decreased, and decreased drops a third.
     fn calculate_particle_level(&mut self, always_show: bool) -> u8 {
         let mut level = self.particle_level.min(2);
-        if always_show && level == 2 && self.level_random.next_int_bound(10).unwrap_or(0) == 0 {
+        if always_show
+            && level == 2
+            && self.level_random.get_mut().next_int_bound(10).unwrap_or(0) == 0
+        {
             level = 1;
         }
-        if level == 1 && self.level_random.next_int_bound(3).unwrap_or(0) == 0 {
+        if level == 1 && self.level_random.get_mut().next_int_bound(3).unwrap_or(0) == 0 {
             level = 2;
         }
         level
@@ -1853,7 +1728,7 @@ impl ParticleEngine {
         let from = from.map(f64::from);
         let options = ParticleOptions::simple(ParticleType::Portal);
         for _ in 0..128 {
-            let r = &mut self.level_random;
+            let r = self.level_random.get_mut();
             let t = r.next_double();
             let velocity = array::from_fn(|_| f64::from((r.next_float() - 0.5) * 0.2));
             let position = [
@@ -1881,7 +1756,7 @@ impl ParticleEngine {
         let from = from.map(f64::from);
         let options = ParticleOptions::simple(ParticleType::Portal);
         for _ in 0..128 {
-            let r = &mut self.level_random;
+            let r = self.level_random.get_mut();
             let t = r.next_double();
             let velocity = array::from_fn(|_| f64::from((r.next_float() - 0.5) * 0.2));
             // Mth.lerp(t, to, from).
@@ -2035,7 +1910,7 @@ impl ParticleEngine {
     /// `SpellParticle.RANDOM` generators.
     pub fn seed_randoms(&mut self, provider: i64, level: i64, spell: i64) {
         self.random = LegacyRandom::new(provider);
-        self.level_random = LegacyRandom::new(level);
+        *self.level_random.get_mut() = LegacyRandom::new(level);
         self.spell_random = LegacyRandom::new(spell);
     }
     /// Seeds each new particle's own random from `seed` (a screen scene's tick), so the
@@ -2047,7 +1922,7 @@ impl ParticleEngine {
     pub fn next_randoms(&mut self) -> [i64; 3] {
         [
             self.random.next_long(),
-            self.level_random.next_long(),
+            self.level_random.get_mut().next_long(),
             self.spell_random.next_long(),
         ]
     }
@@ -2345,7 +2220,7 @@ impl ParticleEngine {
                         q.friction = 0.725;
                         q.set_color(1.0, 1.0, 1.0);
                         q.velocity[1] = q.velocity[1].abs();
-                        let lifetime_factor = 0.8 + 0.2 * self.level_random.next_float();
+                        let lifetime_factor = 0.8 + 0.2 * self.level_random.get_mut().next_float();
                         q.lifetime = (25.0 * lifetime_factor) as i32;
                     }
                     _ => {}
@@ -2388,7 +2263,7 @@ impl ParticleEngine {
                 q.speed_up_when_y_blocked = true;
                 q.lifetime = plume_height * 5;
                 q.velocity[1] = 0.0;
-                let level = &mut self.level_random;
+                let level = self.level_random.get_mut();
                 let spray = [
                     (level.next_float() - 0.5) * 0.2,
                     (level.next_float() - 0.5) * 0.2,
@@ -2893,7 +2768,7 @@ impl ParticleEngine {
                     T::HappyVillager | T::EggCrack => q.set_color(1.0, 1.0, 1.0),
                     T::Composter => {
                         q.set_color(1.0, 1.0, 1.0);
-                        q.lifetime = 3 + self.level_random.next_int_bound(5).unwrap_or(0);
+                        q.lifetime = 3 + self.level_random.get_mut().next_int_bound(5).unwrap_or(0);
                     }
                     T::Dolphin => {
                         q.set_color(0.3, 0.5, 1.0);
@@ -3510,7 +3385,7 @@ impl ParticleEngine {
                     colors: [0xFF45_AEFE, 0xFFFF_FFFF],
                 };
                 // Mth.randomBetween(level.getRandom(), 3, 5).
-                let s = self.level_random.next_float() * (5.0 - 3.0) + 3.0;
+                let s = self.level_random.get_mut().next_float() * (5.0 - 3.0) + 3.0;
                 q.scale(s);
                 q
             }
@@ -4112,7 +3987,8 @@ impl ParticleEngine {
                 p.base_tick(level);
                 if p.age % 2 == 0 {
                     let source = ParticleLevel::block_at(p.position);
-                    let spawn = pick_random_particle_spawn_point(&mut self.level_random, source);
+                    let spawn =
+                        pick_random_particle_spawn_point(self.level_random.get_mut(), source);
                     if crate::potent_sulfur::can_be_reached_by_noxious_gas(level, source, spawn) {
                         self.spawn_noxious_gas_particle(spawn);
                     }
@@ -6507,7 +6383,7 @@ mod tests {
                 .map(f64::to_bits),
             [0xbfd728b135cb9ef6, 0x402ddd72dc6d0019, 0x3fe0b5775a29f186]
         );
-        assert_eq!(engine.level_random.state(), 99_413_408_083_437);
+        assert_eq!(engine.level_random.get_mut().state(), 99_413_408_083_437);
         assert!(engine.sounds.is_empty());
     }
 
@@ -6531,7 +6407,7 @@ mod tests {
             assert!((-5.0..5.0).contains(&z), "{z}");
         }
         // The same draws as the egg's: only the unpacking differs.
-        assert_eq!(engine.level_random.state(), 99_413_408_083_437);
+        assert_eq!(engine.level_random.get_mut().state(), 99_413_408_083_437);
     }
 
     #[test]
@@ -6554,7 +6430,7 @@ mod tests {
                 engine.particle_level = option;
                 engine.block_teleportation([4, 12, -5], 0x010f1f, [16, 8, 16]);
                 assert_eq!(engine.pending.len(), if distant { 0 } else { count });
-                assert_eq!(engine.level_random.state(), state);
+                assert_eq!(engine.level_random.get_mut().state(), state);
             }
         }
     }
@@ -6671,7 +6547,7 @@ mod tests {
             &HashSet::new(),
         );
         let options = ParticleOptions::vibration(
-            mod_api::client::particles::PositionSource::Block([10, 70, -4]),
+            mod_api::PositionSource::Block([10, 70, -4]),
             [10.5, 70.5, -3.5],
             20,
         );
@@ -6715,7 +6591,7 @@ mod tests {
             &HashSet::new(),
         );
         let options = ParticleOptions::vibration(
-            mod_api::client::particles::PositionSource::Entity {
+            mod_api::PositionSource::Entity {
                 id: 42,
                 y_offset: 1.15,
             },
@@ -6916,10 +6792,10 @@ mod tests {
     fn admitted_particle_moved_out_of_range_is_dropped_without_a_second_roll() {
         let mut engine = hooked_engine(rewrite);
         let portal = ParticleOptions::simple(ParticleType::Portal);
-        let state = engine.level_random.state();
+        let state = engine.level_random.get_mut().state();
         engine.add_admitted_with_level(None, &portal, [0.0; 3], [0.0; 3], false);
         assert_eq!(engine.pending.len(), 0);
-        assert_eq!(engine.level_random.state(), state);
+        assert_eq!(engine.level_random.get_mut().state(), state);
         engine.add_admitted_with_level(None, &portal, [0.0; 3], [0.0; 3], true);
         assert_eq!(engine.pending.len(), 1);
     }

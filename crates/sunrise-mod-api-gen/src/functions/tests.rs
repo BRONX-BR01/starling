@@ -5,6 +5,10 @@ const GAME: &str = r#"use std::fmt;
 pub struct Game<'a> {
     ticks: &'a u32,
 }
+pub struct Generic<T>(T);
+impl<T> Generic<T> {
+    pub fn generic_owner(&self) {}
+}
 pub trait Tick {
     fn tick(&self) -> u32;
 }
@@ -131,6 +135,9 @@ fn the_index_lists_each_function_with_its_text_or_its_refusal() {
         "{}",
         generic.why
     );
+    let generic_owner = refused("sunrise_client::game::Generic::generic_owner");
+    assert_eq!(generic_owner.code, Code::NotReplaceable);
+    assert!(generic_owner.why.contains("it is generic over types"));
     // The stager's own trait rule: a trait of another crate has no installer.
     let display = refused("sunrise_client::game::<Game as Display>::fmt");
     assert_eq!(
@@ -906,8 +913,75 @@ fn a_target_key_drops_generics_spaces_and_the_traits_path() {
         "sunrise_client::game::level_access::<GameLevel as LevelAccess>::block_state"
     );
     assert_eq!(
-        key("sunrise_client::game::autosave::Game<'_>::next_autosave_interval"),
-        "sunrise_client::game::autosave::Game::next_autosave_interval"
+        key("sunrise_client::game::server_side::autosave_server::Game<'_>::next_autosave_interval"),
+        "sunrise_client::game::server_side::autosave_server::Game::next_autosave_interval"
+    );
+}
+
+#[test]
+fn refusal_counts_group_templated_and_exact_reasons() {
+    let mut index = FunctionIndex::default();
+    let add = |index: &mut FunctionIndex, key: &str, why: &str| {
+        index.refused.insert(
+            key.to_owned(),
+            Refused {
+                code: Code::NotReplaceable,
+                why: why.to_owned(),
+            },
+        );
+    };
+    add(
+        &mut index,
+        "a",
+        "its trait implementation has no replacement installer (foreign trait)",
+    );
+    add(
+        &mut index,
+        "b",
+        "its trait implementation has no replacement installer (foreign trait)",
+    );
+    add(
+        &mut index,
+        "c",
+        "its trait implementation has no replacement installer: owner type name `Boat` is ambiguous in the crate: more than one module declares it, and the `impl`'s module neither declares it nor imports it from one of them",
+    );
+    add(
+        &mut index,
+        "d",
+        "its body uses `with_entity!`, a macro defined outside its module's path",
+    );
+    add(
+        &mut index,
+        "e",
+        "it names `super::persist::SpawnTree`, which crosses a non-public `use` in `sunrise_client::game::server_side::persist`",
+    );
+    add(
+        &mut index,
+        "f",
+        "it names `crate::hidden`, which reaches the non-public crate-root function `hidden`",
+    );
+    assert_eq!(
+        index.refusal_counts(),
+        BTreeMap::from([
+            ("it names a non-public crate-root function".to_owned(), 1),
+            (
+                "it names a path that crosses a non-public use".to_owned(),
+                1
+            ),
+            (
+                "its body uses a macro defined outside its module's path".to_owned(),
+                1
+            ),
+            (
+                "its trait implementation has no replacement installer (ambiguous trait owner)"
+                    .to_owned(),
+                1
+            ),
+            (
+                "its trait implementation has no replacement installer (foreign trait)".to_owned(),
+                2
+            ),
+        ])
     );
 }
 
@@ -923,11 +997,11 @@ fn a_method_below_the_game_crate_is_named_by_its_types_module() {
     .unwrap();
     let named = "sunrise_low::Clock::advance";
     let by_file = "sunrise_low::clock::Clock::advance";
-    let marked = crate::replace::marked(root.path()).unwrap();
+    let marked = crate::replace::marked(root.path(), crate::source::LEGACY_LAYOUT).unwrap();
     assert_eq!(
         marked
             .iter()
-            .map(|(_, path)| path.as_str())
+            .map(|item| item.target.as_str())
             .collect::<Vec<_>>(),
         [named]
     );
@@ -937,7 +1011,10 @@ fn a_method_below_the_game_crate_is_named_by_its_types_module() {
     assert_eq!(advance.file, "crates/sunrise-low/src/clock.rs");
     assert_eq!(index.check(root.path(), named), Ok(()));
     let found = index
-        .found(&mut Source::new(root.path()).unwrap(), named)
+        .found(
+            &mut Source::new(root.path(), crate::source::LEGACY_LAYOUT).unwrap(),
+            named,
+        )
         .unwrap();
     assert_eq!(found.module, "sunrise_low::clock");
     // The path of the file the `impl` is in is refused, naming the target.
@@ -945,13 +1022,30 @@ fn a_method_below_the_game_crate_is_named_by_its_types_module() {
     assert_eq!(code, "E_MIXIN_TARGET_MISSING");
     assert!(why.contains(&format!("`{named}`")), "{why}");
     // A bridge looks it up by name the same way.
-    let bridged = crate::patch::find(&mut Source::new(root.path()).unwrap(), named).unwrap();
+    let bridged = crate::patch::find(
+        &mut Source::new(root.path(), crate::source::LEGACY_LAYOUT).unwrap(),
+        named,
+    )
+    .unwrap();
     assert_eq!(bridged.module, "sunrise_low::clock");
-    let (code, why) = crate::patch::find(&mut Source::new(root.path()).unwrap(), by_file)
-        .err()
-        .expect("refused");
+    let (code, why) = crate::patch::find(
+        &mut Source::new(root.path(), crate::source::LEGACY_LAYOUT).unwrap(),
+        by_file,
+    )
+    .err()
+    .expect("refused");
     assert_eq!(code, "E_MIXIN_TARGET_MISSING");
     assert!(why.contains(&format!("`{named}`")), "{why}");
+    let copy = crate::patch::generate_for_main_sdk(
+        root.path(),
+        "fixture",
+        &[named.into()],
+        &Default::default(),
+        &index,
+    )
+    .unwrap();
+    assert_eq!(copy.patched.len(), 1);
+    assert_eq!(copy.patched[0].target, named);
     // The staging pass gives it its slot under the same name.
     fs::write(
         root.path().join("Cargo.lock"),
@@ -969,4 +1063,123 @@ version = \"0.1.0\"
     .unwrap();
     let staged = crate::replace::stage(root.path()).unwrap();
     assert!(staged.slots.contains(named), "{:?}", staged.slots);
+}
+
+#[test]
+fn split_game_domain_bare_impl_method_is_found_by_file_module() {
+    let root = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = root.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("crates/sunrise-mod-api-gen/source-layout", "split\n");
+    write(
+        "crates/sunrise-gameplay-common/Cargo.toml",
+        "[package]\nname = 'sunrise-gameplay-common'\n",
+    );
+    write(
+        "crates/sunrise-gameplay-common/src/lib.rs",
+        "pub mod game;\n",
+    );
+    write(
+        "crates/sunrise-gameplay-common/src/game/mod.rs",
+        "pub struct CommonGame;\n",
+    );
+    write(
+        "crates/sunrise-gameplay/Cargo.toml",
+        "[package]\nname = 'sunrise-gameplay'\n",
+    );
+    write("crates/sunrise-gameplay/src/lib.rs", "pub mod game;\n");
+    write(
+        "crates/sunrise-gameplay/src/game/mod.rs",
+        "pub struct ServerGame<'a>(pub &'a u32);\npub mod server_side {\n    pub mod ticks;\n}\n",
+    );
+    write(
+        "crates/sunrise-gameplay/src/game/server_side/ticks.rs",
+        "use crate::game::ServerGame;\nimpl ServerGame<'_> {\n    pub fn tick_block_entities(&self) -> u32 {\n        *self.0\n    }\n}\n",
+    );
+    write(
+        "crates/sunrise-client-gameplay/Cargo.toml",
+        "[package]\nname = 'sunrise-client-gameplay'\n",
+    );
+    write(
+        "crates/sunrise-client-gameplay/src/lib.rs",
+        "pub mod game;\n",
+    );
+    write(
+        "crates/sunrise-client-gameplay/src/game/mod.rs",
+        "pub struct ClientGame;\n",
+    );
+    write(
+        "crates/sunrise-low/Cargo.toml",
+        "[package]\nname = 'sunrise-low'\n[lib]\nname = 'low'\n",
+    );
+    write(
+        "crates/sunrise-low/src/lib.rs",
+        "pub mod clock;\npub struct Clock;\n",
+    );
+    write(
+        "crates/sunrise-low/src/clock.rs",
+        "use super::Clock;\nimpl Clock {\n    #[sunrise_mod_api_macros::replaceable]\n    pub fn advance(&self) {}\n}\n",
+    );
+
+    let index = index(root.path(), &BTreeSet::new()).unwrap();
+    let target = "sunrise_gameplay::game::server_side::ticks::ServerGame<'_>::tick_block_entities";
+    let alias = "sunrise_gameplay::game::server_side::ticks::crate::game::ServerGame<'_>::tick_block_entities";
+    let lower = "sunrise_low::Clock::advance";
+
+    assert_eq!(index.check(root.path(), target), Ok(()));
+    assert_eq!(index.check(root.path(), alias), Ok(()));
+    assert_eq!(index.check(root.path(), lower), Ok(()));
+
+    let mut source = Source::new(root.path(), crate::GAMEPLAY_LAYOUT).unwrap();
+    assert_eq!(
+        index.found(&mut source, target).unwrap().module,
+        "sunrise_gameplay::game::server_side::ticks"
+    );
+    assert_eq!(
+        index.found(&mut source, alias).unwrap().module,
+        "sunrise_gameplay::game::server_side::ticks"
+    );
+    assert_eq!(
+        index.found(&mut source, lower).unwrap().module,
+        "sunrise_low::clock"
+    );
+
+    let generated = crate::patch::generate(
+        root.path(),
+        "sunrise_patch",
+        &[target.to_owned()],
+        &Default::default(),
+        &index,
+    )
+    .unwrap();
+    assert_eq!(generated.patched.len(), 1);
+    assert_eq!(
+        generated.patched[0].target,
+        "sunrise_gameplay::game::server_side::ticks::ServerGame<'_>::tick_block_entities"
+    );
+}
+
+/// The motion tables' loader below the game crate takes a replacement (#7161): the workspace's
+/// own markers put `MotionResources::load_with_conditions` in the index, so a mod weave entry
+/// that replaces it (a movement-table library) passes the package check.
+#[test]
+#[ignore = "daily"]
+fn the_motion_tables_loader_is_replaceable() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let layout = crate::source::SourceLayout::read(&root).unwrap();
+    let marked = crate::replace::marked(&root, layout).unwrap();
+    assert!(
+        marked
+            .iter()
+            .any(|item| item.target == "sunrise_sim::motion::MotionResources::load_with_conditions"),
+        "{:?}",
+        marked
+            .iter()
+            .map(|item| &item.target)
+            .filter(|path| path.starts_with("sunrise_sim::motion"))
+            .collect::<Vec<_>>()
+    );
 }

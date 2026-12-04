@@ -32,6 +32,15 @@ Inside a transaction, validation runs immediately and `Ok(bool)` reports whether
 would alter current progress; the change itself, along with its rewards, messages, hooks and
 client updates, happens at the root commit and is dropped on abort.
 
+## Rewards
+
+`ServerHost::advancement(id)` reads a loaded advancement's definition, and its `rewards`
+(`AdvancementRewards`, vanilla's `Advancement.rewards()`) say what completing it grants: the
+`experience`, the `loot` tables rolled for the player, the `recipes` it names and the `function`
+run as the player. A `#tag` in the definition's loot is read as the tag's tables in order, the
+list the grant rolls. Like the rest of the definition it is a snapshot until the next
+`/reload`, and it only describes the rewards: the engine grants them on completion.
+
 ## Display icons
 
 An advancement's `display.icon` is an item stack, including its count, damage and
@@ -73,7 +82,7 @@ To replay the toast, revoke that advancement and grant it again:
 ```
 
 The native regression
-`game::advancements::icons::tests::advancement_icons_reach_local_and_remote_ui_surfaces`
+`game::client_side::advancements_client::icons::tests::advancement_icons_reach_local_and_remote_ui_surfaces`
 checks actual GUI draw submissions at 640×480 with GUI scale 1, including the
 two permission-failure cases in isolated child processes. The resource-free
 `lan::advancements::tests::advancement_icons_roundtrip_count_damage_and_opposite_glint_overrides`

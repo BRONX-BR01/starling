@@ -839,6 +839,25 @@ impl crate::NoBackend for ExperienceOrbWriteError {
     }
 }
 
+/// Why a player's pickup of an item entity or orb was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, sunrise_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub enum PickupError {
+    /// The player or the item or orb handle is stale, removed, or temporarily held out of lookup,
+    /// or the player is dead.
+    Stale,
+    /// World access is unavailable, or the call ran on a client.
+    Unavailable,
+    /// A transaction is open: the pickup cannot join one, as an abort could not undo it.
+    InTransaction,
+}
+
+impl crate::NoBackend for PickupError {
+    fn no_backend() -> Self {
+        Self::Unavailable
+    }
+}
+
 /// A display entity of the open world (`block_display`, `item_display` or
 /// `text_display`), narrowed with `host.display`.
 #[derive(sunrise_mod_api_macros::Wire, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1098,6 +1117,10 @@ pub enum PierceLevelError {
 impl NoBackend for PierceLevelError {
     fn no_backend() -> Self {
         Self::Stale
+    }
+
+    fn wrong_side() -> Self {
+        Self::WrongSide
     }
 }
 
@@ -1436,14 +1459,16 @@ pub enum OpenMenuError {
     NotModMenu,
     /// A menu with `owned_slots` also declares a crafting grid.
     OwnedSlotsWithCrafting,
+    /// The menu type declares `player_equipment`, whose slots only a block's menu shows.
+    PlayerEquipmentWithoutBlock,
     /// A speculative quick move or merchant action still owns a window.
     /// An ordinary `menu_clicked` callback does not cause this refusal.
     ClickInProgress,
     /// The player is stale, dead, disconnecting, has no supported client, or their turn
     /// is unavailable for the open veto. Also returned by a host without a game.
     PlayerUnavailable,
-    /// The extra data exceeds the 1,048,555-byte limit (vanilla's 1 MiB clientbound
-    /// custom payload limit minus the 21-byte envelope header).
+    /// The extra data exceeds the negotiated budget (vanilla's 1 MiB clientbound
+    /// custom payload limit minus the revision-specific envelope header).
     TooLarge,
     /// The title could not cross to the game.
     Title(crate::text::TextFormError),
@@ -1517,6 +1542,10 @@ pub enum RespawnRefusal {
 impl NoBackend for RespawnRefusal {
     fn no_backend() -> Self {
         Self::Stale
+    }
+
+    fn wrong_side() -> Self {
+        Self::Client
     }
 }
 
@@ -1594,6 +1623,10 @@ impl From<StackWriteError> for MenuItemsRefusal {
 impl NoBackend for MenuItemsRefusal {
     fn no_backend() -> Self {
         Self::Unavailable
+    }
+
+    fn wrong_side() -> Self {
+        Self::Client
     }
 }
 
@@ -1943,4 +1976,19 @@ impl NoBackend for WantedPositionError {
     fn no_backend() -> Self {
         Self::Unavailable
     }
+}
+
+/// `InteractionHand`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// exhaustive: a closed set the game matches without a wildcard
+#[derive(sunrise_mod_api_macros::Wire)]
+pub enum Hand {
+    /// The entity's primary hand (`InteractionHand.MAIN_HAND`).
+    Main,
+    /// The entity's secondary hand (`InteractionHand.OFF_HAND`).
+    Off,
+}
+impl Hand {
+    /// Both hands in vanilla's `InteractionHand.values()` order: main hand, then offhand.
+    pub const BOTH: [Hand; 2] = [Hand::Main, Hand::Off];
 }

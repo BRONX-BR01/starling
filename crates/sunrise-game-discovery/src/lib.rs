@@ -1,26 +1,50 @@
 //! Source-only helpers shared by the generator and the ignored-test inventory.
 #![forbid(unsafe_code)]
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 pub mod exports;
+pub mod parity_fixtures;
+pub mod references;
 
-/// The hand-written sources, in deterministic order; `fire.rs` includes generated dispatch.
-pub fn native_hook_files(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let dir = root.join("crates/sunrise-client/src/game/native_hooks");
-    let mut paths = fs::read_dir(&dir)
-        .map_err(|e| e.to_string())?
-        .map(|entry| entry.map(|entry| entry.path()).map_err(|e| e.to_string()))
-        .collect::<Result<Vec<_>, _>>()?;
-    paths.retain(|path| {
-        path.extension().is_some_and(|ext| ext == "rs")
-            && path.file_name().is_some_and(|name| name != "fire.rs")
-    });
-    paths.sort();
-    Ok(paths)
+/// Whether any build (test or production) can satisfy all `conditions`; `test`, feature, and
+/// platform atoms may vary, while unconditionally false predicates (`any()`, `false`, `not(all())`)
+/// return false.
+pub fn may_compile_ever(conditions: &[String]) -> bool {
+    conditions.is_empty() || mod_source::modules::may_compile(conditions, true)
+}
+
+/// Whether any build (test or production) can compile an item carrying `attrs` inside enclosing
+/// `conditions`.
+pub fn attrs_may_compile_ever(conditions: &[String], attrs: &[syn::Attribute]) -> bool {
+    let mut local = mod_source::modules::cfg_conditions(attrs);
+    if local.is_empty() {
+        return may_compile_ever(conditions);
+    }
+    local.extend_from_slice(conditions);
+    may_compile_ever(&local)
+}
+
+/// Whether a test build can satisfy all `conditions`; feature and platform atoms may vary.
+pub fn may_compile_in_tests(conditions: &[String]) -> bool {
+    if conditions.is_empty() {
+        return true;
+    }
+    let mut gated = Vec::with_capacity(conditions.len() + 1);
+    gated.extend_from_slice(conditions);
+    // `include_tests` lets `test` vary; conjoining `test` fixes it to true.
+    gated.push("test".to_owned());
+    mod_source::modules::may_compile(&gated, true)
+}
+
+/// Whether a test build can compile an item carrying `attrs` inside enclosing `conditions`.
+pub fn attrs_may_compile_in_tests(conditions: &[String], attrs: &[syn::Attribute]) -> bool {
+    let mut local = mod_source::modules::cfg_conditions(attrs);
+    if local.is_empty() {
+        return may_compile_in_tests(conditions);
+    }
+    local.extend_from_slice(conditions);
+    may_compile_in_tests(&local)
 }
 
 /// The `*.rs` file stems of `directory` but `mod`, sorted, each checked to be a Rust identifier.

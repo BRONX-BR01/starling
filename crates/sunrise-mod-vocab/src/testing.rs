@@ -42,6 +42,10 @@ pub fn fresh_case_command(name: &str, flag: &str, case: &str) -> std::process::C
     command
 }
 
+// hidden: only the engine's test platform installs these fixture callbacks.
+#[doc(hidden)]
+#[path = "testing/engine_platform.rs"]
+pub mod engine_platform;
 #[path = "testing/journal.rs"]
 mod journal;
 #[path = "testing/level.rs"]
@@ -425,7 +429,9 @@ impl FakeHost {
                 )
             },
             |host, (players, level, attachments)| {
-                (host.players, host.level, host.attachments) = (players, level, attachments);
+                host.players = players;
+                host.level.restore_snapshot(level);
+                host.attachments = attachments;
             },
             |host, tx| run(host, tx, slot),
         )?;
@@ -498,11 +504,11 @@ impl Host for FakeHost {
 }
 impl crate::prelude::BlockEntitiesHost for FakeHost {
     fn block_entity(&self, level: LevelRef, pos: [i32; 3]) -> Option<BlockEntityRef> {
-        self.level.standing(level, pos)?;
+        let (generation, _) = self.level.standing_entry(level, pos)?;
         Some(BlockEntityRef {
             level,
             position: pos,
-            generation: 0,
+            generation,
         })
     }
 }
@@ -642,6 +648,14 @@ impl ServerHost for FakeHost {
     fn transaction_matches(&self, tx: Option<&TransactionContext>) -> bool {
         self.journal.matches(tx)
     }
+    fn enlist_snapshot_journal(
+        &mut self,
+        tx: &TransactionContext,
+        id: crate::__private::SnapshotJournalId,
+        capture: &mut dyn FnMut() -> crate::__private::SnapshotEntry,
+    ) -> Result<(), crate::InvalidTransactionContext> {
+        self.journal.enlist_snapshot_journal(tx, id, capture)
+    }
 }
 impl crate::host::mod_state::ModStateHost for FakeHost {
     fn attachments(&mut self) -> &mut dyn mod_api::AttachmentStore {
@@ -718,6 +732,24 @@ impl crate::LevelHost for FakeHost {
         .ok()?;
         answer
     }
+    fn has_energy_capability(&self, pos: [i32; 3], side: Option<crate::Direction>) -> Option<bool> {
+        let at = BlockSide {
+            level: self.level.level(),
+            pos,
+            side,
+        };
+        let mut answer = None;
+        crate::prelude::LevelBlocksBackend::level_with_capability_site(
+            self,
+            at,
+            &mut |view, site| {
+                let game = crate::prelude::FluidsEnergyBackend::energy_amount(self, at).is_some();
+                answer = crate::__private::energy_capability_present(view, site, Some(game));
+            },
+        )
+        .ok()?;
+        answer
+    }
 }
 impl crate::prelude::LevelBlocksBackend for FakeHost {
     fn level_block(&self, level: LevelRef, pos: [i32; 3]) -> Option<crate::BlockKey> {
@@ -763,8 +795,11 @@ impl crate::prelude::LevelTickingBackend for FakeHost {
 }
 impl crate::prelude::BlockEntitiesBackend for FakeHost {
     fn block_entity_kind(&self, entity: BlockEntityRef) -> Option<BlockEntityTypeKey> {
-        let standing = self.level.standing(entity.level, entity.position)?;
-        standing.kind().cloned()
+        let (generation, resident) = self.level.standing_entry(entity.level, entity.position)?;
+        if generation != entity.generation {
+            return None;
+        }
+        resident.kind().copied()
     }
 }
 impl crate::prelude::ItemsBackend for FakeHost {
@@ -959,18 +994,30 @@ impl crate::prelude::PlayerInventoryBackend for FakeHost {
 }
 impl crate::prelude::PlayerModesBackend for FakeHost {
     fn player_has_infinite_materials(&self, player: PlayerRef) -> Option<bool> {
-        Some(self.players.get(player.uuid())?.infinite_materials)
+        Some(self.players.resolve(player)?.infinite_materials)
+    }
+    fn player_can_use_game_master_blocks(&self, player: PlayerRef) -> Option<bool> {
+        let player = self.players.resolve(player)?;
+        Some(player.infinite_materials && player.permission_level >= 2)
+    }
+    fn player_game_mode(&self, player: PlayerRef) -> Option<crate::GameMode> {
+        Some(self.players.resolve(player)?.game_mode)
+    }
+    fn player_is_creative(&self, player: PlayerRef) -> Option<bool> {
+        Some(self.player_game_mode(player)? == crate::GameMode::Creative)
     }
 }
 impl crate::prelude::PlayerSessionBackend for FakeHost {
+    fn player_permission_level(&self, player: PlayerRef) -> Option<u8> {
+        Some(self.players.resolve(player)?.permission_level)
+    }
     fn player_name(&self, player: PlayerRef) -> Option<&str> {
         Some(&self.players.get(player.uuid())?.name)
     }
 }
 impl crate::prelude::PlayerWorldBackend for FakeHost {
     fn player_level(&self, player: PlayerRef) -> Option<LevelRef> {
-        (self.players.handle(player.uuid())? == player).then_some(())?;
-        Some(self.players.get(player.uuid())?.level)
+        Some(self.players.resolve(player)?.level)
     }
     fn player_dimension(&self, player: PlayerRef) -> Option<crate::Identifier> {
         let level = self.player_level(player)?;
@@ -1417,7 +1464,7 @@ pub fn with_controller_tables<R>(
 ) -> R {
     let controllers: Vec<ControllerInfo> = controllers.into_iter().map(Into::into).collect();
     let controllers: &'static [_] = Box::leak(controllers.into_boxed_slice());
-    let _poses = crate::client::arm_pose::test_table(poses.into_iter().map(Into::into).collect());
+    let _poses = crate::content::arm_pose::test_table(poses.into_iter().map(Into::into).collect());
     let _controllers = RestoreControllers(TEST_CONTROLLERS.replace(Some(controllers)));
     f()
 }
@@ -1499,3 +1546,7 @@ pub fn attachment_key<T: Send + Sync + 'static>(
 #[cfg(test)]
 #[path = "testing/handle_level_tests.rs"]
 mod handle_level_tests;
+
+#[cfg(test)]
+#[path = "testing/player_authority_tests.rs"]
+mod player_authority_tests;

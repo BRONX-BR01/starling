@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
+from tests.git_fixture import git_in, isolated_git_env
 from tools.ci import nightly
 from tools.ci import nightly_set as ns
 from tools.ci import vendored_yaml
@@ -472,7 +473,7 @@ class UntrustedBuildTests(unittest.TestCase):
         self.assertNotIn('"macOS"', self.game)
         self.assertNotIn('"macOS"', self.exporters)
         exporters = next(line for line in self.exporters.splitlines() if "runs-on:" in line and "NIGHTLY_EXPORTERS_RUNNER" in line)
-        self.assertIn("!inputs.trusted && vars.DYNA_CI_SELF_HOSTED == 'true' && vars.NIGHTLY_EXPORTERS_RUNNER", exporters)
+        self.assertIn("!inputs.trusted && vars.NIGHTLY_EXPORTERS_RUNNER", exporters)
 
     def test_a_trusted_build_never_reads_the_shared_sccache(self):
         both = self.game + self.exporters
@@ -608,10 +609,8 @@ class SdkPairTests(unittest.TestCase):
                     self.assertEqual(output.call_args.kwargs["sdk"], str(ready).lower())
 
     def test_forced_rebuild_of_the_published_commit_lists_the_changes_since_the_nightly_before(self):
-        import io, os, subprocess, tempfile
         with tempfile.TemporaryDirectory() as repo:
-            def sh(*args):
-                return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+            sh = git_in(repo)
             sh("init", "-q")
             commits = []
             for n in range(3):
@@ -877,14 +876,15 @@ class VerifySumsTests(unittest.TestCase):
 
     def test_the_keys_are_mains_never_the_checkouts(self):
         origin, clone = self.work / "origin", self.work / "clone"
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
-        subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True, capture_output=True)
+        env = isolated_git_env()
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], env=env, check=True)
+        subprocess.run(["git", "clone", "-q", str(origin), str(clone)], env=env, check=True, capture_output=True)
         keys = clone / nightly.KEYS_FILE
         keys.parent.mkdir(parents=True)
         keys.write_text(f"# main's\n{self.public}\n")
         for command in (["add", "-A"], ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "-m",
                                         "keys"], ["push", "-q", "origin", "main"]):
-            subprocess.run(["git", *command], cwd=clone, check=True)
+            subprocess.run(["git", *command], cwd=clone, env=env, check=True)
         keys.write_text(f"{self.public}\n{self.other}\n")  # a candidate's own copy adds a key
         with mock.patch.object(nightly, "REPOSITORY", clone), \
                 mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "sunrise-org/sunrise"}):
@@ -901,12 +901,12 @@ class VerifySumsTests(unittest.TestCase):
                            (f"\x1c{self.public}\n", None),
                            # A bare carriage return ends no line for the native reader: one line, and no key.
                            (f"{self.public}\r{self.public}\n", None)):
-            subprocess.run(["git", "checkout", "-q", "main"], cwd=clone, check=True)
+            subprocess.run(["git", "checkout", "-q", "main"], cwd=clone, env=env, check=True)
             keys_file = clone / nightly.KEYS_FILE
             keys_file.write_text(text)
             for command in (["add", "-A"], ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit",
                                             "-q", "--allow-empty", "-m", "keys"], ["push", "-q", "origin", "main"]):
-                subprocess.run(["git", *command], cwd=clone, check=True)
+                subprocess.run(["git", *command], cwd=clone, env=env, check=True)
             with self.subTest(text=text), mock.patch.object(nightly, "REPOSITORY", clone), \
                     mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "sunrise-org/sunrise"}):
                 if keys:
@@ -922,6 +922,85 @@ class SdkBodyTests(unittest.TestCase):
         if previous:
             surface.update(previous=previous, source=source, changes=list(changes), notes=list(notes))
         return {"build": {"commit": "c" * 40}, "surface": surface}
+
+    @staticmethod
+    def surface(**versions):
+        return {"schema": 3, "hooks": [{"id": f"hook:{name}", "version": version} for name, version in versions.items()]}
+
+    def test_hook_versions_come_from_the_two_surfaces(self):
+        before = self.surface(tick=1, fall=2, gone=3, same=4)
+        after = self.surface(tick=2, fall=2, same=4, added=1)
+        self.assertEqual(nightly.hook_versions(before, after),
+                         [("hook:added", None, 1), ("hook:gone", 3, None), ("hook:tick", 1, 2)])
+        body = nightly.sdk_body(self.index(), before, after)
+        self.assertIn("## Hook versions since sdk-" + "p" * 40, body)
+        self.assertIn("- `hook:tick`: version 1 → 2", body)
+        self.assertIn("- `hook:added`: new, version 1", body)
+        self.assertIn("- `hook:gone`: removed (was version 3)", body)
+        self.assertNotIn("hook:fall", body)
+        self.assertNotIn("hook:same", body)
+
+    def test_unchanged_versions_say_so_and_without_surfaces_there_is_no_section(self):
+        same = self.surface(tick=2)
+        self.assertIn("No hook's version changed.", nightly.sdk_body(self.index(), same, same))
+        self.assertNotIn("Hook versions", nightly.sdk_body(self.index()))
+        self.assertNotIn("Hook versions", nightly.sdk_body(self.index(previous=None), same, same))
+
+    def test_the_version_lines_stop_whole_under_the_cap(self):
+        before = self.surface(**{f"h{n:03}": 1 for n in range(100)})
+        after = self.surface(**{f"h{n:03}": 2 for n in range(100)})
+        with mock.patch.object(nightly, "GITHUB_RELEASE_BODY_LIMIT", 1200):
+            body = nightly.sdk_body(self.index(), before, after)
+        self.assertLessEqual(len(body), 1200)
+        shown = body.count(": version 1 → 2")
+        self.assertGreater(shown, 0)
+        self.assertIn(f"The remaining hook versions ({100 - shown}) are in the two SDKs' surface.json `hooks`.", body)
+        # The change notes' section still follows the cut list, under its own heading.
+        self.assertIn("## Changes since sdk-" + "p" * 40, body)
+
+    def test_both_lists_cut_stay_under_the_cap_with_the_changes_heading(self):
+        before = self.surface(**{f"h{n:03}": 1 for n in range(100)})
+        after = self.surface(**{f"h{n:03}": 2 for n in range(100)})
+        changes = [f"item:{n:03}" for n in range(100)]
+        notes = [{"ids": [id], "why": "w" * 40} for id in changes]
+        for limit in (1200, 2000, 3000):
+            with self.subTest(limit=limit), mock.patch.object(nightly, "GITHUB_RELEASE_BODY_LIMIT", limit):
+                body = nightly.sdk_body(self.index(changes=changes, notes=notes), before, after)
+                self.assertLessEqual(len(body), limit)
+                self.assertIn("The remaining hook versions (", body)
+                self.assertIn("## Changes since sdk-" + "p" * 40, body)
+                self.assertIn("The remaining notes (", body)
+                self.assertLess(body.index("The remaining hook versions ("), body.index("## Changes since sdk-"))
+                self.assertLess(body.index("## Changes since sdk-"), body.index("The remaining notes ("))
+
+    def test_every_cap_the_fixed_text_fits_holds_the_body_with_its_notices_dropped_first(self):
+        before = self.surface(**{f"h{n:03}": 1 for n in range(100)})
+        after = self.surface(**{f"h{n:03}": 2 for n in range(100)})
+        changes = [f"item:{n:03}" for n in range(100)]
+        index = self.index(changes=changes, notes=[{"ids": [id], "why": "w" * 40} for id in changes])
+        with mock.patch.object(nightly, "GITHUB_RELEASE_BODY_LIMIT", 0):
+            fixed = nightly.sdk_body(index, before, after)
+        # What the build is, both headings and the verdict: no notice, no line of either list.
+        self.assertNotIn("The remaining", fixed)
+        self.assertIn("## Changes since sdk-", fixed)
+        for limit in range(len(fixed), len(fixed) + 1500, 7):
+            with self.subTest(limit=limit), mock.patch.object(nightly, "GITHUB_RELEASE_BODY_LIMIT", limit):
+                body = nightly.sdk_body(index, before, after)
+                self.assertLessEqual(len(body), limit)
+                self.assertIn("## Changes since sdk-", body)
+
+    def test_the_change_notes_have_their_own_section_after_the_hook_versions(self):
+        notes = [{"ids": ["hook:tick"], "why": "WHY-TICK"}]
+        body = nightly.sdk_body(self.index(changes=["hook:tick"], notes=notes),
+                                self.surface(tick=1), self.surface(tick=2))
+        versions = body.index("## Hook versions since sdk-")
+        line = body.index("- `hook:tick`: version 1 → 2")
+        changes = body.index("## Changes since sdk-")
+        note = body.index("- WHY-TICK")
+        self.assertLess(versions, line)
+        self.assertLess(line, changes)
+        self.assertLess(changes, note)
+        self.assertNotIn("WHY-TICK", body[versions:changes])
 
     def test_notes_naming_the_earliest_change_come_first(self):
         notes = [{"ids": ["item:b"], "why": "WHY-LATE"},

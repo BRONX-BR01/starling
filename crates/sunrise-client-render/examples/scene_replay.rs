@@ -184,9 +184,10 @@ fn replay(window: Arc<Window>) -> Result<(), Box<dyn std::error::Error>> {
     let root = o.root.clone().unwrap_or_else(|| settings.resources.clone());
     let loading = Instant::now();
     let assets = Assets::load(&root)?;
-    let render = assets.reload(&sunrise_assets::resource_source::ResourceRoot::directory(
-        root.to_path_buf(),
-    ))?;
+    let render = sunrise_client_render::assets::RenderAssets::load(
+        &sunrise_assets::resource_source::ResourceRoot::directory(root.to_path_buf()),
+        &assets,
+    )?;
     if AtlasCheck::of(&render) != settings.atlas {
         return Err(format!(
             "the block sprites at {} are not the ones the capture was made with (resource packs \
@@ -242,7 +243,6 @@ fn replay(window: Arc<Window>) -> Result<(), Box<dyn std::error::Error>> {
     let [width, height] = o.size.unwrap_or(state.size);
     renderer.resize(width, height);
     renderer.gamma = state.gamma;
-    renderer.fullbright = state.fullbright;
     renderer.improved_transparency = state.improved_transparency;
     renderer.animated_textures = state.animated_textures;
     let filtering = o.texture_filtering.unwrap_or(settings.texture_filtering);

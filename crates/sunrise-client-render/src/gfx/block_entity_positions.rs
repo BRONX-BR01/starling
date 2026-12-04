@@ -40,9 +40,11 @@ impl Renderer {
             }
             None => None,
         };
-        if fading.is_none() && !self.section_uploaded.contains_key(&key) {
+        if fading.is_none()
+            && let std::collections::hash_map::Entry::Vacant(entry) = self.section_uploaded.entry(key)
+        {
             let now = std::time::Instant::now();
-            self.section_uploaded.insert(key, now);
+            entry.insert(now);
             self.newest_upload = Some(now);
         }
         self.release_section(key);

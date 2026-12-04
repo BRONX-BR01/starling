@@ -47,13 +47,13 @@ impl PendingMobSpec {
 }
 
 /// Engine backing for mutable access to a pending child, adding spatial and form writes beyond
-/// [`UnspawnedMobWrite`](crate::UnspawnedMobWrite).
+/// [`UnspawnedMobWrite`](crate::UnspawnedMobWrite), whose `set_baby` a pending child refuses
+/// with `Invalid` for a species that cannot be a baby.
 // hidden: the engine owns pending-child mutable access; listeners use [`UnspawnedMob`] and [`PendingChildEditor`].
 #[doc(hidden)]
 pub trait PendingChildWrite: crate::UnspawnedMobWrite {
     fn set_position(&mut self, position: [f64; 3]) -> Result<(), UnspawnedMobError>;
     fn set_yaw(&mut self, yaw: f32) -> Result<(), UnspawnedMobError>;
-    fn set_baby(&mut self, baby: bool) -> Result<(), UnspawnedMobError>;
     fn set_size(&mut self, size: u32) -> Result<(), UnspawnedMobError>;
     fn as_any(self: Box<Self>) -> Box<dyn std::any::Any>;
 }
@@ -183,6 +183,16 @@ impl UnspawnedMob {
     /// before changing the mob's name.
     pub fn set_custom_name(&mut self, name: Option<Text>) -> Result<(), UnspawnedMobError> {
         self.inner.set_custom_name(name)
+    }
+
+    /// Toggles the mob's AI (`Mob.setNoAi`, saved as `NoAI`).
+    pub fn set_no_ai(&mut self, on: bool) -> Result<(), UnspawnedMobError> {
+        self.inner.set_no_ai(on)
+    }
+
+    /// Sets permanent invulnerability (`Entity.setPermanentlyInvulnerable`, saved as `Invulnerable`).
+    pub fn set_invulnerable(&mut self, invulnerable: bool) -> Result<(), UnspawnedMobError> {
+        self.inner.set_invulnerable(invulnerable)
     }
 
     /// Move the child within the action's dimension.
@@ -320,6 +330,16 @@ impl<'a> PendingChildEditor<'a> {
     /// before changing the mob's name.
     pub fn set_custom_name(&mut self, name: Option<Text>) -> Result<(), UnspawnedMobError> {
         self.inner.set_custom_name(name)
+    }
+
+    /// Toggles the mob's AI (`Mob.setNoAi`, saved as `NoAI`).
+    pub fn set_no_ai(&mut self, on: bool) -> Result<(), UnspawnedMobError> {
+        self.inner.set_no_ai(on)
+    }
+
+    /// Sets permanent invulnerability (`Entity.setPermanentlyInvulnerable`, saved as `Invulnerable`).
+    pub fn set_invulnerable(&mut self, invulnerable: bool) -> Result<(), UnspawnedMobError> {
+        self.inner.set_invulnerable(invulnerable)
     }
 
     /// Move the child within the action's dimension.

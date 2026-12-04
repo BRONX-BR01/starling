@@ -105,10 +105,10 @@ def main():
     args = parser.parse_args()
     lock, jars, _ = base.verify_artifacts()
     source_paths = [lab.ROOT / path for path in (
-        'crates/sunrise-client/src/game/entities/boats/mod.rs',
-        'crates/sunrise-client/src/game/network/remote_vehicles.rs',
-        'crates/sunrise-client/src/game/network/lan_vehicles.rs',
-        'crates/sunrise-client/src/game/entities/boat_authority_fixture.rs',
+        'crates/sunrise-gameplay/src/game/entities/boats/mod.rs',
+        'crates/sunrise-client-gameplay/src/game/network/remote_vehicles.rs',
+        'crates/sunrise-gameplay/src/game/network/lan_vehicles.rs',
+        'crates/sunrise-gameplay/src/game/entities/boat_authority_fixture.rs',
         'mods/sunrise/src/test/java/dev/sunriselab/parity/VanillaBoatAuthorityOracle.java',
         'tools/test_boat_authority_parity.py')]
     source_hashes = base.source_hashes(source_paths)
@@ -135,7 +135,7 @@ def main():
         'compile-java')
     run(['java', '-cp', str(classes) + os.pathsep + dependencies, 'dev.sunriselab.parity.VanillaBoatAuthorityOracle',
          work / 'inputs.json', work / 'vanilla.json'], 'vanilla')
-    run(['cargo', 'build', '--profile', 'fast', '-p', 'sunrise-game', '--bin', 'sunrise-client'], 'compile-rust')
+    run(['cargo', 'build', '--profile', 'fast', '-p', 'sunrise-game', '--bin', 'sunrise-client', *lab.VANILLA_GAME], 'compile-rust')
     binary = lab.cargo_target() / 'fast' / ('sunrise-client.exe' if os.name == 'nt' else 'sunrise-client')
     with (work / 'rust.log').open('w') as log, tempfile.TemporaryDirectory(prefix='boat-authority-') as game_dir:
         run_game([str(binary), '--headless', '--resources', str(args.resources.resolve()), '--game-dir', game_dir], cwd=game_dir,

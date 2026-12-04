@@ -373,10 +373,7 @@ pub enum Pipeline {
     Render(Slot<wgpu::RenderPipeline>),
     Compute {
         pipeline: Slot<wgpu::ComputePipeline>,
-        /// `workGroups`, else `workGroupsRender` and the local size.
-        groups: Option<[u32; 3]>,
-        render: [f32; 2],
-        local: [u32; 3],
+        dispatch: Dispatch,
     },
     /// A composite-style program whose fragment stage writes no buffer and no image: it draws
     /// nothing, and only its compute stages (2.6) and forced flips (6.1.6) run at its place in
@@ -405,7 +402,9 @@ pub struct Pass {
     pub block: Vec<u8>,
     /// Shader-declared defaults must survive a reset of the mutable upload block.
     pub initial_block: Vec<u8>,
-    /// (index into `pack_uniforms::NAMES`, declared type, offset).
+    /// `(index into FrameUniforms::values if the name has one, declared type, offset)` for
+    /// built-in and custom pack uniforms. A slot a mod uniform handles, bound or type-mismatched
+    /// (a mismatch stays zero), is in neither this list nor `mod_uniforms`' upload.
     pub uniforms: Vec<(Option<usize>, String, u32)>,
     /// Mod-declared frame uniforms bound to this pass: `(table_index, is_previous, std140_offset)`.
     pub mod_uniforms: Vec<(usize, bool, u32)>,
@@ -422,6 +421,10 @@ pub struct Pass {
     pub shadow_reads: u16,
     /// Buffers written.
     pub written: u16,
+    /// Buffers of `written` whose every pixel the draw provably replaces: no blend, all
+    /// channels (the three of a three-channel buffer), a vertex stage covering the screen and no
+    /// discard (`coverage`). The frame-start swap reads it (`PackPost::swaps`).
+    pub rewrites: u16,
     /// Buffers whose mip chain is regenerated right before it (6.1.7).
     pub mipmaps: u16,
     /// Reads the per-draw block (`DrawUniforms`).
@@ -489,6 +492,26 @@ impl Pass {
         self.portal_groups.clear();
         self.dynamic_groups.clear();
         self.block_atlas_groups.clear();
+        if let Pipeline::Compute {
+            dispatch: Dispatch::Indirect(indirect),
+            ..
+        } = &mut self.pipeline
+        {
+            indirect.forget_group();
+        }
+    }
+
+    /// Whether what the pass does depends on the pack's storage buffers: it binds them, or
+    /// reads its work-group counts from one (`indirect.<pass>`).
+    pub fn reads_buffers(&self) -> bool {
+        self.buffers
+            || matches!(
+                self.pipeline,
+                Pipeline::Compute {
+                    dispatch: Dispatch::Indirect(_),
+                    ..
+                }
+            )
     }
 
     pub fn render(&self) -> &wgpu::RenderPipeline {
@@ -500,6 +523,19 @@ impl Pass {
             }
         }
     }
+}
+
+/// How many work groups a compute pass runs, decided once when it is built.
+#[derive(Clone)]
+pub enum Dispatch {
+    /// `workGroups`, else `workGroupsRender` and the local size.
+    Direct {
+        groups: Option<[u32; 3]>,
+        render: [f32; 2],
+        local: [u32; 3],
+    },
+    /// `indirect.<pass>`: the counts are read from a storage buffer.
+    Indirect(Box<crate::pack_post::indirect::IndirectDispatch>),
 }
 
 /// One side of a buffer with mipmaps.
@@ -588,9 +624,11 @@ pub struct Clouds {
     pub quads: u32,
 }
 
-/// Shadow cache: the key of the shadow map the shadow targets hold. Only the
-/// shadow passes write those targets, so while the key matches they still hold
-/// it and the pass is skipped.
+/// Shadow cache: the key of the shadow map the shadow targets hold. Matching the key is necessary
+/// to skip redrawing the shadow passes; reuse is still disabled by shadow entities, shadow-slot
+/// mod draws, pack custom images, shadowcolor image bindings outside the shadow stage,
+/// shadow-stage use of storage buffers (including indirect dispatch), or shadow-stage writes to a
+/// kept (non-cleared) shadowcolor buffer.
 #[derive(Default)]
 pub struct ShadowCache {
     pub key: Option<ShadowCacheKey>,
@@ -607,5 +645,7 @@ pub struct ShadowCacheKey {
     pub shadow_scene_revision: (u64, u64),
     pub ticks: u64,
     pub day_time: i64,
+    /// Hash of `pass.uniforms` (from `FrameUniforms::values`) and active `pass.mod_uniforms`
+    /// values across the shadow passes and their attached compute stages.
     pub shadow_uniforms_hash: u64,
 }

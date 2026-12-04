@@ -211,8 +211,6 @@ const FULL_SECTION_BOX: u32 = 8 | (8 << 5) | (8 << 10) | (24 << 15) | (24 << 20)
 const CODE_OFFSET: i32 = 8;
 const BOX_CODES: i32 = 1 << 5;
 const FRUSTUM_PLANES: usize = 6;
-/// Fixed box coefficients in `tables`: each plane, axis and packed coordinate code.
-pub(super) const PLANE_BOX_WORDS: u64 = FRUSTUM_PLANES as u64 * 3 * BOX_CODES as u64;
 
 /// A record's box: its section's quad bounds (`SectionMesh::bounds`; `None` is
 /// the whole cell) rounded out to whole blocks, each low end at most 16 and
@@ -908,6 +906,7 @@ impl Records {
         self.fading = 0;
     }
     /// The sections with a record.
+    #[cfg(any(test, debug_assertions))]
     pub fn live(&self) -> usize {
         let free: u32 = self.free.iter().map(|word| word.count_ones()).sum();
         self.records.len() - free as usize
@@ -922,6 +921,7 @@ impl Records {
         self.records.get(id as usize).filter(|r| r.page().is_some())
     }
     /// The live sections on each page; its length is the page count.
+    #[cfg(any(test, debug_assertions))]
     pub fn page_sections(&self) -> &[u32] {
         &self.page_sections
     }
@@ -2670,7 +2670,7 @@ pub(super) mod tests {
                 }
             }
             let mut out = Vec::new();
-            r.visible(camera, radius, &frustum, |_| true, |_, _| false, &mut out);
+            r.visible(camera, radius, &frustum, |_| true, &mut out);
             for v in &out {
                 let record = Record::new(v.key, 0, 0, 1, *r.get(v.slot));
                 assert!(
@@ -3364,7 +3364,9 @@ pub(super) mod tests {
                 .features()
                 .contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST);
             let Some(t) = timing.as_mut().filter(|_| early) else {
-                eprintln!("no timestamps or early depth test: skipped");
+                crate::gfx::test_gpu::skip_or_fail(
+                    "GPU culling timing needs timestamps and early depth testing",
+                );
                 return;
             };
             t.set_detail(true);
@@ -3502,7 +3504,7 @@ pub(super) mod tests {
                 );
                 assert!(gpu.collect().is_empty());
                 assert!(frame(&mut gpu, 5));
-                assert_eq!(landed(&mut gpu), vec![(5, [5 + 5, 10 + 7, 3], false)]);
+                assert_eq!(landed(&mut gpu), vec![(5, [5 + 5, 10 + 7, 3])]);
                 // Frame 6's buffer destroyed after its mapping (#6320).
                 let lost = gpu.next;
                 assert!(frame(&mut gpu, 6));
