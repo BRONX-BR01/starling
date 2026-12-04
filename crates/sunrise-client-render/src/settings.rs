@@ -6,16 +6,12 @@ use crate::options_file::{OptionsFile, V};
 use std::{fs, path::Path};
 use sunrise_protocol::packets::configuration::ClientInformation;
 
-<<<<<<< 48ae2be03d6
-pub use sunrise_client_core::sound_source::SOUND_SOURCES;
+pub use sunrise_game_data::sound_source::SOUND_SOURCES;
+pub use sunrise_level::sim_settings::SimSettings;
 #[path = "settings/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
-=======
-pub use sunrise_game_data::sound_source::SOUND_SOURCES;
-pub use sunrise_level::sim_settings::SimSettings;
->>>>>>> 40574922ba3
 
 /// Per-source volumes for the mixer (soundCategory_* except master).
 static SOURCE_VOLUMES: std::sync::RwLock<[f32; 11]> = std::sync::RwLock::new([1.0; 11]);
@@ -310,7 +306,6 @@ impl Settings {
             })
             .unwrap_or_default();
         crate::mipmap::set_dither_cutouts(sunrise.dither_cutout_mips);
-<<<<<<< 48ae2be03d6
         if let Some(dir) = path.parent() {
             let (key, _) = crate::shader_pack_list::resolve(
                 &crate::logging::shared_dir(dir).join(crate::shader_pack_list::DIR),
@@ -321,12 +316,6 @@ impl Settings {
                 sunrise.save(dir);
             }
         }
-        let controller = path
-            .parent()
-            .map(crate::gamepad::PadSettings::load)
-            .unwrap_or_default();
-=======
->>>>>>> 40574922ba3
         let extras = crate::extras::Extras::from_text(&extras_text, keep_extras);
         // The enabled mods are the game folder's, shared by its players (`--player-dir`).
         let mods = path
@@ -339,11 +328,11 @@ impl Settings {
                 let text = String::from_utf8_lossy(&bytes);
                 Self {
                     sunrise,
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
                     controller,
                     keypad,
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
                     extras,
                     mods,
                     ..Self::parse(&text)
@@ -351,11 +340,11 @@ impl Settings {
             }
             Err(_) => Self {
                 sunrise,
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
                 controller,
                 keypad,
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
                 extras,
                 mods,
                 ..Self::default()
@@ -650,11 +639,11 @@ impl Settings {
         file.set_text(key, value)?;
         Ok(Self {
             sunrise: self.sunrise.clone(),
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             controller: self.controller.clone(),
             keypad: self.keypad.clone(),
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
             extras: self.extras.clone(),
             mods: self.mods.clone(),
             video_modes: self.video_modes.clone(),
@@ -677,11 +666,11 @@ impl Settings {
         }
         if let Some(dir) = path.parent() {
             self.sunrise.save(dir);
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             self.controller.save(dir);
             let _ = self.keypad.save(&dir.join("sunrise-keypad.json"));
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
             self.extras.save(dir);
             for (file, e) in sunrise_hooks::settings::engine::save_own(
                 dir,
@@ -894,7 +883,7 @@ pub enum Opt {
     HighContrastBlockOutlines,
     ForceUnicode,
     JapaneseGlyphs,
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
     /// Sunrise's controller settings (`sunrise-controller.txt`).
     PadEnabled,
     PadVibration,
@@ -925,7 +914,7 @@ pub enum Opt {
     /// The stick the radial menu selects with (`PadSettings::radial_stick`).
     PadRadialStick,
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
     /// `options.modelPart.*`: one skin layer (index into `options_file::MODEL_PARTS`).
     ModelPart(usize),
     /// A slider of a page a crate registered (`sunrise_hooks::pages`): (page, row).

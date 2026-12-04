@@ -86,34 +86,22 @@ pub struct Options {
 impl Options {
     /// The name to join servers with: the one given, else the offline name kept
     /// next to options.txt (created on first use).
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/launch_options.rs
-    pub(super) fn player_name(&self) -> String {
+    pub fn player_name(&self) -> String {
         self.player_name
             .clone()
-            .or_else(crate::accounts::player_name)
+            // Starling: the signed-in account's name (sunrise-client's accounts), through the hook
+            // sunrise-client sets at start; sunrise-gameplay-common cannot reach that crate.
+            .or_else(starling_account_name)
             .unwrap_or_else(|| {
                 std::env::current_dir().map_or_else(
-                    |_| sunrise_client::offline_name::generate(0),
+                    |_| sunrise_sim::offline_name::generate(0),
                     |_| {
-                        sunrise_client::offline_name::load_or_create(
-                            &sunrise_client::logging::player_dir(),
+                        sunrise_sim::offline_name::load_or_create(
+                            &sunrise_level::logging::player_dir(),
                         )
                     },
                 )
             })
-=======
-    pub fn player_name(&self) -> String {
-        self.player_name.clone().unwrap_or_else(|| {
-            std::env::current_dir().map_or_else(
-                |_| sunrise_sim::offline_name::generate(0),
-                |_| {
-                    sunrise_sim::offline_name::load_or_create(
-                        &sunrise_level::logging::player_dir(),
-                    )
-                },
-            )
-        })
->>>>>>> 40574922ba3:crates/sunrise-gameplay-common/src/game/runtime/launch_options.rs
     }
     /// The command line, then what it asks of the process: the game folder, the account.
     /// A bad command line is a [`launch_api::UsageError`] (exit code 2, no crash report).

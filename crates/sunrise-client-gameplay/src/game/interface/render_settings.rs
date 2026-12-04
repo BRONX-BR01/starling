@@ -5,12 +5,12 @@ use super::*;
 #[derive(Default)]
 pub(in crate::game) struct FrameAttempt<K = FrameKey>(Option<K>);
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/render_settings.rs
+<<<<<<< ours
 /// The frame the renderer would be made with (`Renderer::requested_frame`), the pick's path,
 /// the loader's outcome for it, and its HDR request (`PickedPack::hdr`).
 =======
 /// Requested frame, pick path, load outcome and HDR tonemap.
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
+>>>>>>> theirs
 type FrameKey = (
     Option<sunrise_client::gfx::FrameConfiguration>,
     PathBuf,
@@ -91,7 +91,7 @@ impl crate::game::ClientGame<'_> {
         if !native_shaders::linear_frame_switch() {
             return;
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/render_settings.rs
+<<<<<<< ours
         let picked = shader_packs::picked_pack(&self.settings);
         let path = self.native_shaders.resolve_path(
             &Self::shader_packs_dir(),
@@ -102,7 +102,7 @@ impl crate::game::ClientGame<'_> {
         let picked = shader_packs::picked_pack(&self.client.settings);
         let dir = Self::shader_packs_dir();
         let path = dir.join(picked);
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
+>>>>>>> theirs
         let available = path.exists()
             && path.file_name().is_none_or(|f| {
                 !shader_packs::active_pack(&f.to_string_lossy(), &self.client.settings.mods)
@@ -181,7 +181,7 @@ impl crate::game::ClientGame<'_> {
         Ok(())
     }
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/render_settings.rs
+<<<<<<< ours
     pub(super) fn apply_settings(&mut self) {
         #[cfg(target_os = "android")]
         crate::android::apply_display_settings(&self.settings);
@@ -212,7 +212,7 @@ impl crate::game::ClientGame<'_> {
             );
         let render_distance_changed = self.client.streaming.radius != streaming_target;
         self.client.streaming.radius = streaming_target;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
+>>>>>>> theirs
         // Options.renderDistance, biomeBlendRadius, ambientOcclusion,
         // cutoutLeaves, Opaque Ice and the leaf-culling mode:
         // LevelExtractor.allChanged when they change.
@@ -273,7 +273,7 @@ impl crate::game::ClientGame<'_> {
 
     /// LOD Distance and Far Detail Reduced as the player chose them, the
     /// distance no farther than a server sampling far terrain for us allows.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/render_settings.rs
+<<<<<<< ours
     /// LOD Distance as asked for (a server may offer less), and how much
     /// coarser than Full far detail is (`FarDetail::coarseness`).
     pub(super) fn far_terrain_choice(&self) -> (u32, u8) {
@@ -282,7 +282,7 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game::client_side) fn far_terrain_choice(&self) -> (u32, bool) {
         let g = &self.client.settings.sunrise;
         let reduced = g.far_detail == sunrise_client::graphics::FarDetail::Reduced;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
+>>>>>>> theirs
         let distance = match self.server_far_terrain() {
             Some(offer) => g.lod_distance.min(offer.distance),
             None => g.lod_distance,
@@ -305,7 +305,7 @@ impl crate::game::ClientGame<'_> {
     /// LOD Distance as far terrain uses it (`graphics::lod_distance_capped`).
     pub(in crate::game::client_side) fn lod_distance(&self) -> u32 {
         let (distance, _) = self.far_terrain_choice();
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/render_settings.rs
+<<<<<<< ours
         match &self.renderer {
             Some(renderer) => sunrise_client::graphics::lod_distance_capped(
                 distance,
@@ -317,7 +317,7 @@ impl crate::game::ClientGame<'_> {
             Some(renderer) => {
                 sunrise_client::graphics::lod_distance_capped(distance, &renderer.info)
             }
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
+>>>>>>> theirs
             None => distance.min(sunrise_client::lod::MAX_CHUNKS),
         }
     }
@@ -412,7 +412,7 @@ mod tests {
     fn a_new_hdr_request_alone_is_looked_at_again() {
         let mut attempts = FrameAttempt::default();
         let path = PathBuf::from("pack");
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/render_settings.rs
+<<<<<<< ours
         let mut installed = Some(Tonemap::Pack);
         let mut look = |hdr| {
             look_again(
@@ -427,7 +427,7 @@ mod tests {
         let (mut pick, mut installed) = ("pack".to_owned(), Some(Tonemap::Pack));
         let mut look =
             |hdr| look_again(&mut attempts, Some("8-bit"), path.clone(), Some(true), hdr);
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
+>>>>>>> theirs
         assert!(look(Some(Tonemap::Pack)));
         assert!(!look(Some(Tonemap::Pack)));
         assert!(look(Some(Tonemap::Sunrise)));

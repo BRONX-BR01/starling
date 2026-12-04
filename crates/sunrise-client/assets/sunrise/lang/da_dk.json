@@ -7,15 +7,7 @@
   "%s settings": "Indstillinger for %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-bit frame: mørke himle og skygger får ikke bånd. Lidt mere VRAM. Næste start.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS cap (30 i menuer eller ufokuseret), halvdelen af arbejderne: mindre strøm.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "En DualSense beholder sit eget lys.",
-  "A DualSense's light changes with the dimension you're in.": "En DualSense's lys ændrer sig med den dimension, du er i.",
-  "A DualSense's light shows your health, from green through amber to red.": "En DualSense's lys viser dit helbred, fra grønt over rav til rødt.",
-  "A DualSense's triggers push back on bows and tools.": "En DualSense's triggere trykker igen på buer og værktøj.",
   "A Sunrise shader pack.": "En Sunrise-shaderpakke.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A til højre bekræfter og springer, og B går tilbage, som på en Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Handlinger",
   "Advanced": "Avanceret",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Allerede konfigureret til din skærm. Kalibrer kun, hvis HDR ser forkert ud.",

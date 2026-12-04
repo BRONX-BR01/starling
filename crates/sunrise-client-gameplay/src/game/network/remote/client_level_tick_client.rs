@@ -109,7 +109,6 @@ impl crate::game::ClientGame<'_> {
         }
         result
     }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/network/remote/client_level_tick.rs
 
     fn tick_remote_level_body(&mut self) -> Result<()> {
         // Starling: last tick's hits and uses held back for its move (Free Direction).
@@ -174,8 +173,6 @@ impl crate::game::ClientGame<'_> {
         self.remote_handle_input();
         self.tick_remote_player(running, hold)
     }
-=======
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/network/remote/client_level_tick_client.rs
 }
 
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;

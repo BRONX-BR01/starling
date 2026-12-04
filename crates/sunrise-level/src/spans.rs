@@ -146,11 +146,7 @@ pub fn recording_here() -> bool {
 /// Read thread CPU time for global spike collection and captures that request it.
 #[inline]
 fn cpu_if_enabled() -> Option<Duration> {
-<<<<<<< 48ae2be03d6:crates/sunrise-client-render/src/spans.rs
-    if ENABLED.load(Ordering::Relaxed) || RECORDING.load(Ordering::Relaxed) {
-=======
-    if ENABLED.load(Ordering::Relaxed) || HERE.get() & ONGOING_CPU != 0 {
->>>>>>> 40574922ba3:crates/sunrise-level/src/spans.rs
+    if ENABLED.load(Ordering::Relaxed) || RECORDING.load(Ordering::Relaxed) || HERE.get() & ONGOING_CPU != 0 {
         thread_cpu()
     } else {
         None

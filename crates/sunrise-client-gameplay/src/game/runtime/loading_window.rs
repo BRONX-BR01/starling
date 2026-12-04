@@ -3,7 +3,7 @@
 use super::*;
 use std::borrow::Cow;
 use sunrise_client::gfx::RendererDevice;
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_window.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/loading_window.rs
 #[path = "loading_window/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
@@ -22,7 +22,7 @@ use {
     sunrise_gameplay_common::game::integrated_link::ComponentHarness,
     sunrise_gameplay_common::game::resource_load::WorldRestLoader,
 };
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
 
 /// CPU mip chains for the block sprites and world border.
 pub(in crate::game) fn prepare_renderer_textures(
@@ -62,7 +62,7 @@ pub(in crate::game) fn build_renderer(
     display: sunrise_client::gfx::DisplayReading,
     filtering: (i32, i32, i32),
 ) -> Result<(Renderer, std::result::Result<(), String>)> {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_window.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/loading_window.rs
     let (mut renderer, _) = RendererParts::new(
         window,
         offscreen,
@@ -99,7 +99,7 @@ pub(super) fn finish_renderer(
 ) -> Result<std::result::Result<(), String>> {
 =======
     let assets = &client_pack.render;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
     let atlas = &gui.atlas;
     // The new renderer's atlas texture starts from `HudAtlas.pixels`, which
     // holds the textures but never a glyph rasterized at run time. The font's
@@ -109,7 +109,7 @@ pub(super) fn finish_renderer(
     // Chinese and Japanese menu labels go blank when the loading screen hands
     // over to the game.
     atlas.font.reset_cache();
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_window.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/loading_window.rs
     // The world's renderer is not loaded yet, and the upload holds only standalone models, which
     // no block state's special part changes; `Game` builds its own geometry once it is.
 =======
@@ -144,7 +144,7 @@ pub(super) fn finish_renderer(
         shader_pack.frame(),
         display,
     ))?;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
     let (prepared_vertices, prepared_ranges) =
         native_block_entity_draw::StandaloneGeometry::prepared_upload_for(client_pack, gui);
     renderer.install_prepared_models(
@@ -155,13 +155,13 @@ pub(super) fn finish_renderer(
     // The loading renderer may have been built before the saved graphics settings were
     // adopted. Configure the world swapchain before its first gameplay frame instead of
     // waiting for `Game::apply_settings` after the handoff.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_window.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/loading_window.rs
     renderer.set_present_mode(present.0, present.1);
 =======
     renderer.set_present_mode(vsync, settings.present_mode);
     renderer.pack_hdr = shader_pack.hdr;
     renderer.pack_hdr_pick = shader_pack.pick;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
     renderer.hud.sprite_animations = atlas.renderer_animations();
     let gui_text = renderer.hud.set_text_shader(&renderer.device, {
         let text = &atlas.text_shaders;
@@ -201,19 +201,19 @@ pub(super) fn finish_renderer(
         .set_cit_glints(&renderer.device, &renderer.queue, cit_glints);
     // Last, so a renderer that fails before this marks none of the pack's pipelines invalid.
     // Textured pipelines' sprites are looked up in the atlas the renderer was built with.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_window.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/loading_window.rs
     let atlas = &gui.atlas;
     renderer.build_mod_pipelines(&pack.render.mod_pipelines, &|name| {
 =======
     renderer.build_mod_pipelines(&client_pack.render.mod_pipelines, &|name| {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
         let r = atlas.sprites.get(name)?;
         Some([r.u0, r.v0, r.u1, r.v1])
     })?;
     Ok(required)
 }
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_window.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/loading_window.rs
 /// The loading screen's renderer where there is no window to draw on (`--offscreen`): one atlas
 /// (the boot screen's until the pack's GUI atlas is ready) over one opaque white block-sprite
 /// layer, an empty border texture and the title panorama once the menu bundle is ready.
@@ -223,7 +223,7 @@ pub(super) fn loading_renderer(
 /// pack's GUI atlas is ready) over one opaque white block-sprite layer, an
 /// empty border texture and the title panorama once the menu bundle is ready.
 pub(in crate::game) fn loading_renderer(
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
     window: Arc<Window>,
     offscreen: bool,
     atlas: Option<&sunrise_client::hud::HudAtlas>,
@@ -669,7 +669,7 @@ impl crate::game::ClientGame<'_> {
                 let mut title = game
                     .new_title(std::env::current_dir()?.join("saves"))
                     .with_user(|| game.options.player_name());
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_window.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/loading_window.rs
                 title.last_server = game.settings.file.string("lastServer");
                 title.skip_multiplayer_warning = game.settings.file.bool("skipMultiplayerWarning");
                 // Gui.addInitialScreens: the accessibility onboarding comes first. Starling: not on
@@ -681,7 +681,7 @@ impl crate::game::ClientGame<'_> {
                     game.client.settings.file.bool("skipMultiplayerWarning");
                 // Gui.addInitialScreens: the accessibility onboarding comes first.
                 if game.client.settings.file.bool("onboardAccessibility") {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/loading_window.rs
                     title.start_onboarding();
                 }
                 game.show_title(title);

@@ -507,7 +507,7 @@ pub struct Renderer {
     /// Counts shader packs loaded, switched or turned off (`ShaderPackState::generation`),
     /// continuing the count of the renderer this one replaced (`continue_pack_generation`).
     pub(crate) pack_generation: u32,
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
     /// The post passes of one of Sunrise's own shader packs; never beside `pack_post`'s.
     pub(crate) native: Option<native_pack::NativePack>,
 =======
@@ -516,7 +516,7 @@ pub struct Renderer {
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub test_mark: u32,
->>>>>>> 40574922ba3
+>>>>>>> theirs
     /// Time the shader pack's passes on the GPU (F3, or a capture made with `--gpu`).
     pub(crate) pass_timing: bool,
     /// Times the parts of passes too (`set_pass_detail`).

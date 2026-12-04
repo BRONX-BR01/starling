@@ -7,15 +7,7 @@
   "%s settings": "Reglatges de %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "Imatge de 16 bits : los cèls escurs e las ombras fan pas de bendas. Un pauc mai de VRAM. Al prochain reaviament.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS cap (30 dins los menús o pas concentrats), la mitat dels trabalhadors: mens de poténcia.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "Un DualSense garda sa pròpria lutz.",
-  "A DualSense's light changes with the dimension you're in.": "La lutz d'un DualSense cambia segon la dimension ont sètz.",
-  "A DualSense's light shows your health, from green through amber to red.": "La lutz d'un DualSense mòstra vòstra santat, del verd a l'ambre puèi al roge.",
-  "A DualSense's triggers push back on bows and tools.": "Las gachetas d'un DualSense resistisson sus los arcs e los espleches.",
   "A Sunrise shader pack.": "Un paquet de shaders d'Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, a drecha, confirma e sauta e B torna en rèire, coma sus una Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Accions",
   "Advanced": "Avançat",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Ja configurat per vòstre afichatge. Calibrar pas que se HDR sembla incorrècte.",

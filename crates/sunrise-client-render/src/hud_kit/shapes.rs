@@ -213,13 +213,9 @@ impl HudBatch {
     }
 
     /// Moves every vertex added since `start` by `(dx, dy)` GUI px.
-<<<<<<< 48ae2be03d6
+    #[cfg(test)]
     // Starling: public, for the phone controls drawn between the safe-area strips.
     pub fn translate_since(&mut self, start: usize, dx: f32, dy: f32) {
-=======
-    #[cfg(test)]
-    pub(crate) fn translate_since(&mut self, start: usize, dx: f32, dy: f32) {
->>>>>>> 40574922ba3
         if dx == 0.0 && dy == 0.0 {
             return;
         }

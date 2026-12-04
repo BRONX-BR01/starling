@@ -7,15 +7,7 @@
   "%s settings": "%s(r)en ezarpenak",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16 biteko markoa: zeru eta itzal ilunek ez dute banda egiten. VRAM pixka bat gehiago. Hurrengo hasiera.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS muga (30 menuetan edo fokatu gabe), langileen erdia: potentzia gutxiago.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense batek bere argia mantentzen du.",
-  "A DualSense's light changes with the dimension you're in.": "DualSense baten argia zauden dimentsioarekin aldatzen da.",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense baten argiak zure osasuna erakusten du, berdetik anbarra zehar gorrira.",
-  "A DualSense's triggers push back on bows and tools.": "DualSense baten abiarazleek atzera egiten dute arku eta tresnetan.",
   "A Sunrise shader pack.": "Sunrise shader pakete bat.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, eskuinean, berretsi eta jauzi egiten du eta Bk atzera egiten du, Switch batean bezala.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Ekintzak",
   "Advanced": "Aurreratua",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Dagoeneko konfiguratuta zaude zure pantailarako. Kalibratu HDR okerra bada bakarrik.",

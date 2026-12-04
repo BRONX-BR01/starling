@@ -287,14 +287,8 @@ pub enum Action {
     Done,
     /// Sunrise's own: the options button on the card of this pack, which has Polytone options.
     Options(String),
-<<<<<<< 48ae2be03d6
-    /// Sunrise's own: a Modrinth hit the player picked, to download into the
-    /// packs folder. The screen does not know where that is.
-    BrowsePick(usize),
     /// The Catalog button (Android).
     Catalog,
-=======
->>>>>>> 40574922ba3
 }
 
 /// The pack screen and its state.
@@ -318,18 +312,10 @@ pub struct PackScreen {
     pub icons: HashMap<String, Arc<[u8]>>,
     /// The packs with Polytone options (#11486): their cards carry an options button.
     pub with_options: std::collections::BTreeSet<String>,
-<<<<<<< 48ae2be03d6
-    /// The browser's own search box, separate from the one that filters the
-    /// player's installed packs.
-    browser_search: TextField,
-    /// The browser's search box has the keyboard.
-    browser_focus: bool,
     /// Data packs and world mods (Create New World's) rather than resource packs.
     pub data: bool,
     /// A Catalog button beside the footer's two (`OptionsUi::offer_catalog`).
     pub catalog: bool,
-=======
->>>>>>> 40574922ba3
     /// Which atlas slot holds which icon, kept from one frame to the next
     /// ([`PackScreen::bind_icons`]).
     icon_slots: std::cell::RefCell<IconSlots>,
@@ -674,7 +660,7 @@ impl PackScreen {
         }
         let footer_labels = [tr("pack.openFolder"), tr("gui.done")];
         for (i, (bx, by)) in self.footer().into_iter().enumerate() {
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             let w = self.footer_w(i);
             if x >= bx as f64 && y >= by as f64 && x < (bx + w) as f64 && y < (by + 20) as f64 {
 =======
@@ -689,7 +675,7 @@ impl PackScreen {
                     0,
                 )
             {
->>>>>>> 40574922ba3
+>>>>>>> theirs
                 self.set_focus(Focus::Button(i));
                 let action = if i == 0 {
                     Action::OpenFolder
@@ -1028,7 +1014,7 @@ impl PackScreen {
         for side in 0..2 {
             self.draw_list(&mut out, m, side, mouse);
         }
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         let open_folder = if self.catalog {
             tr(SHORT_OPEN_FOLDER)
         } else {
@@ -1060,7 +1046,7 @@ impl PackScreen {
             now_ms,
             [&tr("pack.openFolder"), &tr("gui.done")],
         );
->>>>>>> 40574922ba3
+>>>>>>> theirs
         out
     }
     /// The options button on the card of row `i` of list `side`, when its pack has

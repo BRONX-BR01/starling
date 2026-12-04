@@ -7,15 +7,7 @@
   "%s settings": "إعدادات %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "إطار 16 بت: لا تظهر نطاقات في السماوات والظلال الداكنة. ذاكرة VRAM أكثر قليلًا. عند البدء التالي.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 إطارًا في الثانية (30 في القوائم أو غير مركزة)، نصف العمال: طاقة أقل.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "يحتفظ DualSense بضوئه الخاص.",
-  "A DualSense's light changes with the dimension you're in.": "يتغير ضوء DualSense مع البعد الذي أنت فيه.",
-  "A DualSense's light shows your health, from green through amber to red.": "يعرض ضوء DualSense صحتك، من الأخضر عبر الكهرماني إلى الأحمر.",
-  "A DualSense's triggers push back on bows and tools.": "تدفع مشغلات DualSense للخلف على الأقواس والأدوات.",
   "A Sunrise shader pack.": "حزمة شيدر من Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A، على اليمين، يؤكد ويقفز وB يعود، كما في Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "الإجراءات",
   "Advanced": "متقدم",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "تم إعداده بالفعل للعرض الخاص بك. قم بالمعايرة فقط إذا كان تقرير HDR يبدو خاطئًا.",

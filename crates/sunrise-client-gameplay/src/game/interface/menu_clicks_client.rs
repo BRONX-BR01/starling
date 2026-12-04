@@ -23,7 +23,7 @@ impl crate::game::ClientGame<'_> {
             &dyn Fn(usize) -> Option<usize>,
         ) -> Option<bool>,
     ) -> bool {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/menu_clicks.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/interface/menu_clicks.rs
         if let Some(slot) = slot {
             self.bedrock_for_slot(slot);
         }
@@ -52,7 +52,7 @@ impl crate::game::ClientGame<'_> {
         self.menu_ops(&[(slot, button, input)])
 =======
         self.menu_session_with_game(|_, menu, env, to_menu| run(menu, env, to_menu))
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/menu_clicks_client.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/interface/menu_clicks_client.rs
     }
     /// A sound a menu click made the player play (a bundle's insert or
     /// remove): `Entity.playSound` at the player.
@@ -358,7 +358,7 @@ impl crate::game::ClientGame<'_> {
             return done;
         }
         let ops = ops.to_vec();
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/menu_clicks.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/interface/menu_clicks.rs
         // CreativeModeInventoryScreen.slotClicked clicks the player's InventoryMenu itself, its
         // result slot too; other screens take a crafting result their own way (`click_inventory`).
         let menu_result = self.screen == Screen::Creative;
@@ -366,7 +366,7 @@ impl crate::game::ClientGame<'_> {
 =======
         let creative_remote =
             self.client.remote.is_some() && self.client.screen == Screen::Creative;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/menu_clicks_client.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/interface/menu_clicks_client.rs
         let done = self.menu_session_with_game(move |game, menu, env, to_menu| {
             let mut clicks = Vec::new();
             for &(slot, button, input) in &ops {
@@ -972,7 +972,7 @@ impl crate::game::ClientGame<'_> {
         menu.track_results(false);
         Ok(())
     }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/menu_clicks.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/interface/menu_clicks.rs
     /// Like `menu_session_with_game` for a server's open anvil menu, releasing `Env` between
     /// steps so `run` can dispatch live `anvil_update` hooks at every `AnvilMenu.createResult`
     /// without re-running `station_changed` once at the end.
@@ -1289,7 +1289,7 @@ impl crate::game::ClientGame<'_> {
     }
 =======
 }
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/menu_clicks_client.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/interface/menu_clicks_client.rs
 
 use sunrise_gameplay_common::game::api_values_common::ApiValuesCommonGameExt1 as _;
 

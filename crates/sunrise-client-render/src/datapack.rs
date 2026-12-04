@@ -54,7 +54,7 @@ pub fn screen_packs(dir: &Path, resources: &Path) -> Vec<crate::pack_screen::Pac
     }
     infos
 }
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
 /// The folder of a game folder whose packs every new world there starts with: a modpack's profile
 /// keeps the packs of its data-only jars here (`sunrise-port-pack`). Each world gets its own copy,
 /// as Create World's packs do, so a world keeps working when the folder changes. Vanilla has no
@@ -1128,12 +1128,12 @@ pub fn worldgen_overrides_over(
     (out, warnings)
 }
 =======
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 
 #[cfg(test)]
 mod tests {
     use super::*;
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
     use std::fs;
 
     fn memory_pack(id: &str, files: &[(&str, &str)]) -> DataPack {
@@ -2425,7 +2425,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 =======
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 
     #[test]
     fn create_world_installs_its_packs() {

@@ -92,28 +92,11 @@ jobs:
           # (Sunrise also formats crates/sunrise-mod-wasm/wire-loopback here; Starling has no wire-loopback.)
           cargo +stable clippy --workspace --all-targets -- -D warnings
           # The server build (released as sunrise-engine): the game without sound or controllers.
-<<<<<<< 48ae2be03d6
           cargo +stable clippy -p sunrise-client -p sunrise-game -p sunrise-mod-host --all-targets --no-default-features -- -D warnings
   verify:
     runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "linux", "playsunrise-ci"]') || 'ubuntu-latest' }}
     # Since sync 7 a full run took 43-47 minutes on GitHub's runners, so 45 cancelled half of them.
     timeout-minutes: 75
-=======
-          cargo +stable clippy -p sunrise-client -p sunrise-game -p sunrise-mod-host --all-targets --locked --no-default-features -- -D warnings
-          # The vanilla game the parity harnesses build and test (tools/lab.py VANILLA_GAME): sound, no extras.
-          cargo +stable clippy -p sunrise-game --all-targets --locked \
-            $(python3 -c 'import sys; sys.path.insert(0, "tools"); import lab; print(" ".join(lab.VANILLA_GAME))') -- -D warnings
-      - name: Check generated mod API signatures
-        run: python3 tools/ci/check_api_boundary.py
-  verify-test:
-    name: verify (Rust tests)
-    needs: changes
-    if: >-
-      !cancelled() && (github.event_name == 'schedule' || inputs.verify ||
-      github.event.label.name == 'ci:verify' && (needs.changes.outputs.rust_required != 'false'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
->>>>>>> 40574922ba3
     steps:
       - uses: actions/checkout@v7
         with:

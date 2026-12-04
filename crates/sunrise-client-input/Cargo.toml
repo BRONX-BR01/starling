@@ -20,15 +20,9 @@ sunrise-dualsense = { path = "../sunrise-dualsense", optional = true }
 # The window icon test decodes Sunrise's icon.
 sunrise-theme = { path = "../sunrise-theme" }
 
-<<<<<<< 48ae2be03d6
 # No Android backend: the platform's clipboard stands in there (clipboard.rs).
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { version = "3.6.1", default-features = false, features = ["wayland-data-control"] }
 
-[features]
-controllers = []
-
-=======
->>>>>>> 40574922ba3
 [lints]
 workspace = true

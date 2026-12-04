@@ -1,16 +1,10 @@
 use super::test_fixtures::*;
 use super::*;
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/mod_content_tests.rs
-#[path = "mod_content_item_metadata_tests.rs"]
-mod item_metadata_tests;
 #[path = "mod_content_tests/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
-use crate::{assets::Assets, blocks::BlockFacts, crafting::CraftingRemainder, items::Items};
-=======
 use crate::{assets::Assets, blocks::BlockFacts, items::Items};
->>>>>>> 40574922ba3:crates/sunrise-sim/src/mod_content_tests.rs
 use sunrise_mod_package::manifest::JarRef;
 use sunrise_world::native_load_context::DataLoadOrigin;
 #[path = "mod_content_block_entity_tests.rs"]

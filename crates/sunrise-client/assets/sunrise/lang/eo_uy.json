@@ -7,15 +7,7 @@
   "%s settings": "Agordoj de %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-bita kadro: malhelaj ĉieloj kaj ombroj ne bantiĝas. Iom pli da VRAM. Ĉe la sekva starto.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS-ĉapo (30 en menuoj aŭ nefokusitaj), duono de la laboristoj: malpli da potenco.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense tenas sian propran lumon.",
-  "A DualSense's light changes with the dimension you're in.": "La lumo de DualSense ŝanĝiĝas laŭ la dimensio, en kiu vi estas.",
-  "A DualSense's light shows your health, from green through amber to red.": "La lumo de DualSense montras vian sanon, de verda tra ambra ĝis ruĝa.",
-  "A DualSense's triggers push back on bows and tools.": "La ellasiloj de DualSense resistas ĉe pafarkoj kaj iloj.",
   "A Sunrise shader pack.": "Ombrilo-pakaĵo de Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, dekstre, konfirmas kaj saltas, kaj B reeniras, kiel sur Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Agoj",
   "Advanced": "Altnivela",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Jam agordita por via ekrano. Nur kalibru se HDR aspektas malĝusta.",

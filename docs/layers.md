@@ -99,13 +99,8 @@ lets it take `sunrise-client-lib` until the types it needs move down, and only e
 What makes vanilla nicer to change, port and run, with no Sunrise branding and no address of its own. It is the
 public API that mods, desktop-class ports and the Sunrise layer build on.
 
-<<<<<<< 48ae2be03d6
 - **Belongs:** the mod API and mod formats, the native mod host, the shader API and pack formats beyond vanilla
-  (OptiFine, Polytone, `shaders/`), HDR, controllers, replay recording and playback, the HUD widget
-=======
-- **Belongs:** the mod API and mod formats, the native mod host, shader pack formats beyond vanilla
   (OptiFine, Polytone, `shaders/`), HDR, controllers, the HUD widget
->>>>>>> 40574922ba3
   framework, UI pages and the settings system, agent control (`sunrise-ctl`, MCP),
   modpack porting, the design tokens of non-vanilla screens.
 - **Exposes what vanilla already uses.** FOV changes, potion effects, the player's state, screens, rendering

@@ -40,15 +40,12 @@ pub(super) struct Imported {
     /// Whether the name is bound in the type namespace, where a module is: `None` when the source
     /// alone can't tell (an external crate, a glob or a cfg-gated declaration).
     pub(super) types: Option<bool>,
-<<<<<<< 48ae2be03d6
-=======
     /// The same for the value namespace, where a function is.
     pub(super) values: Option<bool>,
     /// Whether the path starts at a name the module itself binds, so that from a module inside it
     /// the path starts with `super::`. A relative `self` or `super` path does too; an external
     /// crate, `crate` and a leading `::` do not.
     pub(super) local: bool,
->>>>>>> 40574922ba3
 }
 
 /// The names `item`, written in `module`, binds one by one: a mirror module decides for each of
@@ -66,13 +63,6 @@ pub(super) fn imported(source: &mut Source, module: &str, item: &ItemUse) -> Vec
     leaves
         .into_iter()
         .map(|(name, path)| {
-<<<<<<< 48ae2be03d6
-            let types = walk
-                .path(module, &path, Namespace::Type)
-                .ok()
-                .map(|binding| binding.is_some());
-            Imported { name, path, types }
-=======
             // A leading `::` names an external crate, which the source alone can't read.
             let import = Import {
                 path,
@@ -105,7 +95,6 @@ pub(super) fn imported(source: &mut Source, module: &str, item: &ItemUse) -> Vec
                 values,
                 local,
             }
->>>>>>> 40574922ba3
         })
         .collect()
 }

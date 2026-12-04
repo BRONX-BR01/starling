@@ -779,44 +779,8 @@ impl crate::game::ClientGame<'_> {
         else {
             return true;
         };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/blocks/stations.rs
-        let batch = self.interface_batch(size);
-        let (ox, oy) = self.inventory_origin(&batch);
-        let local = (self.cursor.0 - ox, self.cursor.1 - oy);
-        let shift = self.has_shift_down();
-        if let Some(kind) = self.station.as_ref().map(|s| s.kind) {
-            if kind == Kind::Merchant && !right && self.merchant_click(local) {
-                return true;
-            }
-            if kind == Kind::Merchant && self.remote.is_some() {
-                // A server's trading window: its slots are the server's.
-                return false;
-            }
-            if kind == Kind::Loom && !right && self.loom_click(local) {
-                return true;
-            }
-            if kind == Kind::Beacon && !right && self.beacon_click(local) {
-                return true;
-            }
-            if kind == Kind::Enchanting && !right {
-                for i in 0..3 {
-                    let (x, y, w, h) = enchant_button(i);
-                    if inside(local, x, y, w, h) {
-                        self.click_enchant(i);
-                        return true;
-                    }
-                }
-            }
-            if kind == Kind::Stonecutter && self.stonecutter_click(local) {
-                return true;
-            }
-            if kind == Kind::Anvil && !right && self.anvil_name_click(ox, oy) {
-                return true;
-            }
-=======
         if self.station_widget_click(right) {
             return true;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/blocks/stations.rs
         }
         if self
             .common
@@ -956,16 +920,8 @@ impl crate::game::ClientGame<'_> {
         else {
             return handled;
         };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/blocks/stations.rs
         let (_, oy) = self.inventory_origin(&self.interface_batch(size));
-        let y = self.cursor.1 - oy;
-=======
-        let (_, oy) = self.inventory_origin(&HudBatch::new(
-            size,
-            self.client.settings.gui_scale_inputs(),
-        ));
         let y = self.client.cursor.1 - oy;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/blocks/stations.rs
         // `StonecutterScreen.mouseDragged`.
         if let Some((s, ui)) = self.station_and_ui_mut()
             && s.kind == Kind::Stonecutter

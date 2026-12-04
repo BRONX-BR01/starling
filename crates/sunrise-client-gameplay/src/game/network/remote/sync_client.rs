@@ -250,82 +250,6 @@ impl crate::game::ClientGame<'_> {
                 slot: self.common.selected as i16,
             }));
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/network/remote/sync.rs
-        // Starling: a short teleport back is a correction, logged and counted for the stick.
-        let moved_from = self.player.as_ref().map(|player| player.position);
-        match self.player.as_mut() {
-            Some(player) => {
-                player.position = position;
-                player.velocity = delta;
-            }
-            None => {
-                let mut player = PlayerMotion::new(self.motion, position)?;
-                // The id the server gave, for the hooks the motion fires.
-                player.entity_id = self.own_entity_id();
-                // Entity.noPhysics starts false until Player.tick() resolves PlayerInfo;
-                // LocalPlayer.aiStep reads MultiPlayerGameMode.isSpectator().
-                player.local_spectator = self.spectator();
-                player.velocity = delta;
-                self.take_carried_attributes(&mut player)?;
-                self.hook.discard();
-                self.player_state.attachments.retire();
-                self.player = Some(player);
-                self.bind_local_player_residency();
-                self.input_player_replaced();
-                self.sway = Default::default();
-                self.eye = 1.62;
-                self.previous_eye = 1.62;
-                self.clock.reset();
-                self.apply_remote_health();
-                self.apply_remote_abilities();
-            }
-        }
-        entity_section_steps::player_teleport(self, had_player, current, position);
-        if !self.replay.playing() {
-            self.previous_position = position;
-        }
-        self.yaw = yaw;
-        self.pitch = pitch;
-        // setValuesFromPositionPacket: setOldPosAndRot gives xRotO the same
-        // change, so a relative pitch keeps the model's ease and an absolute
-        // one snaps it.
-        if let Some(m) = self.player_model.as_mut() {
-            m.previous_head_pitch =
-                position_packet_pitch(m.previous_head_pitch, p.pitch, relative_pitch);
-            m.head_pitch = pitch;
-        }
-        self.ensure_player_model();
-        if let Some(id) = self.remote.as_mut().and_then(|r| r.ghast_dismount.take()) {
-            self.place_ghast_under(id, position);
-        }
-        // handleMovePlayer does not change LocalPlayer.sendPosition's baseline:
-        // the next tick must still report the corrected state.
-        self.send(S::AcceptTeleportation(play::AcceptTeleportation {
-            id: p.teleport,
-            x: position.x,
-            y: position.y,
-            z: position.z,
-            yaw,
-            pitch,
-        }));
-        if let Some(r) = self.remote.as_ref() {
-            r.starling.told_rotation.set(Some((yaw, pitch)));
-        }
-        if let Some(from) = moved_from {
-            self.remote_setback(
-                [from.x, from.y, from.z],
-                [position.x, position.y, position.z],
-                p.teleport,
-            );
-        }
-        // Then MultiPlayerGameMode.stopDestroyBlock: a dig the teleport (an
-        // anticheat's setback, a /tp) interrupts is aborted on the wire, and the
-        // attack strength starts again.
-        self.stop_remote_mining();
-        self.mining = None;
-        Ok(())
-=======
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/network/remote/sync_client.rs
     }
     /// The end of the player's tick: `AbstractBoat.tick`'s paddles (the vehicle ticks before its
     /// passenger's `sendChanges`), then `LocalPlayer.sendChanges`: the input, and a passenger's look,
@@ -345,17 +269,12 @@ impl crate::game::ClientGame<'_> {
             p.collision.horizontal,
             p.sprinting,
         );
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/network/remote/sync.rs
         // Starling: Free Direction's steering in place of the view's yaw; else the look a finger
         // aims with (tap to interact), so the server sees the player look at what it acts on.
-        let steer = self.remote.as_ref().and_then(|r| r.starling.steer_yaw);
+        let steer = self.client.remote.as_ref().and_then(|r| r.starling.steer_yaw);
         let (look_yaw, look_pitch) = self.interaction_rotation();
         let (yaw, pitch) = (steer.unwrap_or(look_yaw), look_pitch);
-        let riding = self.riding.is_some();
-=======
-        let (yaw, pitch) = (self.common.yaw, self.common.pitch);
         let riding = self.common.riding.is_some();
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/network/remote/sync_client.rs
         let controls_camera = self.controls_camera();
         let (paddles, vehicle): (Vec<S>, Vec<S>) = self
             .remote_vehicle_packets()
@@ -689,6 +608,8 @@ impl crate::game::ClientGame<'_> {
             self.set_client_mining(None);
             return Ok(());
         }
+        // Starling: a short teleport back is a correction, logged and counted for the stick.
+        let moved_from = self.common.player.as_ref().map(|player| player.position);
         match self.common.player.as_mut() {
             Some(player) => {
                 player.position = position;
@@ -746,6 +667,16 @@ impl crate::game::ClientGame<'_> {
             yaw,
             pitch,
         }));
+        if let Some(r) = self.client.remote.as_ref() {
+            r.starling.told_rotation.set(Some((yaw, pitch)));
+        }
+        if let Some(from) = moved_from {
+            self.remote_setback(
+                [from.x, from.y, from.z],
+                [position.x, position.y, position.z],
+                p.teleport,
+            );
+        }
         // Then MultiPlayerGameMode.stopDestroyBlock: a dig the teleport (an
         // anticheat's setback, a /tp) interrupts is aborted on the wire, and the
         // attack strength starts again.

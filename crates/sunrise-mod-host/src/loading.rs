@@ -1,19 +1,14 @@
 //! Installed native code loading.
-<<<<<<< 48ae2be03d6
-use mod_api::__private::game::Fields;
-use std::path::Path;
-#[path = "loading/starling.rs"]
-mod starling;
-#[allow(unused_imports)]
-pub use self::starling::*;
-=======
 use crate::builtins::BuiltInMod;
 use mod_api::__private::{game::Fields, native::BuiltMod};
 use std::{
     collections::{BTreeSet, HashSet},
     path::Path,
 };
->>>>>>> 40574922ba3
+#[path = "loading/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 use sunrise_mod_package::{
     Manifest,
     dependencies::{Overrides, Resolution, resolve_manifests},
@@ -258,79 +253,7 @@ pub fn main_with(
     mod_render::render::install();
     sunrise_client::entry::start(
         native,
-<<<<<<< 48ae2be03d6
         |native, launch| load_code(mods, native, launch),
-=======
-        |native, launch| {
-            // Installed code dispatch follows the resolved package order.
-            let code_manifests: Vec<_> = native
-                .packages()
-                .iter()
-                .map(|p| &p.manifest)
-                .filter(|m| mods.iter().any(|entry| entry.fields().id == m.id))
-                .collect();
-            assert_eq!(
-                code_manifests.len(),
-                mods.len(),
-                "loaded code has checked manifests"
-            );
-            let side = launch.installation_side();
-            let code_ids: std::collections::HashSet<_> =
-                mods.iter().map(|entry| entry.fields().id).collect();
-            let settings = mod_list::ModList::load(&launch.context.game_dir);
-            let content: Vec<_> = sunrise_mod_package::selection::content_packages(
-                &launch.context.game_dir,
-                &settings.enabled,
-                &launch.context.dev_mods,
-            )
-            .collect();
-            let manifests: Vec<_> = code_manifests
-                .iter()
-                .copied()
-                .chain(content.iter().map(|source| &source.package.manifest))
-                .collect();
-            let order = resolve_startup(&manifests, side, &launch.context.game_dir).unwrap_or_else(
-                |error| {
-                    eprintln!("Sunrise: mod load refused: {error}");
-                    sunrise_client::logging::flush();
-                    std::process::exit(1);
-                },
-            );
-            for warning in &order.warnings {
-                log::warn!("Sunrise: {warning}");
-            }
-            // What every level.dat this game saves records (`fml.LoadingModList`).
-            sunrise_client::save::level_mods::set_loaded(Some(
-                order
-                    .order
-                    .iter()
-                    .filter(|&&i| {
-                        let manifest = manifests[i];
-                        code_ids.contains(manifest.id.as_str()) && record_in_level_mods(manifest)
-                    })
-                    .map(|&i| sunrise_client::save::level_mods::ModRecord {
-                        id: manifests[i].id.clone(),
-                        version: manifests[i].version.to_string(),
-                    })
-                    .collect(),
-            ));
-            let mut entries: std::collections::BTreeMap<_, _> = mods
-                .into_iter()
-                .map(|entry| (entry.fields().id, entry))
-                .collect();
-            let mods: Vec<_> = order
-                .order
-                .into_iter()
-                .filter(|&i| code_ids.contains(manifests[i].id.as_str()))
-                .map(|i| {
-                    let entry = entries.remove(manifests[i].id.as_str()).unwrap();
-                    mod_api::__private::with_mod_side(entry, manifests[i].side)
-                })
-                .collect();
-            mod_api::__private::install_dependencies(order.effective);
-            mod_api::__private::install(mods.into());
-        },
->>>>>>> 40574922ba3
         startup,
     );
 }

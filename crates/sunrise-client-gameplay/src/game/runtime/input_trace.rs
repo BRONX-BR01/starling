@@ -42,22 +42,20 @@ impl crate::game::ClientGame<'_> {
     /// and mouse motion skips it, so a player who uses none of them pays
     /// nothing per input event.
     fn tracing_input(&self) -> bool {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/input_trace.rs
         // Even physical key names can reconstruct a password. Neither the trace ring nor a
         // repro recording may keep input while a password or two-factor field is focused.
         if self
+            .client
             .title
+            .0
             .as_ref()
             .is_some_and(|title| title.password_focused())
         {
             return false;
         }
-        self.control.is_some() || self.settings.extras.repro_keys || self.repro.recording_active()
-=======
         self.common.control.is_some()
             || self.client.settings.extras.repro_keys
             || self.client.repro.0.recording_active()
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/input_trace.rs
     }
 
     /// Record an input event and, when a person steps into an agent's run, tell

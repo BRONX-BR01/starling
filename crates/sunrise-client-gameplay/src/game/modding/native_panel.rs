@@ -593,16 +593,8 @@ impl crate::game::ClientGame<'_> {
         self.client.panel.set_search(caller, mod_id, text);
     }
     fn browser_batch(&self) -> Option<HudBatch> {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/modding/native_panel.rs
-        let r = self.renderer.as_ref()?;
-        Some(self.interface_batch([r.config.width, r.config.height]))
-=======
         let r = self.client.renderer.0.as_ref()?;
-        Some(HudBatch::new(
-            [r.config.width, r.config.height],
-            self.client.settings.gui_scale_inputs(),
-        ))
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/modding/native_panel.rs
+        Some(self.interface_batch([r.config.width, r.config.height]))
     }
     /// The mod showing a panel, with its items made into stacks once per
     /// change; none while no mod shows one or no container screen is up.

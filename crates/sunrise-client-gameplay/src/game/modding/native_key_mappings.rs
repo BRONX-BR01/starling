@@ -176,11 +176,7 @@ impl ClientGame<'_> {
     }
     /// The control socket's `key KEY down|up|tap|repeat`, through `key_input` as a window key
     /// goes: a tap is a press, then a release. A script types on a QWERTY layout.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/modding/native_key_mappings.rs
-    pub(in crate::game) fn socket_key_input(&mut self, key: KeyCode, action: &str) {
-=======
     pub(in crate::game::client_side) fn socket_key_input(&mut self, key: KeyCode, action: &str) {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/modding/native_key_mappings.rs
         let name = sunrise_client::keybinds::key_name(key);
         let layout_key = match key {
             KeyCode::Backquote

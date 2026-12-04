@@ -607,7 +607,7 @@ pub(crate) fn framed(
 /// handlers and its entity tick, and after each step the view is read at each partial tick and
 /// compared with vanilla's float bits exactly.
 #[test]
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/network/remote/camera_view_tests.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/network/remote/camera_view_tests.rs
 #[ignore = "daily"]
 fn the_frame_reads_the_eye_light_in_first_and_third_person() {
     use crate::game::native_entity_refs::tests::run_fresh_cases;
@@ -724,7 +724,7 @@ pub(crate) fn run_the_camera_entitys_effects_match_vanilla_frame_by_frame() {
                     );
                     frames += 1;
                 }
->>>>>>> 40574922ba3:crates/sunrise-client/src/cut_layout/game/network/remote/camera_view_tests.rs
+>>>>>>> sunrise/main:crates/sunrise-client/src/cut_layout/game/network/remote/camera_view_tests.rs
             }
             ride(game, id, Vec::new());
             set_camera(game, OWN);

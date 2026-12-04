@@ -1,14 +1,11 @@
 //! The mouse in play: the look it turns, the pointer grab (`MouseHandler.grabMouse` /
 //! `releaseMouse`), the cursor icon, and pausing a world whose window loses focus.
 use super::*;
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/pointer_capture.rs
+use crate::game::client_side::screens::ScreenClientExt as _;
 #[path = "pointer_capture/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
-=======
-use crate::game::client_side::screens::ScreenClientExt as _;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/pointer_capture.rs
 
 impl crate::game::ClientGame<'_> {
     /// The options `MouseHandler.turnPlayer` reads.
@@ -26,21 +23,12 @@ impl crate::game::ClientGame<'_> {
     /// an active window, as it cannot grab the real one.
     pub(in crate::game::client_side) fn apply_mouse_look(&mut self) {
         let mut look = self.look_options();
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/pointer_capture.rs
-        let time = self.started.elapsed().as_secs_f64();
-        // The touch controls turn the view as a grabbed pointer does (game/touch.rs).
-        let pointer = self.captured || self.agent_pointer || self.touch_turns();
-        let grabbed = pointer
-            && self.screen == Screen::Playing
-            && (self.player.is_some() || self.studio.flying());
-        let active = self.focused || self.agent_pointer || self.touch_turns();
-=======
         let time = self.client.started.elapsed().as_secs_f64();
-        let pointer = self.client.captured || self.client.agent_pointer;
+        // The touch controls turn the view as a grabbed pointer does (game/touch.rs).
+        let pointer = self.client.captured || self.client.agent_pointer || self.touch_turns();
         let grabbed =
             pointer && self.client.screen == Screen::Playing && self.common.player.is_some();
-        let active = self.client.focused || self.client.agent_pointer;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/pointer_capture.rs
+        let active = self.client.focused || self.client.agent_pointer || self.touch_turns();
         if active
             && grabbed
             && mod_api::__private::listened(mod_api::HookId::CalculatePlayerTurn)
@@ -227,20 +215,20 @@ impl crate::game::ClientGame<'_> {
             || window.inner_size().into(),
             |r| [r.config.width, r.config.height],
         );
-        let was_grabbed = self.captured;
+        let was_grabbed = self.client.captured;
         // Android grabs the mouse as the activity's pointer capture, which comes a moment later
         // (a loss the system makes comes back: game/input_mode.rs). Only a mouse player asks:
         // a finger or a controller plays without it.
         #[cfg(target_os = "android")]
         {
             if capture {
-                self.mouse.set_ignore_first_move();
+                self.client.mouse.set_ignore_first_move();
             }
-            self.captured =
-                capture && self.input_mode == sunrise_client::input_mode::InputMode::KeyboardMouse;
-            self.capture_mode = None;
-            if self.captured != was_grabbed {
-                crate::android::capture_pointer(self.captured);
+            self.client.captured =
+                capture && self.client.input_mode == sunrise_client::input_mode::InputMode::KeyboardMouse;
+            self.client.capture_mode = None;
+            if self.client.captured != was_grabbed {
+                crate::android::capture_pointer(self.client.captured);
             }
         }
         let projection = self.pointer_projection(size);
@@ -250,11 +238,7 @@ impl crate::game::ClientGame<'_> {
         let warp = |window: &Window| {
             let _ = window.set_cursor_position(centre);
         };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/pointer_capture.rs
         #[cfg(not(target_os = "android"))]
-=======
-        let was_grabbed = self.client.captured;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/pointer_capture.rs
         if self.internal_grab() {
             // Its grab is internal (an agent turns the view with `mouse-move`). A grab the
             // window already held when a scripted run began stays the system's until the
@@ -538,22 +522,16 @@ impl crate::game::ClientGame<'_> {
         }
         // Outside a run, a window whose grab is the system's holds it exactly while the game
         // has it grabbed; only a run leaves the two apart.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/pointer_capture.rs
         // Starling: never on Android, whose grab is the activity's pointer capture and never a
         // grab mode (`capture` leaves `capture_mode` at None), so the two never match there:
         // grabbing again every frame asked Android for the capture some 120 times a second, threw
         // each frame's first mouse move away and pressed the held keys again (#467, #499).
         if !cfg!(target_os = "android")
             && !self.internal_grab()
-            && self.captured != self.capture_mode.is_some()
+            && self.client.captured != self.client.capture_mode.is_some()
         {
-            let grab = self.captured;
-            self.captured = self.capture_mode.is_some();
-=======
-        if !self.internal_grab() && self.client.captured != self.client.capture_mode.is_some() {
             let grab = self.client.captured;
             self.client.captured = self.client.capture_mode.is_some();
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/pointer_capture.rs
             self.capture(grab);
         }
     }
@@ -649,160 +627,11 @@ use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
 
 #[cfg(test)]
 mod tests {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/pointer_capture.rs
     #[path = "../pointer_capture/tests/starling.rs"]
     mod starling;
     #[allow(unused_imports)]
     use self::starling::*;
-    use super::{studio_suppresses_focus_pause, top_screen_pauses};
-
-    #[test]
-    #[ignore = "daily"]
-    fn movement_key_held_behind_a_screen_counts_after_pointer_grab() {
-        use super::*;
-        use sunrise_assets::resource_source::{ResourceRoot, ResourceSource};
-
-        let root = PathBuf::from(std::env::var_os("SUNRISE_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            Instant::now(),
-            false,
-            execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.execution_role = execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&ResourceSource::directory(root)),
-            None,
-        )
-        .unwrap();
-
-        game.focused = true;
-        game.screen = Screen::Paused;
-        game.physical_keys.insert(KeyCode::KeyW);
-        assert!(!game.movement_key_held(KeyCode::KeyW));
-
-        game.screen = Screen::Playing;
-        game.capture(true);
-        assert_eq!(
-            game.movement_key_held(KeyCode::KeyW),
-            !cfg!(target_os = "macos")
-        );
-    }
-
-    /// `MouseHandler.releaseMouse` and `grabMouse` through the mod host's pair: releasing drops
-    /// the grab, grabbing an inactive window does nothing, and grabbing with a screen open
-    /// closes it and takes the pointer.
-    #[test]
-    #[ignore = "daily"]
-    fn mod_host_releases_and_grabs_the_pointer_as_vanilla_does() {
-        use super::*;
-        use mod_api::prelude::ClientInputClientHost;
-        use sunrise_assets::resource_source::{ResourceRoot, ResourceSource};
-
-        let root = PathBuf::from(std::env::var_os("SUNRISE_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            Instant::now(),
-            false,
-            execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.execution_role = execution_role::ExecutionRole::Client;
-        options.offscreen = true;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&ResourceSource::directory(root)),
-            None,
-        )
-        .unwrap();
-        let (_event_loop, window) = crate::game::native_entity_refs::tests::test_window([640, 480]);
-        game.window = Some(window);
-        game.title = None;
-        game.screen = Screen::Playing;
-        game.player = Some(
-            sunrise_client::motion::PlayerMotion::new(
-                game.motion,
-                sunrise_core::geometry::Vec3::ZERO,
-            )
-            .unwrap(),
-        );
-
-        // Release while playing clears the grab.
-        game.focused = true;
-        game.captured = true;
-        assert!(ClientInputClientHost::is_mouse_grabbed(&game));
-        ClientInputClientHost::set_mouse_grabbed(&mut game, false);
-        assert!(!ClientInputClientHost::is_mouse_grabbed(&game));
-
-        // Grab while the window is inactive stays released.
-        game.focused = false;
-        ClientInputClientHost::set_mouse_grabbed(&mut game, true);
-        assert!(!ClientInputClientHost::is_mouse_grabbed(&game));
-
-        // Grab with no player in a world does nothing: `setScreen(null)` opens the title.
-        game.focused = true;
-        game.screen = Screen::Paused;
-        let player = game.player.take();
-        ClientInputClientHost::set_mouse_grabbed(&mut game, true);
-        assert!(!ClientInputClientHost::is_mouse_grabbed(&game));
-        assert!(game.screen == Screen::Paused);
-        game.player = player;
-
-        // Grab on the death screen does nothing: `setScreen(null)` keeps the death screen.
-        game.screen = Screen::Dead;
-        ClientInputClientHost::set_mouse_grabbed(&mut game, true);
-        assert!(!ClientInputClientHost::is_mouse_grabbed(&game));
-        assert!(game.screen == Screen::Dead);
-
-        // Grab with a container screen open closes the container and the screen, takes the
-        // pointer, and sets `missTime`.
-        game.screen = Screen::Inventory;
-        game.craft_size = 3;
-        game.clicks.miss_time = 0;
-        ClientInputClientHost::set_mouse_grabbed(&mut game, true);
-        assert!(game.screen == Screen::Playing);
-        assert_eq!(game.craft_size, 2);
-        assert!(ClientInputClientHost::is_mouse_grabbed(&game));
-        assert_eq!(game.clicks.miss_time, 10000);
-    }
-
-    #[test]
-    fn studio_replay_and_freecam_never_pause_on_focus_loss() {
-        assert!(studio_suppresses_focus_pause(true, false));
-        assert!(studio_suppresses_focus_pause(false, true));
-        assert!(!studio_suppresses_focus_pause(false, false));
-    }
-=======
     use super::top_screen_pauses;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/pointer_capture.rs
 
     /// `Minecraft.pause` asks the screen Minecraft set, and each of a dialog,
     /// a book and the win screen is a screen of its own that replaces what

@@ -22,21 +22,14 @@ impl crate::game::ClientGame<'_> {
         super::native_mob_draw::begin_entity_frame();
         self.extract_local_player_vehicle();
         // Spans tell the pack's passes which entities are hidden; without them, nothing changes.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/entity_culling/mod.rs
-        self.occlusion.shadow_casters = match (&self.renderer, &self.pack_ids) {
-            (Some(r), Some(_)) => r.pack_shadow_casters(),
-            // A native pack's shadow pass has no spans to hide entities with: it only needs
-            // the first-person model.
-            (Some(r), None) => (false, r.native_shadow()),
-            _ => (false, false),
-        };
-=======
         self.client.occlusion.0.shadow_casters =
             match (&self.client.renderer.0, &self.client.pack_ids) {
                 (Some(r), Some(_)) => r.pack_shadow_casters(),
+                // A native pack's shadow pass has no spans to hide entities with: it only needs
+                // the first-person model.
+                (Some(r), None) => (false, r.native_shadow()),
                 _ => (false, false),
             };
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/entity_culling/mod.rs
     }
 
     pub(in crate::game::client_side) fn cull_entity_vertices(
@@ -399,26 +392,6 @@ mod precheck_envelope_tests {
             return;
         }
         let types = MobTypes::load(&root).unwrap();
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/entity_culling/mod.rs
-        let data = MobData {
-            resolved: Default::default(),
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: MobData::load_animations(&root).unwrap(),
-            villager_hats: Default::default(),
-            frame_models: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            biome_tags: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            armor_atlases: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-=======
         let models = ClientMobModels::load(&root).unwrap();
         let data = ClientMobData {
             animations: ClientMobData::load_animations(&root).unwrap(),
@@ -427,7 +400,6 @@ mod precheck_envelope_tests {
         let source = ClientMobRender {
             models: &models,
             data: &data,
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/entity_culling/mod.rs
         };
         let camera = glam::DVec3::new(3.0, 62.0, -4.0);
         let mut checked = 0;

@@ -5,11 +5,7 @@ use std::{
     ops::Range,
 };
 
-<<<<<<< 48ae2be03d6
-use super::{anonymous_structs, atomic_vectors, interface_blocks, scan::is_ident, shadowed_types};
-=======
-use super::{Error, anonymous_structs, atomic_vectors, interface_blocks, scan::is_ident};
->>>>>>> 40574922ba3
+use super::{Error, anonymous_structs, atomic_vectors, interface_blocks, scan::is_ident, shadowed_types};
 use crate::{Preprocessed, macros::lex};
 
 struct Token<'a> {
@@ -193,15 +189,8 @@ pub(super) fn prepare(pp: &Preprocessed) -> Result<Option<Preprocessed>, Error> 
     let pp = pruned.as_ref().unwrap_or(pp);
     let named = anonymous_structs::name(pp.code());
     let code = named.as_deref().unwrap_or(pp.code());
-<<<<<<< 48ae2be03d6
     let named = shadowed_types::rename(code).or(named);
     let code = named.as_deref().unwrap_or(pp.code());
-    let flat = interface_blocks::flatten(code)
-        .or(named)
-        .map(|code| pp.with_code(code));
-    let split = atomic_vectors::rewrite(flat.as_ref().unwrap_or(pp));
-    split.or(flat).or(pruned)
-=======
     let flat = match interface_blocks::flatten(code) {
         Some(code) => Some(pp.with_code("interface block flattening", code)?),
         None => named
@@ -210,5 +199,4 @@ pub(super) fn prepare(pp: &Preprocessed) -> Result<Option<Preprocessed>, Error> 
     };
     let split = atomic_vectors::rewrite(flat.as_ref().unwrap_or(pp))?;
     Ok(split.or(flat).or(pruned))
->>>>>>> 40574922ba3
 }

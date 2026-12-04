@@ -846,7 +846,6 @@ impl crate::game::ServerGame<'_> {
     }
 
     // ---- the sidebar -----------------------------------------------------------
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/scoreboard/mod.rs
 
     /// The objective in the player's team's sidebar slot, else the sidebar's.
     fn sidebar_objective(&self) -> Option<&sb::Objective> {
@@ -1028,8 +1027,6 @@ fn hidden_tab_skips_players_except_for_visibility_narration() {
         let shown = tab_list::visible(true, true, false, count, false);
         assert!(tab_players_needed(shown, false));
     }
-=======
->>>>>>> 40574922ba3:crates/sunrise-gameplay/src/game/interface/scoreboard/mod.rs
 }
 
 /// The host and guests that have entered the world, rebuilt from live state.

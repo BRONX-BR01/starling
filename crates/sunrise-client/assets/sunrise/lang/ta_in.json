@@ -7,15 +7,7 @@
   "%s settings": "%s அமைப்புகள்",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-பிட் பிரேம்: இருண்ட வானங்களும் நிழல்களும் பட்டையிடாது. சற்று அதிக VRAM. அடுத்த தொடக்கம்.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS தொப்பி (மெனுக்களில் 30 அல்லது கவனம் செலுத்தாதது), பாதி தொழிலாளர்கள்: குறைந்த சக்தி.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense அதன் சொந்த ஒளியை வைத்திருக்கும்.",
-  "A DualSense's light changes with the dimension you're in.": "DualSense இன் ஒளி நீங்கள் இருக்கும் பரிமாணத்துடன் மாறுகிறது.",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense இன் ஒளி உங்கள் ஆரோக்கியத்தைக் காட்டுகிறது, பச்சையிலிருந்து அம்பர் வழியாக சிவப்பு வரை.",
-  "A DualSense's triggers push back on bows and tools.": "DualSense இன் ட்ரிகர்கள் வில்கள் மற்றும் கருவிகளில் பின்னுக்குத் தள்ளும்.",
   "A Sunrise shader pack.": "ஒரு Sunrise ஷேடர் பேக்.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "வலதுபுறம் உள்ள A உறுதிப்படுத்தி குதிக்கும், B பின்னால் செல்லும், Switch இல் போல.",
-=======
->>>>>>> 40574922ba3
   "Actions": "செயல்கள்",
   "Advanced": "மேம்பட்டது",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "உங்கள் காட்சிக்காக ஏற்கனவே அமைக்கப்பட்டுள்ளது. HDR தவறாக இருந்தால் மட்டும் அளவீடு செய்யவும்.",

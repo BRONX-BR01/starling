@@ -7,15 +7,7 @@
   "%s settings": "%s 设置",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16 位帧缓冲：昏暗的天空和阴影不再出现色带。显存略多。下次启动生效。",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "限制 60 FPS（菜单或失焦时 30），工作线程减半：更省电。",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense 保持其自身的光效。",
-  "A DualSense's light changes with the dimension you're in.": "DualSense 的光条随你所在的维度变化。",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense 的光条显示你的生命值，从绿色经琥珀色到红色。",
-  "A DualSense's triggers push back on bows and tools.": "DualSense 的扳机在拉弓和使用工具时产生阻力。",
   "A Sunrise shader pack.": "Sunrise 着色器包。",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "右侧的 A 确认和跳跃，B 返回，与 Switch 相同。",
-=======
->>>>>>> 40574922ba3
   "Actions": "操作",
   "Advanced": "高级",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "已按你的显示器设置好。只有在 HDR 显示异常时才需要校准。",

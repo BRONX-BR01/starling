@@ -11,7 +11,7 @@ use crate::game::client_side::key_codes::{glfw_button, glfw_modifiers};
 use crate::game::client_side::launch_options_client::{is_client_start, time_limit};
 #[cfg(feature = "client")]
 use sunrise_client::window::PointerSample;
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/window_handler.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
 #[path = "window_handler/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
@@ -19,7 +19,7 @@ pub use self::starling::*;
 =======
 #[cfg(feature = "client")]
 use winit::event::WindowEvent;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
 
 #[cfg(feature = "client")]
 impl crate::game::ClientGame<'_> {
@@ -194,7 +194,7 @@ impl crate::game::ClientGame<'_> {
             self.client.focus_after_run = Some(focused);
             return;
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/window_handler.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
         self.save_when_focus_leaves(&event);
         #[cfg(target_os = "android")]
         self.sync_interface_cursor(self.touch_size());
@@ -209,7 +209,7 @@ impl crate::game::ClientGame<'_> {
         match at_unclaimed(origin, self.unclaimed_window, &event) {
 =======
         match at_unclaimed(origin, self.client.unclaimed_window, &event) {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
             Unclaimed::Claims => self.claim_window(event_loop),
             Unclaimed::Dropped => return,
             Unclaimed::Passes => {}
@@ -220,13 +220,13 @@ impl crate::game::ClientGame<'_> {
             && *button == MouseButton::Left
             && self.client.right_click_emulation.is_right_click(
                 *state == ElementState::Pressed,
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/window_handler.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
                 self.modifiers.control_key(),
                 MACOS_PLATFORM && self.settings.ctrl_click_emulates_right_click,
 =======
                 self.client.modifiers.control_key(),
                 cfg!(target_os = "macos") && self.client.settings.ctrl_click_emulates_right_click,
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
             )
         {
             *button = MouseButton::Right;
@@ -421,7 +421,7 @@ impl crate::game::ClientGame<'_> {
         if self.client.pending_save.0.is_some() {
             return;
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/window_handler.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
         // The mouse and the keyboard as Android's input hook saw them (game/input_mode.rs).
         #[cfg(target_os = "android")]
         self.android_input_frame(event_loop);
@@ -442,7 +442,7 @@ impl crate::game::ClientGame<'_> {
         sunrise_client::spans::time("pads", || self.poll_pads(event_loop));
 =======
         sunrise_level::spans::time("menu_focus", || self.menu_focus_frame(event_loop));
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
         self.settle_after_run(event_loop);
         self.pause_if_inactive();
         if let Some(limit) = time_limit(&self.common.options)
@@ -452,7 +452,7 @@ impl crate::game::ClientGame<'_> {
             event_loop.exit();
             return;
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/window_handler.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
         if self.renderer.as_ref().is_some_and(|r| r.detached) {
             // No window to draw in (Android in the background): wake now and then for the
             // control socket instead of spinning.
@@ -466,7 +466,7 @@ impl crate::game::ClientGame<'_> {
 =======
         if let Some(w) = &self.client.window.0 {
             if self.common.options.offscreen {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
                 // Offscreen frames don't wait for the window to be drawn: an
                 // occluded window (a locked macOS session) gets no redraws.
                 let id = w.id();
@@ -502,7 +502,7 @@ impl crate::game::ClientGame<'_> {
 #[cfg(feature = "client")]
 impl ApplicationHandler for crate::game::ClientGame<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/window_handler.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
         if let Some(window) = &self.window {
             // Back from the background (Android): the same window, a new native surface.
             let size = window.inner_size();
@@ -517,7 +517,7 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
             self.saved_for_background = false;
 =======
         if self.client.window.0.is_some() {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
             return;
         }
         debug_keys::warm_debug_cpu();

@@ -23,7 +23,7 @@ const TABS: [&str; 3] = [
 pub use sunrise_sim::save::DIFFICULTIES;
 pub use sunrise_sim::world_options::WorldOptions;
 
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
 /// WorldCreationUiState beyond the name and seed. Kept as JSON when the game starts again to
 /// create the world with other content mods (world_content.rs `request_create`).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -98,7 +98,7 @@ impl crate::save::WorldPreset {
     }
 }
 =======
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 impl super::Title {
     /// The live Alt state (`Minecraft.hasAltDown`) for an open Create New World screen
     /// and the flat and buffet screens it returns from.
@@ -112,7 +112,7 @@ impl super::Title {
         }
     }
 }
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
 
 /// The rules by name as their text, set back through [`GameRules::set_string`].
 ///
@@ -392,7 +392,7 @@ fn fixed_biome(dir: &std::path::Path) -> Option<String> {
     crate::save::text(generator.get("biome_source")?.get("biome"))
 }
 =======
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 
 /// `Mth.roundToward`: up to a multiple of `step`.
 fn round_toward(value: f32, step: f32) -> f32 {

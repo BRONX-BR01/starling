@@ -7,15 +7,7 @@
   "%s settings": "%s тохиргоо",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-бит фрэйм: харанхуй тэнгэр, сүүдэрт тууз үүсэхгүй. Бага зэрэг илүү VRAM. Дараагийн эхлэлтэд.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS хязгаар (цэс дээр 30 эсвэл төвлөрсөн бус), хагас ажилчид: бага хүч.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense өөрийн гэрлээ хадгална.",
-  "A DualSense's light changes with the dimension you're in.": "DualSense-ийн гэрэл таны байгаа хэмжээсээр өөрчлөгдөнө.",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense-ийн гэрэл эрүүл мэндийг чинь ногооноос улбар шараар дамжуулан улаан хүртэл харуулна.",
-  "A DualSense's triggers push back on bows and tools.": "DualSense-ийн триггер нум, багаж хэрэгсэл дээр эсрэг тэсрэнэ.",
   "A Sunrise shader pack.": "Sunrise шейдер багц.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "Switch шиг: баруун талын A баталгаажуулж, үсэрнэ, B буцна.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Үйлдлүүд",
   "Advanced": "Дэвшилтэт",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Таны дэлгэцэнд аль хэдийн тохируулсан байна. Зөвхөн HDR буруу харагдаж байвал тохируулна уу.",

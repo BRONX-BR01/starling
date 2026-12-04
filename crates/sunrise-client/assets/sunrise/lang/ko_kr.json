@@ -7,15 +7,7 @@
   "%s settings": "%s 설정",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16비트 프레임: 어두운 하늘과 그림자에 계단 현상이 생기지 않습니다. VRAM 사용이 약간 늘어납니다. 다음 시작 시 적용됩니다.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS 제한(메뉴 또는 비포커스 시 30), 작업자 절반 사용: 전력 소모 감소.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense의 기본 라이트를 유지합니다.",
-  "A DualSense's light changes with the dimension you're in.": "DualSense 라이트가 현재 차원에 따라 바뀝니다.",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense 라이트가 체력을 초록에서 주황을 거쳐 빨강까지 표시합니다.",
-  "A DualSense's triggers push back on bows and tools.": "DualSense 트리거가 활과 도구에서 저항을 줍니다.",
   "A Sunrise shader pack.": "Sunrise 셰이더 팩.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "Switch처럼 오른쪽의 A가 확인 및 점프, B가 뒤로 가기입니다.",
-=======
->>>>>>> 40574922ba3
   "Actions": "동작",
   "Advanced": "고급",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "디스플레이에 맞게 이미 설정되어 있습니다. HDR이 잘못 표시되는 경우에만 보정하세요.",

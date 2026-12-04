@@ -7,15 +7,7 @@
   "%s settings": "Pengaturan %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "Bingkai 16-bit: langit dan bayangan gelap tidak bergaris. Sedikit lebih banyak VRAM. Mulai peluncuran berikutnya.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "Batasan 60 FPS (30 di menu atau saat tidak fokus), setengah dari pekerja: lebih hemat daya.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense mempertahankan lampunya sendiri.",
-  "A DualSense's light changes with the dimension you're in.": "Lampu DualSense berubah sesuai dimensi tempat Anda berada.",
-  "A DualSense's light shows your health, from green through amber to red.": "Lampu DualSense menampilkan nyawa Anda, dari hijau melewati kuning tua hingga merah.",
-  "A DualSense's triggers push back on bows and tools.": "Pemicu DualSense memberi tekanan balik pada busur dan alat.",
   "A Sunrise shader pack.": "Paket shader Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, di kanan, mengonfirmasi dan melompat serta B kembali, seperti pada Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Aksi",
   "Advanced": "Lanjutan",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Sudah diatur untuk layar Anda. Kalibrasi ulang hanya jika tampilan HDR terlihat keliru.",

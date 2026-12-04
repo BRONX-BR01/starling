@@ -327,7 +327,6 @@ impl crate::game::ClientGame<'_> {
         self.say_chat_queued(&narration.plain());
         true
     }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/network/remote/chat.rs
     /// The server's last `n` chat lines, newest first.
     pub(in crate::game) fn remote_chat(&self, n: usize) -> Option<Vec<String>> {
         let r = self.remote.as_ref()?;
@@ -370,6 +369,4 @@ impl crate::game::ClientGame<'_> {
         }
         None
     }
-=======
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/network/remote/chat_client.rs
 }

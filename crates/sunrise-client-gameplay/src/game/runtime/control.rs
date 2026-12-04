@@ -559,7 +559,7 @@ impl crate::game::ClientGame<'_> {
         if let Some(value) = self.friends_control(&words)? {
             return Ok(Some(value));
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/control.rs
+<<<<<<< ours
         if let Some(value) = account_control(&words)? {
             return Ok(Some(value));
         }
@@ -567,7 +567,7 @@ impl crate::game::ClientGame<'_> {
             return Ok(Some(value));
         }
 =======
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/control.rs
+>>>>>>> theirs
         match self.agent_command(&words, line, reply, event_loop)? {
             super::agent::Handled::Reply(value) => return Ok(Some(value)),
             super::agent::Handled::Deferred => return Ok(None),
@@ -587,12 +587,12 @@ impl crate::game::ClientGame<'_> {
                 .chain(super::options::CONTROL_HELP)
                 .chain(super::events::HELP)
                 .chain(super::saves_control::HELP)
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/control.rs
+<<<<<<< ours
                 .chain(super::pad::HELP)
                 .chain(super::perf::HELP)
                 .chain(super::touch::HELP)
 =======
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/control.rs
+>>>>>>> theirs
                 .chain(super::input_trace::HELP)
                 .chain(super::repro::HELP)
                 .collect::<Vec<_>>() }))),

@@ -1,5 +1,5 @@
 //! Startup shared by the gameplay library and its executable.
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
 #[path = "entry/starling.rs"]
 mod starling;
 =======
@@ -7,7 +7,7 @@ mod starling;
 #[path = "crash_retention.rs"]
 mod crash_retention;
 #[cfg(feature = "client")]
->>>>>>> 40574922ba3
+>>>>>>> theirs
 #[path = "sunrise_look.rs"]
 mod sunrise_look;
 #[allow(unused_imports)]
@@ -273,17 +273,13 @@ pub fn start(
         // A bad command line is the caller's mistake, not a crash: no report.
         let missing_mods = game::dedicated::is_missing_mods_refusal(error.as_ref());
         let usage = error.is::<game::UsageError>() || missing_mods;
-<<<<<<< 48ae2be03d6
         #[cfg(target_os = "android")]
         if !usage {
             crate::diagnostics::fatal_error(&error.to_string());
         }
-        if let Some(refusals) = error.downcast_ref::<game::mods::DeclarationFailures>() {
-=======
         if let Some(refusals) =
             error.downcast_ref::<sunrise_gameplay_common::game::mods::DeclarationFailures>()
         {
->>>>>>> 40574922ba3
             for line in refusals.lines() {
                 log::error!("Sunrise: {line}");
             }

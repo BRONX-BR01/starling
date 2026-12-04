@@ -9,7 +9,6 @@
 
 <p align="center">
   <a href="#download"><b>Download</b></a> ·
-<<<<<<< 48ae2be03d6
   <a href="https://discord.gg/7xcp8Y5nkv"><b>Discord</b></a> ·
   <a href="#android-status"><b>Android status</b></a> ·
   <a href="roadmap/starling.md"><b>Roadmap</b></a> ·
@@ -17,15 +16,6 @@
   <a href="#build-from-source"><b>Build from source</b></a> ·
   <a href="CONTRIBUTING.md"><b>Contributing</b></a> ·
   <a href="https://github.com/sunrise-org/sunrise"><b>Sunrise</b></a>
-=======
-  <a href="https://playsunrise.net/docs/"><b>Docs</b></a> ·
-  <a href="ROADMAP.md"><b>Roadmap</b></a> ·
-  <a href="#contributing"><b>Contributing</b></a> ·
-  <a href="https://x.com/sunriserust"><b>X</b></a> ·
-  <a href="https://www.instagram.com/sunrise.rust/"><b>Instagram</b></a> ·
-  <a href="https://www.youtube.com/@playsunrise"><b>YouTube</b></a> ·
-  <a href="https://www.tiktok.com/@sunrise.rust"><b>TikTok</b></a>
->>>>>>> 40574922ba3
 </p>
 
 # Starling

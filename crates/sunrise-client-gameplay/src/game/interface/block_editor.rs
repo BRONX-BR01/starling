@@ -522,13 +522,8 @@ impl crate::game::ClientGame<'_> {
             .0
             .as_ref()
             .map_or([1, 1], |r| [r.config.width, r.config.height]);
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/block_editor.rs
         let b = self.interface_batch(size);
-        let cursor = self.cursor;
-=======
-        let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
         let cursor = self.client.cursor;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/block_editor.rs
         let shift = self.has_shift_down();
         let alt = self.client.keys.raw(&KeyCode::AltLeft);
         let atlas_click = |game: &crate::game::ClientGame<'_>, edit: &mut EditBox| {
@@ -733,11 +728,7 @@ impl crate::game::ClientGame<'_> {
             .0
             .as_ref()
             .map_or([1, 1], |r| [r.config.width, r.config.height]);
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/block_editor.rs
         let b = self.interface_batch(size);
-=======
-        let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/block_editor.rs
         match key {
             KeyCode::Escape => {
                 let outcome = self

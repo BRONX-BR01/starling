@@ -1403,14 +1403,9 @@ impl Renderer {
             format: Some(self.output.frame.format),
             ..Default::default()
         });
-<<<<<<< 48ae2be03d6
-        // The world's targets: the screen, or the scaled target of `post`.
-        let pack_post = !frame.title && self.pack_post.as_ref().is_some_and(|p| p.1.is_some());
         // One of Sunrise's own packs reads the same world target.
         let native_post = !frame.title && self.native.as_ref().is_some_and(|n| n.post.is_some());
         let pack_reads_world = pack_post || native_post;
-=======
->>>>>>> 40574922ba3
         let pack_draws_sky = pack_post
             && self
                 .pack_post
@@ -1431,14 +1426,14 @@ impl Renderer {
             .and_then(|p| p.1.as_ref())
             .map(|p| p.sky_switches())
             .unwrap_or_default();
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         let scaled = self.world_post.prepare(
             &self.device,
             [self.config.width, self.config.height],
             pack_reads_world || fg,
         );
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
         let pack_world_runs = pack_post && scaled.is_some();
         let after_pack_features = live_hooks
             && pack_world_runs

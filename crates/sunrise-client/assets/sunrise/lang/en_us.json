@@ -8,15 +8,7 @@
   "%s settings": "%s settings",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS cap (30 in menus or unfocused), half the workers: less power.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "A DualSense keeps its own light.",
-  "A DualSense's light changes with the dimension you're in.": "A DualSense's light changes with the dimension you're in.",
-  "A DualSense's light shows your health, from green through amber to red.": "A DualSense's light shows your health, from green through amber to red.",
-  "A DualSense's triggers push back on bows and tools.": "A DualSense's triggers push back on bows and tools.",
   "A Sunrise shader pack.": "A Sunrise shader pack.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, on the right, confirms and jumps and B goes back, as on a Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Actions",
   "Advanced": "Advanced",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Already set up for your display. Only calibrate if HDR looks wrong.",

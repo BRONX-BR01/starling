@@ -248,7 +248,7 @@ mod tests {
         choose(m, textures, names, seen, seed);
     }
 
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
     fn data() -> MobData {
         MobData {
             states: Vec::new(),
@@ -283,7 +283,7 @@ mod tests {
         Fixture {
             models,
             data: ClientMobData::default(),
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
         }
     }
 

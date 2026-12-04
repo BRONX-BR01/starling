@@ -707,7 +707,7 @@ pub fn button(
         let color = crate::widgets::label_argb_color(active, None, alpha);
         scrolling_string_colored(out, m, label, x, y, w, h, 2, now_ms, color);
     } else {
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
         "widget/button"
     };
     sprite(out, &crate::ui::button_take(sprite_id, x, y), x, y, w, h);
@@ -741,7 +741,7 @@ pub fn button(
         };
         scrolling_string_over_contents(out, m, label, x, y, w, h, 2, now_ms);
     }
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 }
 /// `Tooltip.splitTooltip` of a widget's tooltip, shown under the mouse.
 pub fn tooltip(out: &mut Vec<Draw>, m: &Measure, message: &Text, mouse: (i32, i32)) {

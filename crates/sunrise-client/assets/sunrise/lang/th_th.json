@@ -7,15 +7,7 @@
   "%s settings": "การตั้งค่าของ %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "เฟรม 16 บิต: ท้องฟ้ามืดและเงาไม่เป็นแถบ VRAM เพิ่มขึ้นเล็กน้อย เริ่มครั้งถัดไป",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "สูงสุด 60 FPS (30 ในเมนูหรือไม่ได้โฟกัส) คนงานครึ่งหนึ่ง: พลังงานน้อยลง",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense เก็บไฟของตัวเองไว้",
-  "A DualSense's light changes with the dimension you're in.": "ไฟของ DualSense เปลี่ยนตามมิติที่คุณอยู่",
-  "A DualSense's light shows your health, from green through amber to red.": "ไฟของ DualSense แสดงสุขภาพของคุณ จากเขียวผ่านเหลืองอำพันไปแดง",
-  "A DualSense's triggers push back on bows and tools.": "ทริกเกอร์ของ DualSense ต้านมือเมื่อใช้ธนูและเครื่องมือ",
   "A Sunrise shader pack.": "แพ็กเชเดอร์ของ Sunrise",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A ทางขวาเป็นการยืนยันและกระโดด และ B เป็นการย้อนกลับ เหมือนบน Switch",
-=======
->>>>>>> 40574922ba3
   "Actions": "การกระทำ",
   "Advanced": "ขั้นสูง",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "ตั้งค่าการแสดงผลของคุณเรียบร้อยแล้ว ปรับเทียบเฉพาะในกรณีที่ HDR ดูผิดปกติ",

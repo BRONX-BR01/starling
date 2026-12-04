@@ -226,7 +226,6 @@ impl crate::game::ClientGame<'_> {
             OwnProfile::Done(_) => {}
         }
     }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/network/remote/skin.rs
     /// Puts a downloaded skin in an atlas skin slot (`SkinSlots::place`),
     /// unless every slot holds a skin drawn in the last frame.
     pub(in crate::game) fn store_skin(&mut self, location: String, rgba: Vec<u8>) {
@@ -300,9 +299,6 @@ impl crate::game::ClientGame<'_> {
         }
         present
     }
-=======
-
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/network/remote/skin_client.rs
     /// Whether `skin` is a downloaded skin not yet in the atlas ([`Self::again_skin`]).
     fn skin_pending_with_journal(
         &self,

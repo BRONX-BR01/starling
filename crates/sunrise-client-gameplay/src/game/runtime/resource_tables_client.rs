@@ -1,6 +1,6 @@
 use super::*;
 use std::path::Path;
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/resource_tables.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/resource_tables.rs
 #[path = "resource_tables/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
@@ -10,7 +10,7 @@ use sunrise_client_render::streaming::{MeshWorkerContext, WorkerContext};
 use sunrise_gameplay_common::game::api_values::{self, TryIntoApi};
 use sunrise_gameplay_common::game::resource_tables::PackParts;
 use sunrise_level::chunk_streamer::ChunkWorkerContext;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/resource_tables_client.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/resource_tables_client.rs
 
 #[cfg(feature = "client")]
 impl crate::game::ClientGame<'_> {
@@ -24,7 +24,7 @@ impl crate::game::ClientGame<'_> {
     }
 }
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/resource_tables.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/resource_tables.rs
 /// Everything the title and menus draw: the GUI atlas with its font, the
 /// title panorama and the splash pool. Kept apart from the world bundle so the
 /// title can appear before the block sprites, models and gameplay tables are ready.
@@ -110,7 +110,7 @@ impl PackResourcesClientExt for PackResources {
         )?;
         Ok((pack, client_pack))
     }
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/resource_tables_client.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/resource_tables_client.rs
 }
 
 impl PlainTexts {

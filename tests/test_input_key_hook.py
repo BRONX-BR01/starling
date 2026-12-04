@@ -98,19 +98,13 @@ enum PhysicalKey { Code(i32), Unidentified(i32) }
 struct KeyEvent { physical_key: PhysicalKey, text: &'static str, state: ElementState, repeat: bool }
 enum WindowEvent { KeyboardInput { event: KeyEvent, is_synthetic: bool }, Other }
 fn glfw_modifiers(bits: u32) -> u32 { bits }
-<<<<<<< 48ae2be03d6
 // Starling's window_handler.rs reads the unmodified key through a function of its own (Android has no modifier
 // supplement).
 fn key_without_modifiers(event: &KeyEvent) -> &'static str { event.text }
-struct Game { window: Option<Window>, modifiers: u32, early: bool, unclaimed_window: bool,
-              calls: Vec<&'static str>, observed: Vec<(&'static str, Option<&'static str>, u32, KeyAction, u32)> }
-impl Game {
-=======
 struct ClientState { window: (Option<Window>,), modifiers: u32, unclaimed_window: bool }
 struct ClientGame { client: ClientState, early: bool,
                     calls: Vec<&'static str>, observed: Vec<(&'static str, Option<&'static str>, u32, KeyAction, u32)> }
 impl ClientGame {
->>>>>>> 40574922ba3
     fn scripted_run(&self) -> bool { false }
     // `game/interface/pointer_capture.rs`: a mod screen's deferred pointer grab; no mod screen here.
     fn apply_pointer_grab_request(&mut self) {}

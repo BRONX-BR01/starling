@@ -21,7 +21,7 @@ mod starling;
 pub use self::starling::*;
 
 #[derive(Default)]
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
+<<<<<<< ours
 pub(super) struct StartupMenu {
     title: Option<Title>,
     options: OptionsUi,
@@ -32,7 +32,7 @@ pub struct StartupMenu {
     pub title: Option<Title>,
     pub options: OptionsUi,
     pub options_open: bool,
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+>>>>>>> theirs
     /// The credits from Credits & Attribution, and their last frame.
     win: Option<(sunrise_client::win_screen::WinScreen, Instant)>,
     /// The touch layout editor from Controls' Touch Controls, and the layout it edits (saved in
@@ -77,14 +77,14 @@ pub struct StartupMenu {
     pub pending: Option<PendingWorldEntry>,
     pub reload_packs: bool,
     /// A committed client pack selection, independent of other reload requests.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
+<<<<<<< ours
     pub(super) pack_selection_revision: u64,
     pub perf: sunrise_client::telemetry::Session,
     pub(super) diagnostic_frame: Option<Instant>,
 =======
     pub pack_selection_revision: u64,
     perf: sunrise_client::telemetry::Session,
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+>>>>>>> theirs
 }
 
 impl StartupMenu {
@@ -129,13 +129,13 @@ impl StartupMenu {
         Ok(menu)
     }
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
+<<<<<<< ours
     /// `source`: what the menu bundle was read from (`UiResources::source`), the packs over the
     /// game's own folder `root`; the folder alone without one.
     pub(super) fn set_root(
 =======
     pub fn set_root(
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+>>>>>>> theirs
         &mut self,
         root: PathBuf,
         source: Option<sunrise_assets::resource_source::ResourceSource>,
@@ -143,7 +143,7 @@ impl StartupMenu {
         additional_data: Arc<[Arc<sunrise_level::datapack::DataPack>]>,
         splashes: &str,
     ) {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
+<<<<<<< ours
         let source = source.unwrap_or_else(|| {
             sunrise_assets::resource_source::ResourceSource::directory(root.clone())
         });
@@ -156,7 +156,7 @@ impl StartupMenu {
             &[&sunrise_assets::resource_source::ResourceSource::directory(
                 root.clone(),
             )],
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+>>>>>>> theirs
             &settings.language,
         ));
         self.root = root;
@@ -170,7 +170,7 @@ impl StartupMenu {
             title.skip_multiplayer_warning = settings.file.bool("skipMultiplayerWarning");
             // The mods' parts are installed before this menu opens, so Create New World's
             // Game Rules page lists their rules from the first frame.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
+<<<<<<< ours
             title.set_rule_registry(Arc::new(crate::game::api_values::game_rule_registry()));
             // Gui.addInitialScreens: the accessibility onboarding comes first. Not on Android,
             // which has no narrator, and whose players' options all still ask for it.
@@ -179,7 +179,7 @@ impl StartupMenu {
             title.set_rule_registry(Arc::new(game_rule_registry()));
             // Gui.addInitialScreens: the accessibility onboarding comes first.
             if settings.file.bool("onboardAccessibility") {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+>>>>>>> theirs
                 title.start_onboarding();
             }
             self.title = Some(title);
@@ -238,7 +238,7 @@ impl StartupMenu {
         game.client.narration = std::mem::take(&mut self.narration);
         // Preserve an existing resource-error screen opened by start_game.
         if self.options_open {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
+<<<<<<< ours
             let resource_error = game.ui.options.resource_error.take();
             game.ui.options = std::mem::take(&mut self.options);
             game.ui.options.resource_error =
@@ -254,7 +254,7 @@ impl StartupMenu {
                 .resource_error
                 .take()
                 .or(resource_error);
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+>>>>>>> theirs
             game.set_screen(Screen::Options);
             game.client.options_from_title = true;
             if self.dragging {
@@ -703,11 +703,11 @@ impl Loading {
             .save(&sunrise_gameplay_common::game::options_path());
     }
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
+<<<<<<< ours
     pub(super) fn open_menu_options(&mut self, page: Page) {
 =======
     pub fn open_menu_options(&mut self, page: Page) {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+>>>>>>> theirs
         self.menu.options.open_at(false, page);
         self.menu.options.languages = sunrise_game_data::lang::available(&[
             &sunrise_assets::resource_source::ResourceSource::directory(self.menu.root.clone()),
@@ -840,7 +840,7 @@ impl Loading {
                     self.menu.clipboard.set(&text);
                 }
                 Event::ListShaderPacks => {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
+<<<<<<< ours
                     let (key, _) = sunrise_client::shader_pack_list::resolve(
                         &Game::shader_packs_dir(),
                         &self.settings.sunrise.shader_pack,
@@ -855,7 +855,7 @@ impl Loading {
                     self.settings.shader_packs = sunrise_client::shader_pack_list::scan(
                         &crate::game::ClientGame::shader_packs_dir(),
                     );
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+>>>>>>> theirs
                 }
                 // Before the game starts the mods are listed as it starts (`start_mods`).
                 Event::ListMods => {}
@@ -877,7 +877,7 @@ impl Loading {
                     sunrise_client::platform::pick_file();
                 }
                 Event::OpenShaderOptions => {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
+<<<<<<< ours
                     if let Some((name, profile)) = self.settings.sunrise.shader_choice() {
                         self.settings.shader_options = super::shader_packs::read_shader_options(
                             &name,
@@ -895,7 +895,7 @@ impl Loading {
                         &macros,
                         self.settings.sunrise.iris_compat_of(pick),
                     );
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+>>>>>>> theirs
                 }
                 Event::ShaderOptions => {
                     if let Some(options) = self.settings.shader_options.take() {
@@ -943,7 +943,7 @@ impl Loading {
                     super::packs::open_uri(super::options::ACCESSIBILITY_HELP_LINK)
                 }
                 // Mods' settings pages and config screens open only in a running game.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
+<<<<<<< ours
                 // The HUD editor needs a world: its button is inactive here.
                 Event::NativeSettings(_)
                 | Event::NativeSetting(..)
@@ -990,7 +990,7 @@ impl Loading {
                 | Event::ListMusicTracks
                 | Event::PlayMusicTrack(..)
                 | Event::Volume(..) => {}
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+>>>>>>> theirs
             }
         }
     }
@@ -1625,7 +1625,7 @@ impl Loading {
         Ok(())
     }
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
+<<<<<<< ours
     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
         self.menu.options.diagnostics_status = super::diagnostics::status();
         if let Some(r) = &self.renderer {
@@ -1640,7 +1640,7 @@ impl Loading {
         self.menu_button_image();
 =======
     pub fn draw_menu(&mut self, batch: &mut HudBatch) {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+>>>>>>> theirs
         // The buttons crates add to the title screen show by what is installed now
         // (`sunrise_hooks::title`), as on the game's own title screen.
         self.sync_title_mods();
@@ -1828,7 +1828,6 @@ mod tests {
     use self::starling::*;
     use super::*;
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/startup_menu.rs
     fn gui(root: &std::path::Path) -> UiResources {
         let atlas = if root.exists() {
             HudAtlas::fonts(&sunrise_assets::resource_source::ResourceSource::directory(
@@ -1937,8 +1936,6 @@ mod tests {
         });
     }
 
-=======
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
     #[test]
     #[ignore = "daily"]
     #[cfg(any())]

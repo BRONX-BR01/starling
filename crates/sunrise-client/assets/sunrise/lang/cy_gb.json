@@ -7,15 +7,7 @@
   "%s settings": "Gosodiadau %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "Ffrâm 16-did: nid yw awyr a chysgodion tywyll yn bandio. Ychydig mwy o VRAM. Cychwyn nesaf.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "Cap FPS 60 (30 mewn bwydlenni neu heb ffocws), hanner y gweithwyr: llai o bŵer.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "Mae DualSense yn cadw ei olau ei hun.",
-  "A DualSense's light changes with the dimension you're in.": "Mae golau DualSense yn newid gyda'r dimensiwn yr ydych ynddo.",
-  "A DualSense's light shows your health, from green through amber to red.": "Mae golau DualSense yn dangos eich iechyd, o wyrdd drwy ambr i goch.",
-  "A DualSense's triggers push back on bows and tools.": "Mae sbardunau DualSense yn gwthio yn ôl ar fwâu ac offer.",
   "A Sunrise shader pack.": "Pecyn shaders Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "Mae A, ar y dde, yn cadarnhau ac yn neidio ac mae B yn mynd yn ôl, fel ar Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Gweithredoedd",
   "Advanced": "Uwch",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Eisoes wedi'i osod ar gyfer eich arddangosfa. Calibrowch dim ond os yw HDR yn edrych yn anghywir.",

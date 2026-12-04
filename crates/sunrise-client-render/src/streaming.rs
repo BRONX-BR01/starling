@@ -374,7 +374,250 @@ impl std::ops::DerefMut for MeshStreamer {
         &mut self.chunks
     }
 }
-<<<<<<< 48ae2be03d6
+
+mod mesh_job;
+mod section_visibility;
+pub use section_visibility::{SectionPreparation, VisibilityRequest};
+mod viewed_meshing;
+use mesh_job::{Faces, mesh_section};
+pub use viewed_meshing::{
+    MAX_VIEWED_SECTIONS, MeshSource, VIEWED_LINGER, VIEWED_MESH_WORKERS, VIEWED_UPLOADS_PER_FRAME,
+    ViewedLevel, ViewedMeshing,
+};
+
+impl MeshStreamer {
+    pub fn new<G: ChunkGenerator>(
+        generator: Arc<G>,
+        context: Arc<WorkerContext>,
+        threads: usize,
+    ) -> Self {
+        let mesh_shared = Arc::new(MeshShared {
+            context: RwLock::new(context.clone()),
+            meshes: Mutex::new(MeshPool::default()),
+        });
+        let chunks = ChunkStreamer::with_auxiliary(
+            generator,
+            Arc::new(context.chunk.clone()),
+            MeshJobs {
+                shared: mesh_shared.clone(),
+            },
+            threads,
+        );
+        Self {
+            mesh_shared,
+            meshing: Default::default(),
+            mesh_jobs: 0,
+            compile_started: Default::default(),
+            meshed: Default::default(),
+            waiting: Default::default(),
+            waiting_area: ((0, 0), 0, 0, (0, 0)),
+            mesh_candidates_scratch: Vec::new(),
+            mesh_columns_scratch: Vec::new(),
+            center_y: 0,
+            upload_backlog: 0,
+            section_visibility: Default::default(),
+            attached_tint_preparation: Default::default(),
+            nether_shading: false,
+            shader_pack_lighting: false,
+            separate_ao: false,
+            shader_pack: false,
+            biome_blend: 2,
+            smooth_lighting: true,
+            cutout_leaves: true,
+            opaque_ice: false,
+            translucent_layers: Arc::from([]),
+            layer_overrides: Arc::from([]),
+            leaf_culling: LeafCullingMode::Off,
+            meshed_total: 0,
+            mesh: true,
+            chunks,
+        }
+    }
+    pub fn chunks(&self) -> &ChunkStreamer<MeshJobs> {
+        &self.chunks
+    }
+    pub fn chunks_mut(&mut self) -> &mut ChunkStreamer<MeshJobs> {
+        &mut self.chunks
+    }
+    pub(super) fn submit_mesh_job(&mut self, at: Option<(i32, i32)>, bias: i64, job: MeshJob) {
+        self.chunks.submit_auxiliary(at, bias, job);
+    }
+    /// Resource packs reloaded (`LevelExtractor.allChanged`): mesh with the new
+    /// models and sprites, and rebuild every loaded section. Meshes in flight
+    /// were made with the old resources; their results are dropped.
+    pub fn reload_resources(&mut self, world: &mut World, context: Arc<WorkerContext>) {
+        *self.mesh_shared.context.write().unwrap() = context;
+        self.attached_tint_preparation = Default::default();
+        self.reload_sections(world);
+    }
+    /// `LevelExtractor.allChanged`: discard mesh work made before the reload and
+    /// rebuild every loaded, lit section.
+    pub fn reload_sections(&mut self, world: &mut World) {
+        self.meshing.clear();
+        self.mesh_jobs = 0;
+        self.compile_started.clear();
+        if self.section_visibility.guard_uploads {
+            self.invalidate_visibility();
+        }
+        self.chunks.mark_loaded_sections_dirty(world);
+    }
+    #[cfg(test)]
+    fn mark_loaded_sections_dirty(world: &mut World, lit: &FxHashSet<(i32, i32)>) {
+        ChunkState::mark_loaded_sections_dirty_for(world, lit);
+    }
+    /// A cache-centre change invalidates mesh inputs but keeps the hidden columns lit.
+    pub fn remote_chunk_visibility_changed(
+        &mut self,
+<<<<<<< ours
+        input: GenerationInputs<'_>,
+        capacity: usize,
+    ) -> Option<Vec<(i64, i32, i32)>> {
+        // Generation (load or proto), closest first, bounded in flight.
+        let (margin, reach) = Ranges::margins(input.decorates);
+        if input.remote
+            || input.generating.len() >= capacity
+            || self.unchanged(&input.ranges, input.world)
+        {
+            return None;
+        }
+        let missing = |&(_, x, z): &(i64, i32, i32)| {
+            !input.world.chunks.contains_key(&(x, z))
+                && !input.generating.contains(&(x, z))
+                && !input.failed.contains(&(x, z))
+                && !input.protos.contains_key(&(x, z))
+                && !input.finishing.contains(&(x, z))
+        };
+        if self.plan_holds(&input) {
+            while self.next < self.plan.len() && !missing(&self.plan[self.next]) {
+                self.next += 1;
+            }
+            let room = capacity - input.generating.len();
+            let batch: Vec<_> = self.plan[self.next..]
+                .iter()
+                .filter(|c| missing(c))
+                .take(room)
+                .copied()
+                .collect();
+            // Past the plan's end, the full scan below decides whether
+            // anything is left (and remembers when nothing is).
+            if !batch.is_empty() {
+                self.exhausted = false;
+                return Some(batch);
+            }
+        }
+        {
+            let mut wanted = Vec::new();
+            // Each area's square of columns, as one run per row. Players'
+            // areas overlap (a server's players often stand together), so
+            // the runs of a row are merged and each column is looked at once.
+            let mut runs: Vec<(i32, i32, i32)> = Vec::new();
+            for (center, radius) in std::iter::once((input.ranges.center, input.ranges.radius))
+                .chain(input.ranges.extra.iter().copied())
+            {
+                let r = radius + margin.max(reach + 1);
+                runs.extend((center.1 - r..=center.1 + r).map(|z| (z, center.0 - r, center.0 + r)));
+            }
+            if let Some(band) = input.ranges.band {
+                let r = margin.max(reach + 1);
+                runs.extend((band.z0 - r..=band.z1 + r).map(|z| (z, band.x0 - r, band.x1 + r)));
+            }
+            runs.sort_unstable();
+            let mut runs = runs.into_iter().peekable();
+            while let Some((z, x0, mut x1)) = runs.next() {
+                while let Some((_, _, next_x1)) =
+                    runs.next_if(|&(nz, nx0, _)| nz == z && nx0 <= x1.saturating_add(1))
+                {
+                    x1 = x1.max(next_x1);
+                }
+                for x in x0..=x1 {
+                    if !input.ranges.requested(x, z, input.decorates)
+                        || input.world.chunks.contains_key(&(x, z))
+                        || input.generating.contains(&(x, z))
+                        || input.failed.contains(&(x, z))
+                        || input.protos.contains_key(&(x, z))
+                        || input.finishing.contains(&(x, z))
+                    {
+                        continue;
+                    }
+                    wanted.push((input.ranges.priority(x, z), x, z));
+                }
+            }
+            // Forced chunks and their generation neighbourhood: the ring that
+            // is decorated (or finished, without decoration) and the one its
+            // 3x3 needs.
+            let forced_reach = if input.decorates {
+                FORCED_TERRAIN_RING
+            } else {
+                FORCED_FEATURES_RING
+            };
+            for &(fx, fz) in input.ranges.forced {
+                for dz in -forced_reach..=forced_reach {
+                    for dx in -forced_reach..=forced_reach {
+                        let (x, z) = (fx + dx, fz + dz);
+                        if input.world.chunks.contains_key(&(x, z))
+                            || input.generating.contains(&(x, z))
+                            || input.failed.contains(&(x, z))
+                            || input.protos.contains_key(&(x, z))
+                            || input.finishing.contains(&(x, z))
+                        {
+                            continue;
+                        }
+                        wanted.push((input.ranges.priority(x, z), x, z));
+                    }
+                }
+            }
+            // Non-blocking mod chunk requests and their FULL generation halo,
+            // sorted strictly after player views, forced chunks, and pregen bands.
+            if let Some(req) = input.ranges.async_requests {
+                let req_reach = margin.max(reach + 1);
+                for &(rx, rz) in req.chunks {
+                    for dz in -req_reach..=req_reach {
+                        for dx in -req_reach..=req_reach {
+                            let (x, z) = (rx + dx, rz + dz);
+                            if !input.ranges.requested(x, z, input.decorates)
+                                || input.world.chunks.contains_key(&(x, z))
+                                || input.generating.contains(&(x, z))
+                                || input.failed.contains(&(x, z))
+                                || input.protos.contains_key(&(x, z))
+                                || input.finishing.contains(&(x, z))
+                            {
+                                continue;
+                            }
+                            wanted.push((input.ranges.priority(x, z), x, z));
+                        }
+                    }
+                }
+            }
+            let ranges = Ranges {
+                center: input.ranges.center,
+                radius: input.ranges.radius,
+                extra: input.ranges.extra,
+                forced: input.ranges.forced,
+                cover: input.ranges.cover,
+                forced_cover: None,
+                band: input.ranges.band,
+                async_requests: input.ranges.async_requests,
+            };
+            self.remember(ranges, input.world);
+            if wanted.is_empty() {
+                self.plan.clear();
+                self.plan_basis = None;
+            } else {
+                // A bounded batch may leave candidates behind: the next calls
+                // take them from the plan as capacity opens.
+                self.exhausted = false;
+                self.plan_basis = Some(input.decorates);
+            }
+            wanted.sort_unstable();
+            wanted.dedup();
+            self.plan.clear();
+            self.plan.extend_from_slice(&wanted);
+            self.next = 0;
+            wanted.truncate(capacity - input.generating.len());
+            Some(wanted)
+        }
+    }
+}
 /// What a pool worker keeps for one streamer between its jobs: the
 /// generator's worker, and the face visibility table and its occlusion
 /// cache (like vanilla's per-thread cache: cloning it per job copied every
@@ -647,55 +890,123 @@ mod queue_census;
 pub use queue_census::QueueCensus;
 mod forced_cover;
 mod forced_ring;
-=======
-
->>>>>>> 40574922ba3
 mod mesh_job;
 mod section_visibility;
 pub use section_visibility::{SectionPreparation, VisibilityRequest};
+mod relight_now;
 mod viewed_meshing;
+use bounded::nearest_first;
+use dynamic_emission::light_region_ready;
+use forced_cover::ForcedCover;
 use mesh_job::{Faces, mesh_section};
 pub use viewed_meshing::{
     MAX_VIEWED_SECTIONS, MeshSource, VIEWED_LINGER, VIEWED_MESH_WORKERS, VIEWED_UPLOADS_PER_FRAME,
     ViewedLevel, ViewedMeshing,
 };
-
-impl MeshStreamer {
+impl Streaming {
     pub fn new<G: ChunkGenerator>(
         generator: Arc<G>,
         context: Arc<WorkerContext>,
         threads: usize,
     ) -> Self {
-        let mesh_shared = Arc::new(MeshShared {
+        let shared = Arc::new(Shared {
+            queue: Mutex::new(BinaryHeap::new()),
             context: RwLock::new(context.clone()),
+            done: Mailbox::default(),
             meshes: Mutex::new(MeshPool::default()),
+            aborted: std::sync::atomic::AtomicBool::new(false),
         });
-        let chunks = ChunkStreamer::with_auxiliary(
-            generator,
-            Arc::new(context.chunk.clone()),
-            MeshJobs {
-                shared: mesh_shared.clone(),
-            },
-            threads,
-        );
+        let light_tables = context.light.clone();
+        let saves: Arc<dyn Saves> = generator.clone();
+        let pool = sunrise_threads::jobs::pool();
+        let source = Arc::new(Jobs {
+            shared: shared.clone(),
+            generator: generator.clone(),
+            light: context.light.clone(),
+            locals: sunrise_threads::jobs::PerWorker::new(pool.threads()),
+        });
+        let jobs = pool.register(source);
+        // The work kept in flight is sized for the workers this streamer may
+        // use: the pool's, or fewer when asked (tests, a placeholder).
+        let workers = threads.clamp(1, pool.threads());
+        let non_air_sections = {
+            let generator = generator.clone();
+            Arc::new(move |p: &Proto| generator.non_air_sections(p))
+        };
+        let proto_bytes = {
+            let generator = generator.clone();
+            Arc::new(move |p: &Proto| generator.proto_heap_bytes(p))
+        };
+        let caches = {
+            let generator = generator.clone();
+            Arc::new(move || generator.cache_census())
+        };
         Self {
-            mesh_shared,
+            shared,
+            spawn_height: generator.spawn_height(),
+            non_air_sections,
+            proto_bytes,
+            caches,
+            jobs,
+            workers,
+            order: 0,
+            scan_age: 0,
+            scan_area: ((i32::MIN, i32::MIN), i32::MIN),
+            generating: Default::default(),
+            failed: Default::default(),
+            generation_scan: GenerationScan::default(),
+            protos: Default::default(),
+            light_views: Default::default(),
+            decorated: Default::default(),
+            dropped_new: Default::default(),
+            decorating: 0,
+            decorating_finals: HashSet::new(),
+            saving: 0,
+            viewing: Default::default(),
+            decoration_order: DecorationOrder::default(),
+            order_area: None,
+            decoration_order_dirty: false,
+            decoration_changed: false,
+            decoration_revision: 0,
+            decoration_basis: None,
+            queue_basis: Default::default(),
+            finishing: Default::default(),
+            decorates: generator.decorates(),
+            saves_beside_final: generator.decorates_beside_final(),
+            lighting: Default::default(),
             meshing: Default::default(),
             mesh_jobs: 0,
             compile_started: Default::default(),
+            lit: Default::default(),
             meshed: Default::default(),
             waiting: Default::default(),
             waiting_area: ((0, 0), 0, 0, (0, 0)),
+            written: Default::default(),
+            saves,
+            deferred: Vec::new(),
+            light_scratch: Vec::new(),
+            gone_scratch: Vec::new(),
+            finalize_scratch: Vec::new(),
             mesh_candidates_scratch: Vec::new(),
             mesh_columns_scratch: Vec::new(),
+            sequence: 0,
+            center: (0, 0),
             center_y: 0,
+            radius: 8,
+            forced: HashSet::new(),
+            commanded: HashSet::new(),
+            ordered_commanded: BTreeSet::new(),
+            mod_tickets: ModTickets::default(),
+            paused: false,
             upload_backlog: 0,
             section_visibility: Default::default(),
             attached_tint_preparation: Default::default(),
+            sky_light: true,
             nether_shading: false,
             shader_pack_lighting: false,
             separate_ao: false,
             shader_pack: false,
+            biome_zoom: BiomeZoom::new(0),
             biome_blend: 2,
             smooth_lighting: true,
             cutout_leaves: true,
@@ -703,25 +1014,35 @@ impl MeshStreamer {
             translucent_layers: Arc::from([]),
             layer_overrides: Arc::from([]),
             leaf_culling: LeafCullingMode::Off,
+            light_tables,
+            light_log: Vec::new(),
+            light_edit_sequence: 0,
+            generated_total: 0,
             meshed_total: 0,
+            remote: false,
+            relight_resent: false,
+            extra: Vec::new(),
+            unknown: Vec::new(),
+            recent_full: std::cell::Cell::new([None; 4]),
+            cover: None,
+            cover_current: false,
+            forced_cover: None,
             mesh: true,
-            chunks,
+            band: None,
+            band_ranked: None,
+            async_requests: HashSet::new(),
+            async_request_cover: None,
         }
     }
-    pub fn chunks(&self) -> &ChunkStreamer<MeshJobs> {
-        &self.chunks
-    }
-    pub fn chunks_mut(&mut self) -> &mut ChunkStreamer<MeshJobs> {
-        &mut self.chunks
-    }
-    pub(super) fn submit_mesh_job(&mut self, at: Option<(i32, i32)>, bias: i64, job: MeshJob) {
-        self.chunks.submit_auxiliary(at, bias, job);
+    /// Shares generation resources, but gives distant work its own worker state.
+    pub fn lod_source(&self) -> Arc<dyn LodSource> {
+        self.saves.clone()
     }
     /// Resource packs reloaded (`LevelExtractor.allChanged`): mesh with the new
     /// models and sprites, and rebuild every loaded section. Meshes in flight
     /// were made with the old resources; their results are dropped.
     pub fn reload_resources(&mut self, world: &mut World, context: Arc<WorkerContext>) {
-        *self.mesh_shared.context.write().unwrap() = context;
+        *self.shared.context.write().unwrap() = context;
         self.attached_tint_preparation = Default::default();
         self.reload_sections(world);
     }
@@ -734,12 +1055,132 @@ impl MeshStreamer {
         if self.section_visibility.guard_uploads {
             self.invalidate_visibility();
         }
-        self.chunks.mark_loaded_sections_dirty(world);
+        Self::mark_loaded_sections_dirty(world, &self.lit);
     }
-    #[cfg(test)]
+    /// Collect existing resident columns in the `FEATURES` `STRUCTURE_STARTS`
+    /// dependency ring (Chebyshev distance `2..=8` around `(center_x, center_z)`).
+    /// Columns absent from both maps have no resident proto or full column yet and
+    /// are served as empty `STRUCTURE_STARTS` holders during decoration without
+    /// allocating placeholder chunks here.
+    fn outer_decoration_columns(
+        chunks: &FxHashMap<(i32, i32), Arc<Chunk>>,
+        light_views: &FxHashMap<(i32, i32), Arc<Chunk>>,
+        center_x: i32,
+        center_z: i32,
+    ) -> Vec<Arc<Chunk>> {
+        // ChunkPyramid.GENERATION_PYRAMID: FEATURES -> STRUCTURE_STARTS radius 8.
+        const FEATURES_DEPENDENCY_RADIUS: i32 = 8;
+        if chunks.is_empty() && light_views.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for dz in -FEATURES_DEPENDENCY_RADIUS..=FEATURES_DEPENDENCY_RADIUS {
+            let Some(cz) = center_z.checked_add(dz) else {
+                continue;
+            };
+            for dx in -FEATURES_DEPENDENCY_RADIUS..=FEATURES_DEPENDENCY_RADIUS {
+                if dx.abs().max(dz.abs()) <= 1 {
+                    continue;
+                }
+                let Some(cx) = center_x.checked_add(dx) else {
+                    continue;
+                };
+                if let Some(chunk) = chunks.get(&(cx, cz)).or_else(|| light_views.get(&(cx, cz))) {
+                    out.push(Arc::clone(chunk));
+                }
+            }
+        }
+        out
+    }
+
+    /// The resident sections `LevelExtractor.allChanged` queues again. An
+    /// unlit column will queue itself when its light job completes.
     fn mark_loaded_sections_dirty(world: &mut World, lit: &FxHashSet<(i32, i32)>) {
-        ChunkState::mark_loaded_sections_dirty_for(world, lit);
+        let mask = SectionMask::below(world.layout().sections());
+        for &(x, z) in world.chunks.keys() {
+            if !lit.contains(&(x, z)) {
+                continue;
+            }
+            world.dirty_sections.insert_column_mask((x, z), mask);
+        }
     }
+    /// A column received from a server, with the light it sent
+    /// (`ClientPacketListener.handleLevelChunkWithLight`): nothing is
+    /// relit, and it and its neighbours remesh (`enableChunkLight`).
+    pub fn insert_remote(&mut self, world: &mut World, chunk: Chunk) {
+        let key = (chunk.x, chunk.z);
+        if let Some(job) = self.lighting.get_mut(&key) {
+            job.snapshot = None;
+        }
+        world.install_light_column(chunk);
+        self.lit.insert(key);
+        self.generated_total += 1;
+        let mask = SectionMask::below(world.layout().sections());
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let n = (key.0 + dx, key.1 + dz);
+                if n == key || world.chunks.contains_key(&n) {
+                    world.dirty_sections.insert_column_mask(n, mask);
+                }
+            }
+        }
+    }
+    /// A resident column a server sent again whole (it changed it in bulk):
+    /// its new blocks taken, the sections that did not change kept as they
+    /// were, and (for a Sunrise server's bulk edit) its light and its
+    /// neighbours' worked out again here, off the game thread, as light is for
+    /// the blocks a server changes one at a time; the sections that changed
+    /// remesh (with theirs) once lit. Until then the sections that changed
+    /// show the light the packet carried (a Sunrise server sends the light
+    /// from before its relight, then the new light; another server's is already
+    /// right, which matters where the neighbours this light needs aren't all
+    /// here).
+    pub fn replace_remote(&mut self, world: &mut World, mut chunk: Chunk) {
+        let key = (chunk.x, chunk.z);
+        let Some(old) = world.chunks.get(&key).cloned() else {
+            return self.insert_remote(world, chunk);
+        };
+        if !self.lit.contains(&key) {
+            keep_resent_extra_models(&old, &mut chunk);
+            return self.insert_remote(world, chunk);
+        }
+        take_resent_column(world, &old, chunk, self.relight_resent);
+    }
+    /// A changed mesh input also affects its neighbouring sections.
+    pub fn light_updated(world: &mut World, x: i32, z: i32, sections: &[usize]) {
+        for &sy in sections {
+            Self::dirty_light_section(world, x, sy as i32, z);
+        }
+    }
+
+    /// `ClientPacketListener.readSectionList` requests rebuilds even if a standalone
+    /// light packet repeats the same data. Its coordinates include both padding sections.
+    pub fn rebuild_packet_light(
+        world: &mut World,
+        x: i32,
+        z: i32,
+        layers: &[sunrise_protocol::chunk::SectionLight],
+    ) {
+        for (b, (sky, block)) in layers.iter().enumerate() {
+            if sky.is_some() || block.is_some() {
+                Self::dirty_light_section(world, x, b as i32 - 1, z);
+            }
+        }
+    }
+
+    fn dirty_light_section(world: &mut World, x: i32, sy: i32, z: i32) {
+        let sections = world.layout().sections() as i32;
+        for s in (sy - 1).max(0)..=(sy + 1).min(sections - 1) {
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    world
+                        .dirty_sections
+                        .insert((x.wrapping_add(dx), s, z.wrapping_add(dz)));
+                }
+            }
+        }
+    }
+
     /// A cache-centre change invalidates mesh inputs but keeps the hidden columns lit.
     pub fn remote_chunk_visibility_changed(
         &mut self,
@@ -749,7 +1190,16 @@ impl MeshStreamer {
     ) {
         self.forget_visibility(world, hidden.iter().copied());
         for &(x, z) in hidden.iter().chain(shown) {
+            Self::dirty_visibility_columns(world, x, z);
+=======
+        world: &mut World,
+        hidden: &[(i32, i32)],
+        shown: &[(i32, i32)],
+    ) {
+        self.forget_visibility(world, hidden.iter().copied());
+        for &(x, z) in hidden.iter().chain(shown) {
             dirty_visibility_columns(world, x, z);
+>>>>>>> theirs
         }
     }
     /// Give back meshes the renderer has copied: a worker frees them, ahead of

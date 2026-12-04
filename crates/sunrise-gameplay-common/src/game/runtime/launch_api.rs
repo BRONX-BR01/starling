@@ -451,12 +451,8 @@ mod tests {
         assert!(parse(&["--quickPlaySingleplayer", "E2E World"]).is_ok());
     }
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/launch_api.rs
     /// The content a build says it loads is what its checks take: content mods of api 0.2,
     /// never the removed 0.1, and the shader line it draws.
-=======
-    /// The advertised content mod API includes 0.2 and excludes the removed 0.1.
->>>>>>> 40574922ba3:crates/sunrise-gameplay-common/src/game/runtime/launch_api.rs
     #[test]
     fn launch_api_content_is_what_the_build_loads() {
         let reply: serde_json::Value = serde_json::from_str(&reply("x")).unwrap();

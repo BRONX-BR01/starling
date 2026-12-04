@@ -7,15 +7,7 @@
   "%s settings": "Mga setting ng %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-bit na frame: hindi nagbabanda ang madidilim na langit at anino. Medyo mas maraming VRAM. Sa susunod na simula.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS cap (30 sa mga menu o hindi nakatutok), kalahati ng mga manggagawa: mas kaunting lakas.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "Pinapanatili ng DualSense ang sarili nitong ilaw.",
-  "A DualSense's light changes with the dimension you're in.": "Nagbabago ang ilaw ng DualSense ayon sa dimensyong kinalalagyan mo.",
-  "A DualSense's light shows your health, from green through amber to red.": "Ipinapakita ng ilaw ng DualSense ang iyong kalusugan, mula berde hanggang amber hanggang pula.",
-  "A DualSense's triggers push back on bows and tools.": "Lumalaban ang mga trigger ng DualSense sa mga pana at kagamitan.",
   "A Sunrise shader pack.": "Isang Sunrise shader pack.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "Ang A, sa kanan, ang nagkokumpirma at tumatalon at ang B ang bumabalik, tulad ng sa Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Mga Aksyon",
   "Advanced": "Advanced",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Naka-set up na para sa iyong display. I-calibrate lang kung mukhang mali ang HDR.",

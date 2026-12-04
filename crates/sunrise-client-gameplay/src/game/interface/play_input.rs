@@ -1,14 +1,11 @@
 //! Key and mouse mappings in play: toggled sneak and sprint, keys after rebinding, keys held
 //! across screens, the hotbar's wheel and bumper steps, and mouse buttons while playing.
 use super::*;
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/play_input.rs
+use crate::game::client_side::key_codes::{gameplay_has_keyboard, glfw_modifiers, keyboard_button};
 #[path = "play_input/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
-=======
-use crate::game::client_side::key_codes::{gameplay_has_keyboard, glfw_modifiers, keyboard_button};
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/play_input.rs
 
 impl crate::game::ClientGame<'_> {
     pub(in crate::game::client_side) fn toggle_options(&self) -> [bool; 4] {
@@ -111,13 +108,8 @@ impl crate::game::ClientGame<'_> {
     /// drop. Those do not care what sneak and sprint are bound to. A modifier
     /// says nothing about which side is down, so one being up means both
     /// Shifts, or both Controls, are.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/play_input.rs
-    pub(super) fn heal_hold_latches(&mut self) {
-        self.update_modifiers(self.platform_modifiers());
-=======
     pub fn heal_hold_latches(&mut self) {
-        self.update_modifiers(self.client.modifiers);
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/play_input.rs
+        self.update_modifiers(self.platform_modifiers());
     }
     /// Whether the other device still holds the sneak or sprint mapping `source` released.
     pub(in crate::game::client_side) fn toggle_held_elsewhere(
@@ -265,27 +257,9 @@ impl crate::game::ClientGame<'_> {
         source: Source,
         vanilla_queued: bool,
     ) -> Result<()> {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/play_input.rs
         if self.mobile_holds_key(key, pressed) {
             return Ok(());
         }
-        if self.screen == Screen::Playing && self.replay.playing() {
-            if !pressed {
-                self.release_device_key(&key, source);
-                return Ok(());
-            }
-            if studio_replay_shortcut(key) {
-                if !repeat {
-                    self.key_pressed(key, raw)?;
-                }
-                return Ok(());
-            }
-            if !studio_freecam_movement_key(key) || !self.studio.flying() {
-                return Ok(());
-            }
-        }
-=======
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/play_input.rs
         // Sneak and sprint are ToggleKeyMappings: a press (or a key
         // repeat) flips them when toggling; only releases reach them
         // behind a screen (KeyboardHandler.keyPress).
@@ -487,19 +461,11 @@ impl crate::game::ClientGame<'_> {
         }
     }
     /// A translated mouse mapping (`Left` = attack, `Right` = use, `Middle` = middle pair) while playing.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/play_input.rs
-    pub(super) fn play_mouse(&mut self, button: MouseButton, pressed: bool) -> Result<()> {
+    pub fn play_mouse(&mut self, button: MouseButton, pressed: bool) -> Result<()> {
         if self.mobile_holds_mouse(button, pressed) {
             return Ok(());
         }
-        if pressed {
-            self.pvp_click(button);
-        }
-        if self.sleeping.is_some() {
-=======
-    pub fn play_mouse(&mut self, button: MouseButton, pressed: bool) -> Result<()> {
         if self.common.sleeping.is_some() {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/play_input.rs
             return Ok(());
         }
         let names: &[&str] = match button {

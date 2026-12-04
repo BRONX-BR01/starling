@@ -7,15 +7,7 @@
   "%s settings": "%s nustatymai",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16 bitų kadras: tamsus dangus ir šešėliai nesuskirstomi. Šiek tiek daugiau VRAM. Kitas paleidimas.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS dangtelis (30 meniu arba nefokusuotas), pusė darbuotojų: mažiau energijos.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense išlaiko savo šviesą.",
-  "A DualSense's light changes with the dimension you're in.": "DualSense šviesa keičiasi pagal matmenis, kuriuose esate.",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense šviesa rodo jūsų sveikatą, nuo žalios per gintarinę iki raudonos.",
-  "A DualSense's triggers push back on bows and tools.": "DualSense traukikliai priešinasi ties lankais ir įrankiais.",
   "A Sunrise shader pack.": "„Sunrise“ šešėliuoklių paketas.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A dešinėje patvirtina ir šokinėja, o B grįžta atgal, kaip Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Veiksmai",
   "Advanced": "Išplėstinė",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Jau nustatyta jūsų ekranui. Kalibruokite tik tada, jei HDR atrodo neteisingai.",

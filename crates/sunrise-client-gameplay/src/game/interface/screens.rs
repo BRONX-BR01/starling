@@ -557,11 +557,7 @@ impl crate::game::ClientGame<'_> {
                 .0
                 .as_ref()
                 .map_or([1, 1], |r| [r.config.width, r.config.height]);
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/screens.rs
             let b = self.interface_batch(size);
-=======
-            let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/screens.rs
             (b.width, b.height)
         };
         let fallback;
@@ -652,11 +648,7 @@ impl crate::game::ClientGame<'_> {
                 .0
                 .as_ref()
                 .map_or([1, 1], |r| [r.config.width, r.config.height]);
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/screens.rs
             let b = self.interface_batch(size);
-=======
-            let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/screens.rs
             (b.width, b.height)
         };
         let fallback;
@@ -1056,13 +1048,8 @@ impl crate::game::ClientGame<'_> {
             .0
             .as_ref()
             .map_or([1, 1], |r| [r.config.width, r.config.height]);
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/screens.rs
         let b = self.interface_batch(size);
-        let hit = death_buttons(b.width, b.height, self.level.hardcore)
-=======
-        let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
         let hit = death_buttons(b.width, b.height, self.common.level.hardcore)
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/screens.rs
             .into_iter()
             .find(|d| ui::hovered(self.client.cursor, d.0, d.1, 200.0, 20.0))
             .map(|d| d.3);

@@ -683,48 +683,26 @@ impl ClientGame<'_> {
             true,
         );
         let [wx, wy, ww, wh] = layout.warning;
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/dialogs.rs
         // The game's own dialogs have no warning button.
         let warn_hover = !open.local && ui::hovered(cursor, wx, wy, ww, wh);
-        if !open.local {
-            sunrise_client::widgets::record("warning", layout.warning, true);
-            // The warning ImageButton: its narration message and tooltip, first
-            // in tab order (group -10).
-            widgets::narratable(|| {
-                let t = |key: &str| Text::translate(key, &[]).plain();
-                widgets::Narratable::button(
-                    t("menu.custom_screen_info.button_narration"),
-                    layout.warning,
-                    true,
-                )
-                .hovered(warn_hover)
-                .hint(t("menu.custom_screen_info.tooltip"))
-                .order(-10)
-            });
-            batch.sprite_scaled(
-                atlas,
-                WARNING_SPRITES[if warn_hover { 2 } else { 0 }],
-                wx,
-                wy,
-                ww,
-                wh,
-                u32::MAX,
-            );
-=======
-        let warn_hover = ui::hovered(cursor, wx, wy, ww, wh);
         let warn_label = Text::translate("menu.custom_screen_info.button_narration", &[]);
-        match widgets::with_native_action(2 << 32, || {
-            widgets::resolve_engine_widget(widgets::EngineWidgetInput {
-                bucket: widgets::WidgetBucket::Button,
-                rect: layout.warning,
-                label: Some(&warn_label),
-                explicit_key: Some("menu.custom_screen_info.button_narration"),
-                active: true,
-                hovered: warn_hover,
-                focused: false,
-                tab_order_group: -10,
+        let warn = if open.local {
+            widgets::ResolvedEngineWidget::Skip
+        } else {
+            widgets::with_native_action(2 << 32, || {
+                widgets::resolve_engine_widget(widgets::EngineWidgetInput {
+                    bucket: widgets::WidgetBucket::Button,
+                    rect: layout.warning,
+                    label: Some(&warn_label),
+                    explicit_key: Some("menu.custom_screen_info.button_narration"),
+                    active: true,
+                    hovered: warn_hover,
+                    focused: false,
+                    tab_order_group: -10,
+                })
             })
-        }) {
+        };
+        match warn {
             widgets::ResolvedEngineWidget::Skip => {}
             widgets::ResolvedEngineWidget::Unchanged => {
                 sunrise_client::widgets::record("warning", layout.warning, true);
@@ -803,7 +781,6 @@ impl ClientGame<'_> {
                     tint,
                 );
             }
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
         }
         let buttons = open.dialog.buttons();
         let in_area = |y: f32| y >= ay && y < ay + ah;

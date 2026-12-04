@@ -7,15 +7,7 @@
   "%s settings": "%s կարգավորումներ",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-բիթ կադր. մութ երկինքներն ու ստվերները չեն շերտավորվում։ Մի փոքր ավելի շատ VRAM։ Հաջորդ գործարկումից։",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS գլխարկ (30 մենյուում կամ առանց կենտրոնացվածության), աշխատողների կեսը՝ ավելի քիչ էներգիա:",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense-ը պահում է իր սեփական լույսը։",
-  "A DualSense's light changes with the dimension you're in.": "DualSense-ի լույսը փոխվում է ձեր գտնվող չափսի հետ։",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense-ի լույսը ցույց է տալիս ձեր առողջությունը՝ կանաչից սաթագույնով կարմիր։",
-  "A DualSense's triggers push back on bows and tools.": "DualSense-ի ձգանիչները հակադարձ դիմադրում են աղեղների և գործիքների վրա։",
   "A Sunrise shader pack.": "Sunrise շեյդերների փաթեթ։",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A-ն՝ աջում, հաստատում և ցատկում է, իսկ B-ն հետ է գնում, ինչպես Switch-ում։",
-=======
->>>>>>> 40574922ba3
   "Actions": "Գործողություններ",
   "Advanced": "Ընդլայնված",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Արդեն ստեղծվել է ձեր ցուցադրման համար: Չափորոշեք միայն այն դեպքում, եթե HDR-ն սխալ տեսք ունի:",

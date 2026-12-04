@@ -7,15 +7,7 @@
   "%s settings": "Instellingen van %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-bits frame: donkere luchten en schaduwen krijgen geen banden. Iets meer VRAM. Volgende start.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS-limiet (30 in menu's of ongericht), de helft van de werknemers: minder kracht.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "Een DualSense houdt zijn eigen licht.",
-  "A DualSense's light changes with the dimension you're in.": "Het licht van een DualSense verandert met de dimensie waarin je bent.",
-  "A DualSense's light shows your health, from green through amber to red.": "Het licht van een DualSense toont je gezondheid, van groen via amber naar rood.",
-  "A DualSense's triggers push back on bows and tools.": "De triggers van een DualSense duwen terug bij bogen en gereedschap.",
   "A Sunrise shader pack.": "Een Sunrise-shaderpakket.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, rechts, bevestigt en springt, en B gaat terug, zoals op een Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Acties",
   "Advanced": "Geavanceerd",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Al ingesteld voor uw beeldscherm. Kalibreer alleen als HDR er verkeerd uitziet.",

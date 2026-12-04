@@ -1075,11 +1075,7 @@ impl crate::game::ClientGame<'_> {
             self.client.adv_ui.0.scrolling = false;
             return false;
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/advancements_screen.rs
         let b = self.interface_batch(size);
-=======
-        let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/advancements_screen.rs
         let (w, h) = (b.width, b.height);
         if ui::hovered(
             self.client.cursor,

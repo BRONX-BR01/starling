@@ -7,15 +7,7 @@
   "%s settings": "Cilësimet e %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "Kuadër 16-bit: qiejt dhe hijet e errëta nuk shfaqin shirita. Pak më shumë VRAM. Fillimi tjetër.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "Kapak 60 FPS (30 në meny ose të pa fokusuar), gjysma e punëtorëve: më pak energji.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense mban dritën e vet.",
-  "A DualSense's light changes with the dimension you're in.": "Drita e DualSense ndryshon me dimensionin ku ndodhesh.",
-  "A DualSense's light shows your health, from green through amber to red.": "Drita e DualSense shfaq shëndetin tënd, nga jeshile në qelibar deri në të kuqe.",
-  "A DualSense's triggers push back on bows and tools.": "Këmbëzat e DualSense shtyjnë kundër harqeve dhe veglave.",
   "A Sunrise shader pack.": "Një pako shaderësh e Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, në të djathtë, konfirmon dhe kërcen dhe B kthehet pas, si në një Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Veprimet",
   "Advanced": "E avancuar",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Është konfiguruar tashmë për ekranin tuaj. Kalibroni vetëm nëse HDR duket e gabuar.",

@@ -405,7 +405,7 @@ fn pack_boundaries_fire_in_order_and_draw_pack_custom_depth_tests_mod_pipelines(
                 .to_owned(),
         ),
     ];
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
     let terrain_inputs = sunrise_shaders::GbuffersInputs {
         declarations: "layout(location=0)in vec3 fixture_position;\n\
                        layout(location=2)in uint hz_v_layer;\n\
@@ -507,7 +507,7 @@ fn pack_boundaries_fire_in_order_and_draw_pack_custom_depth_tests_mod_pipelines(
         screen,
         read,
     } = stage_fixture(files);
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 
     let id = Identifier::parse("test:pack_custom").unwrap();
     let shader = Identifier::parse("test:core/pack_custom").unwrap();
@@ -735,7 +735,7 @@ fn pack_composite_inverts_mod_glsl_quad_drawn_once_after_opaque_blocks() {
                 .to_owned(),
         ),
     ];
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
     let terrain_inputs = sunrise_shaders::GbuffersInputs {
         declarations: "layout(location=0)in vec3 fixture_position;\n\
                        layout(location=2)in uint hz_v_layer;\n\
@@ -837,7 +837,7 @@ fn pack_composite_inverts_mod_glsl_quad_drawn_once_after_opaque_blocks() {
         screen,
         read,
     } = stage_fixture(files);
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 
     // Additive red (100, 0, 0) quad: drawn once over black gives (100, 0, 0), inverted by
     // composite to (155, 255, 255); drawn twice would give (200, 0, 0) -> (55, 255, 255).

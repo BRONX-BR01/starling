@@ -139,13 +139,8 @@ impl crate::game::ClientGame<'_> {
         else {
             return false;
         };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/inventory_input.rs
         let batch = self.interface_batch(size);
-        let hover = match self.slot_at(&batch, self.cursor.0, self.cursor.1) {
-=======
-        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
         let hover = match self.slot_at(&batch, self.client.cursor.0, self.client.cursor.1) {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
             None => Hover::Nothing,
             Some(slot) if slot >= Creative::DISPLAY => Hover::Display {
                 filled: self.creative_display_stack(slot).is_some(),
@@ -169,13 +164,8 @@ impl crate::game::ClientGame<'_> {
         else {
             return false;
         };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/inventory_input.rs
         let batch = self.interface_batch(size);
-        let Some(slot) = self.slot_at(&batch, self.cursor.0, self.cursor.1) else {
-=======
-        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
         let Some(slot) = self.slot_at(&batch, self.client.cursor.0, self.client.cursor.1) else {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
             return false;
         };
         let hotbar = HOTBAR_DIGITS
@@ -212,11 +202,7 @@ impl crate::game::ClientGame<'_> {
         else {
             return;
         };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/inventory_input.rs
         let batch = self.interface_batch(size);
-=======
-        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
         let Some(slot) = self
             .slot_at(&batch, self.client.cursor.0, self.client.cursor.1)
             .filter(|_| menu)
@@ -375,16 +361,8 @@ impl crate::game::ClientGame<'_> {
         let Some(r) = self.client.renderer.0.as_ref() else {
             return true;
         };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/inventory_input.rs
         let batch = self.interface_batch([r.config.width, r.config.height]);
-        if let Some(slot) = self.slot_at(&batch, self.cursor.0, self.cursor.1)
-=======
-        let batch = HudBatch::new(
-            [r.config.width, r.config.height],
-            self.client.settings.gui_scale_inputs(),
-        );
         if let Some(slot) = self.slot_at(&batch, self.client.cursor.0, self.client.cursor.1)
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
             && slot != 200
             && slot < Creative::DISPLAY
             && !slots.contains(&slot)
@@ -412,14 +390,7 @@ impl crate::game::ClientGame<'_> {
         let Some(r) = self.client.renderer.0.as_ref() else {
             return (None, false);
         };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/inventory_input.rs
         let batch = self.interface_batch([r.config.width, r.config.height]);
-=======
-        let batch = HudBatch::new(
-            [r.config.width, r.config.height],
-            self.client.settings.gui_scale_inputs(),
-        );
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
         self.target_at(&batch)
     }
     /// `inventory_target` for the frame `batch` describes.
@@ -445,27 +416,18 @@ impl crate::game::ClientGame<'_> {
     /// on the way from the OS (a stuck Shift then kept every screen's Shift
     /// and a sneak the key no longer held: #4166's in-game report), so a
     /// cached key set is not vanilla's answer.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/inventory_input.rs
-    pub(super) fn has_shift_down(&self) -> bool {
+    pub fn has_shift_down(&self) -> bool {
         if self.platform_shift_down() {
             return true;
         }
-        self.modifiers.shift_key()
-    }
-    /// The same live word for Control (`InputWithModifiers.hasControlDown`).
-    pub(super) fn has_control_down(&self) -> bool {
-        if self.platform_control_down() {
-            return true;
-        }
-        self.modifiers.control_key()
-=======
-    pub fn has_shift_down(&self) -> bool {
         self.client.modifiers.shift_key()
     }
     /// The same live word for Control (`InputWithModifiers.hasControlDown`).
     pub(in crate::game::client_side) fn has_control_down(&self) -> bool {
+        if self.platform_control_down() {
+            return true;
+        }
         self.client.modifiers.control_key()
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
     }
 
     /// Real events word the modifiers by their own `ModifiersChanged`; a
@@ -553,13 +515,9 @@ impl crate::game::ClientGame<'_> {
     /// only for an early swallowed release.
     pub(in crate::game::client_side) fn inventory_mouse_release(&mut self, right: bool) -> bool {
         use sunrise_client::container_screen::{Release, Target};
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/inventory_input.rs
-        let tweaked = self.tweak_release();
         if self.creative_catalog_release(right) {
             return true;
         }
-=======
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/inventory_input.rs
         let (slot, outside) = self.inventory_target();
         let dragged = self
             .client

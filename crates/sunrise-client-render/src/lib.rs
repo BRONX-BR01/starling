@@ -50,12 +50,8 @@ pub mod custom_sky;
 pub mod datapack;
 pub mod dynamic_light;
 pub mod dynamic_resolution;
-<<<<<<< 48ae2be03d6
-pub mod effects;
-pub mod elyby;
-=======
 pub use sunrise_level::effects;
->>>>>>> 40574922ba3
+pub mod elyby;
 pub mod environment;
 pub mod extras;
 pub(crate) mod extras_ui;
@@ -77,18 +73,12 @@ pub mod hud_overlays;
 pub mod inventory_effects;
 pub use sunrise_level::java_text;
 mod jei_sprites;
-<<<<<<< 48ae2be03d6
-pub mod jigsaw_block;
+pub use sunrise_level::jigsaw_block;
 pub mod keypad;
 pub mod mod_hooks;
-pub mod moving_colliders;
+pub use sunrise_world::moving_colliders;
 #[cfg(test)]
 mod starling_text;
-=======
-pub use sunrise_level::jigsaw_block;
-pub mod mod_hooks;
-pub use sunrise_world::moving_colliders;
->>>>>>> 40574922ba3
 pub mod terrain_model;
 pub use sunrise_polytone::creative_tabs as polytone_creative_tabs;
 pub use sunrise_world::json_folder;
@@ -120,21 +110,13 @@ pub mod mods_screen;
 pub mod monitor;
 pub mod multiline_edit;
 pub mod native_emissive;
-<<<<<<< 48ae2be03d6
 pub mod offline_name;
-pub mod options_file;
-pub mod options_fixes;
-pub mod options_ui;
-pub mod overlay;
-pub mod own_buttons;
-pub mod own_skin;
-pub mod pack_browser;
-=======
 pub use sunrise_level::options_file;
 pub use sunrise_level::options_fixes;
 pub mod options_ui;
 pub mod overlay;
->>>>>>> 40574922ba3
+pub mod own_buttons;
+pub mod own_skin;
 pub mod pack_formats;
 pub mod pack_hooks;
 pub use sunrise_level::pack_image;
@@ -188,17 +170,11 @@ pub use sunrise_level::structure_block;
 pub(crate) mod sunrise_ui;
 pub mod system_stats;
 pub mod tab_list;
-<<<<<<< 48ae2be03d6
-pub mod test_block;
-pub mod test_instance_block;
-pub mod testgen;
-pub mod title_edition;
-pub mod touch;
-=======
 pub use sunrise_level::test_block;
 pub use sunrise_level::test_instance_block;
 pub use sunrise_level::testgen;
->>>>>>> 40574922ba3
+pub mod title_edition;
+pub mod touch;
 pub mod trims;
 pub mod ui;
 pub use sunrise_level::vault;

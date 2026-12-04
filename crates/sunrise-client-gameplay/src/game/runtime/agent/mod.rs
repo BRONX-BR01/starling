@@ -610,15 +610,10 @@ impl crate::game::ClientGame<'_> {
         let mut state = json!({
             "dialog": self.dialog_status(),
             "screen": self.screen_label(),
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/agent/mod.rs
             // The sign editor's block and side.
-            "sign": self.sign_edit.as_ref().map(|s| json!({ "pos": [s.pos.0, s.pos.1, s.pos.2], "front": s.front })),
-            "menu": self.title.is_some().then(|| self.title_value()),
-            "world": (self.title.is_none()).then(|| match &self.integrated {
-=======
+            "sign": self.client.sign_edit.as_ref().map(|s| json!({ "pos": [s.pos.0, s.pos.1, s.pos.2], "front": s.front })),
             "menu": self.client.title.0.is_some().then(|| self.title_value()),
             "world": (self.client.title.0.is_none()).then(|| match &self.client.integrated {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/agent/mod.rs
                 Some(server) => server.world_name.clone(),
                 None => self.level.name.clone(),
             }),

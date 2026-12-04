@@ -2,14 +2,11 @@
 //! slot lists.
 use std::sync::Arc;
 use sunrise_core::nbt::{Tag, parse_snbt, snbt_whitespace};
-<<<<<<< 48ae2be03d6
 #[path = "item_nbt/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
-=======
 use sunrise_game_data::nbt_value::{number, string, text};
->>>>>>> 40574922ba3
 
 /// The two measured saved forms of `BlockPredicate.CODEC`, and the `Identifier`s
 /// of `attribute_modifiers` written whole. Operate only on

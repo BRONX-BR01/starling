@@ -7,15 +7,7 @@
   "%s settings": "הגדרות של %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "מסגרת 16-bit: שמיים חשוכים וצללים לא יוצרים פסים. קצת יותר VRAM. בהפעלה הבאה.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "מכסה של 60 FPS (30 בתפריטים או לא ממוקד), חצי מהעובדים: פחות כוח.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense שומר על האור שלו.",
-  "A DualSense's light changes with the dimension you're in.": "האור של DualSense משתנה לפי המימד שאתה בו.",
-  "A DualSense's light shows your health, from green through amber to red.": "האור של DualSense מציג את הבריאות שלך, מירוק דרך ענבר לאדום.",
-  "A DualSense's triggers push back on bows and tools.": "הטריגרים של DualSense מתנגדים בקשתות ובכלים.",
   "A Sunrise shader pack.": "חבילת שיידרים של Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, מימין, מאשר וקופץ ו-B חוזר, כמו ב-Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "פעולות",
   "Advanced": "מתקדם",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "כבר מוגדר לתצוגה שלך. כייל רק אם HDR נראה שגוי.",

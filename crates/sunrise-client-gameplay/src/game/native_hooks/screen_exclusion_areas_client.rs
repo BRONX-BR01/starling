@@ -18,11 +18,7 @@ impl crate::game::ClientGame<'_> {
         let Some(framebuffer) = self.renderer_framebuffer() else {
             return Vec::new();
         };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/native_hooks/screen_exclusion_areas.rs
         let batch = self.interface_batch(framebuffer);
-=======
-        let batch = HudBatch::new(framebuffer, self.client.settings.gui_scale_inputs());
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/native_hooks/screen_exclusion_areas_client.rs
         let mut areas = self.screen_own_exclusion(&batch);
         self.native_screen_exclusion_areas(&view, &mut areas);
         areas.retain(|a| a.iter().all(|v| v.is_finite()) && a[2] > 0.0 && a[3] > 0.0);

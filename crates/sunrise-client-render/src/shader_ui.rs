@@ -34,17 +34,13 @@ pub(crate) enum Item {
     Pack(u16),
     /// Opens `shaderpacks/`.
     Folder,
-<<<<<<< 48ae2be03d6
+    /// The picked pack's Iris compatibility: Auto, On or Off (`graphics::IrisCompat`).
+    IrisCompat,
     /// Starling (Android): the catalog's shader packs shelf (game/mod_catalog.rs), a phone's way
     /// to get packs.
     Catalog,
     /// Option `.0` of the picked pack: of a `shaders/` pack, the `.0`th of its options by name;
     /// of a Sunrise pack, its `[[options]]` entry.
-=======
-    /// The picked pack's Iris compatibility: Auto, On or Off (`graphics::IrisCompat`).
-    IrisCompat,
-    /// Option `.0` of the picked pack: the `.0`th of its options by name.
->>>>>>> 40574922ba3
     Option(u16),
     /// Opens screen `.0`.
     Link(u16),
@@ -120,7 +116,12 @@ fn classic(s: &Settings) -> Option<&crate::shader_options::ShaderOptions> {
         .filter(|o| o.pack == s.sunrise.shader_pack)
 }
 
-<<<<<<< 48ae2be03d6
+/// Whether the picked pack `file` runs with Iris compatibility, as its options were last read
+/// with the switch (`ShaderOptions::iris_compat`).
+fn runs_iris_compat(s: &Settings, file: &str) -> bool {
+    file == s.sunrise.shader_pack && classic(s).is_some_and(|o| o.iris_compat)
+}
+
 /// The picked Sunrise pack, and its index in `s.shader_packs`.
 fn native(s: &Settings) -> Option<(usize, &crate::shader_pack_list::Entry)> {
     picked(s)
@@ -129,15 +130,6 @@ fn native(s: &Settings) -> Option<(usize, &crate::shader_pack_list::Entry)> {
 }
 
 /// The `.0`th option name of a `shaders/` pack.
-=======
-/// Whether the picked pack `file` runs with Iris compatibility, as its options were last read
-/// with the switch (`ShaderOptions::iris_compat`).
-fn runs_iris_compat(s: &Settings, file: &str) -> bool {
-    file == s.sunrise.shader_pack && classic(s).is_some_and(|o| o.iris_compat)
-}
-
-/// The `.0`th option name of the pack.
->>>>>>> 40574922ba3
 fn option_name(o: &crate::shader_options::ShaderOptions, i: u16) -> Option<&str> {
     o.options.keys().nth(usize::from(i)).map(String::as_str)
 }
@@ -278,7 +270,7 @@ fn parts(item: Item, s: &Settings, screens: &[PackScreen]) -> (String, Option<St
     match item {
         Item::Pack(i) => {
             let pack = s.shader_packs.get(usize::from(i));
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             let name = pack.map_or_else(String::new, |p| p.title.clone());
 =======
             let name = match pack {
@@ -286,7 +278,7 @@ fn parts(item: Item, s: &Settings, screens: &[PackScreen]) -> (String, Option<St
                 Some(p) => p.file.clone(),
                 None => String::new(),
             };
->>>>>>> 40574922ba3
+>>>>>>> theirs
             (name, Some(String::new()))
         }
         Item::IrisCompat => {
@@ -415,17 +407,13 @@ fn description(item: Item, s: &Settings, screens: &[PackScreen]) -> String {
             };
             format!("{kind} {what}{compat} ({})", pack.file)
         }
-<<<<<<< 48ae2be03d6
+        Item::IrisCompat => lang::get(IRIS_COMPAT_ABOUT),
         Item::Folder => format!(
             "{} {}",
             lang::get("Put shader pack .zip files or folders in it."),
             crate::options_ui::shader_folder_note()
         ),
         Item::Catalog => lang::get("Shader packs to download, from Starling's catalog."),
-=======
-        Item::IrisCompat => lang::get(IRIS_COMPAT_ABOUT),
-        Item::Folder => lang::get("Put shader pack .zip files or folders in it."),
->>>>>>> 40574922ba3
         Item::Reset => lang::get("Puts every option of this pack back to its default."),
         Item::Resolution => {
             lang::get("Packs cost by the pixel: fewer run faster, and the world looks softer.")
@@ -470,7 +458,7 @@ fn row(item: Item, s: &Settings, screens: &[PackScreen]) -> Row<Item> {
             steps: slider_steps(item, s),
             text,
         },
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         (
             Item::Option(_) | Item::Profile | Item::Resolution | Item::FpsLimit | Item::PackProfile,
             None,
@@ -481,7 +469,7 @@ fn row(item: Item, s: &Settings, screens: &[PackScreen]) -> Row<Item> {
         (Item::Option(_) | Item::Profile | Item::IrisCompat, None, None, Some(text)) => {
             Value::Choice(text)
         }
->>>>>>> 40574922ba3
+>>>>>>> theirs
         _ => Value::Press,
     };
     Row::new(item, name, value).about(description(item, s, screens))
@@ -490,7 +478,7 @@ fn row(item: Item, s: &Settings, screens: &[PackScreen]) -> Row<Item> {
 /// The installed packs, the picked one followed by its Iris compatibility switch, then the
 /// folder's row: what Sunrise Settings' Shaders page lists (`sunrise_ui`).
 pub(crate) fn pack_rows(s: &Settings) -> Vec<Row<Item>> {
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
     let packs = (0..s.shader_packs.len()).map(|i| Item::Pack(i as u16));
     // Starling: a phone gets its packs from the catalog too.
     let catalog = cfg!(target_os = "android").then_some(Item::Catalog);
@@ -506,7 +494,7 @@ pub(crate) fn pack_rows(s: &Settings) -> Vec<Row<Item>> {
     }
     items.push(Item::Folder);
     items.into_iter().map(|item| row(item, s, &[])).collect()
->>>>>>> 40574922ba3
+>>>>>>> theirs
 }
 
 /// Why the picked pack's settings can't be opened, if they can't: no pack picked, or the pick
@@ -612,12 +600,18 @@ impl shell::Screen for ShaderScreen {
     }
     /// The rows read the packs, the pick, its options and its Iris compatibility.
     fn stamp(&self, s: &Settings) -> u64 {
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         let packs: Vec<_> = (s.shader_packs.iter())
             .map(|p| (&p.key, &p.title, &p.values, p.options.len(), p.pages.len()))
             .collect();
         let options = (s.shader_options.as_ref()).map(|o| (&o.pack, &o.chosen, o.changed));
+=======
+        let packs: Vec<_> = s.shader_packs.iter().map(|p| &p.file).collect();
+        let options =
+            (s.shader_options.as_ref()).map(|o| (&o.pack, &o.chosen, o.changed, o.iris_compat));
+>>>>>>> theirs
         let h = &s.sunrise;
+<<<<<<< ours
         shell::stamp_of(&(
             &h.shader_pack,
             h.resolution_scale,
@@ -627,13 +621,9 @@ impl shell::Screen for ShaderScreen {
             options,
         ))
 =======
-        let packs: Vec<_> = s.shader_packs.iter().map(|p| &p.file).collect();
-        let options =
-            (s.shader_options.as_ref()).map(|o| (&o.pack, &o.chosen, o.changed, o.iris_compat));
-        let h = &s.sunrise;
         let compat = h.iris_compat_of(&h.shader_pack);
         shell::stamp_of(&(&h.shader_pack, packs, options, compat))
->>>>>>> 40574922ba3
+>>>>>>> theirs
     }
     /// The picked pack's screens under its name: those the main screen links to in the page
     /// list, the ones farther in opened by their links.
@@ -698,7 +688,7 @@ impl shell::Screen for ShaderScreen {
                 outputs
             }
             Item::Folder => vec![Output::Event(Event::OpenShaderPackFolder)],
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             Item::Catalog => vec![Output::Event(Event::OpenCatalog(
                 crate::options_ui::CatalogShelf::ShaderPacks,
             ))],
@@ -756,7 +746,7 @@ impl shell::Screen for ShaderScreen {
                 outputs
             }
             Item::IrisCompat => Vec::new(),
->>>>>>> 40574922ba3
+>>>>>>> theirs
             // The shell follows a link (`link`).
             Item::Link(_) => Vec::new(),
             Item::Profile => match s.shader_options.as_mut().filter(|o| o.pack == pack) {

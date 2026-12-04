@@ -271,7 +271,7 @@ impl EffectiveOutput {
     pub fn requests_hdr(&self, mode: HdrMode) -> bool {
         !self.held && requests_hdr(mode, self.offered.is_some(), self.system_hdr)
     }
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
     /// What a 0.2 pack's `Frame` describes: the HDR display on the layered frame, whose
     /// picture is light; SDR otherwise, where the frame holds SDR's picture, the one HDR
     /// output's last pass expands.
@@ -299,7 +299,7 @@ impl EffectiveOutput {
             paper_white,
             peak: paper_white * headroom,
             black_level: black.clamp(0.0, paper_white),
->>>>>>> 40574922ba3
+>>>>>>> theirs
         }
     }
     /// What a scaled screenshot's frame is drawn for (`Renderer::draw_scaled_frame`): the
@@ -816,10 +816,6 @@ pub(crate) mod tests {
         assert_eq!(stopped.reported, window_reading.luminance);
     }
 
-<<<<<<< 48ae2be03d6
-    /// A scaled screenshot of the layered frame keeps HDR, and a 0.2 pack reads the window's
-    /// display in it, not SDR's; the 16-bit and the 8-bit frames shoot SDR, as do SDR windows.
-=======
     /// The display uniforms (#5827 step 3): SDR's 0/1/80/80/0 unless HDR output is on and the
     /// frame is the layered one; there the nits HDR output takes, with `Hdr::params`' clamps.
     #[test]
@@ -905,9 +901,8 @@ pub(crate) mod tests {
         assert!(layered.display().hdr);
     }
 
-    /// A scaled screenshot of the layered frame keeps HDR; the 16-bit and the 8-bit frames shoot
-    /// SDR, as do SDR windows.
->>>>>>> 40574922ba3
+    /// A scaled screenshot of the layered frame keeps HDR, and a 0.2 pack reads the window's
+    /// display in it, not SDR's; the 16-bit and the 8-bit frames shoot SDR, as do SDR windows.
     #[test]
     fn a_scaled_screenshot_keeps_the_display_only_on_the_layered_frame() {
         let on = Graphics {

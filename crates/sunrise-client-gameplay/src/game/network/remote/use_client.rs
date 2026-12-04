@@ -221,7 +221,7 @@ impl crate::game::ClientGame<'_> {
         if !self.may_build() && !self.stack_can_place_on_in_adventure(stack, hit.pos) {
             return None;
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/network/remote/use.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/network/remote/use.rs
         let ctx = sunrise_world::level::PlaceContext {
             clicked_pos: sunrise_core::position::BlockPos::new(hit.pos[0], hit.pos[1], hit.pos[2]),
             face: sunrise_core::geometry::Direction::ALL[face_direction(hit.face) as usize],
@@ -239,7 +239,7 @@ impl crate::game::ClientGame<'_> {
 =======
         let ctx = self.block_place_context(hit, &stack.item, self.remote_shift_down());
         let registry = self.common.pack.assets.registry;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/network/remote/use_client.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/network/remote/use_client.rs
         let stack_state = |state| {
             sunrise_gameplay_common::game::block_items::item_block_state(
                 registry,
@@ -565,7 +565,7 @@ impl crate::game::ClientGame<'_> {
             .items()
             .can_destroy_block(self.common.held(), self.common.creative)
         {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/network/remote/use.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/network/remote/use.rs
             // FoodData.eat(nutrition, saturation), as finish_consuming does;
             // the next ClientboundSetHealth replaces it.
             let (_, food, sat) = &mut r.health;
@@ -604,7 +604,7 @@ impl crate::game::ClientGame<'_> {
 =======
             self.stop_remote_mining();
             self.set_client_mining(None);
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/network/remote/use_client.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/network/remote/use_client.rs
             return true;
         }
         let Some(r) = self.client.remote.as_mut() else {

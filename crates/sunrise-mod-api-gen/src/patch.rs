@@ -2017,9 +2017,6 @@ fn mirror(
                 .map(|(ident, cfg)| (ident, cfg, true)),
         )
         .filter(|(ident, ..)| !own(&ident.to_string()))
-<<<<<<< 48ae2be03d6
-        .filter(|(ident, ..)| !only_public || public.contains(&ident.to_string()))
-=======
         .filter(|(ident, ..)| {
             !only_public
                 || public.contains(&ident.to_string())
@@ -2028,7 +2025,6 @@ fn mirror(
                     .staged_declarations
                     .contains(&format!("{path}::{ident}"))
         })
->>>>>>> 40574922ba3
     {
         let exported = if mirrored(&ident.to_string()) {
             if !value {
@@ -2038,14 +2034,7 @@ fn mirror(
         } else {
             &mut names
         };
-<<<<<<< 48ae2be03d6
-        match exported.iter_mut().find(|(name, _)| *name == ident) {
-            Some((_, cfgs)) => cfgs.push(cfg),
-            None => exported.push((ident, vec![cfg])),
-        }
-=======
         provide(exported, ident, cfg);
->>>>>>> 40574922ba3
     }
     // A lower crate's import under one of its features binds whatever that crate's build chose;
     // staging made it public, so the glob re-exports that binding instead of a copy evaluated
@@ -2059,11 +2048,6 @@ fn mirror(
     if uses(&items).into_iter().any(feature_import) {
         glob = true;
     }
-<<<<<<< 48ae2be03d6
-    // Each name an import binds has one provider per namespace: the mirror's own binding, the
-    // prebuilt crate's re-export, or the import repeated.
-    let mut replayed = Vec::new();
-=======
     let gate = |cfgs: &[Vec<Cfg>]| match cfgs {
         [cfg] => quote!(#(#[cfg(#cfg)])*),
         _ if cfgs.iter().any(Vec::is_empty) => quote!(),
@@ -2084,21 +2068,15 @@ fn mirror(
     // prebuilt crate's re-export, or the import repeated.
     let mut replayed = Vec::new();
     let mut hidden = Vec::new();
->>>>>>> 40574922ba3
     for item in uses(&items)
         .into_iter()
         .filter(|item| !feature_import(item))
     {
         // The prebuilt crate exposes what the import binds: it is public, or staging made it so.
-<<<<<<< 48ae2be03d6
-        let exposed = matches!(item.vis, syn::Visibility::Public(_))
-            || crate::internals::widens_import(path, &[], item);
-=======
         // The mirror checks only the import's own attributes; staging also supplies the enclosing
         // cfgs and separately excludes restricted game-macro imports.
         let exposed = matches!(item.vis, syn::Visibility::Public(_))
             || crate::internals::widens_import(source.layout, path, &[], item);
->>>>>>> 40574922ba3
         let mut withheld = BTreeSet::new();
         for leaf in reexports::imported(source, path, item) {
             let provided = names.iter().any(|(name, _)| *name == leaf.name);
@@ -2116,11 +2094,6 @@ fn mirror(
                     && !own(head)
                     && !names.iter().any(|(name, _)| *name == *head)
             });
-<<<<<<< 48ae2be03d6
-            if own(&leaf.name) || (mirrored(&leaf.name) && leaf.types != Some(false)) {
-                // A child mirror or a copy would collide with the import. A mirrored child takes
-                // only the type namespace: an import that binds a value alone stays.
-=======
             let root = format_ident!("{}", leaf.path[0]);
             if own(&leaf.name) {
                 // A copy takes the name in every namespace.
@@ -2156,7 +2129,6 @@ fn mirror(
                         });
                     }
                 }
->>>>>>> 40574922ba3
                 withheld.insert(leaf.name);
             } else if exposed
                 && !mod_source::modules::test_only(&item.attrs)
@@ -2165,52 +2137,22 @@ fn mirror(
                         && narrowing.is_none_or(|narrowing| narrowing.used.contains(&leaf.name))))
             {
                 // The prebuilt crate's own binding, once, under the conditions of any provider.
-<<<<<<< 48ae2be03d6
-                let cfg = cfg_predicates(&item.attrs);
-                match names.iter_mut().find(|(name, _)| *name == leaf.name) {
-                    Some((_, cfgs)) => cfgs.push(cfg),
-                    None => names.push((format_ident!("{}", leaf.name), vec![cfg])),
-                }
-=======
                 provide(
                     &mut names,
                     format_ident!("{}", leaf.name),
                     cfg_predicates(&item.attrs),
                 );
->>>>>>> 40574922ba3
                 withheld.insert(leaf.name);
             }
         }
         let mut item = item.clone();
         if let Some(kept) = filter_use_tree(item.tree, None, None, &|name, root| {
-<<<<<<< 48ae2be03d6
-            // In a lower crate, only the listed functions' modules are widened: other private
-            // imports wouldn't resolve, so keep only names the copies and helpers refer to, and in
-            // a copy's module every import from std and the linked crates ([`Narrowing`]).
-            !withheld.contains(name)
-                && narrowing.is_none_or(|narrowing| {
-                    narrowing.used.contains(name)
-                        || (!tree.copies.is_empty() && narrowing.resolves(root))
-                })
-=======
             !withheld.contains(name) && narrowed(name, root)
->>>>>>> 40574922ba3
         }) {
             item.tree = kept;
             replayed.push(item);
         }
     }
-<<<<<<< 48ae2be03d6
-    let gate = |cfgs: &[Vec<Cfg>]| match cfgs {
-        [cfg] => quote!(#(#[cfg(#cfg)])*),
-        _ if cfgs.iter().any(Vec::is_empty) => quote!(),
-        _ => {
-            let each = cfgs.iter().map(|cfg| quote!(all(#(#cfg),*)));
-            quote!(#[cfg(any(#(#each),*))])
-        }
-    };
-=======
->>>>>>> 40574922ba3
     let explicit = names.into_iter().map(|(ident, cfgs)| {
         let cfg = gate(&cfgs);
         quote!(#cfg pub use #original::#ident;)
@@ -2258,10 +2200,7 @@ fn mirror(
         #(#macros)*
         #(#explicit)*
         #(#values)*
-<<<<<<< 48ae2be03d6
-=======
         #(#hidden)*
->>>>>>> 40574922ba3
         #(#replayed)*
         #(#children)*
         #(#copies)*
@@ -3390,14 +3329,7 @@ mod tests {
         tree.children.insert("deeper".to_owned(), with_a_copy());
         let used = BTreeSet::from(["Kind".to_owned(), "Gated".to_owned()]);
         let linked = BTreeSet::new();
-<<<<<<< 48ae2be03d6
-        let narrowing = Narrowing {
-            used: &used,
-            linked: &linked,
-        };
-=======
         let narrowing = Narrowing::new(&used, &linked);
->>>>>>> 40574922ba3
         let out = mirror(&mut source, "lower::level", &tree, &[], Some(&narrowing))
             .unwrap()
             .to_string()
@@ -3413,11 +3345,7 @@ mod tests {
     }
 
     #[test]
-<<<<<<< 48ae2be03d6
-    fn a_type_import_gives_way_to_a_mirrored_child_and_differing_conditions_both_bind() {
-=======
     fn an_import_the_source_cannot_resolve_is_kept_beside_a_mirrored_child_under_its_conditions() {
->>>>>>> 40574922ba3
         let mut source = source_of(
             "sunrise_client::ui",
             "pub mod layout { pub fn place() {} }
@@ -3431,12 +3359,6 @@ mod tests {
         let mut tree = Tree::default();
         tree.children.insert("layout".to_owned(), with_a_copy());
         let out = mirrored_text(&mut source, "sunrise_client::ui", &tree);
-<<<<<<< 48ae2be03d6
-        // Whatever the imports bind, the child already has the name in the type namespace.
-        assert!(out.contains("pubmodlayout{"), "{out}");
-        assert!(!out.contains("native::layout"), "{out}");
-        assert!(!out.contains("portable::layout"), "{out}");
-=======
         // The child takes the type namespace; the imports may still bind a value, which the
         // source alone can't rule out, so each stays under its own condition in a module of
         // nothing else, whose glob the child shadows in the type namespace only.
@@ -3461,7 +3383,6 @@ mod tests {
             out.contains("#[cfg(not(unix))]pub(crate)useself::__fnr_imports_layout::*;"),
             "{out}"
         );
->>>>>>> 40574922ba3
         // Imports under other conditions are each repeated under their own.
         assert!(out.contains("#[cfg(unix)]usenative::shared;"), "{out}");
         assert!(
@@ -3479,8 +3400,6 @@ mod tests {
         assert!(!out.contains("portable::backend"), "{out}");
     }
 
-<<<<<<< 48ae2be03d6
-=======
     #[test]
     #[ignore = "daily"]
     fn an_import_beside_a_mirrored_child_keeps_the_value_it_may_bind() {
@@ -3588,7 +3507,6 @@ mod tests {
         );
     }
 
->>>>>>> 40574922ba3
     #[test]
     fn a_copys_module_keeps_its_imports_from_std_and_the_linked_crates() {
         let text = "use sunrise_core::trig::Mth;

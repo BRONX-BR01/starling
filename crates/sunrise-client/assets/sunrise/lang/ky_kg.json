@@ -7,15 +7,7 @@
   "%s settings": "%s жөндөөлөрү",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-бит кадр: караңгы асман менен көлөкөлөр тилкеленбейт. Бир аз көбүрөөк VRAM. Кийинки баштоодо.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS капкагы (менюларда 30 же көңүл бурулбаган), жумушчулардын жарымы: азыраак күч.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense өз жарыгын сактайт.",
-  "A DualSense's light changes with the dimension you're in.": "DualSense жарыгы кайсы өлчөмдө жатканыңызга жараша өзгөрөт.",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense жарыгы ден соолугуңузду көрсөтөт: жашылдан саргыч аркылуу кызылга чейин.",
-  "A DualSense's triggers push back on bows and tools.": "DualSense триггерлери жаа жана куралдарда каршы түртөт.",
   "A Sunrise shader pack.": "Sunrise шейдер топтомү.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "Оң жактагы A ырастайт жана секирет, B артка кайтат, Switchтегидей.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Аракеттер",
   "Advanced": "Өркүндөтүлгөн",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Дисплейиңиз үчүн мурунтан эле орнотулган. HDR туура эмес көрүнсө гана калибрлеңиз.",

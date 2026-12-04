@@ -14,12 +14,9 @@
 //! - [`load_post`]: a dimension's `prepare`, `deferred`, `composite` and `final` programs, in order (2.1).
 //! - [`load_textures`]: the custom textures `texture.*` and `customTexture.*` name (3.4).
 //! - [`Macros`] and [`eval_condition`]: the macros packs test, and the `#if` arithmetic (1.5).
-<<<<<<< 48ae2be03d6
 //! - [`Values`]: option values and profiles a player picked, which [`Pack::set_values`] applies (8.1, 8.3).
-=======
 //! - [`asks_for_identity`]: whether a pack tests `IS_IRIS` / `IRIS_VERSION`, which
 //!   [`Macros::set_identity`] defines (Iris-path compatibility, decision D-8).
->>>>>>> 40574922ba3
 
 mod biomes;
 mod block_ids;
@@ -64,13 +61,8 @@ pub use post::{
     Factor, GameInputs, Group, ImageSize, Indirect, ModPackProgram, ModPackProgramRequest,
 };
 pub use post::{
-<<<<<<< 48ae2be03d6
     Post, PostProgram, STARS_BLEND, ShadowCulling, Skipped, SkySwitches, TRANSLUCENT_BLEND,
-    dimension_folder, dimension_folder_named, load_post,
-=======
-    Post, PostProgram, STARS_BLEND, ShadowCulling, SkySwitches, TRANSLUCENT_BLEND,
     dimension_folder, dimension_folder_named, load_post, program_stages,
->>>>>>> 40574922ba3
 };
 pub use preprocess::{Diagnostic, Origin, Preprocessed, preprocess};
 pub use properties::{Entry, Note, Properties, Tonemap};
@@ -85,8 +77,5 @@ pub use translate::{
     translate_composite, translate_compute, translate_gbuffers, translate_geometry,
     translate_shadow,
 };
-<<<<<<< 48ae2be03d6
-pub use values::Values;
-=======
 pub use translate::{COMPOSITE_QUAD, PACK_MAIN, VERTEX_RUN, composite_input};
->>>>>>> 40574922ba3
+pub use values::Values;

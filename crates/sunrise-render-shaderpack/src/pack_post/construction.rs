@@ -3807,13 +3807,10 @@ impl PackPost {
             }),
             blit,
             copy,
-<<<<<<< 48ae2be03d6
             shadow_every: shadow_every(),
             shadow_wait: 0,
-=======
             copy_texel,
             hdr,
->>>>>>> 40574922ba3
             upscale,
             export_depth,
             export_depth_group: None,

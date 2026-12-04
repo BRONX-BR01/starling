@@ -1978,6 +1978,21 @@ fn water_falls_back_to_terrain_and_blends() {
         (block.name.as_str(), block.blend),
         ("gbuffers_terrain", None)
     );
+    // The breaking cracks fall back to gbuffers_terrain too, as in Iris, and draw in their
+    // own slot: its name (depth bias, decal geometry) and the cracks' multiply blend.
+    let cracks = post.damaged_block.as_ref().unwrap();
+    assert_eq!(
+        (cracks.name.as_str(), cracks.blend),
+        (
+            "gbuffers_damagedblock",
+            Some([
+                Factor::DstColor,
+                Factor::SrcColor,
+                Factor::One,
+                Factor::Zero
+            ])
+        )
+    );
     // Translucent entity parts and particles blend; particles draw after deferred unless
     // the pack says otherwise, translucent entities before unless `separateEntityDraws`.
     let (translucent, particles) = (

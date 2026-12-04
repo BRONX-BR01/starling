@@ -170,64 +170,6 @@ pub fn fill(game: &mut crate::game::ClientGame<'_>) {
             .0
             .add(&ParticleOptions::simple(ParticleType::Flame), at, [0.0; 3]);
     }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/native_hooks/shared/particle_count_tests.rs
-}
-#[mod_api::__subscriptions]
-impl mod_api::Hooks for FrameMod {
-    fn visuals(&self, _: &dyn ClientHost, event: &mut mod_api::VisualsEvent<'_>) {
-        event.lights.push(mod_api::ColoredLight::new(
-            [0.5, 65.5, 5.5],
-            0x0000ff,
-            4.0,
-            1.0,
-        ));
-    }
-    fn render_gui_pre(
-        &self,
-        host: &dyn ClientHost,
-        _: &mut mod_api::RenderGuiPreEvent,
-    ) -> mod_api::Flow {
-        self.clear(ClearAt::Gui, host);
-        mod_api::Flow::Continue
-    }
-    fn item_model_property(
-        &self,
-        host: &dyn ClientHost,
-        _: &mut mod_api::ItemModelPropertyEvent<'_>,
-    ) {
-        self.clear(ClearAt::Model, host);
-    }
-    fn compute_fog_color(&self, host: &dyn ClientHost, _: &mut mod_api::ComputeFogColorEvent<'_>) {
-        self.clear(ClearAt::FogColor, host);
-    }
-    fn render_fog(&self, host: &dyn ClientHost, _: &mut mod_api::RenderFogEvent<'_>) {
-        self.clear(ClearAt::Fog, host);
-    }
-}
-
-// A real renderer supplies the native pack's rules and the GPU skinning path.
-// The test consumer inspects the exact Frame passed to Renderer::render, without
-// comparing pixels or bypassing any GUI, model, hand, fog or extraction callbacks.
-fn with_frame_scene(
-    test: impl FnOnce(&mut super::Game<'_>, &std::sync::Mutex<ClearAt>, &std::sync::atomic::AtomicUsize),
-) {
-    let at = std::sync::Arc::new(std::sync::Mutex::new(ClearAt::Never));
-    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
-        "frame_clear",
-        Box::new(FrameMod {
-            at: at.clone(),
-            calls: calls.clone(),
-        }),
-    )]
-    .into();
-    mod_platform::testing::with_mods(mods, || {
-        super::super::native_entity_refs::tests::with_client_game(|game| {
-            let _event_loop = frame_scene(game);
-            test(game, &at, &calls);
-        });
-    });
-=======
     let bursts = vec![FireworkExplosion::default(); 4];
     game.client
         .particles
@@ -237,7 +179,6 @@ fn with_frame_scene(
     game.add_pickup_toward(Taken::Orb(Box::new(orb(v))), Collector::Player, at);
     game.client.particles.0.elder_guardian();
     game.tick_particles();
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/native_hooks/shared/particle_count_tests_client.rs
 }
 
 /// A hidden 320 by 240 window and the event loop that holds it.

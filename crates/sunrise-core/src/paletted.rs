@@ -289,7 +289,6 @@ impl PalettedContainer {
     pub fn is_global(&self) -> bool {
         matches!(self.palette, Palette::Global)
     }
-<<<<<<< 48ae2be03d6
     /// The palette's values, among which is every stored value; None for the
     /// global palette, which stores values directly.
     pub fn palette_values(&self) -> Option<&[u32]> {
@@ -299,10 +298,7 @@ impl PalettedContainer {
             Palette::Global => None,
         }
     }
-    #[inline]
-=======
     #[inline(always)]
->>>>>>> 40574922ba3
     fn raw(&self, i: usize) -> usize {
         let (word, shift) = locate(self.bits, i);
         ((self.words[word] >> shift) & mask(self.bits)) as usize

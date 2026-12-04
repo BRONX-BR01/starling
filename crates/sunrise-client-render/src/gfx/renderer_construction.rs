@@ -2808,12 +2808,12 @@ impl Renderer {
             pack_loading: None,
             retired_pack_builds: Default::default(),
             pack_generation: 0,
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             native: None,
 =======
             #[cfg(feature = "test-support")]
             test_mark: 0,
->>>>>>> 40574922ba3
+>>>>>>> theirs
             pass_timing: false,
             pass_detail: false,
             pass_timing_gap: std::time::Duration::ZERO,

@@ -7,15 +7,7 @@
   "%s settings": "ການຕັ້ງຄ່າຂອງ %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "ກອບ 16-bit: ທ້ອງຟ້າມືດ ແລະ ເງົາຈະບໍ່ເປັນຊັ້ນໆ. ໃຊ້ VRAM ຫຼາຍຂຶ້ນເລັກນ້ອຍ. ເລີ່ມຄັ້ງຕໍ່ໄປ.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS cap (30 ໃນເມນູຫຼື unfocused), ເຄິ່ງຫນຶ່ງຂອງພະນັກງານ: ພະລັງງານຫນ້ອຍ.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense ຮັກສາແສງຂອງມັນເອງ.",
-  "A DualSense's light changes with the dimension you're in.": "ແສງຂອງ DualSense ປ່ຽນຕາມມິຕິທີ່ທ່ານຢູ່.",
-  "A DualSense's light shows your health, from green through amber to red.": "ແສງຂອງ DualSense ສະແດງສຸຂະພາບຂອງທ່ານ, ຈາກສີຂຽວຜ່ານສີເຫຼືອງອຳພັນຫາສີແດງ.",
-  "A DualSense's triggers push back on bows and tools.": "ໄກຂອງ DualSense ດັນກັບເມື່ອໃຊ້ທະນູ ແລະ ເຄື່ອງມື.",
   "A Sunrise shader pack.": "ແພັກເຊດເດີ Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, ຢູ່ເບື້ອງຂວາ, ຢືນຢັນ ແລະ ກະໂດດ ແລະ B ກັບຄືນ, ຄືກັບໃນ Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "ການກະທຳ",
   "Advanced": "ຂັ້ນສູງ",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "ຕັ້ງຄ່າແລ້ວສຳລັບການສະແດງຜົນຂອງທ່ານ. ປັບທຽບພຽງແຕ່ຖ້າ HDR ເບິ່ງຜິດ.",

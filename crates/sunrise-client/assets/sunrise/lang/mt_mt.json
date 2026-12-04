@@ -7,15 +7,7 @@
   "%s settings": "Issettjar ta' %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "Qafas ta' 16-il bit: is-smewwiet u d-dellijiet skuri ma jagħmlux strixxi. Ftit aktar VRAM. Japplika mal-bidu li jmiss.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "Kap ta '60 FPS (30 fil-menus jew mhux iffukat), nofs il-ħaddiema: inqas enerġija.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense iżomm id-dawl tiegħu stess.",
-  "A DualSense's light changes with the dimension you're in.": "Id-dawl ta' DualSense jinbidel mad-dimensjoni li qiegħed fiha.",
-  "A DualSense's light shows your health, from green through amber to red.": "Id-dawl ta' DualSense juri saħħtek, mill-aħdar għall-ambra għall-aħmar.",
-  "A DualSense's triggers push back on bows and tools.": "It-triggers ta' DualSense jagħfsu lura fuq qaws u għodda.",
   "A Sunrise shader pack.": "Pakkett ta' shaders ta' Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, fuq il-lemin, tikkonferma u taqbeż u B tmur lura, bħal fuq Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Azzjonijiet",
   "Advanced": "Avvanzat",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Diġà mwaqqaf għall-wiri tiegħek. Ikkalibra biss jekk l-HDR jidher ħażin.",

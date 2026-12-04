@@ -173,6 +173,12 @@ impl crate::game::ClientGame<'_> {
         r.level_load.finish();
         if !r.loaded_sent {
             r.loaded_sent = true;
+            log::info!(
+                "Sunrise: the level around the player was ready {} ms after the play phase began",
+                r.starling
+                    .play_began
+                    .map_or(0, |at| at.elapsed().as_millis())
+            );
             self.send(S::PlayerLoaded(Empty));
         }
         // LevelLoadingScreen.onClose.
@@ -221,12 +227,29 @@ impl crate::game::ClientGame<'_> {
         } else {
             Keys::default()
         };
-        // On a server (not this game's own server thread), the stick moves as the keys it sets do
-        // (`KeyboardInput.tick`: 8 directions, full speed). The server only hears those keys
-        // (`ServerboundPlayerInputPacket`), and an anticheat that predicts from them pulls back
-        // a player moving at the stick's own angle and speed.
-        if self.client.integrated.is_none() && self.server_address().is_some() {
+        // A server's anticheat simulates Java's keys: eight directions at full speed
+        // (`KeyboardInput.tick`; the server only hears those keys). A stick's own angle and tilt
+        // (the touch stick's, a pad's) it refuses move after move. Starling: there the stick
+        // presses the keys it points at, or steers (`stick_steer`), or stays analog, as the
+        // player picked for the server. Single player and a LAN host keep it analog.
+        let mode = self.update_stick_mode();
+        if mode != sunrise_client::gamepad::ServerStick::Analog {
             keys.analog = None;
+        }
+        if stick.is_some() && playing {
+            self.stick_used();
+        }
+        let steer = if mode == sunrise_client::gamepad::ServerStick::Free {
+            self.stick_steer(stick.filter(|_| playing))
+        } else {
+            None
+        };
+        if steer.is_some() {
+            (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
+            keys.analog = None;
+        }
+        if let Some(r) = self.client.remote.as_mut() {
+            r.starling.steer_yaw = steer;
         }
         let mut packet_keys = self.update_movement_input(keys);
         // LocalPlayer.aiStep -> Tutorial.onInput(this.input): runs after input.tick() and
@@ -297,6 +320,15 @@ impl crate::game::ClientGame<'_> {
         let was_flying = player.flying;
         self.sync_player_body();
         self.sync_remote_player_game_mode();
+        // Starling: Free Direction moves the player where the stick points, the rotation the
+        // server is sent with forward held. After the body's sync, which puts the view's yaw back
+        // on the player: before it, the player walked along the view while the server was told
+        // the stick's way, and an anticheat pulled every step back (#1086).
+        if let Some(yaw) = steer
+            && let Some(player) = self.common.player.as_mut()
+        {
+            player.yaw = yaw;
+        }
         let sleeping = self.common.sleeping;
         if let Some(at) = sleeping.and_then(|head| self.sleeping_position(head))
             && let Some(player) = self.common.player.as_mut()
@@ -660,7 +692,7 @@ impl crate::game::ClientGame<'_> {
         // including while waiting for chunks. Keep it outside early returns.
         if self.client.remote.as_ref().is_some_and(Remote::has_level) {
             self.send(S::ClientTickEnd(Empty));
-            if let Some(r) = self.remote.as_mut() {
+            if let Some(r) = self.client.remote.as_mut() {
                 r.starling.tick_ended();
             }
         }
@@ -1577,558 +1609,11 @@ impl crate::game::ClientGame<'_> {
                 .move_id(a.core.id, a.core.position.components());
         }
     }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/network/remote/tick.rs
-    /// The visit of each entity of the client level whose kind is told no tick
-    /// (`tick_remote_entities`): its `Entity.commonTick` counts it here. A frozen level visits
-    /// only the players and what carries them.
-    fn count_untold_client_ticks(&mut self, running: bool, frozen_ticking: &[i32]) {
-        let Some(mut r) = self.remote.take() else {
-            return;
-        };
-        let flying: sunrise_client::fast_hash::FxHashSet<u32> = self
-            .creatures
-            .projectiles
-            .iter()
-            .map(|p| p.id)
-            .chain(self.tridents.iter().map(|t| t.id))
-            .collect();
-        let told = |id: i32| {
-            let id = id as u32;
-            self.mob_index.get_ref(&self.mobs, id).is_some()
-                || self.text_displays.contains_key(&(id as i32))
-                || flying.contains(&id)
-        };
-        if running {
-            for (&id, t) in r.entities.iter_mut() {
-                if !told(id) {
-                    t.tick_count = t.tick_count.wrapping_add(1);
-                }
-            }
-        } else {
-            for &id in frozen_ticking {
-                if !told(id)
-                    && let Some(t) = r.entities.get_mut(&id)
-                {
-                    t.tick_count = t.tick_count.wrapping_add(1);
-                }
-            }
-        }
-        self.remote = Some(r);
-    }
-    /// `Entity.commonTick`'s tickCount for an entity of the client level at its own visit: a
-    /// root once its `EntityTickEvent.Pre` let it through (`tickNonPassenger`), a passenger at
-    /// its ride visit whatever that Pre answered (`tickPassenger`).
-    pub(in crate::game) fn count_client_tick(&mut self, id: u32) {
-        if let Some(t) = self
-            .remote
-            .as_mut()
-            .and_then(|r| r.entities.get_mut(&(id as i32)))
-        {
-            t.tick_count = t.tick_count.wrapping_add(1);
-        }
-    }
-    /// Whether entity `id` of the client level rides another (`Entity.vehicle`): its tick is a
-    /// ride visit, counted whatever its Pre answers.
-    pub(in crate::game) fn client_passenger(&self, id: u32) -> bool {
-        self.remote
-            .as_ref()
-            .and_then(|r| r.entities.get(&(id as i32)))
-            .is_some_and(|t| t.vehicle.is_some())
-    }
-    /// `LocalPlayer.aiStep` (877-883): water vision reads the local body's `Entity.baseTick`
-    /// `isEyeInFluid(FluidTags.WATER)` sample and `this.isSpectator()`.
-    fn tick_local_water_vision(&mut self) {
-        let in_water = self
-            .player
-            .as_ref()
-            .is_some_and(|p| p.is_eye_in_fluid(sunrise_client::motion::WATER));
-        self.fog.tick(in_water, self.own_player_is_spectator());
-    }
-
-    /// `LocalPlayer.tick`'s `Player.tick` work: input, riding, motion and
-    /// sleep, and the input `sendChanges` sends for it (`None`: nothing ticked).
-    /// `fall_flying_before_hooks` is the flag from before the tick's hooks when the caller
-    /// took it before them: a glide a `player_tick_pre` listener starts is then reported as
-    /// this tick's start, as a jump-started glide is.
-    pub(super) fn tick_local_player(
-        &mut self,
-        entity_collisions: Vec<sunrise_core::geometry::Aabb>,
-        sprint_window: i32,
-        fall_flying_before_hooks: Option<bool>,
-    ) -> Result<Option<u8>> {
-        // Player.tick's ItemCooldowns.tick, after Pre and after
-        // handleKeybinds: this path replaces `tick_world`'s for a server's
-        // client (multiplayer and the default single player), so the entries
-        // advance here or the slot stays shaded until the server says the
-        // entry ended. `onCooldownEnded` is the plain ItemCooldowns' no-op on
-        // a client. Ticking it after the keybinds keeps a held use from
-        // trying again a tick before the server's entry ends.
-        self.cooldowns.tick();
-        // Player.tick's sleep counter (the darkening and the wake-up fade).
-        self.sleep_timer = crate::game::tick_sleep_timer(self.sleep_timer, self.sleeping.is_some());
-        if self.player.is_none() {
-            return Ok(None);
-        }
-        // The LevelLoadingScreen takes the input until the level is ready.
-        let loading = self
-            .remote
-            .as_ref()
-            .is_some_and(|r| r.level_load.is_active());
-        let playing = self.screen == Screen::Playing && !loading && !self.dialog_open();
-        let stick = self.pad_move();
-        let mut keys = if playing {
-            self.sample_movement_keys(stick)
-        } else {
-            Keys::default()
-        };
-        // A server's anticheat simulates Java's keys: eight directions at full speed
-        // (`KeyboardInput.tick`; the server only hears those keys). A stick's own angle and tilt
-        // (the touch stick's, a pad's) it refuses move after move. Starling: there the stick
-        // presses the keys it points at, or steers (`stick_steer`), or stays analog, as the
-        // player picked for the server. Single player and a LAN host keep it analog.
-        let mode = self.update_stick_mode();
-        if mode != sunrise_client::gamepad::ServerStick::Analog {
-            keys.analog = None;
-        }
-        if stick.is_some() && playing {
-            self.stick_used();
-        }
-        let steer = if mode == sunrise_client::gamepad::ServerStick::Free {
-            self.stick_steer(stick.filter(|_| playing))
-        } else {
-            None
-        };
-        if steer.is_some() {
-            (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
-            keys.analog = None;
-        }
-        if let Some(r) = self.remote.as_mut() {
-            r.starling.steer_yaw = steer;
-        }
-        let mut packet_keys = self.update_movement_input(keys);
-        // LocalPlayer.applyInput and aiStep: watching through another
-        // entity, the player does not move itself; its keys still reach the
-        // server, whose sneak check lets go of the camera.
-        let keys = if self.controls_camera() {
-            packet_keys
-        } else {
-            Keys::default()
-        };
-        // The held lead's end eases from the look at the start of the tick
-        // (`yRotO`/`xRotO`), as the local tick does; `tick` returns before it
-        // reaches its own write when this window is a server client.
-        self.rope_rot_old = (self.yaw, self.pitch);
-        // Entity.rideTick: the vehicle ticks first, then its rider, which moves itself
-        // from where it sat before (`rider_tick`, in the riding branch below, once its
-        // look and the vehicle's fluid shelter are this tick's); positionRider then puts
-        // it on the new seat and changes nothing else.
-        let old_seat = self
-            .riding
-            .filter(|_| self.screen != Screen::Dead)
-            .and_then(|_| self.player.as_ref().map(|p| p.position));
-        // LocalPlayer.aiStep: on a tick without a vehicle that can jump now, the riding jump's
-        // scale drops to 0 (the `else` of `jumpableVehicle != null && getJumpCooldown() == 0`),
-        // so a charge left when the rider got off is not kept.
-        if self.jumpable_mount().is_none() {
-            self.mount.jump_scale = 0.0;
-        }
-        let riding = self.screen != Screen::Dead && self.remote_ride(keys);
-        let mut rider_movement = None;
-        // LocalPlayer.isShiftKeyDown is the input's sneak, riding or not: the tick after a
-        // dismount crouches (a passenger never does) on the sneak held to get off.
-        if riding && let Some(p) = self.player.as_mut() {
-            p.shift_key_down = keys.shift;
-        }
-        // The server sends no passenger's position: they sit where their
-        // vehicles are now.
-        self.position_riders();
-        // Entity.getFluidInteractionBox asks the vehicle: a boat afloat shelters
-        // its passenger's eyes (AbstractBoat.modifyPassengerFluidInteractionBox).
-        let boat = self
-            .riding
-            .and_then(|id| self.boats.iter().find(|b| b.id == id))
-            .map(|b| sunrise_client::motion::RiddenBoat {
-                under_water: b.under_water(),
-                max_y: b.bounds().max_position().y,
-            });
-        let Some(player) = self.player.as_mut() else {
-            return Ok(None);
-        };
-        player.fluids.boat = boat;
-        player.is_passenger = riding;
-        if !riding && !self.replay.playing() {
-            self.previous_position = player.position;
-        }
-        let before = (
-            player.ground.on_ground,
-            [player.velocity.x, player.velocity.y, player.velocity.z],
-            [player.position.x, player.position.y, player.position.z],
-        );
-        let was_flying = player.flying;
-        self.sync_player_body();
-        self.sync_remote_player_game_mode();
-        // Starling: Free Direction moves the player where the stick points, the rotation the
-        // server is sent with forward held. After the body's sync, which puts the view's yaw back
-        // on the player: before it, the player walked along the view while the server was told
-        // the stick's way, and an anticheat pulled every step back (#1086).
-        if let Some(yaw) = steer
-            && let Some(player) = self.player.as_mut()
-        {
-            player.yaw = yaw;
-        }
-        let sleeping = self.sleeping;
-        if let Some(at) = sleeping.and_then(|head| self.sleeping_position(head))
-            && let Some(player) = self.player.as_mut()
-        {
-            let from = std::mem::replace(&mut player.position, at);
-            if from != at
-                && let Ok(id) = u32::try_from(self.own_entity_id())
-            {
-                self.remote_entity_section_step(id, from, at);
-            }
-        }
-        let walks = self.can_move_local_player();
-        let section_scope = self.player_section_scope();
-        let swim_listener = self.has_swim_eligibility_listener();
-        // Release the field borrows for the read-only Game host, then resume the same body.
-        macro_rules! motion_world {
-            ($side:ident, $player:expr) => {
-                MotionWorld {
-                    side: &$side,
-                    entities: &entity_collisions,
-                    player: $player,
-                    scene: &mut self.world,
-                    assets: &self.pack.assets,
-                    collision_binding: self.collision,
-                    resources: self.motion,
-                    health: &self.health_resources,
-                    loop_context: &self.loop_context,
-                    damage_hooks: &self.damage_hooks,
-                    tag_items: None,
-                    block_registries: None,
-                }
-            };
-        }
-        let Some(player) = self.player.as_mut() else {
-            return Ok(None);
-        };
-        let body = player.entity_id;
-        let was_gliding = fall_flying_before_hooks.unwrap_or(player.fall_flying);
-        let dead = self.screen == Screen::Dead;
-        // LivingEntity.isImmobile: a sleeper lies still, even if its bed's
-        // shape is unavailable here; only the server decides when to wake.
-        if sleeping.is_some() {
-            // Entity.baseTick still samples fluids while sleeping, before LocalPlayer.aiStep.
-            let side = game_side!(self);
-            player.client_side = true;
-            motion_world!(side, player).fluid_base_tick()?;
-            if let Some(player) = self.player.as_mut().filter(|p| p.entity_id == body) {
-                player.velocity = Vec3::ZERO;
-                player.pitch = 0.0;
-            }
-            if !dead {
-                self.tick_local_water_vision();
-            }
-        } else if walks {
-            let side = game_side!(self);
-            player.client_side = true;
-            // LivingEntity.checkAutoSpinAttack: a Riptide spin that touches a
-            // mob ends and bounces back; the server deals the hit.
-            player.spin_targets.clear();
-            if player.auto_spin_attack_ticks > 0 {
-                player.spin_targets.extend(
-                    self.mobs
-                        .iter()
-                        .filter(|m| !m.removed)
-                        .map(|m| (m.id, m.bounds())),
-                );
-            }
-            let mut motion = motion_world!(side, &mut *player);
-            motion.begin_local_tick()?;
-            let decision = if swim_listener {
-                motion.swim_entry()
-            } else {
-                None
-            };
-            let answer = self.ask_swim_entry(decision);
-            let side = game_side!(self);
-            let Some(player) = self.player.as_mut().filter(|p| p.entity_id == body) else {
-                return Ok(None);
-            };
-            let mut motion = motion_world!(side, player);
-            motion.finish_fluid_tick(answer)?;
-            let keys = motion.prepare_local_sprint(keys)?;
-            self.player_sprint_tick(keys, sprint_window, None)?;
-            if !self.player.as_ref().is_some_and(|p| p.entity_id == body) {
-                return Ok(None);
-            }
-            // LocalPlayer.aiStep: water vision reads this tick's `Entity.baseTick`
-            // `isEyeInFluid(FluidTags.WATER)` sample and `this.isSpectator()`, before `super.aiStep()`.
-            self.tick_local_water_vision();
-            let side = game_side!(self);
-            let Some(player) = self.player.as_mut().filter(|p| p.entity_id == body) else {
-                return Ok(None);
-            };
-            // Only travel writes positions; the fluid and sprint decisions precede this pass.
-            let _sections = section_scope.map(|scope| scope.begin(&mut self.native_lifecycle));
-            motion_world!(side, &mut *player).finish_local_tick(keys)?;
-            // LocalPlayer.aiStep's makeJump adds a key press to this tick's input.
-            packet_keys.jump |= player.was_auto_jump;
-        } else {
-            // LivingEntity.baseTick counts hurtTime down for a dead or riding
-            // player too (controlled_simulation_tick does it otherwise): left
-            // at 10, the hurt tilt restarted every frame and shook the camera.
-            player.health.advance_clock();
-            let side = game_side!(self);
-            player.client_side = true;
-            let mut passenger = motion_world!(side, player);
-            if riding && !dead {
-                // The rider moves from its old seat; the new one is its place after.
-                let seat = passenger.player.position;
-                if let Some(from) = old_seat {
-                    passenger.player.position = from;
-                }
-                passenger.begin_fluid_tick()?;
-                let decision = if swim_listener {
-                    passenger.swim_entry()
-                } else {
-                    None
-                };
-                let answer = self.ask_swim_entry(decision);
-                let side = game_side!(self);
-                let Some(player) = self.player.as_mut().filter(|p| p.entity_id == body) else {
-                    return Ok(None);
-                };
-                motion_world!(side, player).finish_rider_base_tick(answer);
-                self.remote_rider_sprint(keys, sprint_window)?;
-                if !self.player.as_ref().is_some_and(|p| p.entity_id == body) {
-                    return Ok(None);
-                }
-                self.tick_local_water_vision();
-                let side = game_side!(self);
-                let Some(player) = self.player.as_mut().filter(|p| p.entity_id == body) else {
-                    return Ok(None);
-                };
-                let _sections = section_scope.map(|scope| scope.begin(&mut self.native_lifecycle));
-                let mut passenger = motion_world!(side, player);
-                let start = passenger.player.position;
-                passenger.finish_rider_tick(keys.direction())?;
-                rider_movement = Some(passenger.player.position.subtract(start));
-                sunrise_world::entity_move::EntityMoveWorld::set_position(&mut passenger, seat)?;
-                // LivingEntity.aiStep: a passenger freezes in powder snow too, and the
-                // frostbite overlay shows it (#8156).
-                passenger.passenger_block_effects_tick()?;
-            } else {
-                // Entity.baseTick samples fluids even if movement is skipped by death.
-                passenger.fluid_base_tick()?;
-            }
-        }
-        // LivingEntity.baseTick reaches LocalPlayer.tickDeath after the fluid update.
-        // The last sample is therefore the one taken on death tick 20.
-        if dead {
-            self.ui.death_time = self.ui.death_time.saturating_add(1);
-            // LivingEntity.tick runs LocalPlayer.aiStep only while `!this.isRemoved()`.
-            if !self.local_player_removed_by_death() {
-                self.tick_local_water_vision();
-            }
-        }
-        let Some(player) = self.player.as_mut().filter(|p| p.entity_id == body) else {
-            return Ok(None);
-        };
-        self.client_pick
-            .sections
-            .get_mut()
-            .move_id(body as u32, player.position.components());
-        // The server decides fire the window cannot predict (blaze fireballs,
-        // fire aspect, lightning): Entity.isOnFire reads the synched flag, so
-        // the predicted tick's countdown must not end it while it is set.
-        if !player.mod_fire_immune {
-            player.fire_ticks = hold_server_fire(
-                player.fire_ticks,
-                self.remote.as_ref().is_some_and(|r| r.own_on_fire),
-            );
-        }
-        // LocalPlayer.onUpdateAbilities: flight turned on or off (a double
-        // jump, a spectator, landing) is sent to the server.
-        let flying = player.flying;
-        // LocalPlayer.aiStep: a glide this client started is sent to the
-        // server (ServerboundPlayerCommandPacket START_FALL_FLYING).
-        let started_gliding = player.fall_flying && !was_gliding;
-        let events = std::mem::take(&mut player.events);
-        self.previous_eye = self.eye;
-        self.eye += (player.dimensions.eye_height - self.eye) * 0.5;
-        for event in events {
-            match event {
-                sunrise_client::motion::MotionEvent::Emission {
-                    position,
-                    state,
-                    muffled,
-                } => {
-                    let at = [position.x, position.y, position.z];
-                    let sounds = self.own_block_sound(at, state, mod_api::BlockSoundCause::Step);
-                    // Player.playStepSound: muffled under the swim sound in water.
-                    let (volume, pitch) = if muffled {
-                        (sounds.volume * 0.05, sounds.pitch * 0.8)
-                    } else {
-                        (sounds.volume * 0.15, sounds.pitch)
-                    };
-                    self.play_client_player_sound(sounds.event.as_str(), volume, pitch);
-                }
-                sunrise_client::motion::MotionEvent::Swim { volume, pitch } => {
-                    self.play_client_player_sound("minecraft:entity.player.swim", volume, pitch);
-                }
-                // Entity.doWaterSplashEffect on the client's own level: the
-                // server's splash skips this player (Player.playSound), and
-                // its particles are the client's own.
-                sunrise_client::motion::MotionEvent::Splash {
-                    high_speed,
-                    volume,
-                    pitch,
-                } => {
-                    let name = if high_speed {
-                        "minecraft:entity.player.splash.high_speed"
-                    } else {
-                        "minecraft:entity.player.splash"
-                    };
-                    self.play_client_player_sound(name, volume, pitch);
-                }
-                sunrise_client::motion::MotionEvent::SplashParticle {
-                    bubble,
-                    position,
-                    velocity,
-                } => {
-                    use sunrise_client::particles::{ParticleOptions, ParticleType};
-                    let kind = if bubble {
-                        ParticleType::Bubble
-                    } else {
-                        ParticleType::Splash
-                    };
-                    self.particles.add(
-                        &ParticleOptions::simple(kind),
-                        [position.x, position.y, position.z],
-                        [velocity.x, velocity.y, velocity.z],
-                    );
-                }
-                sunrise_client::motion::MotionEvent::Chime { volume, pitch } => {
-                    self.play_client_player_sound(
-                        "minecraft:block.amethyst_block.chime",
-                        volume,
-                        pitch,
-                    );
-                }
-                // NetherPortalBlock.entityInside on the client's own level:
-                // the portal overlay and its trigger sound (the server moves
-                // the player).
-                sunrise_client::motion::MotionEvent::PowderSnowMelt { pos } => {
-                    self.powder_snow_melt(pos);
-                }
-                sunrise_client::motion::MotionEvent::InsidePortal { .. } => {
-                    self.client_inside_nether_portal();
-                }
-                // HoneyBlock.maybeDoSlideEffects on the client's own level:
-                // the slide sound, heard here (LocalPlayer.playSound); the
-                // particles come from the server's event 53.
-                sunrise_client::motion::MotionEvent::HoneySlide { sound: true, .. } => {
-                    self.play_client_player_sound("minecraft:block.honey_block.slide", 1.0, 1.0);
-                }
-                // LivingEntity.causeFallDamage and HoneyBlock.fallOn on the
-                // client's own level: the fall and honey sounds are heard here
-                // (LocalPlayer.playSound); the server's copy skips this player
-                // (Player.playSound).
-                sunrise_client::motion::MotionEvent::Fall(event) => self.block_fall(event),
-                _ => {}
-            }
-        }
-        // A stand riding the player follows this move (tickPassenger).
-        self.seat_own_stands();
-        // Other players on this player (possibly through a plugin seat) follow this tick too;
-        // the full pass only when something rides this player.
-        if self
-            .remote
-            .as_ref()
-            .is_some_and(|r| r.has_passengers(r.entity_id as u32))
-        {
-            self.position_riders();
-        }
-        // The server owns health and hunger.
-        self.apply_remote_health();
-        self.tick_avatar(before, false);
-        // LivingEntity.tick: a sleeper's xRot is 0.
-        if sleeping.is_some() {
-            self.pitch = 0.0;
-            self.snap_player_model_pitch();
-        }
-        // The player's own model (third person, the inventory's preview).
-        if !self.replay.playing() {
-            self.tick_player_model_with_rider_movement(rider_movement);
-        }
-        if !dead {
-            self.remote_tick_using();
-        }
-        if flying != was_flying {
-            if let Some(r) = self.remote.as_mut() {
-                r.abilities.flying = flying;
-            }
-            self.send(S::PlayerAbilities(play::PlayerAbilitiesRequest {
-                flags: if flying { 2 } else { 0 },
-            }));
-        }
-        if started_gliding {
-            let id = self.remote.as_ref().map_or(0, |r| r.entity_id);
-            self.send(S::PlayerCommand(play::PlayerCommand {
-                id,
-                action: 6,
-                data: 0,
-            }));
-        }
-        // LocalPlayer.sendChanges sends the final key presses, not the move vector.
-        Ok(Some(
-            u8::from(packet_keys.forward)
-                | u8::from(packet_keys.backward) << 1
-                | u8::from(packet_keys.left) << 2
-                | u8::from(packet_keys.right) << 3
-                | u8::from(packet_keys.jump) << 4
-                | u8::from(packet_keys.shift) << 5
-                | u8::from(packet_keys.sprint) << 6,
-        ))
-    }
-    /// `ClientClockManager.tick`: the clock moves on by the game time that
-    /// passed since its last tick, at its rate. A game time the server sets
-    /// forward (its sync every second) moves the clock with it.
-    pub(super) fn remote_clock_tick(&mut self) {
-        let Some(r) = self.remote.as_mut() else {
-            return;
-        };
-        let delta = self.world.game_time - r.clock_game_time;
-        r.clock_game_time = self.world.game_time;
-        for clock in r.clocks.values_mut() {
-            let _ = client_level_tick::advance_clock(clock, delta);
-        }
-        self.world.day_time = r.clock_time(r.default_clock);
-    }
-
-    /// `ClientPacketListener.tick`'s `LevelLoadTracker.tickClientLoad`: the
-    /// player's section is shown once the renderer has its mesh and it is 30%
-    /// faded in (without a renderer: once its column and the 8 around it are
-    /// lit, then the same fade); when the level is
-    /// ready the loading screen closes and the server hears `PlayerLoaded`
-    /// (`notifyPlayerLoaded`).
-    fn tick_client_load(&mut self) {
-        let Some(player) = self.player.as_ref() else {
-            return;
-        };
-        if !self
-            .remote
-            .as_ref()
-            .is_some_and(|r| r.level_load.is_active())
-        {
-=======
     /// `GuardianRenderer.getEntityToLookAt`: a guardian's eye follows its
     /// synched attack target, else the camera.
     pub(in crate::game::client_side) fn tick_remote_guardian_eyes(&mut self, running: bool) {
         use sunrise_sim::mobs::{Species, Who, guardian};
         if !running {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/network/remote/tick_client.rs
             return;
         }
         let camera = self.camera_eye_position();
@@ -2160,31 +1645,7 @@ impl crate::game::ClientGame<'_> {
         for &(i, look) in &looks {
             guardian::look_at(&mut self.common.entities.mobs[i], look);
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/network/remote/tick.rs
-        r.level_load.tick_client_load(now, check);
-        if !r.level_load.is_level_ready(now) {
-            return;
-        }
-        r.level_load.finish();
-        if !r.loaded_sent {
-            r.loaded_sent = true;
-            log::info!(
-                "Sunrise: the level around the player was ready {} ms after the play phase began",
-                r.starling
-                    .play_began
-                    .map_or(0, |at| at.elapsed().as_millis())
-            );
-            self.send(S::PlayerLoaded(Empty));
-        }
-        // LevelLoadingScreen.onClose.
-        self.say_system_now(&sunrise_client::text::Text::translate(
-            "narrator.ready_to_play",
-            &[],
-        ));
-        self.capture_loaded_world();
-=======
         self.client.guardian_look_scratch = looks;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/network/remote/tick_client.rs
     }
     /// The local player's visit in `ClientLevel.tickEntities`: `EntityTickEvent.Pre`,
     /// `LocalPlayer.tick` (once loaded), then `.Post`. The input `sendChanges` sends after the
@@ -2197,14 +1658,14 @@ impl crate::game::ClientGame<'_> {
             return Ok(None);
         }
         // Starling: a long wait for the chunk under the player is logged (it cannot move).
-        if let Some(player) = self.player.as_ref() {
+        if let Some(player) = self.common.player.as_ref() {
             let (cx, cz) = (
                 (player.position.x.floor() as i32) >> 4,
                 (player.position.z.floor() as i32) >> 4,
             );
-            let lit = self.streaming.is_lit(cx, cz);
-            let chunks = self.world.chunks.len();
-            if let Some(r) = self.remote.as_mut() {
+            let lit = self.client.streaming.is_lit(cx, cz);
+            let chunks = self.common.world.chunks.len();
+            if let Some(r) = self.client.remote.as_mut() {
                 let skipped = r.decode_errors;
                 r.starling.waited_for_chunk(lit, (cx, cz), chunks, skipped);
             }

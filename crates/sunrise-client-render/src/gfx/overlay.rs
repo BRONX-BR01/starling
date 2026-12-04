@@ -229,7 +229,7 @@ impl Renderer {
             // GameRenderer.render -> preparePostEffects(Collections.emptyList()).
             post.clear_active(frame.post_effects.root);
         }
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
         // The layered frame's light eases into the peak, before the camera overlays draw on it,
         // unless a 0.2 pack's own `[tonemap]` did.
         let pack_tonemap = self
@@ -248,7 +248,7 @@ impl Renderer {
             self.test_hooks.tone_curve_ran = curve && self.hdr.is_some();
         }
         if curve && let Some(hdr) = &self.hdr {
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
             hdr.tonemap(encoder, timing.as_mut());
         }
         if !frame.screen.is_empty() {

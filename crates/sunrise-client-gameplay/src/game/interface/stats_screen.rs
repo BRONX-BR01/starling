@@ -865,11 +865,7 @@ impl crate::game::ClientGame<'_> {
         if self.stats_press_scrollbar(size) {
             return true;
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/stats_screen.rs
         let b = self.interface_batch(size);
-=======
-        let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/stats_screen.rs
         let (w, h) = (b.width, b.height);
         let (x0, tw) = tabs(w);
         for i in 0..3 {
@@ -929,13 +925,8 @@ impl crate::game::ClientGame<'_> {
     }
     /// A press on the statistics list's scrollbar holds it
     /// (`AbstractSelectionList.updateScrolling`).
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/stats_screen.rs
-    pub(super) fn stats_press_scrollbar(&mut self, size: [u32; 2]) -> bool {
-        let b = self.interface_batch(size);
-=======
     pub(in crate::game::client_side) fn stats_press_scrollbar(&mut self, size: [u32; 2]) -> bool {
-        let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/stats_screen.rs
+        let b = self.interface_batch(size);
         let (w, h) = (b.width, b.height);
         let content = self.stats_content();
         self.client.stats_ui.scroll.press(

@@ -507,7 +507,7 @@ impl<'a> Ui<'a> {
         self.raw_fill(x1 - r, y0 + r, x1, y1 - r, color);
         self.corners(x0, y0, x1, y1, r, false, color);
     }
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
     /// A 1px rounded border.
     pub fn border(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) {
         if color >> 24 == 0 {
@@ -531,7 +531,7 @@ impl<'a> Ui<'a> {
         self.corners(x0, y0, x1, y1, r, true, color);
     }
 =======
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 
     // ---- text ----
     /// `text` laid out at `px` pixels to the em: its advance in physical pixels.

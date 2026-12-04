@@ -281,16 +281,8 @@ impl crate::game::ClientGame<'_> {
         let Some(r) = self.client.renderer.0.as_ref() else {
             return true;
         };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/mount_menu.rs
         let batch = self.interface_batch([r.config.width, r.config.height]);
-        let Some(slot) = self.slot_at(&batch, self.cursor.0, self.cursor.1) else {
-=======
-        let batch = HudBatch::new(
-            [r.config.width, r.config.height],
-            self.client.settings.gui_scale_inputs(),
-        );
         let Some(slot) = self.slot_at(&batch, self.client.cursor.0, self.client.cursor.1) else {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/mount_menu.rs
             return true;
         };
         let shift = self.has_shift_down();
@@ -448,19 +440,14 @@ impl crate::game::ClientGame<'_> {
         offset_y: f32,
     ) {
         let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/mount_menu.rs
         // Ahead on a touch screen, as the player's (perspective.rs).
         let cursor = if self.has_touch() {
             (cx, cy)
         } else {
-            self.cursor
+            self.client.cursor
         };
         let x_angle = ((cx - cursor.0) / 40.0).atan();
         let y_angle = ((cy - cursor.1) / 40.0).atan();
-=======
-        let x_angle = ((cx - self.client.cursor.0) / 40.0).atan();
-        let y_angle = ((cy - self.client.cursor.1) / 40.0).atan();
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/mount_menu.rs
         let mut m = mob.clone();
         m.previous = m.core.position;
         m.body_yaw = 180.0 + x_angle * 20.0;

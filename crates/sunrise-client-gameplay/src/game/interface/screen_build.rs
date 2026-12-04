@@ -679,7 +679,7 @@ impl crate::game::ClientGame<'_> {
         // The container screens' layout is a build input: the frame's own
         // state, and the mods' effects answer, compared here so the panels and
         // the exclusion never disagree by a frame.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/screen_build.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/interface/screen_build.rs
         let container = (shown && matches!(self.screen, Screen::Inventory | Screen::Creative))
             .then(|| {
                 let batch = self.interface_batch(framebuffer);
@@ -695,7 +695,7 @@ impl crate::game::ClientGame<'_> {
             );
             self.container_layout_inputs(&batch)
         });
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/screen_build.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/interface/screen_build.rs
         let container = container.and_then(|inputs| {
             let unchanged = self
                 .client
@@ -721,7 +721,7 @@ impl crate::game::ClientGame<'_> {
                                     && old.slot_inputs == inputs.slot_inputs
                             })
                 });
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/screen_build.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/interface/screen_build.rs
             (!unchanged)
                 .then(|| self.build_container_layout(&self.interface_batch(framebuffer), inputs))
 =======
@@ -734,7 +734,7 @@ impl crate::game::ClientGame<'_> {
                     inputs,
                 )
             })
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/screen_build.rs
+>>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/interface/screen_build.rs
         });
         // The pause menu's inputs can change while it is open: a server's
         // links or a custom-additions dialog arriving. Compare them here and

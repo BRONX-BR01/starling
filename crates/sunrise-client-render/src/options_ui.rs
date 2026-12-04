@@ -3,13 +3,13 @@
 //! Language and Resource Packs, laid out like vanilla's HeaderAndFooter /
 //! OptionsList screens and drawn with the shared widgets.
 mod draw;
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
 mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
 =======
 mod input_resolver;
->>>>>>> 40574922ba3
+>>>>>>> theirs
 mod pack_drop;
 pub(crate) use input_resolver::tab_step_grouped;
 
@@ -384,7 +384,7 @@ impl Opt {
             Opt::HighContrastBlockOutlines => "options.accessibility.high_contrast_block_outline",
             Opt::ForceUnicode => "options.forceUnicodeFont",
             Opt::JapaneseGlyphs => "options.japaneseGlyphVariants",
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             // Sunrise's own options: vanilla has no keys for them, so they read
             // the namespace the client bundles (assets/sunrise/lang).
             Opt::PadEnabled => "sunrise.options.controller",
@@ -413,7 +413,7 @@ impl Opt {
             Opt::PadRadialMode => "sunrise.options.radial_mode",
             Opt::PadRadialStick => "sunrise.options.radial_stick",
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
             Opt::ModelPart(i) => [
                 "options.modelPart.cape",
                 "options.modelPart.jacket",
@@ -1068,7 +1068,7 @@ impl Opt {
             ][s.file.int("musicFrequency").clamp(0, 2) as usize]),
             Opt::ForceUnicode => on_off(s.force_unicode),
             Opt::JapaneseGlyphs => on_off(s.japanese_glyphs),
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             Opt::PadEnabled => on_off(s.controller.enabled),
             Opt::PadVibration => on_off(s.controller.vibration),
             Opt::PadPlayInBackground => on_off(s.controller.play_in_background),
@@ -1111,7 +1111,7 @@ impl Opt {
             }),
             Opt::PadRadialMode | Opt::PadRadialStick => self.radial_text(s),
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
             Opt::Page(page, row) => pages::slider_text(page, row),
             _ => Text::empty(),
         }
@@ -1472,7 +1472,7 @@ impl Opt {
             }
             Opt::ForceUnicode => s.force_unicode = !s.force_unicode,
             Opt::JapaneseGlyphs => s.japanese_glyphs = !s.japanese_glyphs,
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             Opt::PadEnabled => s.controller.enabled = !s.controller.enabled,
             Opt::PadVibration => s.controller.vibration = !s.controller.vibration,
             Opt::PadPlayInBackground => {
@@ -1525,7 +1525,7 @@ impl Opt {
             }
             Opt::PadRadialMode | Opt::PadRadialStick => self.radial_step(s, back),
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
             _ => {}
         }
         if self.affects_preset() {
@@ -1833,7 +1833,7 @@ pub enum Page {
     GraphicsHdr,
     /// HDR calibration, full screen (`calibration`).
     HdrCalibration,
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
     /// Starling's performance calibration, from the graphics screen's Calibrate...: what it
     /// found, and its buttons (`calibrate`, set by game/starling/perf_lab.rs).
     PerfCalibration,
@@ -1849,7 +1849,7 @@ pub enum Page {
     /// The list of every action for one of its slots.
     ControllerRadialPick,
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
     /// Sunrise Settings at its Gameplay page (the extras, `extras_ui`).
     Extras,
     /// CreditsAndAttributionScreen.
@@ -1935,7 +1935,6 @@ pub(crate) enum Act {
     Key(&'static str),
     ResetKey(&'static str),
     ResetKeys,
-<<<<<<< 48ae2be03d6
     KeyboardProfile,
     /// A mod turned on or off on Starling's Mods page; a native mod chosen (or not) for the next
     /// build there (Android).
@@ -1964,12 +1963,6 @@ pub(crate) enum Act {
     CanvasClear,
     CanvasPlate,
     CanvasImport(u32),
-    /// PvP & HUD's PvP preset (`pvp::apply_preset`).
-    PvpPreset,
-    /// PvP & HUD's Edit HUD button.
-    HudEditor,
-=======
->>>>>>> 40574922ba3
     /// A native mod's key (mod, key) waits for a key; a button of its page.
     /// A button of the Mods page's game with native mods.
     NativeGame(crate::mod_list::NativeGameAct),
@@ -2345,7 +2338,7 @@ pub struct OptionsUi {
     /// The list's rows as last laid out: each row's top and bottom (GUI
     /// pixels), for the narration's row under the mouse.
     row_bands: Vec<[f32; 2]>,
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
     /// The Shader Packs page's chosen pack's profiles ("" first: its defaults).
     /// The PvP & HUD items that take a whole row (`wide_extras`), measured
     /// when the page is drawn.
@@ -2375,7 +2368,7 @@ pub struct OptionsUi {
     catalog_buttons: bool,
     skin: SkinPage,
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
     /// The page layout's revision: every change to an input the layout reads
     /// (the page, the scroll, the search text, a setting's shown value) bumps
     /// it, so the layout is made again once and not on every draw or click.
@@ -2462,7 +2455,6 @@ impl Default for OptionsUi {
             size: (427.0, 240.0),
             framebuffer: [1280, 720],
             row_bands: Vec::new(),
-<<<<<<< 48ae2be03d6
             skin_page: false,
             wardrobe_enabled: false,
             wardrobe_capes: Vec::new(),
@@ -2479,9 +2471,6 @@ impl Default for OptionsUi {
             skin_cloud: Default::default(),
             catalog_buttons: false,
             skin: SkinPage::default(),
-            wide_extras: Vec::new(),
-=======
->>>>>>> 40574922ba3
             rev: 0,
             layout_cache: None,
             gated: false,
@@ -3105,7 +3094,7 @@ impl OptionsUi {
         if let Some(at) = Self::sunrise_tab(page) {
             self.sunrise.show(at);
         }
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         if let Some(at) = Self::controller_page(page) {
             self.controller.show(at);
         }
@@ -3117,7 +3106,7 @@ impl OptionsUi {
             self.studio.refresh();
         }
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
     }
     /// A controller's or the keyboard's focus landed on `rect`: a row of a shell screen's list
     /// that is partly hidden scrolls all into view. How far it moved down, when it moved.
@@ -3183,12 +3172,8 @@ impl OptionsUi {
             Page::Font => "options.font.title",
             Page::Packs => "resourcePack.title",
             Page::Mods => "sunrise.pages.mods",
-<<<<<<< 48ae2be03d6
-            Page::NativeMod(_) => "Mod Settings",
-            Page::NativeGame => "sunrise.pages.mods",
-=======
             Page::NativeMod(_) => "sunrise.mods.settings",
->>>>>>> 40574922ba3
+            Page::NativeGame => "sunrise.pages.mods",
             Page::Added(i) => pages::title(i),
             Page::ShaderOptions => "sunrise.pages.shader_options",
             Page::CustomButtons
@@ -3197,16 +3182,8 @@ impl OptionsUi {
             | Page::CustomDraw(_) => "Custom Buttons",
             Page::PackOptions => "sunrise.pack.options.title",
             Page::HdrCalibration => "options.videoTitle",
-<<<<<<< 48ae2be03d6
             Page::PerfCalibration => "starling.calibrate.title",
             Page::GpuDrivers => "sunrise.pages.gpu_drivers",
-            Page::Controller | Page::PadBinds => "sunrise.pages.controller",
-            Page::ControllerRadial => "sunrise.pages.controller_radial",
-            Page::ControllerRadialName => "sunrise.radial.name_title",
-            Page::ControllerRadialPick => "sunrise.radial.pick_title",
-            Page::Pvp => "sunrise.pages.pvp",
-=======
->>>>>>> 40574922ba3
             Page::Credits => "credits_and_attribution.screen.title",
             // `sunrise-ctl options` names some of its pages by what they were before.
             Page::Sunrise
@@ -3353,7 +3330,7 @@ impl OptionsUi {
 
     fn list_rows(&self, s: &Settings) -> Vec<Row> {
         match self.page() {
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             Page::Diagnostics => {
                 let mut rows = vec![
                     Row::Paragraph(lang::get("starling.diagnostics.notice")),
@@ -3503,7 +3480,7 @@ impl OptionsUi {
                 rows
             }
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
             Page::Agent => {
                 // No AI first: it hides every AI feature, so with it on it is all the page has,
                 // and turns them back on from here.
@@ -3857,7 +3834,7 @@ impl OptionsUi {
                     controls.retain(|o| *o != Opt::OperatorItemsTab);
                 }
                 rows.extend(pairs(&controls));
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
                 rows.push(Row::Buttons(
                     button(
                         0.,
@@ -3934,7 +3911,7 @@ impl OptionsUi {
                     None,
                 ));
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
                 self.filter_option_rows(rows)
             }
             Page::Mouse => pairs(MOUSE_OPTIONS),
@@ -4364,7 +4341,6 @@ impl OptionsUi {
         if self.resource_error.is_some() {
             return (false, Vec::new());
         }
-<<<<<<< 48ae2be03d6
         // Starling: a drag on the wardrobe's player turns it.
         if self.page() == Page::Skin
             && self.wardrobe_enabled
@@ -4379,12 +4355,6 @@ impl OptionsUi {
         if !right && self.painting() && self.painter.press(x, y, true) {
             return (true, Vec::new());
         }
-        match self.page() {
-            Page::Studio | Page::ControllerRadialName => return (false, Vec::new()),
-            _ => {}
-        }
-=======
->>>>>>> 40574922ba3
         if self.page() == Page::HdrCalibration
             && let Some(calibration) = &mut self.calibration
         {
@@ -4469,7 +4439,7 @@ impl OptionsUi {
             }
             return (Vec::new(), false);
         }
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         // Starling: a press on the wardrobe's player starts turning it (`drag` goes on).
         if self.page() == Page::Skin && self.wardrobe_enabled && !right {
             self.finish_wardrobe_drag();
@@ -4501,7 +4471,7 @@ impl OptionsUi {
             return (events, handled);
         }
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
         if self.page() == Page::HdrCalibration
             && let Some(c) = &mut self.calibration
         {
@@ -4593,15 +4563,9 @@ impl OptionsUi {
                     None => Event::OpenPackFolder,
                 }),
                 crate::pack_screen::Action::Done => events.extend(self.back(s)),
-<<<<<<< 48ae2be03d6
-                crate::pack_screen::Action::BrowsePick(i) => {
-                    events.push(Event::DownloadPack(i));
-                }
                 crate::pack_screen::Action::Catalog => {
                     events.push(Event::OpenCatalog(CatalogShelf::ResourcePacks));
                 }
-=======
->>>>>>> 40574922ba3
                 crate::pack_screen::Action::Options(id) => self.open_pack_options(&id),
                 crate::pack_screen::Action::None => {}
             }
@@ -4884,7 +4848,7 @@ impl OptionsUi {
                                 events.push(Event::NativeSetting(*i, *j));
                             }
                         }
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
                         Act::NativeGame(act) => events.push(Event::NativeGame(*act)),
                         Act::OpenCatalog(shelf) => events.push(Event::OpenCatalog(*shelf)),
                         Act::CustomButtons => {
@@ -4987,7 +4951,7 @@ impl OptionsUi {
                         Act::BedrockInventory => s.bedrock_inventory = !s.bedrock_inventory,
                         Act::HudEditor => events.push(Event::HudEditor),
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
@@ -5061,13 +5025,9 @@ impl OptionsUi {
         }
     }
     pub fn release(&mut self) -> Vec<Event> {
-<<<<<<< 48ae2be03d6
         self.finish_wardrobe_drag();
-        self.release_with_outcome().0
-=======
         self.active_pointer = None;
         self.release_inner().0
->>>>>>> 40574922ba3
     }
 
     /// The release's events and whether an active slider/scrollbar accepted it.
@@ -5304,7 +5264,7 @@ impl OptionsUi {
             None => (false, Vec::new()),
         }
     }
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
     /// The mouse wheel at the cursor.
     /// Starling: a finger's drag landed at `cursor`. A settings shell's page list under it scrolls
     /// (`Hosted::finger_scroll`); anything else as `scroll_at`.
@@ -5349,7 +5309,7 @@ impl OptionsUi {
         }
     }
 =======
->>>>>>> 40574922ba3
+>>>>>>> theirs
     /// `VideoSettingsScreen.mouseScrolled`: with Ctrl held the wheel steps the GUI scale
     /// (auto counts as one past the maximum) and the list goes back to the top.
     pub fn video_wheel_gui_scale(
@@ -5492,17 +5452,11 @@ impl OptionsUi {
             .map(|c| c.picture(&atlas.font, size))
     }
     pub fn back(&mut self, s: &mut Settings) -> Vec<Event> {
-<<<<<<< 48ae2be03d6
         if self.page() == Page::Skin && self.wardrobe_saving() {
             return Vec::new();
         }
         self.finish_wardrobe_drag();
-        self.relayout();
-        let mut events = Vec::new();
-        // A pack's screen goes back to the one that opened it.
-=======
         // A pack's screen goes back to the one that opened it (internal subfolder, same screen id).
->>>>>>> 40574922ba3
         if self.page() == Page::ShaderOptions
             && let Some(options) = &mut s.shader_options
             && options.path.pop().is_some()
@@ -6389,16 +6343,8 @@ impl OptionsUi {
                                 events.push(Event::NativeSetting(i, j));
                             }
                         }
-<<<<<<< 48ae2be03d6
                         Act::NativeGame(act) => events.push(Event::NativeGame(act)),
                         Act::OpenCatalog(shelf) => events.push(Event::OpenCatalog(shelf)),
-                        Act::PvpPreset => {
-                            crate::pvp::apply_preset(s);
-                            events.push(Event::Changed);
-                        }
-                        Act::HudEditor => events.push(Event::HudEditor),
-=======
->>>>>>> 40574922ba3
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
@@ -7278,12 +7224,8 @@ mod tests {
     /// Settings labels follow the selected language (#1927).
     #[test]
     fn sunrise_option_pages_follow_the_language() {
-<<<<<<< 48ae2be03d6
         crate::starling_text::install();
-        let (texts, missed) = page_texts("de_de", &[Page::Sunrise, Page::Extras, Page::PadBinds]);
-=======
         let (texts, missed) = page_texts("de_de", &[Page::Sunrise, Page::Extras]);
->>>>>>> 40574922ba3
         for want in [
             "Weicher Chat: Aus",
             "Nachrichtenmarkierung: An",
@@ -8079,6 +8021,127 @@ mod tests {
     }
 
     #[test]
+    fn a_native_mod_with_settings_has_them_beside_its_switch() {
+        let atlas = atlas();
+        let mut s = Settings::default();
+        let mut ui = OptionsUi::default();
+        let size = (480.0, 240.0);
+        s.mods.installed.push(crate::mod_list::Installed {
+            id: "native".into(),
+            title: "Native 1.0".into(),
+            description: String::new(),
+            problem: None,
+            dev: false,
+            native: Some(crate::mod_list::NativePage {
+                settings: vec![crate::mod_list::NativeSetting {
+                    key: "trails".into(),
+                    label: "Trails".into(),
+                    tooltip: None,
+                    category: None,
+                    value: crate::mod_list::NativeSettingValue::Toggle(true),
+                }],
+                ..Default::default()
+            }),
+        });
+        s.mods.installed.push(crate::mod_list::Installed {
+            id: "no_settings".into(),
+            title: "Plain 1.0".into(),
+            description: String::new(),
+            problem: None,
+            dev: false,
+            native: Some(crate::mod_list::NativePage::default()),
+        });
+        ui.show(Page::NativeGame);
+        let (widgets, ..) = ui.layout(&s, size.0, size.1);
+        let toggle_w = |i: usize| {
+            widgets
+                .iter()
+                .find(|w| matches!(w.kind, WKind::Button { act: Act::ToggleMod(j), .. } if j == i))
+                .map(|w| w.w)
+                .unwrap()
+        };
+        // Without settings, the switch takes the row.
+        assert_eq!(toggle_w(1), 310.0);
+        assert_eq!(toggle_w(0), 150.0);
+        let (x, y) = widgets
+            .iter()
+            .find(|w| {
+                matches!(
+                    w.kind,
+                    WKind::Button {
+                        active: true,
+                        act: Act::ModSettings(0),
+                        ..
+                    }
+                )
+            })
+            .map(|w| (w.x + 1.0, w.y + 1.0))
+            .expect("Settings beside the switch");
+        let events = ui.click(&mut s, &atlas, x, y, size, [480, 240], false, false);
+        // Its labels were made with the list, maybe in another language.
+        assert_eq!(events.last(), Some(&Event::NativeSettings(0)));
+        assert_eq!(ui.page(), Page::NativeMod(0));
+        ui.back(&mut s);
+        assert_eq!(ui.page(), Page::NativeGame);
+    }
+
+    #[test]
+    fn a_tapped_row_keeps_no_tooltip_once_the_finger_lifts() {
+        let atlas = atlas();
+        let mut s = Settings::default();
+        let size = (480.0, 400.0);
+        s.mods.installed.push(crate::mod_list::Installed {
+            id: "zoom".into(),
+            title: "Zoom 2.0.0".into(),
+            description: "Zooms in.".into(),
+            problem: None,
+            dev: false,
+            native: Some(crate::mod_list::NativePage::default()),
+        });
+        let mut tapped = OptionsUi::default();
+        tapped.show(Page::NativeGame);
+        let mut never = OptionsUi::default();
+        never.show(Page::NativeGame);
+        let (widgets, ..) = tapped.layout(&s, size.0, size.1);
+        let toggle = widgets
+            .iter()
+            .find(|w| {
+                matches!(
+                    w.kind,
+                    WKind::Button {
+                        act: Act::ToggleMod(0),
+                        ..
+                    }
+                )
+            })
+            .expect("the mod's row");
+        let (x, y) = (toggle.x + 1.0, toggle.y + 1.0);
+        tapped.click(&mut s, &atlas, x, y, size, [480, 400], false, false);
+        // The finger went away (the game draws with no pointer then).
+        let away = (-10_000.0, -10_000.0);
+        let drawn = |ui: &mut OptionsUi| {
+            let mut batch = HudBatch::new(
+                [480, 400],
+                crate::hud::GuiScale {
+                    requested: 0,
+                    unicode: false,
+                },
+            );
+            ui.draw_test_frame(&s, NONE, &mut batch, &atlas, away, &mut |_, _| {});
+            batch.vertices
+        };
+        let plain = drawn(&mut never);
+        // A click's focus draws no tooltip away from the pointer (upstream follows vanilla
+        // there), and a lifted finger lets go of its highlight too.
+        tapped.drop_pointer_focus();
+        let after = drawn(&mut tapped);
+        assert_eq!(
+            bytemuck::cast_slice::<_, u8>(&after),
+            bytemuck::cast_slice::<_, u8>(&plain)
+        );
+    }
+
+    #[test]
     fn native_mod_key_presentation_marks_conflicts_and_capture_consistently() {
         use crate::mod_list::{Installed, KeyConflictContext, KeyMapping, NativePage};
         let mut settings = Settings::default();
@@ -8393,127 +8456,6 @@ mod tests {
             assert_eq!(settings.mods.keys["sample"]["zoom"], expected);
             assert_eq!(ui.selected_key, None);
         }
-    }
-
-    #[test]
-    fn a_native_mod_with_settings_has_them_beside_its_switch() {
-        let atlas = atlas();
-        let mut s = Settings::default();
-        let mut ui = OptionsUi::default();
-        let size = (480.0, 240.0);
-        s.mods.installed.push(crate::mod_list::Installed {
-            id: "native".into(),
-            title: "Native 1.0".into(),
-            description: String::new(),
-            problem: None,
-            dev: false,
-            native: Some(crate::mod_list::NativePage {
-                settings: vec![crate::mod_list::NativeSetting {
-                    key: "trails".into(),
-                    label: "Trails".into(),
-                    tooltip: None,
-                    category: None,
-                    value: crate::mod_list::NativeSettingValue::Toggle(true),
-                }],
-                ..Default::default()
-            }),
-        });
-        s.mods.installed.push(crate::mod_list::Installed {
-            id: "no_settings".into(),
-            title: "Plain 1.0".into(),
-            description: String::new(),
-            problem: None,
-            dev: false,
-            native: Some(crate::mod_list::NativePage::default()),
-        });
-        ui.show(Page::NativeGame);
-        let (widgets, ..) = ui.layout(&s, size.0, size.1);
-        let toggle_w = |i: usize| {
-            widgets
-                .iter()
-                .find(|w| matches!(w.kind, WKind::Button { act: Act::ToggleMod(j), .. } if j == i))
-                .map(|w| w.w)
-                .unwrap()
-        };
-        // Without settings, the switch takes the row.
-        assert_eq!(toggle_w(1), 310.0);
-        assert_eq!(toggle_w(0), 150.0);
-        let (x, y) = widgets
-            .iter()
-            .find(|w| {
-                matches!(
-                    w.kind,
-                    WKind::Button {
-                        active: true,
-                        act: Act::ModSettings(0),
-                        ..
-                    }
-                )
-            })
-            .map(|w| (w.x + 1.0, w.y + 1.0))
-            .expect("Settings beside the switch");
-        let events = ui.click(&mut s, &atlas, x, y, size, [480, 240], false, false);
-        // Its labels were made with the list, maybe in another language.
-        assert_eq!(events.last(), Some(&Event::NativeSettings(0)));
-        assert_eq!(ui.page(), Page::NativeMod(0));
-        ui.back(&mut s);
-        assert_eq!(ui.page(), Page::NativeGame);
-    }
-
-    #[test]
-    fn a_tapped_row_keeps_no_tooltip_once_the_finger_lifts() {
-        let atlas = atlas();
-        let mut s = Settings::default();
-        let size = (480.0, 400.0);
-        s.mods.installed.push(crate::mod_list::Installed {
-            id: "zoom".into(),
-            title: "Zoom 2.0.0".into(),
-            description: "Zooms in.".into(),
-            problem: None,
-            dev: false,
-            native: Some(crate::mod_list::NativePage::default()),
-        });
-        let mut tapped = OptionsUi::default();
-        tapped.show(Page::NativeGame);
-        let mut never = OptionsUi::default();
-        never.show(Page::NativeGame);
-        let (widgets, ..) = tapped.layout(&s, size.0, size.1);
-        let toggle = widgets
-            .iter()
-            .find(|w| {
-                matches!(
-                    w.kind,
-                    WKind::Button {
-                        act: Act::ToggleMod(0),
-                        ..
-                    }
-                )
-            })
-            .expect("the mod's row");
-        let (x, y) = (toggle.x + 1.0, toggle.y + 1.0);
-        tapped.click(&mut s, &atlas, x, y, size, [480, 400], false, false);
-        // The finger went away (the game draws with no pointer then).
-        let away = (-10_000.0, -10_000.0);
-        let drawn = |ui: &mut OptionsUi| {
-            let mut batch = HudBatch::new(
-                [480, 400],
-                crate::hud::GuiScale {
-                    requested: 0,
-                    unicode: false,
-                },
-            );
-            ui.draw_test_frame(&s, NONE, &mut batch, &atlas, away, &mut |_, _| {});
-            batch.vertices
-        };
-        let plain = drawn(&mut never);
-        // A click's focus draws no tooltip away from the pointer (upstream follows vanilla
-        // there), and a lifted finger lets go of its highlight too.
-        tapped.drop_pointer_focus();
-        let after = drawn(&mut tapped);
-        assert_eq!(
-            bytemuck::cast_slice::<_, u8>(&after),
-            bytemuck::cast_slice::<_, u8>(&plain)
-        );
     }
 
     #[test]

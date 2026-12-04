@@ -2,7 +2,7 @@ use std::sync::mpsc::Sender;
 
 use crate::control::Request;
 
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
 pub const SEED: i64 = 1234;
 /// The world the benchmark creates under `saves/`, replaced on every run.
 pub const WORLD: &str = "sunrise-benchmark";
@@ -1373,5 +1373,5 @@ pub use sunrise_sim::benchmark::{
 /// Starts the driver; the game quits when it is done, and the report's path is printed.
 pub fn start(requests: Sender<Request>, setup: Setup) {
     sunrise_sim::benchmark::start(requests, setup, crate::telemetry::keep_benchmark);
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 }

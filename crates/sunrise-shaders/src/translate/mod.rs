@@ -1106,11 +1106,6 @@ fn resources(
 
 /// Translates a compute program (`.csh`), refusing preparation rewrites that invalidate its map.
 pub fn translate_compute(compute: &Preprocessed) -> Result<ComputeProgram, Vec<Error>> {
-<<<<<<< 48ae2be03d6
-    let named = anonymous_structs::name(compute.code());
-    let named = shadowed_types::rename(named.as_deref().unwrap_or(compute.code())).or(named);
-    let named = named.map(|code| compute.with_code(code));
-=======
     translate_compute_with(compute, None)
 }
 
@@ -1121,11 +1116,12 @@ pub(crate) fn translate_compute_with(
     compute: &Preprocessed,
     indirect: Option<crate::post::Indirect>,
 ) -> Result<ComputeProgram, Vec<Error>> {
-    let named = anonymous_structs::name(compute.code())
+    let named = anonymous_structs::name(compute.code());
+    let named = shadowed_types::rename(named.as_deref().unwrap_or(compute.code())).or(named);
+    let named = named
         .map(|code| compute.with_code("anonymous struct naming", code))
         .transpose()
         .map_err(|error| vec![error])?;
->>>>>>> 40574922ba3
     let compute = named.as_ref().unwrap_or(compute);
     let split = atomic_vectors::rewrite(compute).map_err(|error| vec![error])?;
     let compute = split.as_ref().unwrap_or(compute);

@@ -2,7 +2,7 @@
 //! takes over (`App`), and the checks a start makes first: missing or damaged prepared files,
 //! an unclean last exit, a fullscreen the window system could not show.
 use super::*;
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_screen.rs
+<<<<<<< ours
 #[path = "loading_screen/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
@@ -17,7 +17,7 @@ use sunrise_gameplay_common::game::integrated_link::{
     ProfileResolverFactory, RunComponentHarness, Serve,
 };
 use sunrise_sim::lan::SessionVerifier;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+>>>>>>> theirs
 
 /// The window system ended the event loop with a failure (on Linux, a compositor dropping the
 /// connection after a protocol error) while fullscreen was on: the next start opens windowed, so a
@@ -75,7 +75,7 @@ pub fn run_event_loop(mut game: crate::game::ClientGame<'_>) -> Result<()> {
 }
 
 /// The loading screen's state while the worker loads the resources.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_screen.rs
+<<<<<<< ours
 pub(super) struct Loading {
     pub(super) window: Option<Arc<Window>>,
     pub(super) renderer: Option<Renderer>,
@@ -96,7 +96,7 @@ pub struct Loading {
     pub session_verifier: SessionVerifier,
     pub window: Option<Arc<Window>>,
     pub renderer: Option<Renderer>,
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+>>>>>>> theirs
     /// The opened GPU device's `max_texture_dimension_2d`, shared with the background loader.
     pub max_atlas_size: Arc<AtomicU32>,
     /// The boot screen's atlas, until the pack's GUI atlas replaces it.
@@ -122,7 +122,7 @@ pub struct Loading {
     /// When the menu bundle arrived (`set_ui`), and whether a title frame with
     /// it was presented since: the world renderer waits for that frame
     /// (`ready_for_handoff`).
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_screen.rs
+<<<<<<< ours
     pub(super) ui_at: Option<Instant>,
     pub(super) title_drawn: bool,
     pub(super) menu: startup_menu::StartupMenu,
@@ -150,7 +150,7 @@ pub struct Loading {
     pub title_drawn: bool,
     pub menu: startup_menu::StartupMenu,
     pub error: Option<Box<dyn std::error::Error>>,
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+>>>>>>> theirs
 }
 /// How long the handoff waits for the first title frame before building the
 /// world renderer anyway (a hidden window may never be asked to redraw).
@@ -164,7 +164,7 @@ impl Loading {
         self.loaded.take().map(|result| result.map_err(Into::into))
     }
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_screen.rs
+<<<<<<< ours
     /// The handoff and, offscreen, the world renderer's build run on the main
     /// thread, so either before the title is on the screen holds the title back.
     /// Wait for one title frame first, unless a world is waiting to open.
@@ -174,13 +174,13 @@ impl Loading {
     /// the title is on the screen holds the title back by that build. Wait for
     /// one title frame first, unless a world is waiting to open.
     pub fn ready_for_handoff(&self) -> bool {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+>>>>>>> theirs
         self.title_drawn
             || (self.show_startup_console() && self.shown)
             || self.menu.pending.is_some()
             || self.ui_at.is_none_or(|at| at.elapsed() >= TITLE_FRAME_WAIT)
     }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_screen.rs
+<<<<<<< ours
     pub(super) fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.suspended = false;
         if let Some(window) = &self.window {
@@ -200,7 +200,7 @@ impl Loading {
 =======
     pub(in crate::game::client_side) fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+>>>>>>> theirs
             return;
         }
         // The Window constructor: created fullscreen when options.txt or --fullscreen says so.
@@ -450,7 +450,7 @@ impl Loading {
             self.error = Some(error);
             return;
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_screen.rs
+<<<<<<< ours
         let additional = self
             .options
             .as_ref()
@@ -468,7 +468,7 @@ impl Loading {
         });
         self.menu
             .set_root(root, &self.settings, additional.into(), &gui.splashes);
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+>>>>>>> theirs
         self.gui = Some(gui);
         self.setup.starting = false;
         self.title_drawn = false;
@@ -604,7 +604,7 @@ impl Loading {
         }
         event_loop.set_control_flow(ControlFlow::Poll);
     }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_screen.rs
+<<<<<<< ours
     pub(super) fn draw(&mut self) {
         let console = self.show_startup_console();
         let onboarding = self.setup.onboarding_visible();
@@ -624,7 +624,7 @@ impl Loading {
             .map(|at| diagnostic_started.duration_since(at).as_secs_f32() * 1000.0);
 =======
     pub(in crate::game::client_side) fn draw(&mut self) {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+>>>>>>> theirs
         let Some(size) = self
             .renderer
             .as_ref()
@@ -772,7 +772,7 @@ impl Loading {
             }
         }
     }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_screen.rs
+<<<<<<< ours
     /// What the app does next (`App::about_to_wait`): nothing yet, or the game, made from the
     /// loaded resources and the world's renderer.
     fn poll_handoff(&mut self) -> Option<Result<Option<Game<'static>>>> {
@@ -827,7 +827,7 @@ impl Loading {
         &mut self,
         mut loaded: Loaded,
     ) -> Result<Option<crate::game::ClientGame<'static>>> {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+>>>>>>> theirs
         let handoff_at = Instant::now();
         let mut options = self.options.take().ok_or("loading already finished")?;
         options.resources = loaded.root.clone();
@@ -840,7 +840,7 @@ impl Loading {
         let window = self.window.clone().ok_or("window closed")?;
         let filtering = self.settings.texture_atlas_settings();
         let renderer_at = Instant::now();
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_screen.rs
+<<<<<<< ours
         let renderer_step = startup::step("handoff.renderer");
         // The pick's HDR request as the world's renderer was made for it, with its notes already
         // logged: `begin_world_renderer`'s, or the one this builds.
@@ -923,7 +923,7 @@ impl Loading {
                 self.settings.texture_atlas_settings(),
             )
         })?;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+>>>>>>> theirs
         log::info!(
             "Sunrise: world renderer ready after {} ms",
             self.started.elapsed().as_millis()
@@ -949,7 +949,7 @@ impl Loading {
         // The menu read its language from the prepared root alone (`set_root`) and
         // `load_resources` skips it on this path: read it again with the mods' layers, in the
         // language picked in the menu.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_screen.rs
+<<<<<<< ours
         startup::time("handoff.language", || {
             sunrise_client::lang::set(sunrise_client::lang::Language::load(
                 &[&loaded.pack.source],
@@ -961,7 +961,7 @@ impl Loading {
             &[&loaded.pack.source],
             &sunrise_game_data::lang::code(),
         ));
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+>>>>>>> theirs
         let pack_error = loaded.pack_error.or_else(|| self.pack_error.take());
         // The game borrows its shared resources for the process's lifetime,
         // like the single copy an integrated server would share.
@@ -1114,7 +1114,6 @@ impl ApplicationHandler for App {
     }
 }
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/loading_screen.rs
 /// Every launch reads the prepared game files (`sunrise-prepare`'s output, whose
 /// manifest is `sunrise-resources.json`): without them, say where they were
 /// looked for and how to get them, before a window or a loader starts. `get` is
@@ -1196,8 +1195,6 @@ pub(super) fn preflight_resources(
     }
 }
 
-=======
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
 /// `Minecraft.<init>`: `startedCleanly` left false means the previous start
 /// died before `onGameLoadFinished`. Vanilla then leaves fullscreen
 /// ("resetting fullscreen mode") so a start that died on the display mode can

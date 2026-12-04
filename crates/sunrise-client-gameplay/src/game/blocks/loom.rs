@@ -150,18 +150,9 @@ impl crate::game::ClientGame<'_> {
         else {
             return false;
         };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/blocks/loom.rs
         let (_, oy) = self.inventory_origin(&self.interface_batch(size));
-        let cursor_y = self.cursor.1;
-        let Some(l) = self.station.as_mut().map(|s| &mut s.loom) else {
-=======
-        let (_, oy) = self.inventory_origin(&HudBatch::new(
-            size,
-            self.client.settings.gui_scale_inputs(),
-        ));
         let cursor_y = self.client.cursor.1;
         if self.common.station.is_none() {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/blocks/loom.rs
             return false;
         }
         let l = &mut self.client.station_loom;

@@ -86,26 +86,17 @@ fn scene(kind: &str, dim: Dim, enabled: bool, sprite: bool) -> ClientGame {
     };
     ClientGame {
         dim,
-<<<<<<< 48ae2be03d6
-        renderer: (kind != "no_renderer").then_some(Renderer {
-            pack_post,
-            native: (kind == "native").then_some(Native { shadow: Some(()) }),
-        }),
-        settings: Settings { entity_shadows: enabled },
-        pack: Pack { polytone_colors: Colors { shadows: kind != "pack_hides" } },
-        gui: Gui { atlas: Atlas { sprites: if sprite {
-            [("misc/shadow", 73)].into_iter().collect()
-        } else { Default::default() } } },
-=======
         client: ClientState {
-            renderer: ((kind != "no_renderer").then_some(Renderer { pack_post }),),
+            renderer: ((kind != "no_renderer").then_some(Renderer {
+                pack_post,
+                native: (kind == "native").then_some(Native { shadow: Some(()) }),
+            }),),
             settings: Settings { entity_shadows: enabled },
             client_pack: Pack { polytone_colors: Colors { shadows: kind != "pack_hides" } },
             gui: Gui { atlas: Atlas { sprites: if sprite {
                 [("misc/shadow", 73)].into_iter().collect()
             } else { Default::default() } } },
         },
->>>>>>> 40574922ba3
     }
 }
 '''

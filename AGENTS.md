@@ -151,63 +151,7 @@ already done.
 
 ## Crates
 
-<<<<<<< 48ae2be03d6
-Game workspace (root `Cargo.toml`); `crates/sunrise-telemetry-server` is a separate workspace, and the launcher is its own repository, [sunrise-org/sunrise-launcher](https://github.com/sunrise-org/sunrise-launcher).
-
-| Crate | Owns |
-|---|---|
-| `sunrise-client` | Gameplay library (`src/lib.rs`: `game.rs` + `game/`, `entry.rs`, `autobins = false`, no `src/main.rs`). Also the dedicated server (`--dedicated`). Re-exports `sunrise-client-lib` for existing mod paths. |
-| `sunrise-client-lib` | Reusable client systems, `sunrise-ctl`, probes and their tests. Its manifest points to the existing sources under `crates/sunrise-client/`; the library root is `src/client_lib.rs`. It never depends on gameplay. |
-| `sunrise-gameplay` | Vanilla's logical side, what the server jar holds (common code included), moved out of `sunrise-client` module by module ([#2210](https://github.com/sunrise-org/sunrise/issues/2210)). `game_tests.rs` and helpers here and in `game/administration/` (such as `test_entities.rs`, `commands/test_locate.rs`, and `commands/test_runs.rs`) implement vanilla GameTest; they can also contain Rust unit tests, while files such as `commands/test_summary_context_tests.rs` are test-only. Engine layer, not yet portable: `portable.pending` lets it take `sunrise-client-lib` until the types it needs move down. Never depends on `sunrise-client-gameplay`. |
-| `sunrise-client-gameplay` | Client-only gameplay moved out of `sunrise-client` (occlusion/entity/particle culling, `section_scene.rs`, `transient_blocks.rs`...). Depends on `sunrise-client-lib` and portable crates, never on `sunrise-gameplay` and intentionally not on `mod_api` (`sunrise-mod-vocab`). Engine layer, desktop. |
-| `sunrise-items` | Blocks and items below gameplay: `blocks.rs` (block facts), `items.rs`, `item_data.rs` (components), `enchant.rs`, `cooldowns.rs`, `bundle.rs`, `item_nbt.rs`. Re-exported as `sunrise_client::items`... |
-| `sunrise-command` | Command parsing (Brigadier): the vanilla tree, argument types, selectors, suggestions, the tree's network form. Re-exported as `sunrise_client::command` |
-| `sunrise-client-core` | The client lib's bottom layer: `text.rs`, `lang.rs`, `snbt.rs`, `nbt_path.rs`, `component.rs`, `scoreboard.rs`, `bossbar.rs`, `gamerules.rs`, `block_entity_nbt.rs`, registry/particle/sound tables. Re-exported under the old paths (`sunrise_client::text`...) |
-| `sunrise-client-input` | Key bindings and key names, toggle keys, mouse options, controller settings and glyphs, the clipboard, window options (`keybinds.rs`, `gamepad.rs`, `mouse.rs`, `window.rs`...). Re-exported under the old paths |
-| `sunrise-client-render` | The client's world data, rendering and screens (chunks, meshing, light, streaming, `gfx`, HUD, menus, settings): its modules (`ls crates/sunrise-client-render/src`), which sunrise-client re-exports under the same paths. Nothing in it reaches gameplay |
-| `sunrise-stage` | Prebuilt game staging, SDK surface export and comparison, and standalone mod source scans (`surface`, `surface-diff`, `uses`, `fits`) |
-| `sunrise-mod-vocab` | Source of truth for the public mod API (engine, portable; imported by engine crates as `mod_api`): host area traits in `src/host/` (named `<Area><Tier>`), hooks in `src/hooks/`, domain types, and `pub const` limits. Re-exported via `OUT_DIR/mod_api_exports_root.rs`. |
-| `sunrise-mod-api` | Platform facade re-exporting `sunrise-mod-vocab` (`mod_vocab::*`), plus registration, parts and namespace authority (`src/load_state.rs`, `src/parts/owned_namespaces.rs`). |
-| `sunrise-mod-api-gen`, `sunrise-mod-surface`, `sunrise-game-discovery` | Build-time generator for `Host`/`ServerHost`/`ClientHost` forwarders, `fire_<hook>`, `GoalCx`, mixins/loops and `surface.json`; `surface.json` schema/hashing; `game/` module and hook discovery. |
-| `sunrise-mod-host` | Platform mod loader (registers the Mods title button via `sunrise-hooks`). |
-| `sunrise-mod-runtime` | Engine-independent mod attachment storage, query index and generic registry slot tables; depends only on `sunrise-core` |
-| `sunrise-world` | Vanilla world data with no gameplay loop: NBT, regions, chunks, `datafix/`, `worldgen/`, `level/` (server-side block behaviour, ticks, redstone), entity physics, items, effects, food, damage. Sits below `sunrise-client-core`, `sunrise-items`, `sunrise-protocol` and `sunrise-command` (so `World`/`Chunk` cannot move into it without cycling), and depends on `sunrise-mod-vocab`. |
-| `sunrise-border` | Engine crate for world-border math, with only `sunrise-core` as a dependency (not listed in `portable.crates`). |
-| `sunrise-core` | Simulation primitives: Java `Random`s, `jmath` (HotSpot-exact `Math`), positions, noise, density, paletted storage, `version.rs` (the pinned version) |
-| `sunrise-protocol` | Network protocol 777: codecs, framing, encryption, `packets/{handshake,status,login,configuration,play}.rs`, `entity_data.rs` |
-| `sunrise-assets` | Resource decoding: block-state and item models, baking, atlases |
-| `sunrise-prepare` | Builds `.local/sunrise-client/26.3` from the player's own Minecraft install (runs the Java exporters) |
-| `sunrise-server` | `sunrise-server`: `server.toml`, CLI, supervisor of the headless game ([docs/hosting.md](docs/hosting.md)) |
-| `sunrise-server-files` | `server.properties`, eula, ops/whitelist/bans, usercache |
-| `sunrise-java-properties` | `java.util.Properties` load/store and the JDK date text, standard library only; used by `sunrise-server-files` |
-| `sunrise-friends`, `sunrise-relay` | Play with Friends: invite codes, encrypted tunnel, the relay ([docs/play-with-friends.md](docs/play-with-friends.md)) |
-| `sunrise-mod-package`, `cargo-sunrise-mod` | Content mods (`.smod`: manifest, content fence, no code), the registry index and `.spack`, and `cargo sunrise-mod` (`new`, `build`, `run`, `check`, `publish`, `registry`, `native-build`) ([docs/modding/](docs/modding/src/introduction.md)). Code mods are native, built by the launcher ([docs/modding/src/how-to/native-mods.md](docs/modding/src/how-to/native-mods.md)) |
-| `sunrise-native-build` | Native mods compiled against a signed prebuilt SDK: the launcher's build, and `cargo sunrise-mod native-build`'s JSON contract that every `sdk-<build id>` ships ([docs/modding/src/reference/sdk/08-native-build.md](docs/modding/src/reference/sdk/08-native-build.md)) |
-| `sunrise-port-pack` | Porting Java modpacks ([docs/modpacks.md](docs/modpacks.md)) |
-| `sunrise-proxy` | Shared proxy selection and connection pools for CLI downloads |
-| `sunrise-connected` | Connected textures whatever file declares them: the neighbour geometry, the format-neutral `Rule` (OptiFine's and mods' both fill it) and its `table` method. Read by `sunrise-client-render`'s `connected.rs` and the mesher, and by `sunrise-optifine`; a mod's files are `assets/<mod>/sunrise/connected/` ([docs/modding/src/how-to/client/connected-textures.md](docs/modding/src/how-to/client/connected-textures.md)) |
-| `sunrise-optifine` | OptiFine-format pack files below every feature that reads them: `.properties`, the name/range/block matchers, paths and `optifine/` folders, and custom entity models (`cem/`: `.jem`/`.jpm` parsing and baking) |
-| `sunrise-polytone` | Polytone-format pack files (`assets/*/polytone/`), read clean-room from the public wiki: targets, biome and dimension modifiers and their environment attribute layers |
-| `sunrise-shader-api` | Sunrise's own WGSL shader packs ([docs/api/shaders.md](docs/api/shaders.md)): `sunrise-shaders.toml`, the `.sshader` package; shared by the game, the launcher and the registry |
-| `sunrise-shaders` | Shader packs (the `shaders/` folder format), rebuilt clean-room from a written spec of the format; no wgpu |
-| `sunrise-theme` | Design tokens and fonts for the launcher, the game's own menus and the website |
-| `sunrise-perf-format` | The `.hzperf` capture contract ([docs/perf-platform.md](docs/perf-platform.md) §3): `proto/sunrise/perf/v1/capture.proto`, its generated types, the gzip writer and its thread. No Sunrise dependencies; nothing in the game reads a capture |
-| `sunrise-telemetry`, `sunrise-telemetry-server`, `sunrise-bench` | Opt-in data collection, its ingest server, the benchmark report format |
-| `sunrise-addresses` | Every built-in address of an outside service vanilla doesn't contact (Sunrise layer; [docs/layers.md](docs/layers.md#built-in-addresses)) |
-| `sunrise-system` | The machine the game runs on (OS, CPU, memory, drive, power, GPU maker and memory), for the crash report, the renderer's GPU info and telemetry |
-| `sunrise-platform` | The platform's public API: what the Sunrise layer may use of the engine ([docs/layers.md](docs/layers.md)); re-exports `sunrise-system` today |
-| `sunrise-hooks`, `sunrise-game`, `sunrise-official`, `sunrise-heartbeat` | The layer seam: `sunrise-hooks` is the engine→platform/Sunrise static extension seam (title buttons, settings, HUD, lang, shutdown — **not** the mod API); `sunrise-game` is the thin playable executable (`src/main.rs`, `[[bin]] test = false`); `sunrise-official` is the shipped `sunrise-client` executable registering Sunrise's in-game parts; `sunrise-heartbeat` is the first of them ([docs/layers.md](docs/layers.md#how-a-sunrise-crate-plugs-in)) |
-| `sunrise-reconnect` | Auto-reconnect: its switch, its policy and backoff, on the engine's connection hooks; registered by `sunrise-official` ([docs/extras.md](docs/extras.md)) |
-| `sunrise-dualsense`, `sunrise-threads`, `sunrise-release-sign`, `sunrise-bots`, `xtask` | DualSense output, thread priorities, signed release checksums, load-test bots, repo tasks |
-| [sunrise-org/sunrise-launcher](https://github.com/sunrise-org/sunrise-launcher) | GPUI launcher, in its own repository (moved there with its history, 2026-11-18): make launcher changes there. `launcher-bridge.yml` signs that repository's releases with this repository's release key and publishes them there and here as `launcher@X.Y.Z`, for launchers installed from here |
-
-Other top-level folders: `tools/` (harnesses and dev scripts), `tests/` (Python unit tests: `python3 -m
-unittest discover -s tests`), `mods/sunrise/src/test/java/dev/sunriselab/parity/` (Java oracles),
-`docs/`, `.github/workflows/`. The website (playsunrise.net) is `frontend/site` in the private sunrise-org/sunny: its build
-reads `README.md`, `docs/api/`, `roadmap/roadmap.json` and `crates/sunrise-theme/tokens.css` from main.
-=======
 See [docs/agent-code-map.md](docs/agent-code-map.md#crates) for the full crate ownership table, top-level folders, subsystem file map, symbol locations, `ServerGame`/`ClientGame`/`CommonGame` layout, single-player server-thread wiring, and moving/renaming checklists.
->>>>>>> 40574922ba3
 
 ## Write tests with signal
 

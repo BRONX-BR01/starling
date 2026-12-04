@@ -75,14 +75,7 @@ impl crate::game::ClientGame<'_> {
             .as_ref()
             .map(|r| [r.config.width, r.config.height])
             .ok_or("no renderer yet")?;
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/runtime/station_control.rs
         Ok(self.inventory_origin(&self.interface_batch(size)))
-=======
-        Ok(self.inventory_origin(&sunrise_client::hud::HudBatch::new(
-            size,
-            self.client.settings.gui_scale_inputs(),
-        )))
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/runtime/station_control.rs
     }
     fn send_use_item_on_block(&mut self, pos: [i32; 3]) {
         let sequence = self.next_sequence();

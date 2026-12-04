@@ -1,4 +1,4 @@
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/network/remote_removal.rs
+<<<<<<< HEAD:crates/sunrise-client/src/game/network/remote_removal.rs
 //! Removing entities a server dropped (`RemoveEntities`), out of remote.rs,
 //! which may not grow.
 use super::Game;
@@ -108,7 +108,7 @@ impl Game<'_> {
 
 =======
 #![cfg(test)]
->>>>>>> 40574922ba3:crates/sunrise-client/src/cut_layout/game/network/remote_removal.rs
+>>>>>>> sunrise/main:crates/sunrise-client/src/cut_layout/game/network/remote_removal.rs
 #[cfg(test)]
 mod tests {
     #[test]

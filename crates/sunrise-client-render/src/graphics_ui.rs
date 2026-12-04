@@ -1419,7 +1419,7 @@ impl Item {
         match self {
             Item::Vanilla(o) => o.cycle(s, back, framebuffer),
             Item::Sunrise(h) => h.cycle(s, back, out),
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             Item::Display(option) => {
                 let step = if back { -1 } else { 1 };
                 option.set(s, (option.value(s) + step).rem_euclid(option.max() + 1));
@@ -1427,7 +1427,7 @@ impl Item {
             Item::Extra(e) => e.cycle(&mut s.extras, back),
 =======
             Item::Extra(e) => e.cycle(&mut s.extras),
->>>>>>> 40574922ba3
+>>>>>>> theirs
         }
         self.touched(s);
     }

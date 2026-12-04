@@ -7,15 +7,7 @@
   "%s settings": "Ρυθμίσεις %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "Καρέ 16-bit: οι σκοτεινοί ουρανοί και οι σκιές δεν κάνουν ζώνες. Λίγη περισσότερη VRAM. Στην επόμενη εκκίνηση.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "Καπάκι 60 FPS (30 σε μενού ή χωρίς εστίαση), οι μισοί εργαζόμενοι: λιγότερη ισχύς.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "Ένα DualSense κρατά το δικό του φως.",
-  "A DualSense's light changes with the dimension you're in.": "Το φως ενός DualSense αλλάζει με τη διάσταση στην οποία βρίσκεστε.",
-  "A DualSense's light shows your health, from green through amber to red.": "Το φως ενός DualSense δείχνει την υγεία σας, από πράσινο μέσω πορτοκαλί σε κόκκινο.",
-  "A DualSense's triggers push back on bows and tools.": "Οι σκανδάλες ενός DualSense αντιστέκονται σε τόξα και εργαλεία.",
   "A Sunrise shader pack.": "Ένα πακέτο shader του Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "Το A, στα δεξιά, επιβεβαιώνει και πηδά και το B πηγαίνει πίσω, όπως σε ένα Nintendo Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Ενέργειες",
   "Advanced": "Προχωρημένο",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Έχει ήδη ρυθμιστεί για την οθόνη σας. Βαθμονόμηση μόνο εάν το HDR φαίνεται λάθος.",

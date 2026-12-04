@@ -225,7 +225,6 @@ pub struct MobData {
     pub placements: HashMap<String, Placement>,
     /// Each entity type's `SpawnPlacements.getHeightmapType`.
     pub heightmaps: HashMap<String, Heightmap>,
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/mobs/data.rs
     pub animations: HashMap<String, Animation>,
     /// Baked vanilla frame layouts, empty for resources that do not draw.
     pub frame_models: super::render::BakedFrameModels,
@@ -243,8 +242,6 @@ pub struct MobData {
     pub emissive: std::sync::RwLock<std::sync::Arc<sunrise_optifine::emissive::Emissive>>,
     /// ETF's blinking textures, replaced with the packs too.
     pub blinks: std::sync::RwLock<sunrise_optifine::blink::Blinks>,
-=======
->>>>>>> 40574922ba3:crates/sunrise-sim/src/mobs/data.rs
     /// Biome tags (spawns_warm_variant_farm_animals, is_ocean...) by tag id.
     pub biome_tags: HashMap<String, std::collections::HashSet<String>>,
     /// The villager POI type of every block state (`PoiTypes.forState`),
@@ -297,7 +294,6 @@ impl MobData {
             &sunrise_world::loot::PackOverlay::NONE,
         )
         .unwrap_or_default();
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/mobs/data.rs
         if draws {
             data.animations = Self::load_animations(root)?;
             data.villager_hats =
@@ -311,8 +307,6 @@ impl MobData {
             data.blinks = std::sync::RwLock::new(blinks);
             data.random_textures = std::sync::RwLock::new(random);
         }
-=======
->>>>>>> 40574922ba3:crates/sunrise-sim/src/mobs/data.rs
         Ok(data)
     }
     fn install_vanilla_placements(&mut self, rules: HashMap<String, SpawnRule>) {

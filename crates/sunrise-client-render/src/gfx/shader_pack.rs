@@ -127,17 +127,10 @@ impl Renderer {
                     .map(|t| t.as_ref().map(|t| t.create_view(&Default::default()))),
             );
         }
-<<<<<<< 48ae2be03d6
         let report = post.as_ref().map(pack_post::PackPost::report);
-=======
-        let report = post.as_ref().map(|p| {
-            let programs = p.programs().into_iter().map(str::to_owned).collect();
-            (programs, p.notes.clone())
-        });
         if post.is_some() {
             self.pack_builds += 1;
         }
->>>>>>> 40574922ba3
         self.pack_post = Some((dimension, post));
         if self.pack_post.as_ref().is_some_and(|p| p.1.is_some()) {
             self.native = None;
@@ -256,10 +249,6 @@ impl Renderer {
             _ => &[],
         }
     }
-<<<<<<< 48ae2be03d6
-    /// The running shader pack's kind: `iris` (a `shaders/` pack) or `native` (one of
-    /// Sunrise's own).
-=======
     /// The running shader pack's dimension (legacy id: 0, -1 the Nether, 1 the End) and build
     /// number (the count of builds installed to run, this one included); `None` while none runs
     /// (none picked, one still building, or one refused).
@@ -269,8 +258,8 @@ impl Renderer {
             _ => None,
         }
     }
-    /// The running shader pack's kind: `iris` (a `shaders/` pack).
->>>>>>> 40574922ba3
+    /// The running shader pack's kind: `iris` (a `shaders/` pack) or `native` (one of
+    /// Sunrise's own).
     pub fn shader_pack_kind(&self) -> Option<&'static str> {
         match (&self.pack_post, &self.native) {
             (Some((_, Some(_))), _) => Some("iris"),
@@ -340,20 +329,16 @@ impl Renderer {
             .filter(|_| flat)
             .map(|f| f.draw_layout.clone());
         let terrain = self.pack_atlas.is_some();
-<<<<<<< 48ae2be03d6
         // Starling translates the pack on the build thread (`pack`), which on a phone takes seconds
         // a frame can't give: what its programs draw (`draws_of`) is set there once it is
         // translated, and the layouts follow it while its pipelines are built.
         let draws_sections = std::sync::Arc::new(std::sync::OnceLock::new());
         let translated = draws_sections.clone();
-=======
-        let draws_sections = PackLoading::draws_of(&pack, terrain);
         let served = pack.hdr;
         #[cfg(feature = "test-support")]
         {
             self.test_hooks.pack_loads += 1;
         }
->>>>>>> 40574922ba3
         let clouds = self.cloud_bindings.clone();
         let mod_runtime = crate::mod_pipelines::pack_runtime_specs();
         let mod_set1_owned: Vec<Option<wgpu::BindGroupLayout>> = self
@@ -437,11 +422,8 @@ impl Renderer {
         // A pack is not the game's code: a panic building it turns the pack off (#3525).
         let thread = std::thread::Builder::new()
             .name("Shader pack".into())
-<<<<<<< 48ae2be03d6
             // naga's GLSL front end recurses into a pack's longest expressions.
             .stack_size(16 << 20)
-            .spawn(move || crate::crash::contain(build));
-=======
             .stack_size(sunrise_threads::GAME_THREAD_STACK_BYTES)
             .spawn(move || {
                 #[cfg(feature = "test-support")]
@@ -450,7 +432,6 @@ impl Renderer {
                 watch.wait_gate();
                 crate::crash::contain(build)
             });
->>>>>>> 40574922ba3
         match thread {
             Ok(thread) => {
                 // The last pack doesn't draw this dimension meanwhile.
@@ -615,16 +596,12 @@ impl Renderer {
         self.pack_loading = None;
         self.pack_changed();
         self.pack_post = None;
-<<<<<<< 48ae2be03d6
         self.native = None;
-        self.pack_atlas = None;
-=======
         self.pack_served = None;
         if let Some(world_primitives) = self.world_primitives.as_mut() {
             world_primitives.pipelines.deselect_pack();
         }
         self.forget_pack_atlas();
->>>>>>> 40574922ba3
         self.separate_ao = false;
         self.pack_block_ids = None;
     }
@@ -872,7 +849,7 @@ impl Renderer {
         }
     }
 
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
     /// The dimension the shader pack was last set or started for.
     pub fn shader_pack_dimension(&self) -> Option<i32> {
         let loading = self.pack_loading.as_ref().map(|l| l.dimension);
@@ -886,7 +863,7 @@ impl Renderer {
             Some(loading) => Some((loading.dimension, loading.served)),
             None => self.pack_post.as_ref().map(|p| (p.0, self.pack_served)),
         }
->>>>>>> 40574922ba3
+>>>>>>> theirs
     }
 }
 

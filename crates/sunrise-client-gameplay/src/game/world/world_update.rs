@@ -159,13 +159,13 @@ impl crate::game::ClientGame<'_> {
                 .block_names
                 .retain(|p, _| !gone.contains(&(p.0 >> 4, p.2 >> 4)));
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/world/world_update.rs
+<<<<<<< ours
         let (far_distance, far_coarseness) =
             sunrise_client::spans::time("far_terrain_choice", || self.far_terrain_choice());
 =======
         let (far_distance, far_reduced) =
             sunrise_level::spans::time("far_terrain_choice", || self.far_terrain_choice());
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/world/world_update.rs
+>>>>>>> theirs
         // Terrain still on its way from the server (single player's integrated one
         // too): the view's outermost columns not all in, or its events not all handled.
         let radius = match &self.client.remote {
@@ -300,7 +300,7 @@ impl crate::game::ClientGame<'_> {
             renderer.set_terrain_loading(
                 arriving || (meshing && self.client.view_arrival.recent(now)) || sampling,
             );
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/world/world_update.rs
+<<<<<<< ours
             if let (Some(lod), Some(player)) = (&mut self.lod, &self.player) {
                 let lod_distance = sunrise_client::graphics::lod_distance_capped(
                     far_distance,
@@ -315,7 +315,7 @@ impl crate::game::ClientGame<'_> {
                     sunrise_client::graphics::lod_distance_capped(far_distance, &renderer.info);
                 lod.set_near_loading(self.client.streaming.terrain_loading());
                 lod.set_reduced_detail(far_reduced);
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/world/world_update.rs
+>>>>>>> theirs
                 // The covered columns change only with the complete ones and
                 // the render area: rebuilt then, not every frame.
                 let at = (

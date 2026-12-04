@@ -14,10 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client-input/src/gamepad.rs
 pub mod android;
-use crate::mouse::SmoothDouble;
-=======
 /// `[x, y, width, height]` in GUI pixels.
 pub type Rect = [f32; 4];
 
@@ -71,7 +68,6 @@ pub fn nearest(point: (f32, f32), targets: &[(f32, f32)], max_distance: f32) -> 
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
 }
->>>>>>> 40574922ba3:extras/mods/controllers/src/gamepad.rs
 
 pub const FILE: &str = "sunrise-controller.txt";
 
@@ -710,7 +706,6 @@ pub fn steam_keyboard(choice: TextKeyboard) -> bool {
     }
 }
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client-input/src/gamepad.rs
 /// How the stick moves on a server (Starling's). Java moves only by its keys, eight directions
 /// at full speed, and a server's anticheat may refuse any other move; single player and a LAN
 /// host always take the stick as it is.
@@ -746,7 +741,6 @@ impl ServerStick {
     pub fn next(self) -> Self {
         let i = Self::ALL.iter().position(|m| *m == self).unwrap_or(0);
         Self::ALL[(i + 1) % Self::ALL.len()]
-=======
 /// PS5-style adaptive trigger effect intensity (`Off`, `Weak`, `Medium`, `Strong`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TriggerIntensity {
@@ -786,7 +780,6 @@ impl TriggerIntensity {
             Self::Medium => "sunrise.options.adaptive_triggers.medium",
             Self::Strong => "sunrise.options.adaptive_triggers.strong",
         }
->>>>>>> 40574922ba3:extras/mods/controllers/src/gamepad.rs
     }
 }
 

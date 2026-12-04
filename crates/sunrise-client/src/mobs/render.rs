@@ -3762,7 +3762,7 @@ mod tests {
             0.0,
         );
         mob.age = 37;
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         let data = MobData {
             states: Vec::new(),
             placements: Default::default(),
@@ -3785,7 +3785,7 @@ mod tests {
         let data = ClientMobData {
             frame_models: BakedFrameModels::bake(models.types.values()),
             ..Default::default()
->>>>>>> 40574922ba3
+>>>>>>> theirs
         };
         (mob, models, data)
     }
@@ -4105,7 +4105,7 @@ mod tests {
         }
         let mut types = super::super::MobTypes::load(&root).unwrap();
         let kind = std::sync::Arc::new(types.types.remove("minecraft:sulfur_cube").unwrap());
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         let data = MobData {
             states: Vec::new(),
             placements: Default::default(),
@@ -4130,7 +4130,7 @@ mod tests {
         let data = ClientMobRender {
             models: &models,
             data: &client_data,
->>>>>>> 40574922ba3
+>>>>>>> theirs
         };
         let atlas = |name: &str| {
             Some(if name.contains("_inner") {
@@ -4210,7 +4210,7 @@ mod tests {
         }
         let types = super::super::MobTypes::load(&root).unwrap();
         let kind = std::sync::Arc::new(types.types["minecraft:copper_golem"].clone());
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         let data = MobData {
             states: Vec::new(),
             placements: Default::default(),
@@ -4235,7 +4235,7 @@ mod tests {
         let data = ClientMobRender {
             models: &models,
             data: &client_data,
->>>>>>> 40574922ba3
+>>>>>>> theirs
         };
         let atlas = |name: &str| {
             Some(if name.contains("copper_golem_eyes") {
@@ -4279,7 +4279,7 @@ mod tests {
         let types = super::super::MobTypes::load(&root).unwrap();
         let kind = std::sync::Arc::new(types.types["minecraft:vex"].clone());
         let mob = Mob::new(1, kind, sunrise_core::geometry::Vec3::ZERO, 0.0);
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         let data = MobData {
             states: Vec::new(),
             placements: Default::default(),
@@ -4304,7 +4304,7 @@ mod tests {
         let data = ClientMobRender {
             models: &models,
             data: &client_data,
->>>>>>> 40574922ba3
+>>>>>>> theirs
         };
         for left in [false, true] {
             let t = held_item_transform(&mob, 0.5, glam::DVec3::ZERO, &data, left).unwrap();
@@ -4412,7 +4412,7 @@ mod tests {
         let kind = std::sync::Arc::new(types.types["minecraft:zombie"].clone());
         let mut mob = Mob::new(1, kind.clone(), sunrise_core::geometry::Vec3::ZERO, 0.0);
         mob.hurt_time = 5;
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         let data = MobData {
             states: Vec::new(),
             placements: Default::default(),
@@ -4437,7 +4437,7 @@ mod tests {
         let data = ClientMobRender {
             models: &models,
             data: &client_data,
->>>>>>> 40574922ba3
+>>>>>>> theirs
         };
         let atlas = |_: &str| Some([0.0, 0.0, 0.25, 0.25]);
         let part = models.model("minecraft:zombie").unwrap();
@@ -4737,7 +4737,7 @@ mod scroll_tests {
                 m
             })
             .collect();
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         let data = MobData {
             states: Vec::new(),
             placements: Default::default(),
@@ -4761,7 +4761,7 @@ mod scroll_tests {
         let data = ClientMobRender {
             models: &mob_models,
             data: &client_data,
->>>>>>> 40574922ba3
+>>>>>>> theirs
         };
         let atlas = |name: &str| {
             let h = name.len() as f32 / 64.0;
@@ -4930,16 +4930,8 @@ mod emissive_tests {
             random_textures: RwLock::new(random),
             emissive: RwLock::new(Arc::new(emissive)),
             blinks: RwLock::new(blinks),
-<<<<<<< 48ae2be03d6
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            resolved: Default::default(),
-            armor_atlases: Default::default(),
-=======
             ..Default::default()
->>>>>>> 40574922ba3
+            armor_atlases: Default::default(),
         }
     }
 
@@ -5276,7 +5268,7 @@ mod random_texture_tests {
         let _ = std::fs::remove_dir_all(&root);
         ClientMobData {
             random_textures: RwLock::new(random),
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             emissive: Default::default(),
             blinks: Default::default(),
             biome_tags: Default::default(),
@@ -5288,7 +5280,7 @@ mod random_texture_tests {
             armor_atlases: Default::default(),
 =======
             ..Default::default()
->>>>>>> 40574922ba3
+>>>>>>> theirs
         }
     }
 
@@ -5511,28 +5503,6 @@ mod translate_to_hand_tests {
     /// `translate_to_hand` would no longer move the item, and this test would fail.
     #[test]
     fn the_held_item_is_placed_from_translate_to_hand() {
-<<<<<<< 48ae2be03d6
-        let (mut m, model) = armed();
-        Arc::make_mut(&mut m.kind).model = Arc::new(model);
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            villager_hats: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            vanilla_spawn_placements: Default::default(),
-            mod_spawns: Default::default(),
-            frame_models: Default::default(),
-            resolved: Default::default(),
-            armor_atlases: Default::default(),
-=======
         let (m, model) = armed();
         let mut models = ClientMobModels::default();
         models.insert(
@@ -5548,7 +5518,7 @@ mod translate_to_hand_tests {
         let data = ClientMobRender {
             models: &models,
             data: &client_data,
->>>>>>> 40574922ba3
+            armor_atlases: Default::default(),
         };
         let (alpha, camera) = (0.5, glam::DVec3::new(-2.0, 1.0, 3.0));
         let (posed, poses, _) = posed_body(&m, alpha, &data).unwrap();
@@ -5990,7 +5960,7 @@ mod compile_part_tests {
             main.clone(),
             &[("drowned#main", main), ("drowned#outer", outer)],
         );
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         let data = MobData {
             states: Vec::new(),
             placements: Default::default(),
@@ -6017,7 +5987,7 @@ mod compile_part_tests {
         let data = ClientMobRender {
             models: &mob_models,
             data: &client_data,
->>>>>>> 40574922ba3
+>>>>>>> theirs
         };
         // The outer layer's sprite apart from the body's, so the two draws differ.
         let atlas = |texture: &str| {

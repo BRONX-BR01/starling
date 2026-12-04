@@ -1587,10 +1587,6 @@ pub(crate) trait Hosted {
     /// it); `None` before it built one.
     #[cfg(any(test, feature = "test-support"))]
     fn open_page_name(&self) -> Option<String>;
-<<<<<<< 48ae2be03d6
-    /// The clicks until it is set back are a controller's Left or Right: on a choice they step
-    /// it, as the arrow keys do, rather than press it.
-    fn clicks_step(&mut self, on: bool);
     /// Starling: whether a finger at `at` is on a row a press acts on, other than a slider (whose
     /// track a moving finger drags): such a finger scrolls the list once it moves, as on the
     /// menus' other lists (`OptionsUi::list_button_at`).
@@ -1598,8 +1594,6 @@ pub(crate) trait Hosted {
     /// Starling: whether a finger at `at` is on a slider's row: it takes the slider only when it
     /// moves clearly sideways, and scrolls the list otherwise (touch.rs, `prefer_slider`).
     fn slider_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool;
-=======
->>>>>>> 40574922ba3
     /// `waiting`: the binding the host waits on.
     fn discard_draw(&mut self);
     fn draw_background(

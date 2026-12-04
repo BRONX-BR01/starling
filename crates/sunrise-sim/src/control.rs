@@ -9,14 +9,10 @@
 //! path ends in `.json`, the game listens on a random localhost TCP port and
 //! writes `{"transport":"tcp","port":N,"token":"..."}` to the path, readable
 //! only by its user; a client's first line must then be `auth TOKEN`.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/control.rs
 //! `SUNRISE_CONTROL_PORT` fixes the port, for a forward to another machine
 //! (`adb forward` to a phone): a client there writes the same file with
 //! `"remote": true` and gets screenshots back in the reply (`screenshot -`).
-use crate::block_entity_render::StaticCacheFrameStats;
-=======
 use crate::perf_types::RenderCacheStats;
->>>>>>> 40574922ba3:crates/sunrise-sim/src/control.rs
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},

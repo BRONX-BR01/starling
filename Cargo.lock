@@ -4772,11 +4772,6 @@ dependencies = [
  "libc",
  "log",
  "png",
-<<<<<<< 48ae2be03d6
- "pollster",
- "regex",
-=======
->>>>>>> 40574922ba3
  "rustix 1.1.5",
  "serde",
  "serde_json",
@@ -4810,6 +4805,7 @@ dependencies = [
  "sunrise-narrator",
  "sunrise-perf",
  "sunrise-perf-format",
+ "sunrise-port-pack",
  "sunrise-protocol",
  "sunrise-server-files",
  "sunrise-server-profiles-http",
@@ -4865,14 +4861,9 @@ dependencies = [
  "sunrise-narrator",
  "sunrise-optifine",
  "sunrise-perf-format",
- "sunrise-port-pack",
  "sunrise-protocol",
  "sunrise-server-files",
-<<<<<<< 48ae2be03d6
- "sunrise-shader-api",
-=======
  "sunrise-server-profiles-http",
->>>>>>> 40574922ba3
  "sunrise-shaders",
  "sunrise-sim",
  "sunrise-system",
@@ -4881,12 +4872,6 @@ dependencies = [
  "sunrise-threads",
  "sunrise-world",
  "tempfile",
-<<<<<<< 48ae2be03d6
- "toml",
- "ureq",
- "url",
-=======
->>>>>>> 40574922ba3
  "wgpu",
  "winit",
  "zip",
@@ -4900,11 +4885,7 @@ dependencies = [
  "log",
  "png",
  "sunrise-core",
-<<<<<<< 48ae2be03d6
- "sunrise-dualsense",
-=======
  "sunrise-game-data",
->>>>>>> 40574922ba3
  "sunrise-mod-api-macros",
  "sunrise-theme",
  "winit",
@@ -5035,11 +5016,7 @@ dependencies = [
  "sunrise-protocol",
  "sunrise-render-core",
  "sunrise-render-shaderpack",
-<<<<<<< 48ae2be03d6
- "sunrise-shader-api",
-=======
  "sunrise-server-profiles-http",
->>>>>>> 40574922ba3
  "sunrise-shaders",
  "sunrise-system",
  "sunrise-theme",
@@ -5697,78 +5674,11 @@ dependencies = [
 name = "sunrise-parity-fixtures"
 version = "0.1.0"
 dependencies = [
-<<<<<<< 48ae2be03d6
- "ab_glyph",
- "bytemuck",
- "cap-fs-ext",
- "cap-std",
- "chrono",
- "cipher",
- "crypto-common 0.1.7",
- "digest 0.10.7",
- "flate2",
- "fnv",
- "fs4",
- "gilrs",
- "glam",
- "image",
- "indexmap",
- "jni 0.21.1",
- "libc",
- "log",
- "naga",
- "png",
- "pollster",
- "regex",
- "rustix 1.1.5",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.10.9",
- "socket2",
- "starling-account",
- "starling-catalog",
- "sunrise-assets",
- "sunrise-bench",
- "sunrise-client-core",
-=======
  "sunrise-client",
->>>>>>> 40574922ba3
  "sunrise-client-gameplay",
  "sunrise-gameplay",
  "sunrise-gameplay-common",
  "sunrise-mod-api",
-<<<<<<< 48ae2be03d6
- "sunrise-mod-api-gen",
- "sunrise-mod-api-macros",
- "sunrise-mod-package",
- "sunrise-mod-runtime",
- "sunrise-mod-source",
- "sunrise-mod-vocab",
- "sunrise-narrator",
- "sunrise-optifine",
- "sunrise-perf",
- "sunrise-perf-format",
- "sunrise-port-pack",
- "sunrise-protocol",
- "sunrise-server-files",
- "sunrise-shader-api",
- "sunrise-shaders",
- "sunrise-system",
- "sunrise-telemetry",
- "sunrise-theme",
- "sunrise-threads",
- "sunrise-world",
- "syn 2.0.119",
- "tempfile",
- "toml",
- "ureq",
- "url",
- "wgpu",
- "winit",
- "zip",
-=======
->>>>>>> 40574922ba3
 ]
 
 [[package]]
@@ -6018,19 +5928,6 @@ dependencies = [
 ]
 
 [[package]]
-<<<<<<< 48ae2be03d6
-name = "sunrise-shader-api"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "naga",
- "png",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "toml",
- "zip",
-=======
 name = "sunrise-server-profiles-http"
 version = "0.1.0"
 dependencies = [
@@ -6040,7 +5937,6 @@ dependencies = [
  "sunrise-level",
  "sunrise-server-files",
  "ureq",
->>>>>>> 40574922ba3
 ]
 
 [[package]]

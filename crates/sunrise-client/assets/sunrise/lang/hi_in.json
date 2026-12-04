@@ -7,15 +7,7 @@
   "%s settings": "%s की सेटिंग",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-बिट फ्रेम: गहरे आकाश और परछाइयों में पट्टियाँ नहीं बनतीं। थोड़ा अधिक VRAM। अगली शुरुआत पर।",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS सीमा (मेनू या अनफ़ोकस्ड में 30), आधे वर्कर्स: कम बिजली।",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense अपनी लाइट बनाए रखता है।",
-  "A DualSense's light changes with the dimension you're in.": "DualSense की लाइट आपके डाइमेंशन के साथ बदलती है।",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense की लाइट आपका स्वास्थ्य दिखाती है, हरे से एम्बर होते हुए लाल तक।",
-  "A DualSense's triggers push back on bows and tools.": "DualSense के ट्रिगर धनुष और औज़ारों पर प्रतिक्रिया देते हैं।",
   "A Sunrise shader pack.": "एक Sunrise शेडर पैक।",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "दाईं ओर का A पुष्टि और जंप करता है और B वापस जाता है, जैसे Switch पर।",
-=======
->>>>>>> 40574922ba3
   "Actions": "क्रियाएँ",
   "Advanced": "उन्नत",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "आपके डिस्प्ले के लिए पहले से सेट अप है। केवल तभी कैलिब्रेट करें जब HDR गलत लगे।",

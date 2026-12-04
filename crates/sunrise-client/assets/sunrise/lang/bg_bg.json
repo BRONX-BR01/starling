@@ -7,15 +7,7 @@
   "%s settings": "Настройки на %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-битов кадър: тъмните небеса и сенки не се разслояват. Малко повече VRAM. Следващ старт.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS капачка (30 в менюта или нефокусирани), половината работници: по-малко мощност.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense запазва собствената си светлина.",
-  "A DualSense's light changes with the dimension you're in.": "Светлината на DualSense се променя според измерението, в което сте.",
-  "A DualSense's light shows your health, from green through amber to red.": "Светлината на DualSense показва здравето ви — от зелено през кехлибарено до червено.",
-  "A DualSense's triggers push back on bows and tools.": "Тригерите на DualSense оказват натиск при лъкове и инструменти.",
   "A Sunrise shader pack.": "Пакет шейдъри на Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, отдясно, потвърждава и скача, а B се връща назад, както на Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Действия",
   "Advanced": "Разширено",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Вече е настроен за вашия дисплей. Калибрирайте само ако HDR изглежда грешно.",

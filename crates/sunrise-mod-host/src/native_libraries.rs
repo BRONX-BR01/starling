@@ -370,14 +370,14 @@ unsafe fn adopt_android_context(id: &str, library: &libloading::Library) {
     }
 }
 
-/// The libraries `folder`'s `native-mods.json` lists (none without one), checked, opened and
-/// installed. Every patch copy is installed and checked before any mod's hook factory runs, as the
-/// generated `main` did: a factory may call a patched function, and a refused install stops the
-/// start before any mod code beyond the installs has run. The desktop's fixed executable reads the
-/// folder beside it ([`main`]); Starling's Android start reads one in the app's own storage
-/// (android_lib.rs), since a phone has no executable to put them beside.
-pub fn open(folder: &Path) -> Result<Opened, String> {
-    let libraries = load(folder)?;
+/// The libraries `folder`'s `native-mods.json` lists (none without one) and the built-in mods,
+/// checked, opened and installed. Every patch copy is installed and checked before any mod's hook
+/// factory runs, as the generated `main` did: a factory may call a patched function, and a refused
+/// install stops the start before any mod code beyond the installs has run. The desktop's fixed
+/// executable reads the folder beside it ([`main`]); Starling's Android start reads one in the
+/// app's own storage (android_lib.rs), since a phone has no executable to put them beside.
+pub fn open(folder: &Path, builtins: &[crate::BuiltInMod]) -> Result<Opened, String> {
+    let libraries = load_with_builtins(folder, builtins)?;
     let mut installs = Vec::new();
     for library in &libraries {
         installs.extend((library.installs)());
@@ -400,40 +400,12 @@ pub fn main(builtins: &[crate::BuiltInMod]) {
     let startup = sunrise_client::entry::prepare();
     let result = std::env::current_exe()
         .map_err(|e| e.to_string())
-<<<<<<< 48ae2be03d6
-        .and_then(|exe| open(exe.parent().expect("executable parent")));
+        .and_then(|exe| open(exe.parent().expect("executable parent"), builtins));
     let opened = result.unwrap_or_else(|error| {
         eprintln!("Sunrise: refusing native startup: {error}");
         std::process::exit(1);
     });
-    crate::main_with(opened.entries, opened.built, startup);
-=======
-        .and_then(|exe| load_with_builtins(exe.parent().expect("executable parent"), builtins));
-    let libraries = result.unwrap_or_else(|error| {
-        eprintln!("Sunrise: refusing native startup: {error}");
-        std::process::exit(1);
-    });
-    let mut entries = Vec::new();
-    let mut built = Vec::new();
-    let mut installs = Vec::new();
-    // Every patch copy is installed and checked before any mod's hook factory runs, as the
-    // generated `main` did: a factory may call a patched function, and a refused install stops
-    // the start before any mod code beyond the installs has run.
-    for library in &libraries {
-        installs.extend((library.installs)());
-    }
-    sunrise_client::entry::installed(&installs);
-    for library in libraries {
-        entries.extend((library.entries)());
-        built.extend_from_slice(library.built);
-    }
-    crate::main_with(
-        entries,
-        Box::leak(built.into_boxed_slice()),
-        builtins,
-        startup,
-    );
->>>>>>> 40574922ba3
+    crate::main_with(opened.entries, opened.built, builtins, startup);
 }
 
 #[cfg(test)]

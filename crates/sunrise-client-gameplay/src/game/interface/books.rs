@@ -3,13 +3,9 @@
 //! pixels, 1024 characters, 100 pages), signing it into a written book,
 //! reading written books, and lecterns (placing a book, turning its pages
 //! with a redstone pulse, the comparator output and taking the book).
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/books.rs
-use super::{Game, Screen, chat::PLAYER_NAME, screen_info};
-=======
 use crate::game::ClientGame;
 #[cfg(feature = "client")]
 use crate::game::client_side::screen_info;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/books.rs
 use sunrise_client::{
     hud::{HudBatch, rgba},
     ui,
@@ -1119,53 +1115,8 @@ impl ClientGame<'_> {
             _ => false,
         }
     }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/books.rs
-    /// The open lectern screen follows its block entity (`LecternScreen`'s
-    /// menu listener): the page, and closing once the book is gone or the
-    /// player is out of `LecternMenu.stillValid`'s reach.
-    pub(super) fn follow_lectern(&mut self) {
-        let Some(BookScreen::View {
-            lectern: Some(key), ..
-        }) = self.book.as_ref()
-        else {
-            return;
-        };
-        if self.remote.is_some() {
-            return;
-        }
-        let key = *key;
-        // `LecternMenu.stillValid` -> `LecternBlockEntity$1.stillValid`:
-        // `Container.stillValidBlockEntity` (the same block entity) and
-        // `hasBook()`, plus the player's reach with the 4-block buffer.
-        let has_book = matches!(
-            self.world.block_entities.get(&key),
-            Some(BlockEntity::Lectern(l)) if l.book.is_some()
-        );
-        let in_reach = self.eye_position().is_some_and(|eye| {
-            sunrise_client::lan::guest::within_block_range(
-                eye,
-                self.reach() + 4.0,
-                [key.0, key.1, key.2],
-            )
-        });
-        let in_reach = self.host_within_interaction_range([key.0, key.1, key.2], in_reach);
-        if !has_book || !in_reach {
-            self.close_book();
-            return;
-        }
-        let Some(BookScreen::View { page, pages, .. }) = self.book.as_mut() else {
-            return;
-        };
-        if let Some(BlockEntity::Lectern(l)) = self.world.block_entities.get(&key) {
-            *page = (l.page.max(0) as usize).min(pages.len().saturating_sub(1));
-        }
-    }
-    pub(super) fn book_click(&mut self, size: [u32; 2]) -> bool {
-        let b = self.interface_batch(size);
-=======
     pub(in crate::game::client_side) fn book_click(&mut self, size: [u32; 2]) -> bool {
-        let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/books.rs
+        let b = self.interface_batch(size);
         let (w, left) = (b.width, ((b.width - 192.0) / 2.0).floor());
         let (mx, my) = self.client.cursor;
         // MouseHandler: a click within 250 ms of the last one on this screen is a double click.

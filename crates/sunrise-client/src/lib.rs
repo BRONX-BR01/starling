@@ -2,31 +2,19 @@
 // The Android hooks (android.rs) call into the activity through JNI and the C library.
 // No `#![recursion_limit]` or other inner attribute horizon-mixins doesn't know here: the
 // launcher's horizon-mixins then rejects every native mod targeting this crate (#8169).
-<<<<<<< 48ae2be03d6
 #![cfg_attr(not(target_os = "android"), forbid(unsafe_code))]
-=======
-#![forbid(unsafe_code)]
 
 #[cfg(test)]
 mod_platform::__install_engine_test_platform!();
 
->>>>>>> 40574922ba3
 extern crate self as sunrise_client;
 #[cfg(feature = "client")]
 pub use sunrise_client_lib::carrier_store;
 #[cfg(feature = "client")]
 pub use sunrise_client_lib::*;
-<<<<<<< 48ae2be03d6
 #[cfg(target_os = "android")]
 pub mod android;
 // Horizon Android 0.7.8's launcher, before the game (ha_launcher/mod.rs).
-// The parity fixtures' build compiles the lib test's helpers without the tests that use most of them.
-#[cfg_attr(
-    sunrise_parity_fixtures,
-    allow(dead_code, unused_imports, unused_macros)
-)]
-=======
->>>>>>> 40574922ba3
 #[doc(hidden)]
 pub mod entry;
 #[cfg(target_os = "android")]
@@ -41,7 +29,7 @@ pub mod ha_launcher;
 #[cfg(all(not(test), not(feature = "system-allocator")))]
 #[global_allocator]
 static ALLOCATOR: sunrise_threads::GameAllocator = sunrise_threads::GAME_ALLOCATOR;
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
 #[cfg_attr(
     sunrise_parity_fixtures,
     allow(dead_code, unused_imports, unused_macros)
@@ -73,7 +61,7 @@ pub use sunrise_sim::{lan, orb_limits, save};
 #[cfg(all(test, feature = "client"))]
 mod fresh_process;
 #[cfg(any(test, feature = "parity-fixtures"))]
->>>>>>> 40574922ba3
+>>>>>>> theirs
 mod test_game_dir;
 
 // The one way a unit test gets prepared data: `SUNRISE_TEST_RESOURCES`, else the checkout's

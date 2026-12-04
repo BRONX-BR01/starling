@@ -96,11 +96,8 @@ READERS = {
     "sunrise-game-data": ["crates/sunrise-client/assets/sunrise/lang"],
     "sunrise-client-render": [
         "crates/sunrise-client/assets/sunrise/lang", "crates/sunrise-client/assets/sunrise/textures/gui",
-<<<<<<< 48ae2be03d6
         "crates/sunrise-client/assets/touch",
-=======
         "crates/sunrise-core/src/prepared_test_root.rs",
->>>>>>> 40574922ba3
         # Its WGSL validation compiles the shader pack crate's shaders too.
         "crates/sunrise-render-shaderpack/src",
         "tools/light_storage_scenario.txt", "tools/light_storage_witness.txt",
@@ -174,14 +171,9 @@ SCANNED = {"sunrise-game-data": ["crates"]}
 # Literals the scan takes for a walk up to crates/ that are not one (a ".." among path-traversal checks).
 # "machines/.." in a test's sample paths, "mods/" in an instance's file names: no read either.
 NOT_READS = {
-<<<<<<< 48ae2be03d6
     "sunrise-android": {"crates"}, "sunrise-client": {"crates"}, "sunrise-client-lib": {"crates"},
-    "sunrise-parity-fixtures": {"crates"},
-=======
-    "sunrise-client": {"crates"}, "sunrise-client-lib": {"crates"},
     "sunrise-gameplay-common": {"crates"}, "sunrise-sim": {"crates"},
     "sunrise-level": {"crates/sunrise-client-render"},
->>>>>>> 40574922ba3
     "sunrise-mod-package": {"crates"},
     # The retained-SDK test writes a synthetic render.rs into its temporary archive, not this checkout.
     "cargo-sunrise-mod": {"crates/sunrise-mod-render/src/render.rs"},

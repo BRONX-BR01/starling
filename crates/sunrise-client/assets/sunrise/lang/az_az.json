@@ -7,15 +7,7 @@
   "%s settings": "%s seçimləri",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-bit kadr: tünd səmalar və kölgələr zolaqlanmır. Bir az daha çox VRAM. Növbəti başlatmada.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS qapağı (menyularda 30 və ya diqqətsiz), işçilərin yarısı: daha az güc.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense öz işığını saxlayır.",
-  "A DualSense's light changes with the dimension you're in.": "DualSense-in işığı olduğunuz ölçüdən asılı olaraq dəyişir.",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense-in işığı sağlamlığınızı göstərir, yaşıldan kəhrəba vasitəsilə qırmızıya.",
-  "A DualSense's triggers push back on bows and tools.": "DualSense-in tətikləri yaylarda və alətlərdə geri itələyir.",
   "A Sunrise shader pack.": "Sunrise şeyder paketi.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "Sağdakı A təsdiqləyir və tullanır, B geri qayıdır, Switch-də olduğu kimi.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Hərəkətlər",
   "Advanced": "Qabaqcıl",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Ekranınız üçün artıq qurulub. Yalnız HDR səhv görünürsə kalibrləyin.",

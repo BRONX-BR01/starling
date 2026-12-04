@@ -107,7 +107,6 @@ impl crate::game::ClientGame<'_> {
         {
             return Ok(());
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/world/world_session.rs
         // A world plays with the mods it was made with (world_content.rs): another set starts the
         // game again with it; a new world takes the set running now.
         if create.is_none() {
@@ -141,8 +140,12 @@ impl crate::game::ClientGame<'_> {
                     );
                     log::warn!("Sunrise: {folder}: {message}");
                     let saves = std::env::current_dir()?.join("saves");
-                    let title = self.title.get_or_insert_with(|| {
-                        Title::new(saves, &self.options.resources, &self.gui.splashes)
+                    let title = self.client.title.0.get_or_insert_with(|| {
+                        Title::new(
+                            saves,
+                            &self.common.options.resources,
+                            &self.client.gui.splashes,
+                        )
                     });
                     title.mode = sunrise_client::title::Mode::Error {
                         message,
@@ -188,8 +191,12 @@ impl crate::game::ClientGame<'_> {
                 );
                 log::warn!("Sunrise: {folder}: {message}");
                 let saves = std::env::current_dir()?.join("saves");
-                let title = self.title.get_or_insert_with(|| {
-                    Title::new(saves, &self.options.resources, &self.gui.splashes)
+                let title = self.client.title.0.get_or_insert_with(|| {
+                    Title::new(
+                        saves,
+                        &self.common.options.resources,
+                        &self.client.gui.splashes,
+                    )
                 });
                 title.mode = sunrise_client::title::Mode::Error {
                     message,
@@ -198,13 +205,10 @@ impl crate::game::ClientGame<'_> {
                 };
                 return Ok(());
             }
-            self.content_record = Some(folder.to_owned());
+            self.client.content_record = Some(folder.to_owned());
             world_content::remember_running();
         }
-        world_loading::world_data_used();
-=======
         sunrise_gameplay_common::game::world_preload::world_data_used();
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/world/world_session.rs
         if self.defer_world_entry(PendingWorldEntry::Local {
             folder: folder.to_owned(),
             name: name.map(str::to_owned),

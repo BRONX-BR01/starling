@@ -920,11 +920,6 @@ impl Shapes {
 /// - A lower crate's import under one of its own Cargo features: the patch crate is built with the
 ///   game's features, so its mirror reaches the binding the prebuilt crate chose through the
 ///   module's glob, which needs the import public.
-<<<<<<< 48ae2be03d6
-pub(crate) fn widens_import(module: &str, cfg: &[String], value: &syn::ItemUse) -> bool {
-    !test_only(&value.attrs)
-        && if module.split("::").next() == Some("sunrise_client") {
-=======
 pub(crate) fn widens_import(
     layout: SourceLayout,
     module: &str,
@@ -933,7 +928,6 @@ pub(crate) fn widens_import(
 ) -> bool {
     !test_only(&value.attrs)
         && if layout.owns(module) {
->>>>>>> 40574922ba3
             matches!(value.vis, Visibility::Restricted(_))
         } else {
             cfg.iter()
@@ -1466,13 +1460,6 @@ impl Pass {
             }
             // An import `widens_import` names is widened with the game's own items.
             Item::Use(value)
-<<<<<<< 48ae2be03d6
-                if widens_import(module, &self.cfg, value)
-                    && (module.split("::").next() != Some("sunrise_client")
-                        || !use_names(&value.tree)
-                            .iter()
-                            .any(|name| self.game_macros.contains(name))) =>
-=======
                 if widens_import(self.layout, module, &self.cfg, value)
                     && (!self.layout.owns(module)
                         || !use_names(&value.tree).iter().any(|name| {
@@ -1487,7 +1474,6 @@ impl Pass {
                 if include_scope.is_some()
                     && value.trait_.is_none()
                     && !test_only(&value.attrs) =>
->>>>>>> 40574922ba3
             {
                 let path = format!("{module}::{}", owner(&value.self_ty));
                 let outer = self.cfg.len();

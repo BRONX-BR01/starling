@@ -195,7 +195,7 @@ impl Title {
         let (w, h) = (w.ceil(), h.ceil());
         let b = button;
         match &self.mode {
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
             Mode::Main => {
                 let mut buttons = self.main_buttons(w, h);
                 // Starling's account, where the game signs in itself: in the top left corner,
@@ -210,7 +210,7 @@ impl Title {
             }
 =======
             Mode::Main => self.main_buttons(w, h),
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
             Mode::Select { worlds, selected } => {
                 let world = selected.and_then(|i| worlds.get(i));
                 // SelectWorldScreen.updateButtonStatus: primaryActionMessage, canEdit, canRecreate.

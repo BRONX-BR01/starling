@@ -936,7 +936,7 @@ mod tests {
             return;
         }
         let types = MobTypes::load(&root).unwrap();
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
         let data = MobData {
             states: Vec::new(),
             placements: Default::default(),
@@ -964,7 +964,7 @@ mod tests {
         let render_source = ClientMobRender {
             models: &mob_models,
             data: &data,
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
         };
         // Every texture its own rect, so a swapped texture shows.
         let atlas = |name: &str| {

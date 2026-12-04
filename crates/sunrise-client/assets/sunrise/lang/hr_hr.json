@@ -7,15 +7,7 @@
   "%s settings": "Postavke za %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-bitna slika: tamna neba i sjene nemaju pruga. Malo više VRAM-a. Sljedeće pokretanje.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "Ograničenje na 60 FPS (30 u izbornicima ili kad prozor nije u fokusu), upola manje radnika: manja potrošnja energije.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense zadržava svoje vlastito svjetlo.",
-  "A DualSense's light changes with the dimension you're in.": "Svjetlo DualSensea mijenja se s dimenzijom u kojoj se nalazite.",
-  "A DualSense's light shows your health, from green through amber to red.": "Svjetlo DualSensea prikazuje vaše zdravlje, od zelene preko jantarne do crvene.",
-  "A DualSense's triggers push back on bows and tools.": "Okidači DualSensea pružaju otpor na lukovima i alatima.",
   "A Sunrise shader pack.": "Sunrise paket shadera.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, desno, potvrđuje i skače, a B se vraća natrag, kao na Switchu.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Radnje",
   "Advanced": "Napredno",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Već postavljeno za vaš zaslon. Kalibrirajte samo ako HDR izgleda pogrešno.",

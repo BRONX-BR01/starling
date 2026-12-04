@@ -175,35 +175,23 @@ impl Pack {
     /// A text file, decoded as UTF-8 (invalid bytes replaced) without its byte-order mark, with
     /// the chosen option values (`with_chosen`, then `set_values`) in its sources.
     pub fn read_text(&self, path: &str) -> Option<String> {
-<<<<<<< 48ae2be03d6
-        let bytes = self.read(path)?;
-        let text = String::from_utf8_lossy(&bytes);
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let text = self.read_text_as_written(path)?;
         let source = !path.ends_with(".properties")
             && !path.ends_with(".lang")
             && !path.starts_with("lang/");
         if !source || (self.chosen.is_empty() && self.values.is_empty()) {
-            return Some(text.to_owned());
+            return Some(text);
         }
         if self.chosen.is_empty() {
-            return Some(self.values.apply(text));
+            return Some(self.values.apply(&text));
         }
-        let chosen = crate::options::apply(text, &self.chosen);
+        let chosen = crate::options::apply(&text, &self.chosen);
         Some(self.values.apply(&chosen))
     }
 
     /// The option values the player picked (spec 8.1, 8.3), from now on in every source read.
     pub fn set_values(&mut self, values: crate::Values) {
         self.values = values;
-=======
-        let text = self.read_text_as_written(path)?;
-        let source = !path.ends_with(".properties") && !path.ends_with(".lang");
-        Some(if source && !self.chosen.is_empty() {
-            crate::options::apply(&text, &self.chosen)
-        } else {
-            text
-        })
->>>>>>> 40574922ba3
     }
 
     /// [`Pack::read_text`] without the chosen option values: the file as the pack wrote it.

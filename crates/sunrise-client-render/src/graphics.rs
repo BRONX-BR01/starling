@@ -912,7 +912,7 @@ pub struct Graphics {
     /// not `shaderPack`, which versions before the clean-room rewrite saved and which stays
     /// ignored.
     pub shader_pack: String,
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
     /// The picked `shaders/` pack's profile (`profile.<name>`): empty for
     /// `SUNRISE_SHADER_PROFILE`'s, `default` for the pack's own defaults.
     pub shader_profile: String,
@@ -966,7 +966,7 @@ impl Graphics {
             mode => _ = self.iris_compat.insert(name.to_owned(), mode),
         }
     }
->>>>>>> 40574922ba3
+>>>>>>> theirs
 }
 impl Default for Graphics {
     fn default() -> Self {
@@ -1029,11 +1029,11 @@ impl Default for Graphics {
             submit_thread: true,
             shader_pack_guard: true,
             shader_pack: String::new(),
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             shader_profile: String::new(),
 =======
             iris_compat: std::collections::BTreeMap::new(),
->>>>>>> 40574922ba3
+>>>>>>> theirs
         }
     }
 }
@@ -1290,7 +1290,7 @@ impl Graphics {
                 "shaderPackGuard" => g.shader_pack_guard = flag(g.shader_pack_guard),
                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
                 "pickedShaderPack" => g.shader_pack = value.to_owned(),
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
                 // Starling's pick before it took this page's key (`off`: none).
                 "shaders" if g.shader_pack.is_empty() && value != "off" => {
                     g.shader_pack = value.to_owned()
@@ -1309,7 +1309,7 @@ impl Graphics {
                         g.set_iris_compat(name, mode);
                     }
                 }
->>>>>>> 40574922ba3
+>>>>>>> theirs
                 // Keys older versions saved that no setting or store reads: dropped on the next save.
                 "level" | "shaderPack" | "hdrKey" | "cullLeaves" | "translucentBatching" => {}
                 key => g.unclaimed.push((key.to_owned(), value.to_owned())),
@@ -1405,7 +1405,7 @@ impl Graphics {
         if let Some(driver) = &self.hdr_failed_start {
             text += &format!("hdrFailedStart:{driver}\n");
         }
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         if self.mali_fast_terrain {
             text += "maliFastTerrain:true\n";
         }
@@ -1417,7 +1417,7 @@ impl Graphics {
 =======
         for (name, mode) in &self.iris_compat {
             text += &format!("shaderPackIrisCompat:{}:{name}\n", mode.key());
->>>>>>> 40574922ba3
+>>>>>>> theirs
         }
         text += &self.blue_map.serialize();
         text
@@ -1808,7 +1808,7 @@ mod tests {
             submit_thread: false,
             shader_pack_guard: false,
             shader_pack: "Golden Hour".into(),
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
             shader_profile: "LOW".into(),
 =======
             iris_compat: [
@@ -1816,7 +1816,7 @@ mod tests {
                 ("Dawn: v2.zip".to_owned(), IrisCompat::On),
             ]
             .into(),
->>>>>>> 40574922ba3
+>>>>>>> theirs
         };
         assert_eq!(Graphics::parse(&g.serialize()), g);
         // A legacy marker's hold, which names no driver, round-trips too; none writes no line.

@@ -7,15 +7,7 @@
   "%s settings": "%s-ის პარამეტრები",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-ბიტიანი კადრი: ბნელი ცა და ჩრდილები ზოლებად არ იშლება. ცოტა მეტი VRAM. შემდეგი გაშვება.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS ქუდი (30 მენიუში ან არაფოკუსირებული), მუშების ნახევარი: ნაკლები ენერგია.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense ინარჩუნებს საკუთარ განათებას.",
-  "A DualSense's light changes with the dimension you're in.": "DualSense-ის განათება იცვლება იმ განზომილების მიხედვით, რომელშიც იმყოფებით.",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense-ის განათება თქვენს ჯანმრთელობას აჩვენებს, მწვანიდან ქარვისფერის გავლით წითლამდე.",
-  "A DualSense's triggers push back on bows and tools.": "DualSense-ის ტრიგერები წინააღმდეგობას უწევენ მშვილდებსა და ხელსაწყოებს.",
   "A Sunrise shader pack.": "Sunrise-ის შეიდერების პაკეტი.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A, მარჯვნივ, ადასტურებს და ხტება, B კი უკან ბრუნდება, როგორც Switch-ზე.",
-=======
->>>>>>> 40574922ba3
   "Actions": "მოქმედებები",
   "Advanced": "გაფართოებული",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "უკვე დაყენებულია თქვენი ეკრანისთვის. დაკალიბრება მხოლოდ იმ შემთხვევაში, თუ HDR არასწორად გამოიყურება.",

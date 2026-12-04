@@ -1028,17 +1028,11 @@ impl TagKind {
 
 use sunrise_gameplay_common::game::game_mode_common::GameModeCommonGameExt1 as _;
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/names.rs
-#[cfg(test)]
-#[path = "tests/name_tag_tests.rs"]
-mod name_tag_tests;
+use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
 #[path = "names/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
-=======
-use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/names.rs
 
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
 

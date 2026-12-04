@@ -22,10 +22,12 @@ pub const HELP: &[&str] = &[
     "settled-terrain [on|off]       less work for whole sections without RGSS, on Adreno's Vulkan (A/B checks); replies the mode",
 ];
 
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/render_control.rs
-impl Game<'_> {
-    pub(super) fn settled_terrain_command(&mut self, words: &[&str]) -> Result<Option<Value>> {
-        let r = self.renderer.as_mut().ok_or("no renderer")?;
+impl ClientGame<'_> {
+    pub(in crate::game::client_side) fn settled_terrain_command(
+        &mut self,
+        words: &[&str],
+    ) -> Result<Option<Value>> {
+        let r = self.client.renderer.0.as_mut().ok_or("no renderer")?;
         match words.get(1).copied() {
             None => {}
             Some("on") => r.set_settled_terrain(true)?,
@@ -37,16 +39,15 @@ impl Game<'_> {
                 "single_pass_active": r.settled_single_active }),
         ))
     }
-=======
-impl ClientGame<'_> {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/render_control.rs
     /// Parse `name[k=v,...]` into a registry state (defaults for missing properties).
     fn parse_state(&self, text: &str) -> Result<BlockStateId> {
         parse_state(self.common.pack.assets.registry, text)
     }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/render_control.rs
-    pub(super) fn sky_order_command(&mut self, words: &[&str]) -> Result<Option<Value>> {
-        let r = self.renderer.as_mut().ok_or("no renderer")?;
+    pub(in crate::game::client_side) fn sky_order_command(
+        &mut self,
+        words: &[&str],
+    ) -> Result<Option<Value>> {
+        let r = self.client.renderer.0.as_mut().ok_or("no renderer")?;
         match words.get(1).copied() {
             None => {}
             Some("early") => r.set_late_sky(false)?,
@@ -55,13 +56,10 @@ impl ClientGame<'_> {
         }
         Ok(Some(json!({ "ok": true, "late": r.late_sky_on() })))
     }
-    pub(super) fn render_command(&mut self, words: &[&str]) -> Result<Option<Value>> {
-=======
     pub(in crate::game::client_side) fn render_command(
         &mut self,
         words: &[&str],
     ) -> Result<Option<Value>> {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/render_control.rs
         let int = |i: usize| -> Result<i32> {
             Ok(words
                 .get(i)

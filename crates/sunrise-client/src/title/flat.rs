@@ -25,7 +25,7 @@ const HEADER: f32 = 14.0;
 const LAYER_ROW: f32 = 20.0;
 const PRESET_ROW: f32 = 24.0;
 
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FlatLayer {
     /// A block id such as `minecraft:dirt`.
@@ -227,7 +227,7 @@ fn namespaced(id: &str) -> String {
 }
 =======
 pub use sunrise_sim::world_options::{FlatLayer, FlatSettings};
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Page {

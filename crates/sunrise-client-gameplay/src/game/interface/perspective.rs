@@ -12,23 +12,15 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/perspective.rs
-use sunrise_client::{
-    camera::{CameraEntity, LivingCamera},
-    collisions::SceneCollisions,
-};
-// Starling: open to the crate, as native mods made for Sunrise import it from here
-// (`use super::perspective::CameraType`).
-pub(crate) use sunrise_client::camera::CameraType;
-use sunrise_client::{
-=======
 use sunrise_client::{hud::HudBatch, mobs::render::FrameDraw, mouse::Rotation};
 use sunrise_core::geometry::Vec3;
 use sunrise_gameplay_common::game::collider_rays::{ClipData, ColliderRays};
-use sunrise_level::camera_math::{CameraEntity, CameraType, LivingCamera};
+use sunrise_level::camera_math::{CameraEntity, LivingCamera};
+// Starling: open to the crate, as native mods made for Sunrise import it from here
+// (`use super::perspective::CameraType`).
+pub(crate) use sunrise_level::camera_math::CameraType;
 use sunrise_level::collisions::SceneCollisions;
 use sunrise_sim::{
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/perspective.rs
     entities::nameplate::NameplateDistances,
     mobs::{Anim, Brain, Mob, MobType},
     pose::Pose,
@@ -60,16 +52,12 @@ pub(in crate::game::client_side) fn body_visible(
     !sunrise_game_data::scoreboard::invisible_to(team, team, false, invisible)
 }
 /// The player's model type for each resources root it was asked for.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/perspective.rs
-static PLAYER_TYPES: Mutex<Vec<(PathBuf, Option<Arc<MobType>>)>> = Mutex::new(Vec::new());
+pub(in crate::game) static PLAYER_TYPES: Mutex<Vec<(PathBuf, Option<Arc<MobType>>)>> =
+    Mutex::new(Vec::new());
 #[path = "perspective/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
-=======
-pub(in crate::game) static PLAYER_TYPES: Mutex<Vec<(PathBuf, Option<Arc<MobType>>)>> =
-    Mutex::new(Vec::new());
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/perspective.rs
 
 /// The player's model type (`PlayerModel` with the default skin), read once
 /// per resources root: `entity-models.json` doesn't change while the game
@@ -1080,13 +1068,12 @@ impl crate::game::ClientGame<'_> {
         size: f32,
         offset_y: f32,
     ) {
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/perspective.rs
         let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
         // On a touch screen there is no cursor to follow (the touch inventory parks it out of
         // the window): the player looks ahead, turned as far as a finger dragged it.
         let (cursor, spin) = match self.player_spin() {
             Some(spin) => ((cx, cy), spin),
-            None => (self.cursor, 0.0),
+            None => (self.client.cursor, 0.0),
         };
         self.player_preview(batch, [x0, y0, x1, y1], size, offset_y, cursor, spin);
     }
@@ -1094,10 +1081,10 @@ impl crate::game::ClientGame<'_> {
     /// may come before the world's mob data). `in_world`: as the player is now, with what they
     /// wear and hold; the title screen's has no world to bring any of it from.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn mob_preview(
+    pub(in crate::game::client_side) fn mob_preview(
         &self,
         m: &Mob,
-        data: &sunrise_client::mobs::MobData,
+        data: &sunrise_client::mobs_render::ClientMobData,
         batch: &mut HudBatch,
         [x0, y0, x1, y1]: [f32; 4],
         size: f32,
@@ -1108,42 +1095,23 @@ impl crate::game::ClientGame<'_> {
     ) {
         if in_world
             && self
+                .common
                 .player
                 .as_ref()
                 .is_some_and(|p| p.health.dead_or_dying())
-=======
-        let Some(m) = self.client.player_model.as_ref() else {
-            return;
-        };
-        if self
-            .common
-            .player
-            .as_ref()
-            .is_some_and(|p| p.health.dead_or_dying())
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/perspective.rs
         {
             return;
         }
         let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/perspective.rs
         let x_angle = ((cx - cursor.0) / 40.0).atan();
         let y_angle = ((cy - cursor.1) / 40.0).atan();
-=======
-        let x_angle = ((cx - self.client.cursor.0) / 40.0).atan();
-        let y_angle = ((cy - self.client.cursor.1) / 40.0).atan();
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/perspective.rs
         let mut m = m.clone();
         // `extractEntityInInventory` divides the size by the entity's scale: the
         // preview is the same size whatever the player's scale.
         m.extra.model_scale = 0.0;
         // The render state: still, facing out, the head toward the cursor.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/perspective.rs
-        m.previous = m.position;
-        m.body_yaw = 180.0 + x_angle * 20.0 + spin;
-=======
         m.previous = m.core.position;
-        m.body_yaw = 180.0 + x_angle * 20.0;
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/perspective.rs
+        m.body_yaw = 180.0 + x_angle * 20.0 + spin;
         m.previous_body_yaw = m.body_yaw;
         m.head_yaw = m.body_yaw + x_angle * 20.0;
         m.previous_head_yaw = m.head_yaw;
@@ -1200,14 +1168,10 @@ impl crate::game::ClientGame<'_> {
                 );
             }
         });
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/perspective.rs
-        let chest = self.armor[1]
+        let chest = self.common.armor[1]
             .as_ref()
             .filter(|_| in_world)
             .map(|s| &*s.item);
-=======
-        let chest = self.common.armor[1].as_ref().map(|s| &*s.item);
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/perspective.rs
         let invisible = self.own_invisible();
         let name = self.own_profile_name();
         if !invisible && !hidden.contains(mod_api::StockLayer::Cape) {
@@ -1478,19 +1442,6 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         // CapeLayer.hasLayer: the worn stack's own `equippable` asset.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/perspective.rs
-        let equippable = chest.and_then(|chest| {
-            let items = self.res.items();
-            match m
-                .extra
-                .slot_stack(sunrise_items::equipment::CHEST)
-                .filter(|s| chest == &*s.item)
-            {
-                Some(s) => sunrise_client::item_sync::equippable(s, items),
-                None => sunrise_client::item_sync::item_equippable(chest, items),
-            }
-        });
-=======
         let items = self.common.res.items();
         let equippable = match m
             .extra
@@ -1500,7 +1451,6 @@ impl crate::game::ClientGame<'_> {
             Some(s) => sunrise_sim::item_sync::equippable(s, items),
             None => chest.and_then(|item| sunrise_sim::item_sync::item_equippable(item, items)),
         };
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/perspective.rs
         let layers = equippable
             .filter(|e| e.slot == "chest")
             .and_then(|e| e.asset_id)
@@ -2383,31 +2333,10 @@ pub(in crate::game) mod preview_tests {
             false,
         )];
         let atlas = |_: &str| Some([0.0, 0.0, 0.25, 0.25]);
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/perspective.rs
-        let data = sunrise_client::mobs::MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            villager_hats: Default::default(),
-            frame_models: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            armor_atlases: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            resolved: Default::default(),
-=======
         let data = sunrise_client::mobs_render::ClientMobData::default();
         let source = sunrise_client::mobs_render::ClientMobRender {
             models: &models,
             data: &data,
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/perspective.rs
         };
         let draw = |body: bool| {
             let mut out = Vec::new();

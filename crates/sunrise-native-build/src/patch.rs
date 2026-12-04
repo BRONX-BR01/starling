@@ -513,16 +513,10 @@ pub fn prepare_with<'a>(
         Some(recorded) => recorded.clone(),
         // A check only types the mods against the SDK, so an SDK that predates the lower
         // crates' records takes the pinned compiler's cfg for each of them, as `build` does
-<<<<<<< 48ae2be03d6
         // through the SDK's own tool. Starling's Android store (a `target`) plans against that
         // target's printed cfg the same way: its SDK identity carries no records.
         None if check_only || target.is_some() => {
-            let atoms = printed_cfg(rust, sdk, target)?;
-=======
-        // through the SDK's own tool.
-        None if check_only => {
-            let atoms = printed_cfg(rust, sdk.legacy_game_features()?)?;
->>>>>>> 40574922ba3
+            let atoms = printed_cfg(rust, sdk.legacy_game_features()?, target)?;
             index
                 .crates
                 .keys()
@@ -656,44 +650,6 @@ pub fn prepare_with<'a>(
             )?;
             write(package.join("src/lib.rs"), lib)?;
         }
-<<<<<<< 48ae2be03d6
-        let mut manifest = toml::Table::new();
-        manifest.insert(
-            "mod".into(),
-            toml::Value::Table(toml::Table::from_iter([
-                ("id".into(), bundle.manifest.id.clone().into()),
-                ("version".into(), bundle.manifest.version.to_string().into()),
-            ])),
-        );
-        manifest.insert(
-            "compatibility".into(),
-            toml::Value::Table(toml::Table::from_iter([(
-                "horizon_revision".into(),
-                sdk.commit().to_owned().into(),
-            )])),
-        );
-        manifest.insert(
-            "injection".into(),
-            toml::Value::try_from(&rows).map_err(|e| e.to_string())?,
-        );
-        write(
-            dir.join("horizon-mixin.toml"),
-            &toml::to_string(&manifest).map_err(|e| e.to_string())?,
-        )?;
-    }
-    let copied = started.elapsed();
-    // With no rows (only modules or bridges), the crate compiles as generated.
-    let patched = if let Some(tool) = &tool {
-        let patched = out.join("patch-applied");
-        // The tool refuses an output folder that exists on macOS and Windows.
-        remove_previous_output(&patched)?;
-        // The tool plans against what the patch library compiles: this computer's cfg set under the
-        // flags it is compiled with (the prebuilt game's target is this computer's,
-        // `check_identity`), and the features the game was built with.
-        let mut cmd = super::apply(rust, tool, &workspace, &mods, &patched);
-        for option in printed_cfg(rust, sdk, target)? {
-            cmd.arg("--cfg").arg(option);
-=======
         let source = if has_rows {
             let applying = std::time::Instant::now();
             let tool = tool.as_ref().expect("rows have an apply tool");
@@ -707,7 +663,7 @@ pub fn prepare_with<'a>(
                 .get(name)
                 .map_or("sunrise_client", String::as_str);
             let mut cmd = super::apply(rust, tool, &workspace, &mods, &output);
-            for option in printed_cfg(rust, sdk.patch_features(owner)?)? {
+            for option in printed_cfg(rust, sdk.patch_features(owner)?, target)? {
                 cmd.arg("--cfg").arg(option);
             }
             cmd.arg("--features-of").arg(name);
@@ -719,7 +675,6 @@ pub fn prepare_with<'a>(
         };
         for name in group {
             fs::rename(source.join(name), patched.join(name)).map_err(|e| e.to_string())?;
->>>>>>> 40574922ba3
         }
     }
     let applied = started.elapsed();
@@ -803,30 +758,22 @@ fn game_cfg(cmd: &mut std::process::Command, features: &[String]) {
     }
 }
 
-<<<<<<< 48ae2be03d6
 /// The pinned compiler's `--print cfg` for the SDK's target under the game's features. Starling:
 /// `target` in place of the toolchain's, for the Android store's builds planned on a computer for
 /// the phone (`prepare_with`).
 fn printed_cfg(
     rust: &dyn Toolchain,
-    sdk: &Identity,
+    features: &[String],
     target: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let mut print = super::prebuilt::rustc_with(rust, &[], "2024");
-    game_cfg(&mut print, sdk);
+    game_cfg(&mut print, features);
     print.args([
         "--print",
         "cfg",
         "--target",
         target.unwrap_or(rust.target()),
     ]);
-=======
-/// The pinned compiler's `--print cfg` for the SDK's target under the game's features.
-fn printed_cfg(rust: &dyn Toolchain, features: &[String]) -> Result<Vec<String>, String> {
-    let mut print = super::prebuilt::rustc_with(rust, &[], "2024");
-    game_cfg(&mut print, features);
-    print.args(["--print", "cfg", "--target", rust.target()]);
->>>>>>> 40574922ba3
     let printed = print.output().map_err(|e| e.to_string())?;
     if !printed.status.success() {
         return Err(String::from_utf8_lossy(&printed.stderr).into_owned());
@@ -883,11 +830,7 @@ mod refusal_tests {
         .unwrap();
         let sdk = crate::prebuilt::identity(dir.path()).unwrap();
         assert!(sdk.lower_crate_cfg().is_none());
-<<<<<<< 48ae2be03d6
-        let printed = super::printed_cfg(&rust, &sdk, None).unwrap();
-=======
-        let printed = super::printed_cfg(&rust, sdk.legacy_game_features().unwrap()).unwrap();
->>>>>>> 40574922ba3
+        let printed = super::printed_cfg(&rust, sdk.legacy_game_features().unwrap(), None).unwrap();
         assert!(
             printed.contains(&"feature=\"audio\"".to_owned()),
             "{printed:?}"

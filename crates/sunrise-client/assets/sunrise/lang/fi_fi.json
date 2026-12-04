@@ -7,15 +7,7 @@
   "%s settings": "%s: asetukset",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-bittinen kehys: tummat taivaat ja varjot eivät raidallistu. Hieman enemmän VRAM-muistia. Seuraavalla käynnistyksellä.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS cap (30 valikoissa tai tarkentamattomina), puolet työntekijöistä: vähemmän tehoa.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense pitää oman valonsa.",
-  "A DualSense's light changes with the dimension you're in.": "DualSensen valo muuttuu sen mukaan, missä ulottuvuudessa olet.",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSensen valo näyttää terveytesi vihreästä keltaisen kautta punaiseen.",
-  "A DualSense's triggers push back on bows and tools.": "DualSensen liipaisimet työntävät vastaan jousissa ja työkaluissa.",
   "A Sunrise shader pack.": "Sunrise-varjostinpaketti.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A oikealla vahvistaa ja hyppää, ja B menee takaisin, kuten Switchillä.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Toiminnot",
   "Advanced": "Edistynyt",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Näyttöäsi varten on jo määritetty. Kalibroi vain, jos HDR näyttää väärältä.",

@@ -7,15 +7,7 @@
   "%s settings": "%s туруорууллара",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-бит кадр: хараҥа халлаан уонна күлүктэр балаһа-балаһа буолбаттар. VRAM аҕыйах эбиллэр. Салгыы саҕалааһын.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS кээмэйэ (менюларга 30 эбэтэр фокустамматах), үлэһиттэртэн аҥара: күүһэ аҕыйах.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense бэйэтин сырдыгын хаалларар.",
-  "A DualSense's light changes with the dimension you're in.": "DualSense сырдыга эн баар кээмэйиҥинэн уларыйар.",
-  "A DualSense's light shows your health, from green through amber to red.": "DualSense сырдыга доруобуйаҕын көрдөрөр, от күөҕэттэн араҕас нөҥүө кыһылга диэри.",
-  "A DualSense's triggers push back on bows and tools.": "DualSense триггердэрэ ыйааҕа уонна туттарга төттөрү анньаллар.",
   "A Sunrise shader pack.": "Sunrise шейдер пакета.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "А, уҥа өттүгэр, бигэргэтэр уонна ыстаҥардыыр, В төннөр, Switch курдук.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Дьайыылар",
   "Advanced": "Үрдүк таһымнаах",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Дисплейгар бэлэмнэммит. HDR сыыһа көстөр түгэнигэр эрэ калибровкалаа.",

@@ -43,13 +43,9 @@ sunrise-server-profiles-http = { path = "../sunrise-server-profiles-http" }
 # The JDK's clock, for the LAN host's random seed and the probes.
 sunrise-java-properties = { path = "../sunrise-java-properties" }
 # Shader packs: reading them and turning their GLSL into naga modules.
-<<<<<<< 48ae2be03d6
-sunrise-shaders = { path = "../sunrise-shaders" }
+# Sunrise's own shader packs: the format, the stages and the check (docs/shaders.md).
 # Sunrise's own shader packs: the format, the stages and the check (docs/shaders.md).
 sunrise-shader-api = { path = "../sunrise-shader-api" }
-=======
-# Sunrise's own shader packs: the format, the stages and the check (docs/shaders.md).
->>>>>>> 40574922ba3
 # Play with Friends: invite codes and their tunnel; the `friends` feature.
 # The narrator (GameNarrator): text-to-speech of chat, system messages and screens.
 sunrise-narrator = { path = "../sunrise-narrator", optional = true }
@@ -76,15 +72,9 @@ toml = "1.1"
 # not a dev-dependency's, so builds, tests and examples share one build of naga, wgpu and this crate.
 indexmap = { version = "2", optional = true }
 log = "0.4"
-<<<<<<< 48ae2be03d6
 regex = "1"
-chrono = { version = "0.4.42", default-features = false, features = ["clock", "std"] }
-flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs", "runtime_detection"] }
-sunrise-theme = { path = "../sunrise-theme" }
-=======
 chrono = { version = "0.4.42", default-features = false, features = ["clock", "std"], optional = true }
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs", "runtime_detection"], optional = true }
->>>>>>> 40574922ba3
 # Machine and process probes for benchmark and dedicated-server performance reports.
 sunrise-system = { path = "../sunrise-system" }
 # Opt-in data collection: the game keeps, the launcher sends (docs/telemetry.md). The
@@ -178,13 +168,13 @@ audio = ["client", "sunrise-client-gameplay/audio"]
 sunrise-extras = ["client", "friends", "sunrise-client-gameplay/sunrise-extras"]
 # Play with Friends: sharing a world behind an invite code (game/friends.rs). Joining one is
 # sunrise-friends' `game` side, which sunrise-official registers (`sunrise_hooks::tunnel`).
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
 # Starling: and its `game` side, which Android registers itself (android.rs): no sunrise-official
 # there, and without it the title screen's Friends icon was grey (0.9.0).
 friends = ["dep:sunrise-friends", "sunrise-friends/game"]
 =======
 friends = ["sunrise-client-gameplay?/friends"]
->>>>>>> 40574922ba3
+>>>>>>> theirs
 # Records the call sites of mob random draws (`mob_ai_probe` traces).
 rng-trace = ["sunrise-core/rng-trace", "sunrise-client-gameplay?/rng-trace", "sunrise-client-lib?/rng-trace"]
 # Counts draws from the level-wide random source per tick phase (`level_random.draws`).

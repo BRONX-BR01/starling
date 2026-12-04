@@ -7,15 +7,7 @@
   "%s settings": "Nastavenia %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-bitový obraz: tmavá obloha a tiene nevytvárajú pruhy. O niečo viac VRAM. Ďalší štart.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "Obmedzenie 60 FPS (30 v menu alebo nezaostrené), polovica pracovníkov: menej energie.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense si necháva svoje vlastné svetlo.",
-  "A DualSense's light changes with the dimension you're in.": "Svetlo DualSense sa mení podľa rozmeru, v ktorom si.",
-  "A DualSense's light shows your health, from green through amber to red.": "Svetlo DualSense zobrazuje tvoje zdravie, zo zelenej cez jantárovú po červenú.",
-  "A DualSense's triggers push back on bows and tools.": "Spúšte DualSense kladú odpor pri lukoch a nástrojoch.",
   "A Sunrise shader pack.": "Balík shaderov Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A vpravo potvrdzuje a skáče a B ide späť, ako na Switchi.",
-=======
->>>>>>> 40574922ba3
   "Actions": "Akcie",
   "Advanced": "Pokročilé",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "Už je nastavený pre váš displej. Kalibrujte iba vtedy, ak HDR vyzerá nesprávne.",

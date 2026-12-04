@@ -2,11 +2,7 @@
 //! field through the same sinks the keyboard and `sunrise-ctl type` use.
 //! The window only asks the OS for an input method while such a field has
 //! focus, so movement keys keep arriving as plain key events.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/ime.rs
-use super::{Game, Screen, books::BookScreen, screen_build::ObservedScreen};
-=======
-use super::{Screen, screen_build::ObservedScreen};
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/ime.rs
+use super::{Screen, books::BookScreen, screen_build::ObservedScreen};
 use sunrise_client::{
     hud::HudBatch,
     preedit::{self, PreeditEvent},
@@ -87,14 +83,12 @@ impl crate::game::ClientGame<'_> {
         {
             return title.has_text_field_focused();
         }
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/ime.rs
-        if self.sign_edit.is_some() || matches!(self.book, Some(BookScreen::Edit { .. })) {
+        if self.client.sign_edit.is_some()
+            || matches!(self.client.book, Some(BookScreen::Edit { .. }))
+        {
             return true;
         }
-        let focused = match self.screen {
-=======
-        match self.client.screen {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/ime.rs
+        let focused = match self.client.screen {
             Screen::Chat | Screen::CommandBlock | Screen::Social => true,
             Screen::DebugOptions => self
                 .client
@@ -169,16 +163,12 @@ impl crate::game::ClientGame<'_> {
 
     /// Allow the input method only while a text box has focus, and reset
     /// composition whenever the focused text box itself changes.
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/ime.rs
-    pub(super) fn sync_ime(&mut self) {
+    pub fn sync_ime(&mut self) {
         // On Android asking for the input method shows the keyboard: there a tap on the field
         // decides (touch.rs), not its focus.
         if cfg!(target_os = "android") {
             return;
         }
-=======
-    pub fn sync_ime(&mut self) {
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/ime.rs
         let focus = self.ime_focus_identity();
         let want = focus.is_some();
         if focus != self.client.screen_state.0.ime_focus {
@@ -292,14 +282,9 @@ impl crate::game::ClientGame<'_> {
     /// With the frame's GUI built: draw the composition over it and move the
     /// input method's candidate window to the caret
     /// (`TextInputManager.setTextInputArea`, in window pixels).
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/game/interface/ime.rs
-    pub(super) fn flush_ime(&mut self, hud: &mut HudBatch) {
-        self.touch_text_field(preedit::take_focused_field());
-        preedit::draw_overlay(hud, &self.gui.atlas);
-=======
     pub(in crate::game::client_side) fn flush_ime(&mut self, hud: &mut HudBatch) {
+        self.touch_text_field(preedit::take_focused_field());
         preedit::draw_overlay(hud, &self.client.gui.atlas);
->>>>>>> 40574922ba3:crates/sunrise-client-gameplay/src/game/interface/ime.rs
         let Some([x0, y0, x1, y1]) = preedit::take_text_input_area() else {
             return;
         };

@@ -1077,7 +1077,7 @@ fn resolve_dispatch_transients(
     }
 }
 
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
 /// Validate a transient target sampler binding against its descriptor during draw recording.
 pub fn validate_transient_color_binding(
     desc: &RenderTargetDescriptor,
@@ -1097,7 +1097,7 @@ pub fn validate_transient_depth_binding(desc: &RenderTargetDescriptor, filterabl
 }
 
 =======
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 #[cfg(test)]
 mod tests {
     use super::*;

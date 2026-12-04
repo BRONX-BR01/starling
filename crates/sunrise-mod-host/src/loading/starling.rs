@@ -87,7 +87,10 @@ pub fn load_code(
         order
             .order
             .iter()
-            .filter(|&&i| code_ids.contains(manifests[i].id.as_str()))
+            .filter(|&&i| {
+                let manifest = manifests[i];
+                code_ids.contains(manifest.id.as_str()) && super::record_in_level_mods(manifest)
+            })
             .map(|&i| sunrise_client::save::level_mods::ModRecord {
                 id: manifests[i].id.clone(),
                 version: manifests[i].version.to_string(),

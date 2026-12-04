@@ -7,14 +7,11 @@ mod hurt;
 mod hurt_tests;
 mod integrate;
 mod player_init;
-<<<<<<< 48ae2be03d6:crates/sunrise-client/src/motion.rs
 #[path = "motion/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
-=======
 mod pose_update;
->>>>>>> 40574922ba3:crates/sunrise-sim/src/motion.rs
 use crate::{
     Result, assets::Assets, collisions::SceneCollisions, living_attributes::attribute_error,
     mobs::LivingLend, world::World,

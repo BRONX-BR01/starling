@@ -56,7 +56,7 @@ sunrise-client-render	lib	gfx::readback::tests::a_float_frame_finishes_on_8_bits
 sunrise-client-render	lib	gfx::readback::tests::a_float_frame_reaches_an_8_bit_swapchain	crates/sunrise-client-render/src/gfx/readback.rs:382	slow
 sunrise-client-render	lib	gfx::readback::tests::frames_draw_straight_to_a_readable_surface	crates/sunrise-client-render/src/gfx/readback.rs:297	slow
 sunrise-client-render	lib	gfx::readback::tests::screenshot_of_a_surface_without_copy_src	crates/sunrise-client-render/src/gfx/readback.rs:242	slow
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
 sunrise-client-render	lib	gfx::screenshot_readback::tests::a_background_save_writes_the_png_off_the_render_thread	crates/sunrise-client-render/src/gfx/screenshot_readback.rs:150	slow
 sunrise-client-render	lib	gfx::sunrise_fan::tests::angular_sector_matches_all_triangle_search	crates/sunrise-client-render/src/gfx/sunrise_fan.rs:185	slow
 sunrise-client-render	lib	gfx::tests::fading_sections_go_to_the_cpu_and_come_back	crates/sunrise-client-render/src/gfx.rs:14019	slow
@@ -199,4 +199,4 @@ sunrise-world	test:it	biome_direct_lists::inline_multi_noise_biome_list_has_no_s
 sunrise-world	test:it	block_collision_scan::passing_missing_chunks_and_empty_sections_changes_nothing	crates/sunrise-world/tests/it/block_collision_scan.rs:443	slow
 sunrise-world	test:it	state_provider_bounds::bound_recursive_providers_and_registry_lists_before_sampling	crates/sunrise-world/tests/it/state_provider_bounds.rs:14	slow
 sunrise-world	test:it	weighted_provider::branching_provider_decoders_share_a_total_node_budget	crates/sunrise-world/tests/it/weighted_provider.rs:18	slow
->>>>>>> 40574922ba3
+>>>>>>> theirs

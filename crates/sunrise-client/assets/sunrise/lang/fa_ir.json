@@ -7,15 +7,7 @@
   "%s settings": "تنظیمات %s",
   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "قاب 16 بیتی: آسمان و سایه‌های تیره نواری نمی‌شوند. کمی VRAM بیشتر. در شروع بعدی.",
   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "کلاهک 60 FPS (30 در منو یا بدون تمرکز)، نیمی از کارگران: توان کمتر.",
-<<<<<<< 48ae2be03d6
-  "A DualSense keeps its own light.": "DualSense چراغ خودش را نگه می‌دارد.",
-  "A DualSense's light changes with the dimension you're in.": "چراغ DualSense با بعدی که در آن هستید تغییر می‌کند.",
-  "A DualSense's light shows your health, from green through amber to red.": "چراغ DualSense سلامتی شما را از سبز به کهربایی تا قرمز نشان می‌دهد.",
-  "A DualSense's triggers push back on bows and tools.": "ماشه‌های DualSense روی کمان‌ها و ابزارها مقاومت می‌کنند.",
   "A Sunrise shader pack.": "یک بسته شیدر Sunrise.",
-  "A, on the right, confirms and jumps and B goes back, as on a Switch.": "A در سمت راست تأیید و پرش می‌کند و B برمی‌گردد، مانند Switch.",
-=======
->>>>>>> 40574922ba3
   "Actions": "کنش‌ها",
   "Advanced": "پیشرفته",
   "Already set up for your display. Only calibrate if HDR looks wrong.": "قبلاً برای نمایشگر شما تنظیم شده است. فقط در صورتی کالیبره کنید که HDR اشتباه به نظر برسد.",

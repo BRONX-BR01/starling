@@ -363,7 +363,7 @@ impl OptionsUi {
                 tooltip = Some((lines, [wd.x, wd.y, wd.w, wd.h], positioner, is_focused));
             }
             match &wd.kind {
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
                 WKind::Button {
                     label,
                     active,
@@ -424,7 +424,7 @@ impl OptionsUi {
                         pointer_over,
                         is_focused,
                     );
->>>>>>> 40574922ba3
+>>>>>>> theirs
                     crate::widgets::last_narratable(|n| {
                         narrate_widget(n, s, wd, hover, list_key, framebuffer);
                     });
@@ -608,7 +608,6 @@ impl OptionsUi {
                 self.settings_search = search;
             }
         }
-<<<<<<< 48ae2be03d6
         if self.page() == Page::Skin && self.skin_page && self.profile_name.is_none() {
             let mut name = self.skin.name.clone();
             if name.y >= top && name.y + name.height <= bottom {
@@ -644,9 +643,6 @@ impl OptionsUi {
                 rgba: pixels,
             });
         }
-        FrameDraw::Tooltip(tooltip, tooltip_rect)
-=======
         FrameDraw::Tooltip(tooltip.map(|(lines, rect, pos, _)| (lines, rect, pos)))
->>>>>>> 40574922ba3
     }
 }

@@ -66,7 +66,7 @@ pub(super) fn overlay_format(
 }
 
 /// Whether Sunrise's tone curve (`Hdr::tonemap`) runs on this frame: on the layered frame's
-<<<<<<< 48ae2be03d6
+<<<<<<< HEAD
 /// world, unless a 0.2 pack's `[tonemap]` already mapped it. One tone mapping, never two.
 pub(super) fn sunrise_tone_curve(layered: bool, world: bool, pack_tonemap: bool) -> bool {
     layered && world && !pack_tonemap
@@ -82,5 +82,5 @@ pub(super) fn sunrise_tone_curve(layered: bool, world: bool, pack_tonemap: bool)
 /// them). Only a pack served Sunrise's HDR with `sunrise.hdr.tonemap = pack` does.
 pub(super) fn pack_owns_tone_curve(drawn: Option<Option<sunrise_shaders::Tonemap>>) -> bool {
     drawn == Some(Some(sunrise_shaders::Tonemap::Pack))
->>>>>>> 40574922ba3
+>>>>>>> sunrise/main
 }

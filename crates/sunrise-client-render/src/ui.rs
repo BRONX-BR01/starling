@@ -1081,18 +1081,14 @@ pub(crate) fn focused_button(
     active: bool,
     hover: bool,
     focused: bool,
-<<<<<<< 48ae2be03d6
-    action: Option<crate::widgets::Action>,
     left_padding: f32,
-=======
->>>>>>> 40574922ba3
 ) {
     button_core(
         batch,
         atlas,
         rect,
         label,
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         active,
         hover,
         focused,
@@ -1110,7 +1106,7 @@ pub(crate) fn focused_button(
             crate::widgets::Narratable::button(label.plain(), rect, active)
                 .hovered(hover || focused)
         },
->>>>>>> 40574922ba3
+>>>>>>> theirs
     );
 }
 
@@ -1242,10 +1238,14 @@ fn button_draw_resolved(
         } else {
             "widget/button"
         };
-<<<<<<< 48ae2be03d6
+<<<<<<< ours
         let vanilla = button_take(vanilla, x.round() as i32, y.round() as i32);
         nine_slice(batch, atlas, &vanilla, x, y, w, h, u32::MAX);
+=======
+        nine_slice(batch, atlas, vanilla, x, y, w, h, sprite_tint);
+>>>>>>> theirs
     }
+<<<<<<< ours
     let color = match pressed_label() {
         Some(rgb) if active && highlighted => {
             rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255)
@@ -1253,8 +1253,6 @@ fn button_draw_resolved(
         _ if active => rgba(255, 255, 255, 255),
         _ => rgba(160, 160, 160, 255),
 =======
-        nine_slice(batch, atlas, vanilla, x, y, w, h, sprite_tint);
-    }
     let color = crate::widgets::label_abgr_color(active, style.label_text_color, style.alpha);
     if let Some(ButtonIcon::Centered { sprite, size }) = style.icon {
         // CenteredIcon divides the button and sprite sizes separately:
@@ -1273,7 +1271,7 @@ fn button_draw_resolved(
     let trailing_width = match style.icon {
         Some(ButtonIcon::Trailing { size, .. }) => Some(size),
         _ => None,
->>>>>>> 40574922ba3
+>>>>>>> theirs
     };
     // Centre the label (keeping it out from under a glyph), then apply the mod's offset.
     let offset = style

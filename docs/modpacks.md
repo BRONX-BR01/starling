@@ -143,12 +143,13 @@ derivative work. These rules are part of the pipeline, not advice to users:
 4. **Mod code never enters this repository, and only MIT code is read.** Mod jars, Java oracle
    builds with mod code, and ports of mods we have no permission to publish all live outside the
    repo: in the user's pipeline work directory, or for our own development in
-<<<<<<< 48ae2be03d6
-   `~/code/sunrise-parity/modports/` (dev-only, never pushed). A mod's code is never
-   decompiled, read, quoted or paraphrased, by people or agents. Ports are written only from
-   the mod's observed behaviour (the oracle and the harness), its own data files and its
-   public documentation. The repository holds the pipeline, the API, metadata (ids, names, versions, licences, counts)
-   and test fixtures we write ourselves.
+   `~/code/sunrise-parity/modports/` (dev-only, never pushed). The code of a mod whose licence
+   is not MIT is never decompiled, read, quoted or paraphrased, by people or agents; its port
+   is written only from the mod's observed behaviour (the oracle and the harness), its own data
+   files and its public documentation. A mod under the MIT licence, as recorded in the
+   inventory, is the exception: its source may be read and ported directly, and the port keeps
+   the original copyright notice and licence text. The repository holds the pipeline, the API,
+   metadata (ids, names, versions, licences, counts) and test fixtures we write ourselves.
 
    **Starling** (this fork) narrows the rule by licence: a mod whose code is MIT, or under another
    licence that allows copying and modifying it, may be read and its code ported, with its
@@ -176,15 +177,6 @@ derivative work. These rules are part of the pipeline, not advice to users:
    `items/` definitions) into `cache/mod-assets/`; the mod's content reads them as its own, its
    own files winning. The jar's code never runs and the jar is deleted. Without them (no network)
    the mod loads untextured and its row on the Mods page says why.
-=======
-   `~/code/sunrise-parity/modports/` (dev-only, never pushed). The code of a mod whose licence
-   is not MIT is never decompiled, read, quoted or paraphrased, by people or agents; its port
-   is written only from the mod's observed behaviour (the oracle and the harness), its own data
-   files and its public documentation. A mod under the MIT licence, as recorded in the
-   inventory, is the exception: its source may be read and ported directly, and the port keeps
-   the original copyright notice and licence text. The repository holds the pipeline, the API,
-   metadata (ids, names, versions, licences, counts) and test fixtures we write ourselves.
->>>>>>> 40574922ba3
 5. **Contacting authors or publishing any port is Ludovic's call.** Agents ask first.
 
 This is engineering policy, not legal advice. Before anything is published, Ludovic decides,
