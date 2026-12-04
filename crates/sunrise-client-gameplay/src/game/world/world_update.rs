@@ -29,8 +29,6 @@ impl crate::game::ClientGame<'_> {
             self.clear_lod();
             self.all_sections_changed();
         }
-<<<<<<< sunrise/main
-=======
         sunrise_level::spans::time("prepare_lod", || self.prepare_lod());
         // The columns the single-player server changed in bulk without sending them, which far terrain still drew
         // as this window last saw them: summarized again (taken every tick, far terrain on or off, so none waits).
@@ -45,7 +43,6 @@ impl crate::game::ClientGame<'_> {
             }
         }
         self.observe_light_edits();
->>>>>>> 5c280256782^1
         self.ask_edited_light_emission();
         let camera_pos = self.visual_camera_position();
         if let (Some(map), Some(pos), Some(lod)) = (

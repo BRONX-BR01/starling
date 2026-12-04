@@ -113,11 +113,8 @@ fn sprite_level(uv: vec2<f32>, layer: u32, lod: f32) -> vec4<f32> {
 }
 // texture_sampling.glsl's sampleNearest: the sprite's texels stay square pixels, blending only
 // across the one screen pixel where two meet, so a linear (and anisotropic) sampler keeps them crisp.
-<<<<<<< sunrise/main
-=======
 // `tiled`: a distant tile's face takes its sprite again per block, so its gradients span many
 // sprites while `uv` stays inside one (see `tile_uv` below).
->>>>>>> 5c280256782^1
 fn sample_nearest(uv: vec2<f32>, layer: u32, pixel: vec2<f32>, du: vec2<f32>, dv: vec2<f32>,
                   texel_screen: vec2<f32>) -> vec4<f32> {
     let texel_coords = uv / pixel;
@@ -126,8 +123,6 @@ fn sample_nearest(uv: vec2<f32>, layer: u32, pixel: vec2<f32>, du: vec2<f32>, dv
     offset = (offset - 0.5) * pixel / max(texel_screen, vec2(1e-12)) + 0.5;
     offset = clamp(offset, vec2(0.0), vec2(1.0));
     let at = (center + offset) * pixel;
-<<<<<<< sunrise/main
-=======
     if tiled {
         // An anisotropic sampler lays its taps along those gradients, past the sprite's edge,
         // where the clamped sampler reads that edge texel again: long streaks on the far tiles.
@@ -135,7 +130,6 @@ fn sample_nearest(uv: vec2<f32>, layer: u32, pixel: vec2<f32>, du: vec2<f32>, dv
         let level = max(length(du), length(dv)) / min(pixel.x, pixel.y);
         return sprite_level(at, layer, max(0.0, log2(level)));
     }
->>>>>>> 5c280256782^1
     return sprite_grad(at, layer, du, dv);
 }
 // sampleRGSS: four rotated-grid samples of the two nearest mip levels, faded in as the texels
@@ -181,15 +175,14 @@ fn rotated_grid(uv: vec2<f32>, layer: u32, pixel: vec2<f32>, du: vec2<f32>,
     }
     return sum * 0.25;
 }
-<<<<<<< sunrise/main
-fn sprite(uv: vec2<f32>, layer: u32) -> vec4<f32> {
-    return sprite_at(uv, layer, dpdx(uv), dpdy(uv));
-=======
 // Distant terrain tiles (lod/mesh.rs) count their UVs in blocks past 1: each block takes the
 // sprite again, as separate faces would under the clamped sampler. Sprite UVs in [0, 1] stay.
 fn tile_uv(uv: vec2<f32>) -> vec2<f32> {
     return uv - max(ceil(uv) - 1.0, vec2(0.0));
->>>>>>> 5c280256782^1
+}
+fn sprite(tiled: vec2<f32>, layer: u32) -> vec4<f32> {
+    // The gradients come from the unwrapped UV, so the mip level holds across block seams.
+    return sprite_at(tiled, layer, dpdx(tiled), dpdy(tiled));
 }
 // `sprite` with the UV's screen gradients given: the visibility buffer's resolve
 // (visbuffer.wgsl) works them out from the quad, as its neighbours may be other quads.

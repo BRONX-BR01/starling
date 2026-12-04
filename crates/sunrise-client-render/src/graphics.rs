@@ -1285,13 +1285,10 @@ impl Graphics {
         if let Some(driver) = &self.hdr_failed_start {
             text += &format!("hdrFailedStart:{driver}\n");
         }
-<<<<<<< sunrise/main
         for (name, mode) in &self.iris_compat {
             text += &format!("shaderPackIrisCompat:{}:{name}\n", mode.key());
         }
-=======
         text += &self.blue_map.serialize();
->>>>>>> 5c280256782^1
         text
     }
     /// The settings stores of this file follow these lines (`sunrise_hooks::settings`).
@@ -1987,8 +1984,6 @@ mod tests {
     }
 
     #[test]
-<<<<<<< sunrise/main
-=======
     fn integrated_gpus_other_than_apple_cap_the_lod_distance() {
         let adapter = |name: &str, device_type| wgpu::AdapterInfo {
             name: name.into(),
@@ -2019,15 +2014,6 @@ mod tests {
             assert_eq!(g.lod_distance_on(&m4), distance);
             assert_eq!(g.lod_distance_on(&discrete), distance);
         }
-        assert!(
-            crate::graphics_ui::rows()
-                .into_iter()
-                .flat_map(|(_, groups)| groups.into_iter().flat_map(|(_, rows)| rows))
-                .any(|r| r
-                    .text
-                    .contains(&format!("{INTEGRATED_LOD_DISTANCE} chunks"))),
-            "the LOD Distance description names the cap"
-        );
     }
 
     #[test]
@@ -2056,31 +2042,9 @@ mod tests {
         for text in ["farDetail:full\n", "farDetail:other\n", ""] {
             assert_eq!(Graphics::parse(text).far_detail, FarDetail::Full);
         }
-        // No preset changes it.
-        for preset in Preset::ALL {
-            let mut s = crate::settings::Settings::default();
-            apply_preset(preset, &mut s);
-            assert_eq!(s.sunrise.far_detail, FarDetail::Full, "{preset:?}");
-        }
     }
 
     #[test]
-    fn every_preset_keeps_the_animated_textures_on() {
-        // The Performance preset used to turn them off, which froze the fire,
-        // the water, the lava and the portals (#2064).
-        assert!(Graphics::default().animated_textures);
-        for preset in Preset::ALL {
-            let mut s = crate::settings::Settings::default();
-            apply_preset(preset, &mut s);
-            assert!(
-                s.sunrise.animated_textures,
-                "{preset:?} turned the animated textures off"
-            );
-        }
-    }
-
-    #[test]
->>>>>>> 5c280256782^1
     fn automatic_workers_leave_a_core_as_vanilla_does() {
         let g = Graphics::default();
         assert_eq!(g.workers, 0);

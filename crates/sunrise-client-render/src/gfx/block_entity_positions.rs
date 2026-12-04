@@ -28,9 +28,6 @@ impl Renderer {
             // New translucent terrain, not an edit's remesh: large pages wait for it.
             self.shrink_gate.wait(Instant::now(), SHRINK_SETTLE);
         }
-<<<<<<< sunrise/main
-        if let std::collections::hash_map::Entry::Vacant(entry) = self.section_uploaded.entry(key) {
-=======
         let fading = match self.sections.find(key) {
             Some(old) => old.fading,
             None if !self.lods.is_empty() => {
@@ -40,8 +37,9 @@ impl Renderer {
             }
             None => None,
         };
-        if fading.is_none() && !self.section_uploaded.contains_key(&key) {
->>>>>>> 5c280256782^1
+        if fading.is_none()
+            && let std::collections::hash_map::Entry::Vacant(entry) = self.section_uploaded.entry(key)
+        {
             let now = std::time::Instant::now();
             entry.insert(now);
             self.newest_upload = Some(now);

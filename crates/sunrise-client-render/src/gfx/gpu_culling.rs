@@ -2270,11 +2270,8 @@ pub(super) mod tests {
         assert_eq!(step, 1.0 / crate::mesher::UV_STEPS);
         assert_eq!(STEP_BITS, step.to_bits());
         for (name, value) in [
-<<<<<<< sunrise/main
-=======
             ("NO_RANGE", u64::from(NO_RANGE)),
             ("BOX_SHIFT", u64::from(BOX_SHIFT)),
->>>>>>> 5c280256782^1
             ("ROW", u64::from(ROW)),
             ("BLOCK", u64::from(WORKGROUP)),
             ("STATS", STATS),

@@ -1182,18 +1182,11 @@ impl crate::game::ServerGame<'_> {
             // DedicatedServer.serverLinks: `bug-report-link` as the only link
             // (ServerLinks.KnownLinkType.BUG_REPORT is id 0).
             levels: self.server.level_shapes.clone(),
-<<<<<<< sunrise/main
             sunrise_clients_only,
             clients_only_reason,
-=======
-            sunrise_clients_only: props
-                .raw
-                .get(sunrise_sim::lan::SUNRISE_CLIENTS_ONLY)
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("true")),
             lod_distance: sunrise_sim::lod_net::distance_property(
                 props.raw.get(sunrise_sim::lod_net::PROPERTY).as_deref(),
             ),
->>>>>>> 5c280256782^1
             server_links: if props.bug_report_link.is_empty() {
                 Vec::new()
             } else if sunrise_gameplay_common::game::untrusted_uri::valid_untrusted_uri(

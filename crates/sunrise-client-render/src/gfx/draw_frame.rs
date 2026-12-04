@@ -4375,7 +4375,6 @@ pub(super) fn entity_buffer_vertices(vertices: u64, max_buffer_size: u64) -> u64
     vertices.next_power_of_two().min(most).max(vertices)
 }
 
-<<<<<<< sunrise/main
 /// Conservative framebuffer scissor `[x, y, w, h]` covering every pixel the first-person hand
 /// vertices can rasterize under `hand_view_proj`, padded by 2 px on each side.
 ///
@@ -4427,13 +4426,10 @@ pub(super) fn hand_depth_reset_scissor(
     }
 }
 
-/// A frame's re-sort rotation over the visible sections (`LevelRenderer`).
-=======
 /// A frame's re-sort rotation over the near sections' and the far tiles' combined translucent
 /// list (`LevelRenderer`: a rotating eighth of it, at least 15, besides the nearby sections). A
 /// far tile's place is past the near sections', at its index in the walk's complete set, so the
 /// window is the same whichever solid draws the GPU owns.
->>>>>>> 5c280256782^1
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Rotation {
     near: usize,

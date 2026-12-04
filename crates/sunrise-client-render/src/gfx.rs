@@ -247,12 +247,8 @@ pub mod lightning;
 mod linear_blend;
 #[cfg(test)]
 use frame_policy::frame_format;
-<<<<<<< sunrise/main
 use frame_policy::{frame_configuration, overlay_format, pack_owns_tone_curve, sunrise_tone_curve};
-=======
-use frame_policy::{frame_configuration, overlay_format, sunrise_tone_curve};
 mod lod;
->>>>>>> 5c280256782^1
 pub mod mod_compute;
 pub mod mod_frame_graph;
 pub mod mod_gpu;

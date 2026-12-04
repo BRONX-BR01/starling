@@ -3972,11 +3972,6 @@ mod tests {
     /// the default block. The second half of this test samples the same tile at
     /// Full detail to prove the first half is discriminating, not vacuous.
     #[test]
-<<<<<<< sunrise/main
-    #[ignore = "daily"]
-    fn far_surface_matches_undecorated_land_and_keeps_end_void() {
-        let data = prepared_data();
-=======
     fn reduced_far_detail_paints_only_the_top_of_a_wide_column() {
         let root = std::env::var_os("SUNRISE_TEST_RESOURCES")
             .or_else(|| std::env::var_os("SUNRISE_RESOURCES"))
@@ -4034,22 +4029,9 @@ mod tests {
         );
     }
     #[test]
+    #[ignore = "daily"]
     fn far_surface_matches_undecorated_land_and_keeps_end_void() {
-        let root = std::env::var_os("SUNRISE_TEST_RESOURCES")
-            .or_else(|| std::env::var_os("SUNRISE_RESOURCES"))
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/sunrise-client/26.3")
-            });
-        if !root.join("worldgen/world_presets.json").exists() {
-            eprintln!("skipping: no worldgen bundle at {}", root.display());
-            return;
-        }
-        let registry: &'static BlockRegistry = Box::leak(Box::new(
-            crate::level::data::load_registry(&root).expect("registry"),
-        ));
-        let data = GeneratorData::load(&root.join("worldgen"), registry).expect("worldgen data");
->>>>>>> 5c280256782^1
+        let data = prepared_data();
         let generator =
             OverworldGenerator::without_structures(data.clone(), 1234).expect("generator");
         let mut worker = generator.worker();

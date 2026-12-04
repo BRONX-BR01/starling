@@ -133,14 +133,11 @@ const FULL_SECTION_BOX: u32 = 0x318C2108u;
 const REACH: u32 = 1u;
 // In a section's `a.w`: it fades in or out, and the CPU draws it with its fade.
 const FADING: u32 = 1u;
-<<<<<<< sunrise/main
-=======
 // In its `a.w` too: its box's units are 1 << shift blocks, the shift in bits 8-11
 // along x and z, in bits 12-15 along y (0 for a section: whole blocks).
 const BOX_SHIFT: u32 = 8u;
 // In `params.flags`: the columns are not limited to the render distance.
 const NO_RANGE: u32 = 64u;
->>>>>>> 5c280256782^1
 // In `params.flags`: solid quads facing away from the eye are left out, its
 // keys in `tables` from `params.eyes`.
 const EYE: u32 = 4u;

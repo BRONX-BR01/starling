@@ -773,12 +773,8 @@ impl crate::game::ClientGame<'_> {
                 .audio
                 .0
                 .reload_with(&game.common.pack.source, sounds);
-<<<<<<< sunrise/main
-            // Packs that replace a leaf resource fall back to `Off` before the
-=======
             game.clear_lod();
-            // A pack that may replace leaf models falls back to `Off` before the
->>>>>>> 5c280256782^1
+            // Packs that replace a leaf resource fall back to `Off` before the
             // reload marks every section dirty.
             game.client.streaming.leaf_culling = game.effective_leaf_culling();
             let context = game.worker_context();

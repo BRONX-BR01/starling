@@ -238,8 +238,6 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
-<<<<<<< sunrise/main
-=======
     /// LOD Distance and Far Detail Reduced as the player chose them, the
     /// distance no farther than a server sampling far terrain for us allows.
     pub(in crate::game::client_side) fn far_terrain_choice(&self) -> (u32, bool) {
@@ -285,7 +283,6 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
->>>>>>> 5c280256782^1
     /// The renderer for the window, with the current block sprites, GUI
     /// atlas and world border texture.
     /// A new renderer's atlas holds only the pack's sprites: what was drawn into it at run time

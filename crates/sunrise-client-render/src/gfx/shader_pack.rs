@@ -100,23 +100,11 @@ impl Renderer {
     ) -> std::result::Result<Option<(Vec<String>, Vec<String>)>, pack_post::Refused> {
         self.pack_changed();
         let runs = post.as_ref().is_ok_and(Option::is_some);
-<<<<<<< sunrise/main
         if let Some(world_primitives) = self.world_primitives.as_mut() {
             if runs {
                 (world_primitives.pipelines).select_pack(&self.device, mod_pack_state);
             } else {
                 world_primitives.pipelines.deselect_pack();
-=======
-        let block_ids = if runs { block_ids } else { Vec::new() };
-        let old = self.pack_block_ids.as_deref().map_or(&[][..], |ids| &ids.0);
-        if block_ids != old {
-            // The normal stream holds each quad's id under the ids it was uploaded with: the
-            // game meshes every section again for this pack's.
-            if runs && self.arena.has_normals() {
-                self.sections_dropped |=
-                    self.sections.len() > 0 || !self.lods.is_empty() || self.lod_pending.is_some();
-                self.clear_sections(self.layout);
->>>>>>> 5c280256782^1
             }
         }
         self.replace_pack_block_ids(if runs { block_ids } else { Vec::new() }, runs);
@@ -153,7 +141,8 @@ impl Renderer {
             return false;
         }
         if runs && self.arena.has_normals() {
-            self.sections_dropped |= self.sections.len() > 0;
+            self.sections_dropped |=
+                    self.sections.len() > 0 || !self.lods.is_empty() || self.lod_pending.is_some();
             self.clear_sections(self.layout);
         }
         self.pack_block_ids = (!block_ids.is_empty()).then(|| Box::new(PackBlockIds(block_ids)));

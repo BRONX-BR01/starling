@@ -9,28 +9,11 @@
   "Auto (VSync)": "automatski (VSinc)",
   "Balanced": "Balanced",
   "Black Level": "Black Level",
-<<<<<<< sunrise/main
-=======
-  "Blends grass and water colours across biomes when building chunks.": "Kombinuje boje trave i vode u biomima prilikom izgradnje komada.",
-  "Block Entities": "Blokirajte entitete",
   "BlueMap Radius": "BlueMap Radius",
-  "Brightens dark places.": "Osvetljava tamna mesta.",
-  "Brighter-than-white output on an HDR display.": "Izlaz svetlije od belog na HDR ekranu.",
->>>>>>> 5c280256782^1
   "Brightness": "Osvetljenost",
   "Built-in settings": "Ugrađena podešavanja",
   "Changed options apply with Apply, or when you leave.": "Izmenjene opcije se primenjuju dugmetom Primeni ili kada izađeš.",
-<<<<<<< sunrise/main
-=======
-  "Chests": "Sanduk",
-  "Chunk Updates": "Chunk Updates",
-  "Chunk loading": "Učitavanje komada",
-  "Chunk loading, culling and power use.": "Učitavanje komada, izbacivanje i korišćenje energije.",
-  "Cloud layer: off, flat (fast) or 3D (fancy).": "Sloj oblaka: isključen, ravan (brz) ili 3D (fensi).",
   "Coarse distant terrain in local worlds. Integrated GPUs stop at 128 chunks.": "Grubi udaljeni teren u lokalnim svetovima. Integrisani GPU-ovi se zaustavljaju na 128 komada.",
-  "Copper Golem Statues": "Statue od bakrenog golema",
-  "Culling": "Odbijanje",
->>>>>>> 5c280256782^1
   "Custom": "Custom",
   "DirectX 12": "DirectKs 12",
   "Distance": "Udaljenost",
@@ -38,57 +21,23 @@
   "FIFO": "FIFO",
   "FPS": "FPS",
   "FPS and Graph": "FPS i Graf",
-<<<<<<< sunrise/main
-=======
-  "FXAA": "FKSAA",
-  "Fades newly loaded chunks in.": "Izbledi novoučitane delove.",
   "Far Detail": "Daleki detalj",
-  "Fills the screen (borderless).": "Ispunjava ekran (bez ivica).",
->>>>>>> 5c280256782^1
   "Fog": "Magla",
   "Frame rate and frame times over the game, with a graph.": "Brzina kadrova i vremena kadrova tokom igre, sa grafikonom.",
-<<<<<<< sunrise/main
-=======
-  "Frames": "Okviri",
   "Full": "Pun",
   "Full Detail Distance": "Puna udaljenost do detalja",
   "Full-detail terrain range. LOD Distance can extend local worlds farther.": "Opseg terena sa punim detaljima. LOD Udaljenost može proširiti lokalne svetove dalje.",
->>>>>>> 5c280256782^1
   "General": "general",
   "Graphics": "Grafika",
   "HDR": "HDR",
   "HDR Calibration %s/%s: %s": "HDR kalibracija %s/%s: %s",
   "High cost": "Visoka cena",
   "Hollow": "Hollov",
-<<<<<<< sunrise/main
-  "Immediate": "Odmah",
-  "In use: press to turn shaders off.": "U upotrebi: pritisni da isključiš šejdere.",
-  "Installed": "Instalirani",
-=======
-  "Hotbar: Next Slot": "Hotbar: Sledeći slot",
-  "Hotbar: Previous Slot": "Hotbar: prethodni slot",
-  "How bright highlights get. Auto: the peak your system reports.": "Kako svetli naglasci dobijaju. Automatski: vrhunac koji vaš sistem izveštava.",
   "How far around you BlueMap tiles are downloaded. Next join.": "Koliko daleko oko vas se preuzimaju BlueMap pločice. Sledeće pridruživanje.",
-  "How far away mobs and items are drawn, as a share of normal.": "Koliko su udaljene rulje i predmeti, kao udeo normalnog.",
-  "How far clouds reach, in chunks.": "Dokle sežu oblaci, u komadima.",
-  "How far mobs, crops and machines keep working. CPU time.": "Dokle rulje, usevi i mašine nastavljaju da rade. CPU vreme.",
-  "How far rain and snow fall around you.": "Koliko daleko pada kiša i sneg oko tebe.",
-  "How far you see, the window and the HUD.": "Koliko daleko vidite, prozor i HUD.",
-  "How frames reach the screen while VSync is off.": "Kako okviri stižu do ekrana dok je VSinc isključen.",
-  "How many particles effects spawn.": "Koliko čestica utiče na pojavu.",
-  "Image": "Slika",
   "Immediate": "Odmah",
   "In use: press to turn shaders off.": "U upotrebi: pritisni da isključiš šejdere.",
   "Installed": "Instalirani",
-  "Interface": "Interfejs",
-  "Keeps fine plants in high-res packs from fading far away.": "Čuva fine biljke u pakovanjima visoke rezolucije da ne izblede daleko.",
   "LOD Distance": "LOD Distance",
-  "Leaf Culling": "Leaf Culling",
-  "Leaves fully inside a canopy draw solid: fewer see-through layers.": "Listovi u potpunosti unutar krošnje crtaju čvrsto: manje providnih slojeva.",
-  "Leaves with one open side draw solid too: faster, chunkier edges.": "Listovi sa jednom otvorenom stranom takođe crtaju čvrsto: brže, krupnije ivice.",
-  "Leaves with see-through gaps. Off draws them solid.": "Listovi sa providnim prazninama. Off ih čvrsto privlači.",
-  "Lighting and entities": "Osvetljenje i entiteti",
->>>>>>> 5c280256782^1
   "Low cost": "Niska cena",
   "Lower it until the logo just disappears into the black.": "Spustite ga dok logo ne nestane u crno.",
   "Mailbox": "Mailbok",
@@ -115,13 +64,9 @@
   "Puts every option of this pack back to its default.": "Vraća svaku opciju ovog paketa na podrazumevanu vrednost.",
   "Quality": "Kvalitet",
   "Raise it until the logo just disappears into the bright square.": "Podignite ga dok logo ne nestane u svetlom kvadratu.",
-<<<<<<< sunrise/main
-=======
   "Reduced": "Smanjena",
   "Reduced draws far terrain coarser, for GPUs it slows down.": "Smanjeno crtanje dalekog terena je grublje, za GPU usporava.",
   "Reduced draws far terrain coarser: faster on this integrated GPU.": "Smanjeno crtanje daleko grublje: brže na ovom integrisanom GPU-u.",
-  "Renders the world smaller and rebuilds it with TAA. Faster, softer.": "Čini svet manjim i ponovo ga gradi pomoću TAA. Brže, mekše.",
->>>>>>> 5c280256782^1
   "Reset all options": "Vrati sve opcije na podrazumevano",
   "Results for \"%s\"": "Rezultati za \"%s\"",
   "Reuses the pack shadow map when sun, view and world match. Off by default.": "Ponovo koristi mapu senki paketa kada se poklope sunce, pogled i svet. Podrazumevano isključeno.",
