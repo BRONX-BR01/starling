@@ -1825,6 +1825,14 @@ pub fn finish_and_exit() -> ! {
     unsafe { _exit(0) }
 }
 
+/// Ends the process at once, without the C library's exit handlers (`_exit`): for a start that
+/// can't go on, once what it had to write is written and closed (sunrise-client-gameplay's
+/// `native_libs_refused`, whose crate has no unsafe code).
+pub fn exit_now(code: i32) -> ! {
+    // SAFETY: ends the process; the caller has nothing left to do in it.
+    unsafe { _exit(code) }
+}
+
 /// Shares only a finished diagnostic ZIP through the existing read-only provider.
 pub fn share_diagnostic(name: &str) -> bool {
     with_activity(|env, activity| {

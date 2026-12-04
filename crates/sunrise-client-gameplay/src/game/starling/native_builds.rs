@@ -1312,12 +1312,8 @@ pub fn native_libs_refused(refusals: &[String], code: i32) -> ! {
          again."
     ));
     log::error!("Sunrise: native libraries refused, set aside for the next start: {refusals:?}");
-    unsafe extern "C" {
-        /// Ends the process without its exit handlers (bionic's `_exit`).
-        fn _exit(status: i32) -> !;
-    }
-    // SAFETY: nothing of the process is used after this; the files above are written and closed.
-    unsafe { _exit(code) }
+    // Nothing of the process is used after this; the files above are written and closed.
+    crate::android::exit_now(code)
 }
 
 /// The native mods whose packages hold a file a failed load names (`data/<namespace>/….json`, as a

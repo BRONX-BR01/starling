@@ -1,8 +1,9 @@
 //! Gameplay and startup, above the reusable client library.
-// The Android hooks (android.rs) call into the activity through JNI and the C library.
 // No `#![recursion_limit]` or other inner attribute horizon-mixins doesn't know here: the
 // launcher's horizon-mixins then rejects every native mod targeting this crate (#8169).
-#![cfg_attr(not(target_os = "android"), forbid(unsafe_code))]
+// Starling: no `cfg_attr` either, which the staging pass's walk takes for a build-gated crate root
+// (sunrise-mod-source's `gated`); the Android hooks with unsafe code are sunrise-client-lib's.
+#![forbid(unsafe_code)]
 
 #[cfg(test)]
 mod_platform::__install_engine_test_platform!();

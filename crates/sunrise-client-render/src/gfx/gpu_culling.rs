@@ -908,8 +908,8 @@ impl Records {
         self.page_sections.clear();
         self.fading = 0;
     }
-    /// The sections with a record.
-    #[cfg(any(test, debug_assertions))]
+    /// The sections with a record. Starling: in every build, as the sourced geometry's `is_empty`
+    /// reads it (sourced_geometry/gpu.rs), which a release APK builds.
     pub fn live(&self) -> usize {
         let free: u32 = self.free.iter().map(|word| word.count_ones()).sum();
         self.records.len() - free as usize
@@ -923,8 +923,8 @@ impl Records {
     pub fn at(&self, id: u32) -> Option<&Record> {
         self.records.get(id as usize).filter(|r| r.page().is_some())
     }
-    /// The live sections on each page; its length is the page count.
-    #[cfg(any(test, debug_assertions))]
+    /// The live sections on each page; its length is the page count. In every build: the sourced
+    /// table's size reads the page count (Sunrise #4694, which Starling carried).
     pub fn page_sections(&self) -> &[u32] {
         &self.page_sections
     }

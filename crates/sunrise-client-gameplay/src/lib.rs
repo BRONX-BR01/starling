@@ -1,6 +1,8 @@
 //! Client-only gameplay: what vanilla's client jar adds to the logical side.
-// Starling: Android's native mod builds end the process with the C library's `_exit`.
-#![cfg_attr(not(target_os = "android"), forbid(unsafe_code))]
+// Starling: as Sunrise's, with no `cfg_attr`, which the staging pass's walk takes for a build-gated
+// crate root (sunrise-mod-source's `gated`): the C library's `_exit` is sunrise-client-lib's
+// (`android::exit_now`).
+#![forbid(unsafe_code)]
 
 #[cfg(test)]
 mod_platform::__install_engine_test_platform!();

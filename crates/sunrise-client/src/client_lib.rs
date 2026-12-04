@@ -1,16 +1,21 @@
 //! Sunrise native client: resources, world streaming, rendering and the
 //! bindings between the validated simulation pieces and the game loop.
-// Starling: the Android hooks (android.rs) call into the activity through JNI and the C library.
-#![cfg_attr(not(target_os = "android"), forbid(unsafe_code))]
+// Starling: `deny`, not Sunrise's `forbid`, so the Android modules below can allow it: their hooks
+// call into the activity through JNI and the C library. Not a `cfg_attr`: the staging pass's walk
+// takes a crate root with one for a build-gated file and leaves the whole crate out
+// (sunrise-mod-source's `gated`).
+#![deny(unsafe_code)]
 extern crate self as sunrise_client;
 pub mod accounts;
 // Starling: the Android hooks, Horizon Android 0.7.8's launcher, the diagnostics ZIP and the
 // performance lab, here below the game (sunrise-client-gameplay), which calls them. The start of
 // the process (`android_main`) stays in sunrise-client, above the game.
 #[cfg(target_os = "android")]
+#[allow(unsafe_code)]
 pub mod android;
 pub mod diagnostics;
 #[cfg(target_os = "android")]
+#[allow(unsafe_code)]
 pub mod ha_launcher;
 pub mod performance;
 #[cfg(test)]
