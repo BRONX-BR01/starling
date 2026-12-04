@@ -162,6 +162,9 @@ pub(in crate::game) mod entity_part_state;
 #[cfg(feature = "client")]
 #[path = "modding/entity_sizes_client.rs"]
 pub mod entity_sizes_client;
+#[cfg(all(test, feature = "client"))]
+#[path = "modding/entity_sizes_client_tests.rs"]
+mod entity_sizes_client_tests;
 #[path = "entities/entity_sounds.rs"]
 pub(in crate::game) mod entity_sounds;
 #[path = "entities/equipment_piece.rs"]
