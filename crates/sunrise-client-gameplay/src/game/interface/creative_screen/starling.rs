@@ -4,6 +4,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::game::client_side::creative_shift::CREATIVE_SHIFT;
 
 impl crate::game::ClientGame<'_> {
     /// Whether GUI position `p` is on an item tab's grid of items, between its cells or a little
@@ -25,10 +26,16 @@ impl crate::game::ClientGame<'_> {
     /// (`CreativeModeInventoryScreen.slotClicked`), which deletes it, or one of it with the right
     /// button. Its release clicks nothing more.
     pub(super) fn creative_empty_cell_click(&mut self, right: bool) {
-        let catalog = world_items!(self);
+        // Through `common` (as menu_clicks_client.rs): the catalog's borrow and the carried
+        // stack's are of different fields, not of the whole game.
+        let catalog = self
+            .common
+            .server_items
+            .as_deref()
+            .unwrap_or_else(|| self.common.res.items());
         let max = |s: &ItemStack| catalog.get(&s.item).map_or(64, |i| i.max_stack);
         sunrise_client::creative::click_display(
-            &mut self.carried,
+            &mut self.common.carried,
             None,
             max,
             i32::from(right),
@@ -50,6 +57,7 @@ impl crate::game::ClientGame<'_> {
             return false;
         }
         let Some(size) = self
+            .client
             .renderer
             .as_ref()
             .map(|r| [r.config.width, r.config.height])

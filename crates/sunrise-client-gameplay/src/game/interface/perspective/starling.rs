@@ -16,8 +16,9 @@ impl crate::game::ClientGame<'_> {
         spin: f32,
     ) {
         if let Some(m) = self.client.player_model.as_ref() {
-            let data = self.res.mob_data();
-            self.mob_preview(m, data, batch, rect, size, offset_y, cursor, spin, true);
+            // In the world `mob_preview` draws from the game's own tables (`in_world`).
+            let data = sunrise_client::mobs::render::RenderDataSource::mob_tables(self);
+            self.mob_preview(m, &data, batch, rect, size, offset_y, cursor, spin, true);
         }
     }
 
@@ -38,12 +39,14 @@ impl crate::game::ClientGame<'_> {
         }
         let sprites = &self.client.gui.atlas.sprites;
         // The body's own fallback: a skin with no sprite draws the default.
-        let Some(rect) = m
-            .skin
-            .as_deref()
-            .and_then(|s| sprites.get(s))
-            .or_else(|| sprites.get(&m.kind.texture))
-        else {
+        // The default texture from the same tables as the model (the title's own before the
+        // world's), as `player_ears_geometry` takes it from the world's.
+        let Some(rect) = m.skin.as_deref().and_then(|s| sprites.get(s)).or_else(|| {
+            data.mob_tables()
+                .models
+                .texture(&m.kind.id)
+                .and_then(|t| sprites.get(t))
+        }) else {
             return;
         };
         sunrise_client::mobs::render::ears(

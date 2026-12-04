@@ -607,7 +607,7 @@ pub(in crate::game) const BACKLOG_LIMIT: Duration = Duration::from_millis(50);
 /// Starling: what a frame spends on an overdue backlog's chunk packets on a phone: there one frame
 /// taking the whole backlog after a teleport was a visible hitch (a 214 ms frame on the POCO
 /// F6 Pro); four times a frame's usual share still drains it in a few frames.
-const OVERDUE_CHUNK_PACKETS_PER_FRAME: Duration = Duration::from_millis(4);
+pub(in crate::game) const OVERDUE_CHUNK_PACKETS_PER_FRAME: Duration = Duration::from_millis(4);
 /// How long a tick about to run waits for one chunk column still decoding;
 /// past it the column, and what came after it, wait for the next frame.
 pub(in crate::game) const TICK_DECODE_WAIT: Duration = Duration::from_millis(250);

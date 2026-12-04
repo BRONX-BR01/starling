@@ -4,6 +4,11 @@
 
 #[allow(unused_imports)]
 use super::*;
+/// The boot renderer's steps (loading_window/starling.rs and `finish_renderer`), which the
+/// loading screen takes: here, as Sunrise's loading_screen.rs has no boot renderer to import.
+pub(in crate::game) use crate::game::client_side::loading_window::{
+    RendererParts, boot_renderer, boot_set_ui, finish_renderer,
+};
 
 /// When the next frame of the title menu drawn while the resources load is due, if that is still
 /// ahead (`last`: when the last one started). On Android at most 60 a second: it ran uncapped

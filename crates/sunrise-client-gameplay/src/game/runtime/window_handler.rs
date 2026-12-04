@@ -491,7 +491,7 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
             {
                 log::warn!("Sunrise: the window's surface did not come back: {e}");
             }
-            self.client.audio.resume_output();
+            self.client.audio.0.resume_output();
             window.request_redraw();
             // The next time it goes, it saves again.
             self.client.saved_for_background = false;
@@ -674,13 +674,13 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
             crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
             crate::diagnostics::request_flush();
         }
-        if let Some(r) = &mut self.renderer {
+        if let Some(r) = &mut self.client.renderer {
             // Pipelines made since the start (a world's, a shader pack's) are kept too: Android
             // may end the process in the background without another word.
             r.save_pipeline_cache();
             r.suspend();
         }
-        self.audio.suspend_output();
+        self.client.audio.0.suspend_output();
         self.touch_release_all();
         self.save_for_background();
     }

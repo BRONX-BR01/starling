@@ -3,6 +3,7 @@
 //! pixels, 1024 characters, 100 pages), signing it into a written book,
 //! reading written books, and lecterns (placing a book, turning its pages
 //! with a redstone pulse, the comparator output and taking the book).
+use super::Screen;
 use crate::game::ClientGame;
 #[cfg(feature = "client")]
 use crate::game::client_side::screen_info;
@@ -276,16 +277,16 @@ impl ClientGame<'_> {
             // ClientboundOpenBookPacket: setScreen(BookViewScreen) replaces the screen the
             // player had open (PikaNetwork shows its notices this way over an inventory),
             // which leaves the inventory or the creative tabs as Escape does.
-            match self.screen {
+            match self.client.screen {
                 Screen::Inventory => {
-                    self.close_container();
-                    self.screen = Screen::Playing;
+                    self.close_container_client();
+                    self.client.screen = Screen::Playing;
                 }
                 Screen::Creative => {
                     if let Some(c) = self.carried.take() {
                         let _ = self.add_stack_to_inventory(c);
                     }
-                    self.screen = Screen::Playing;
+                    self.client.screen = Screen::Playing;
                 }
                 _ => {}
             }

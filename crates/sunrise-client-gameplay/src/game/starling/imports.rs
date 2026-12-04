@@ -644,9 +644,9 @@ fn pixels(ui: &mut Ui<'_>, art: &[&str], cx: f32, cy: f32, cell: f32) {
     }
 }
 
-impl super::Game<'_> {
+impl crate::game::ClientGame<'_> {
     /// The inbox, a few times a second, from the frame; the banner's sounds.
-    pub(super) fn poll_imports(&mut self) {
+    pub(in crate::game) fn poll_imports(&mut self) {
         #[cfg(target_os = "android")]
         self.poll_wardrobe_import();
         if !self.button_image_wait() {
@@ -674,11 +674,12 @@ impl super::Game<'_> {
         for chime in self.client.imports.take_sounds() {
             self.client
                 .audio
+                .0
                 .play_samples(chime.samples(), RATE, chime.gain());
         }
     }
 
-    pub(super) fn draw_imports(&self, batch: &mut HudBatch) {
+    pub(in crate::game) fn draw_imports(&self, batch: &mut HudBatch) {
         self.client.imports.draw(&self.client.gui.atlas, batch);
     }
 }

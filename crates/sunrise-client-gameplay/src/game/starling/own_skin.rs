@@ -5,7 +5,6 @@
 //! Each profile (Microsoft, Ely.by, offline) wears its own choice; a Microsoft account can upload
 //! it to its profile and an Ely.by account changes its own on ely.by, as in Horizon Android's
 //! wardrobe.
-use super::Game;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -14,7 +13,8 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use sunrise_client::{
     hud::HudBatch,
-    mobs::{Mob, MobData, MobType},
+    mobs::{Mob, MobType},
+    mobs_render::{ClientMobData, ClientMobModels, ClientMobRender, EntityModelDocument},
     offline_name,
     options_ui::Page,
     own_skin::{self, SkinChoice},
@@ -49,10 +49,10 @@ pub(in crate::game) struct OwnSkin {
     uploaded: bool,
     /// The title screen's player, its skin and name looked at every frame.
     title: Option<TitlePlayer>,
-    /// Before the world's resources: the player's type read on a thread of its own, and the mob
-    /// data its model is drawn with.
-    title_model: Option<Receiver<Option<Arc<MobType>>>>,
-    title_data: Option<MobData>,
+    /// Before the world's resources: the player's type and model read on a thread of its own,
+    /// and the tables its model is drawn with (the model alone, no animations).
+    title_model: Option<Receiver<Option<(Arc<MobType>, ClientMobModels)>>>,
+    title_data: Option<(ClientMobModels, ClientMobData)>,
     /// When the title screen first had its player to show (a skin to come is waited for a while),
     /// and whether it shows now (its drag and button answer only then).
     title_since: Option<Instant>,
@@ -207,6 +207,7 @@ impl crate::game::ClientGame<'_> {
             self.client.own_skin.elyby.keep_in(file);
         }
         *self
+            .client
             .own_skin
             .elyby_on
             .get_or_insert_with(|| sunrise_client::elyby::enabled(&Self::player_dir()))
@@ -383,7 +384,8 @@ impl crate::game::ClientGame<'_> {
         }
         if let Err(e) = self.keep_skin_choice(&choice) {
             log::warn!("Sunrise: could not keep the skin: {e}");
-            self.ui
+            self.client
+                .chat_ui
                 .options
                 .skin_warning(format!("Could not keep the skin: {e}"));
         }
@@ -396,7 +398,8 @@ impl crate::game::ClientGame<'_> {
         self.pick_wardrobe_png(crate::ha_launcher::skins::library::Kind::Skin);
         #[cfg(not(target_os = "android"))]
         if !sunrise_client::platform::pick_file() {
-            self.ui
+            self.client
+                .chat_ui
                 .options
                 .skin_warning("No file picker opened: put the skin in the skins folder".into());
         }
@@ -540,7 +543,7 @@ impl crate::game::ClientGame<'_> {
             self.client.own_skin.title_drag =
                 Some((self.client.cursor.0, self.client.own_skin.title_turn));
         } else if self.title_player_at(self.client.cursor) {
-            self.client.audio.play_button_click();
+            self.client.audio.0.play_button_click();
             self.open_options_at(true, Page::Skin);
         }
     }
@@ -603,12 +606,8 @@ impl crate::game::ClientGame<'_> {
         let mut mob = player.mob.clone();
         #[cfg(target_os = "android")]
         self.dress_wardrobe_preview(&mut mob);
-        // The world's mob data once it loaded, else the title's own (only the model is drawn).
-        let data = if self.res.rest_ready() {
-            self.res.mob_data()
-        } else if let Some(data) = &self.client.own_skin.title_data {
-            data
-        } else {
+        // The world's mob tables once they loaded, else the title's own (only the model is drawn).
+        let Some(data) = self.title_mob_tables() else {
             return;
         };
         let Some(player) = &self.client.own_skin.title else {
@@ -625,7 +624,7 @@ impl crate::game::ClientGame<'_> {
         );
         let turn = TITLE_TURN + self.client.own_skin.title_turn;
         let (rect, size) = (layout.model, layout.size);
-        self.mob_preview(&mob, data, batch, rect, size, 0.0625, centre, turn, false);
+        self.mob_preview(&mob, &data, batch, rect, size, 0.0625, centre, turn, false);
         let atlas = &self.client.gui.atlas;
         let name_x = (mid - HudBatch::text_width(atlas, &player.name) / 2.0).floor();
         batch.text(atlas, &player.name, name_x, y0 - 8.0, u32::MAX, true);
@@ -639,17 +638,23 @@ impl crate::game::ClientGame<'_> {
     /// player type once its resources loaded, else one read beside the menu, on a thread of its
     /// own (the entity models' file is large), with mob data of the blocks alone to draw it.
     fn read_title_player(&mut self) {
-        let kind = if self.res.rest_ready() {
-            self.res.player_type().clone()
+        let kind = if let Some(res) = self.client.client_res.get() {
+            res.player_type().clone()
         } else if let Some(receive) = &self.client.own_skin.title_model {
-            receive.try_recv().ok().flatten()
+            match receive.try_recv() {
+                Ok(Some((kind, models))) => {
+                    self.client.own_skin.title_data = Some((models, ClientMobData::default()));
+                    Some(kind)
+                }
+                _ => None,
+            }
         } else {
             let (send, receive) = channel();
             let root = self.options.resources.clone();
             let read = std::thread::Builder::new()
                 .name("title player".into())
                 .spawn(move || {
-                    let _ = send.send(super::perspective::player_type(&root));
+                    let _ = send.send(title_player_model(&root));
                 });
             if let Err(e) = read {
                 log::warn!("Sunrise: the title screen's player: {e}");
@@ -660,13 +665,35 @@ impl crate::game::ClientGame<'_> {
         let Some(kind) = kind else {
             return;
         };
-        if !self.res.rest_ready() {
-            self.client.own_skin.title_data = Some(MobData::fallback(self.res.facts()));
-        }
         self.client.own_skin.title_model = None;
         self.client.own_skin.title = Some(TitlePlayer {
             mob: Mob::new(0, kind, Vec3::ZERO, 0.0),
             name: String::new(),
         });
     }
+
+    /// The tables the title screen's player (and the wardrobe's) is drawn from: the world's once
+    /// its client resources are in, else the title's own model read beside the menu.
+    pub(in crate::game) fn title_mob_tables(&self) -> Option<ClientMobRender<'_>> {
+        if let Some(res) = self.client.client_res.get() {
+            return Some(ClientMobRender {
+                models: res.client_mob_models(),
+                data: res.client_mob_data(),
+            });
+        }
+        let (models, data) = self.client.own_skin.title_data.as_ref()?;
+        Some(ClientMobRender { models, data })
+    }
+}
+
+/// The player's type and model, read beside the menu before the world's resources (the entity
+/// models' file is large): only the player's visuals, as `ClientMobModels` would hold them.
+fn title_player_model(root: &Path) -> Option<(Arc<MobType>, ClientMobModels)> {
+    let document = EntityModelDocument::load(root).ok()?;
+    let kind = super::perspective::player_type_with_document(root, &document)?;
+    let visuals = ClientMobModels::player_visuals(&document)?;
+    let models = ClientMobModels {
+        types: [("minecraft:player".to_owned(), visuals)].into(),
+    };
+    Some((kind, models))
 }

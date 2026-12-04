@@ -8,6 +8,7 @@ impl crate::game::client_side::resource_tables_client::UiResources {
             panorama: self.panorama.clone(),
             splashes: self.splashes.clone(),
             plain_texts: PlainTexts::default(),
+            source: self.source.clone(),
         }
     }
 }

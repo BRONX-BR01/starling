@@ -19,7 +19,7 @@
 //! culling, hidden faces) a few seconds at a time, interleaved. It keeps the fastest where it
 //! beats the device's own by [`WORTH_IT`], deletes the world and opens its page again with what
 //! it found. Nothing is sent: what it measured stays in `perf-lab.json`.
-use super::{Game, Screen};
+use super::Screen;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -501,7 +501,7 @@ impl PerfLab {
             .collect();
         json!({
             "schema": 1,
-            "version": crate::crash::version(),
+            "version": sunrise_level::crash::version(),
             "written": unix_now(),
             "device": device,
             "choices": self.choices,
@@ -626,6 +626,7 @@ impl crate::game::ClientGame<'_> {
             let since = *self.client.perf_lab.counting_since.get_or_insert(now);
             if self.client.perf_lab.current.is_none()
                 || self
+                    .client
                     .perf_lab
                     .checked
                     .is_none_or(|t| now.duration_since(t) >= CHECK_EVERY)
@@ -635,6 +636,7 @@ impl crate::game::ClientGame<'_> {
                 self.client.perf_lab.enter(setup);
             }
             if self
+                .client
                 .perf_lab
                 .thermal
                 .is_none_or(|t| now.duration_since(t) >= THERMAL_EVERY)
@@ -642,6 +644,7 @@ impl crate::game::ClientGame<'_> {
                 self.client.perf_lab.thermal = Some(now);
                 let system = self.system_sample();
                 if let Some(s) = self
+                    .client
                     .perf_lab
                     .current
                     .and_then(|i| self.client.perf_lab.setups.get_mut(i))
@@ -660,6 +663,7 @@ impl crate::game::ClientGame<'_> {
                 && frame < HITCH_MS
             {
                 if let Some(s) = self
+                    .client
                     .perf_lab
                     .current
                     .and_then(|i| self.client.perf_lab.setups.get_mut(i))
@@ -674,6 +678,7 @@ impl crate::game::ClientGame<'_> {
             self.perf_lab_test_build_frame();
         }
         if self
+            .client
             .perf_lab
             .saved
             .is_none_or(|t| now.duration_since(t) >= SAVE_EVERY)
@@ -1614,6 +1619,7 @@ impl crate::game::ClientGame<'_> {
                     title.worlds_changed();
                 }
                 let result = self
+                    .client
                     .perf_lab
                     .calibration
                     .as_mut()

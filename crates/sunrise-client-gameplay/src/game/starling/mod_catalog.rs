@@ -4,7 +4,6 @@
 //! shelf. Searching, checking and installing are the desktop launcher's mod browser (the
 //! `starling-catalog` crate); this is its screen. The list's pages and the finger on it are
 //! `starling_catalog::list`, where they have tests.
-use super::Game;
 use super::native_builds::{density, wrapped};
 use starling_catalog::{
     Done, Shelf,
@@ -682,6 +681,7 @@ impl crate::game::ClientGame<'_> {
     /// A row's Remove: asks first, since a deleted file can't come back.
     fn catalog_ask_remove(&mut self, index: usize) {
         let project = self
+            .client
             .catalog
             .shared
             .lock()
@@ -696,6 +696,7 @@ impl crate::game::ClientGame<'_> {
     /// Deletes what the player agreed to delete, and tidies the pages that listed it.
     fn catalog_remove(&mut self, project: Project) {
         let busy = self
+            .client
             .catalog
             .shared
             .lock()
@@ -784,6 +785,7 @@ impl crate::game::ClientGame<'_> {
         self.refresh_installed();
         self.client.catalog.list.reset();
         let ask = self
+            .client
             .catalog
             .shared
             .lock()
@@ -836,6 +838,7 @@ impl crate::game::ClientGame<'_> {
         let [w, h] = self.touch_size();
         let view = h as f32 / density(w as f32, h as f32) - HEAD_H - FOOT_H;
         let rows = self
+            .client
             .catalog
             .shared
             .lock()
@@ -872,6 +875,7 @@ impl crate::game::ClientGame<'_> {
             self.client.catalog.typing = false;
         }
         if self
+            .client
             .catalog
             .typed_at
             .is_some_and(|at| at.elapsed() >= TYPING_PAUSE)
@@ -886,6 +890,7 @@ impl crate::game::ClientGame<'_> {
         self.catalog_auto_update();
         self.catalog_check_files();
         let finished = self
+            .client
             .catalog
             .shared
             .lock()
@@ -973,6 +978,7 @@ impl crate::game::ClientGame<'_> {
     /// player taps Update, then Compile), on a thread. A new version plays from the next start.
     fn catalog_auto_update(&mut self) {
         if let Some(lines) = self
+            .client
             .catalog
             .shared
             .lock()

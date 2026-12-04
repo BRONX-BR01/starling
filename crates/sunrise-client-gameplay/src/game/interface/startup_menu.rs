@@ -851,7 +851,7 @@ impl Loading {
                 }
                 Event::NativePackOptions(i) => {
                     if let Some(pack) = self.settings.shader_packs.get(i) {
-                        pack.save_values(&Game::shader_packs_dir());
+                        pack.save_values(&crate::game::ClientGame::shader_packs_dir());
                     }
                 }
                 Event::OpenShaderPackFolder => {

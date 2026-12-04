@@ -133,6 +133,7 @@ impl crate::game::ClientGame<'_> {
         notes: &[String],
     ) -> bool {
         let gl = self
+            .client
             .renderer
             .as_ref()
             .is_some_and(|r| r.info.backend == wgpu::Backend::Gl);
@@ -384,7 +385,12 @@ pub(in crate::game) fn block_id_table(
         let Some(state) = registry.state(state_id) else {
             continue;
         };
-        let Some(id) = ids.id(&state.name, |k| state.properties.get(k).map(String::as_str)) else {
+        // No tags here: a `%tag` rule reaches no block, as before the tags came.
+        let Some(id) = ids.id(
+            &state.name,
+            |k| state.properties.get(k).map(String::as_str),
+            |_| false,
+        ) else {
             continue;
         };
         let block = state.name.strip_prefix("minecraft:").unwrap_or(&state.name);
@@ -393,7 +399,7 @@ pub(in crate::game) fn block_id_table(
                 layer,
                 id,
                 &state.name,
-                pack.layer_names.get(&layer).map(String::as_str),
+                client.layer_names.get(&layer).map(String::as_str),
             );
         };
         // Fluids draw from their own sprites.

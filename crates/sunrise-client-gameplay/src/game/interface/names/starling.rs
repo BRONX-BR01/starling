@@ -18,7 +18,9 @@ impl crate::game::ClientGame<'_> {
                 continue;
             };
             let id = *id as u32;
-            if self.armor_stands.iter().any(|a| a.id == id) || self.mobs.iter().any(|m| m.id == id)
+            let entities = &self.common.entities;
+            if entities.armor_stands.iter().any(|a| a.core.id == id)
+                || entities.mobs.iter().any(|m| m.core.id == id)
             {
                 continue;
             }

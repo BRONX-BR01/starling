@@ -196,6 +196,7 @@
     "sunrise-client-gameplay -> sunrise-friends",
     "sunrise-client-gameplay -> sunrise-shaders",
     "sunrise-client-gameplay -> sunrise-telemetry",
+    "sunrise-client-gameplay -> sunrise-shader-api",
     "sunrise-gameplay-common -> sunrise-shader-api",
     "sunrise-client -> sunrise-friends",
     "sunrise-client -> sunrise-port-pack",

@@ -226,76 +226,14 @@ impl crate::game::ClientGame<'_> {
             OwnProfile::Done(_) => {}
         }
     }
-    /// Puts a downloaded skin in an atlas skin slot (`SkinSlots::place`),
-    /// unless every slot holds a skin drawn in the last frame.
-    pub(in crate::game) fn store_skin(&mut self, location: String, rgba: Vec<u8>) {
-        let Some((slot, evicted)) = self.skin_slots.place(location.clone()) else {
-            return;
-        };
-        if let Some(old) = evicted {
-            self.gui.atlas.sprites.remove(&old);
-        }
-        let Some(mut rect) = self
-            .gui
-            .atlas
-            .sprites
-            .get(&format!("sunrise/skin{slot}"))
-            .copied()
-        else {
-            return;
-        };
-        let (w, h) = (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
-        self.map_patches.push(sunrise_client::font::Patch {
-            x: (rect.u0 * w).round() as u32,
-            y: (rect.v0 * h).round() as u32,
-            width: 64,
-            height: 64,
-            rgba,
-        });
-        // A cape is a 64x32 texture in the top half of the slot (skins::process_cape).
-        if location.starts_with("capes/") {
-            rect.v1 = (rect.v0 + rect.v1) / 2.0;
-        }
-        self.gui.atlas.sprites.insert(location, rect);
-    }
-    /// Whether a downloaded skin or cape is in the atlas to draw, marking it
-    /// drawn; if not (new, or its slot taken), its image is queued for upload
-    /// again and it is drawn from the next frame.
+
     /// Starling: whether a downloaded skin or cape is in the atlas to draw, marking it drawn
     /// (`again_skin` without queueing it again: `own_skin_sprite` stores its own).
     pub(in crate::game) fn show_skin(&self, location: &str) -> bool {
-        let present =
-            self.skin_slots.contains(location) && self.gui.atlas.sprites.contains_key(location);
+        let present = self.client.skin_slots.contains(location)
+            && self.client.gui.atlas.sprites.contains_key(location);
         if present {
-            self.skin_downloads.borrow_mut().drawn(location);
-        }
-        present
-    }
-    pub(in crate::game) fn again_skin(&self, location: &str) -> bool {
-        self.again_skin_with_journal(location, None)
-    }
-    fn again_skin_with_journal(
-        &self,
-        location: &str,
-        journal: Option<&sunrise_client::skins::HeadSkinJournal>,
-    ) -> bool {
-        // A slot without its sprite (the atlas was rebuilt, or the upload
-        // never happened) counts as missing, so the skin is stored again.
-        let present =
-            self.skin_slots.contains(location) && self.gui.atlas.sprites.contains_key(location);
-        if let Some(journal) = journal {
-            if present {
-                journal.record_drawn(location);
-            } else {
-                journal.record_again(location);
-            }
-        } else {
-            let mut downloads = self.skin_downloads.borrow_mut();
-            if present {
-                downloads.drawn(location);
-            } else {
-                downloads.again(location);
-            }
+            self.client.skin_downloads.0.borrow_mut().drawn(location);
         }
         present
     }

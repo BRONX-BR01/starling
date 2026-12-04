@@ -249,7 +249,7 @@ fn step(setup: &Setup, failure: &str, resources: bool) -> Step {
     {
         return Step::ModsFailed {
             failure: failure.to_owned(),
-            mods: crate::game::native_mods_failing(failure),
+            mods: crate::game::client_side::native_builds::native_mods_failing(failure),
         };
     }
     if setup.prepared && preparer::stage() == Stage::Idle {
@@ -1203,8 +1203,10 @@ impl Loading {
             }
             #[cfg(target_os = "android")]
             Action::TurnOffFailing => {
-                let mods = crate::game::native_mods_failing(self.failure.as_deref().unwrap_or(""));
-                crate::game::turn_off_native_mods(
+                let mods = crate::game::client_side::native_builds::native_mods_failing(
+                    self.failure.as_deref().unwrap_or(""),
+                );
+                crate::game::client_side::native_builds::turn_off_native_mods(
                     &mods,
                     &format!(
                         "{} stopped the game from loading, so it is off now and your other mods \
@@ -1216,7 +1218,7 @@ impl Loading {
             }
             #[cfg(target_os = "android")]
             Action::WithoutNativeMods => {
-                crate::game::native_libs_set_aside(
+                crate::game::client_side::native_builds::native_libs_set_aside(
                     "Your native mods stopped the game from loading, so it started without them. \
                      Turn off or update the mod named below, then Compile again.",
                 );

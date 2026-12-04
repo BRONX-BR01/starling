@@ -7,7 +7,6 @@
 //! in a day; No, at the next start. Only a release asks: a test build is signed with another key,
 //! and the release could not install over it (`STARLING_UPDATE_TEST=<version>` makes one ask as
 //! that version, to try the prompt).
-use super::Game;
 use super::native_builds::{density, wrapped};
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
@@ -252,6 +251,7 @@ impl crate::game::ClientGame<'_> {
         let mb = |bytes: u64| format!("{:.0}", bytes as f64 / 1_000_000.0);
         let (done, total) = {
             let shared = self
+                .client
                 .update_offer
                 .shared
                 .lock()
@@ -380,6 +380,7 @@ impl crate::game::ClientGame<'_> {
             p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
         };
         let Some(button) = self
+            .client
             .update_offer
             .buttons
             .get()

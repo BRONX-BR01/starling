@@ -979,6 +979,8 @@ impl crate::game::ClientGame<'_> {
             colliders: HashMap::new(),
             collider_shove_start: None,
             carry_age: Default::default(),
+            // Starling: the server's far terrain offer (`lod_net`), once it makes one.
+            far_terrain: None,
             builtin: init.builtin,
             status: init.status,
             lang: init.lang,
@@ -1006,6 +1008,8 @@ impl crate::game::ClientGame<'_> {
             facts_cache: Default::default(),
             added_levels: Default::default(),
             viewed: Default::default(),
+            // Starling: the level's hashed seed, from its login or respawn.
+            hashed_seed: 0,
             sea_level: 63,
             chunk_format: Arc::new(ChunkFormat::new(
                 &DimensionType::vanilla("minecraft:overworld"),

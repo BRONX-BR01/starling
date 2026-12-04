@@ -4,10 +4,6 @@ use sunrise_client_render::streaming::{MeshWorkerContext, WorkerContext};
 use sunrise_gameplay_common::game::api_values::{self, TryIntoApi};
 use sunrise_gameplay_common::game::resource_tables::PackParts;
 use sunrise_level::chunk_streamer::ChunkWorkerContext;
-#[path = "resource_tables/starling.rs"]
-mod starling;
-#[allow(unused_imports)]
-pub use self::starling::*;
 
 #[cfg(feature = "client")]
 impl crate::game::ClientGame<'_> {

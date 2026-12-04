@@ -10,6 +10,8 @@ use sunrise_client::{
     android_control_ui::{Action, Gesture},
     debug_keys::KeyAction,
 };
+use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
+use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
 use winit::event::{Touch, TouchPhase};
 mod mobile_platform;
 
@@ -29,8 +31,6 @@ pub(super) struct MobileControls {
     was_in_menu: Option<bool>,
     /// The options changed the touch settings since they were last written (`mobile_options_apply`).
     touch_unsaved: bool,
-    /// The finger Replay Studio's bars took (`mobile_studio_touch`), until it lifts.
-    studio_finger: Option<u64>,
 }
 
 /// Whether the touch controls draw: their menu state `drawn` is this frame's `now` (not one
@@ -110,11 +110,21 @@ impl crate::game::ClientGame<'_> {
                 && self
                     .items()
                     .get(&s.item)
-                    .is_some_and(super::remote::item_has_use)
+                    .is_some_and(sunrise_gameplay_common::game::remote::item_has_use)
         };
         self.mobile_rocket_boost()
             || self.held().is_some_and(uses)
             || (self.pick().is_none() && self.offhand.as_ref().is_some_and(uses))
+    }
+    /// How far the block being mined is, for the touch controls' ring: the server's word on a
+    /// server, the player's own mining in single player.
+    fn touch_mining_progress(&self) -> f32 {
+        self.client
+            .remote
+            .as_ref()
+            .and_then(|r| r.destroying.map(|d| d.2))
+            .or_else(|| self.mining.as_ref().map(|m| m.progress))
+            .unwrap_or(0.)
     }
     pub(in crate::game) fn mobile_controls_enabled(&self) -> bool {
         cfg!(target_os = "android")
@@ -202,7 +212,7 @@ impl crate::game::ClientGame<'_> {
     }
     fn mobile_click_feedback(&mut self) {
         if std::mem::take(&mut self.client.mobile.controls.clicked) {
-            self.client.audio.play_button_click();
+            self.client.audio.0.play_button_click();
             self.android_touch_haptic(10);
         }
     }
@@ -268,6 +278,7 @@ impl crate::game::ClientGame<'_> {
         self.client.mobile.ui.utility_offset_y = if self.client.screen == Screen::Playing
             && sunrise_client::accounts::in_game()
             && self
+                .client
                 .title
                 .as_ref()
                 .is_some_and(|t| matches!(t.mode, sunrise_client::title::Mode::Main))
@@ -279,6 +290,7 @@ impl crate::game::ClientGame<'_> {
         self.android_poll_keyboard();
         let now = Instant::now();
         let dt = self
+            .client
             .mobile
             .frame_at
             .replace(now)
@@ -287,6 +299,7 @@ impl crate::game::ClientGame<'_> {
         // The F3+F4 switcher opens while F3 is held and picks the mode when F3 is let go: going
         // into it lets go of nothing, else the cancelled F3 closed it the next frame (#461).
         if self
+            .client
             .mobile
             .was_in_menu
             .replace(in_menu)
@@ -570,7 +583,7 @@ impl crate::game::ClientGame<'_> {
         {
             self.client.mobile.controls.inventory_shift ^= true;
             self.client.mobile.controls.ignore(t.id);
-            self.client.audio.play_button_click();
+            self.client.audio.0.play_button_click();
             self.android_touch_haptic(10);
             return;
         }
@@ -604,9 +617,6 @@ impl crate::game::ClientGame<'_> {
                 }
                 return;
             }
-        }
-        if self.mobile_studio_touch(t) {
-            return;
         }
         if self.client.mobile.controls.consume_ignored(
             t.id,
@@ -669,6 +679,7 @@ impl crate::game::ClientGame<'_> {
         );
         if self.client.mobile.ui.virtual_mouse {
             let speed = self
+                .client
                 .mobile
                 .controls
                 .settings
@@ -684,51 +695,6 @@ impl crate::game::ClientGame<'_> {
             self.turn_player(turn[0] as f64 / 0.15, turn[1] as f64 / 0.15);
         }
         self.android_custom_events();
-    }
-    /// Replay Studio's bars take the touches on them, as its mouse does: the top bar (and a menu
-    /// open from it) and the timeline, drawn under the touch controls, had only the mouse, so a
-    /// tap there went to the controls or the camera and no Studio button worked (#1108, #bugs
-    /// 01/12, vivo Y19 5G). A finger that starts on them plays as the left button at its point,
-    /// drags the playhead or a keyframe as it moves and stays theirs until it lifts.
-    fn mobile_studio_touch(&mut self, t: &Touch) -> bool {
-        let owned = self.client.mobile.studio_finger == Some(t.id);
-        if !owned
-            && !(t.phase == TouchPhase::Started
-                && crate::game::studio::EDITOR
-                && self.client.screen == Screen::Playing
-                && self.studio_up())
-        {
-            return false;
-        }
-        let Some(b) = self.gui_batch() else {
-            return false;
-        };
-        let point = self.interface_point([t.location.x as f32, t.location.y as f32], b.scale);
-        match t.phase {
-            TouchPhase::Started => {
-                let on_bars = point.1 <= self.studio.topbar.height
-                    || self.studio.topbar.open_menu.is_some()
-                    || (self.studio.timeline.visible
-                        && point.1 >= b.height - self.studio.timeline.height());
-                if !on_bars {
-                    return false;
-                }
-                self.client.mobile.studio_finger = Some(t.id);
-                self.client.cursor = point;
-                self.studio_mouse_input(true, MouseButton::Left);
-            }
-            TouchPhase::Moved => {
-                self.client.cursor = point;
-                self.studio_mouse_dragged(b.width);
-            }
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                self.client.cursor = point;
-                self.studio_mouse_input(false, MouseButton::Left);
-                self.client.mobile.studio_finger = None;
-                self.client.cursor = (-1., -1.);
-            }
-        }
-        true
     }
     pub(in crate::game) fn mobile_layout_command(
         &mut self,
@@ -800,6 +766,7 @@ impl crate::game::ClientGame<'_> {
     }
     fn android_show_keyboard(&mut self) {
         if self
+            .client
             .mobile
             .controls
             .editor
@@ -855,6 +822,7 @@ impl crate::game::ClientGame<'_> {
                     Output::Text(t) => self.client.mobile.controls.capture_custom_text(t),
                     Output::Key(k) => self.client.mobile.controls.capture_custom_key_code(*k),
                     Output::Backspace => self
+                        .client
                         .mobile
                         .controls
                         .capture_custom_key_code(KeyCode::Backspace),
@@ -911,6 +879,7 @@ impl crate::game::ClientGame<'_> {
                     sunrise_client::keybinds::key_code(token).is_some_and(|physical| {
                         physical == key
                             || self
+                                .client
                                 .settings
                                 .keys
                                 .translate_all(physical)
@@ -962,6 +931,7 @@ impl crate::game::ClientGame<'_> {
             && !self.pad_in_menu();
         if down {
             if let Some(i) = self
+                .client
                 .mobile
                 .late_custom_releases
                 .iter()
@@ -1456,6 +1426,7 @@ impl crate::game::ClientGame<'_> {
             return Ok(());
         }
         if let Some(key) = self
+            .client
             .settings
             .keys
             .container_mouse_key(button, self.creative)
@@ -1475,9 +1446,6 @@ impl crate::game::ClientGame<'_> {
                 } else {
                     self.inventory_pick_release();
                 }
-                if let Some(container) = self.container {
-                    self.container_changed(container);
-                }
             }
             return Ok(());
         }
@@ -1493,9 +1461,6 @@ impl crate::game::ClientGame<'_> {
                 self.click_creative(right);
             } else {
                 self.inventory_press(right);
-            }
-            if let Some(container) = self.container {
-                self.container_changed(container);
             }
         } else {
             self.inventory_mouse_release(right);
@@ -1631,7 +1596,7 @@ impl crate::game::ClientGame<'_> {
             let did = !matches!(menu_act, InGameMenuAction::Close)
                 || self.client.mobile.ui.hub_state() != hub_before;
             if t.phase == TouchPhase::Started && did {
-                self.client.audio.play_button_click();
+                self.client.audio.0.play_button_click();
                 self.android_touch_haptic(12);
             }
             match menu_act {
@@ -1754,6 +1719,7 @@ impl crate::game::ClientGame<'_> {
                         .settings
                         .joystick_style
                         .move_area = self
+                        .client
                         .mobile
                         .controls
                         .settings
@@ -2032,10 +1998,11 @@ impl crate::game::ClientGame<'_> {
         if t.phase == TouchPhase::Started
             && !self.client.mobile.ui.owns_relative(t.id)
             && !self.client.mobile.ui.owns_gesture(t.id)
-            && let Some(action) = self
-                .mobile
-                .ui
-                .action(b.width, b.height, p, self.pad_in_menu())
+            && let Some(action) =
+                self.client
+                    .mobile
+                    .ui
+                    .action(b.width, b.height, p, self.pad_in_menu())
         {
             {
                 self.client.mobile.controls.clear();

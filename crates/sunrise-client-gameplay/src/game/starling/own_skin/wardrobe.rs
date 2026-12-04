@@ -1,5 +1,5 @@
 //! Android's in-game character customizer.
-use super::{Game, Page, Worn};
+use super::{Page, Worn};
 use crate::ha_launcher::{
     account::{Provider, session},
     documents,
@@ -44,7 +44,8 @@ pub(super) struct Wardrobe {
 impl crate::game::ClientGame<'_> {
     pub(in crate::game) fn draw_wardrobe_preview(&mut self, batch: &mut HudBatch) {
         let Some([left, top, right, bottom]) = self
-            .ui
+            .client
+            .chat_ui
             .options
             .wardrobe_preview_rect(batch.width, batch.height)
         else {
@@ -90,11 +91,7 @@ impl crate::game::ClientGame<'_> {
                 None => {}
             }
         }
-        let data = if self.res.rest_ready() {
-            self.res.mob_data()
-        } else if let Some(data) = &self.client.own_skin.title_data {
-            data
-        } else {
+        let Some(data) = self.title_mob_tables() else {
             return;
         };
         let cx = (left + right) * 0.5;
@@ -102,7 +99,7 @@ impl crate::game::ClientGame<'_> {
         let size = ((right - left) * 0.68).min((bottom - top) * 0.43);
         self.mob_preview(
             &mob,
-            data,
+            &data,
             batch,
             [left + 2.0, top + 2.0, right - 2.0, bottom - 2.0],
             size,
@@ -156,6 +153,7 @@ impl crate::game::ClientGame<'_> {
             })
         {
             let owner = self
+                .client
                 .own_skin
                 .wardrobe
                 .account_worker
@@ -163,7 +161,7 @@ impl crate::game::ClientGame<'_> {
                 .and_then(|(owner, _)| owner);
             self.client.chat_ui.options.wardrobe_account_busy = false;
             self.client.chat_ui.options.layout_changed();
-            if owner.is_none() || owner != crate::accounts::player_key() {
+            if owner.is_none() || owner != sunrise_client::accounts::player_key() {
                 return;
             }
             match result {
@@ -176,7 +174,7 @@ impl crate::game::ClientGame<'_> {
                             .iter()
                             .find(|cape| cape.active)
                             .map(|cape| cape.url.clone());
-                        crate::accounts::reflect_cape(owner, url.clone());
+                        sunrise_client::accounts::reflect_cape(owner, url.clone());
                         self.client.own_skin.wardrobe.account_cape_url = url;
                     }
                     self.client.chat_ui.options.wardrobe_account_capes = Some(capes.rows);
@@ -229,7 +227,8 @@ impl crate::game::ClientGame<'_> {
 
     fn finish_wardrobe_save(&mut self, result: Result<(), String>) {
         let events = self
-            .ui
+            .client
+            .chat_ui
             .options
             .finish_wardrobe_save(&mut self.client.settings, result);
         if let Err(error) = self.handle_option_events(events) {
@@ -245,7 +244,7 @@ impl crate::game::ClientGame<'_> {
         if self.client.own_skin.wardrobe.account_worker.is_some() {
             return Err("starling.skin.error.busy".into());
         }
-        let key = crate::accounts::player_key();
+        let key = sunrise_client::accounts::player_key();
         if key.is_none() {
             return Err("starling.skin.error.signed_out".into());
         }
@@ -303,7 +302,7 @@ impl crate::game::ClientGame<'_> {
                         .find(|cape| cape.active)
                         .map(|cape| cape.url.clone());
                     starling_account::skins::remember_cape(
-                        &crate::accounts::dir(),
+                        &sunrise_client::accounts::dir(),
                         &account.key(),
                         url,
                     )?;
@@ -389,7 +388,7 @@ impl crate::game::ClientGame<'_> {
     }
 
     fn ensure_wardrobe_profile(&mut self) -> bool {
-        let key = crate::accounts::player_key();
+        let key = sunrise_client::accounts::player_key();
         if self.client.own_skin.wardrobe.profile.as_ref() == Some(&key) {
             return false;
         }
@@ -398,11 +397,11 @@ impl crate::game::ClientGame<'_> {
         }
         self.client.own_skin.wardrobe.account_image = None;
         self.client.own_skin.wardrobe.account_uploaded = false;
-        self.client.own_skin.wardrobe.account_cape_url = match crate::accounts::profiles().player()
-        {
-            Some(starling_account::Player::Account(account)) => account.cape,
-            _ => None,
-        };
+        self.client.own_skin.wardrobe.account_cape_url =
+            match sunrise_client::accounts::profiles().player() {
+                Some(starling_account::Player::Account(account)) => account.cape,
+                _ => None,
+            };
         self.client.own_skin.wardrobe.account_error = None;
         self.client.own_skin.wardrobe.pending_upload = None;
         self.client.own_skin.wardrobe.saving_skin = false;
@@ -431,7 +430,7 @@ impl crate::game::ClientGame<'_> {
     }
 
     pub(in crate::game) fn choose_own_cape(&mut self, choice: CapeChoice) {
-        let key = crate::accounts::player_key();
+        let key = sunrise_client::accounts::player_key();
         let result = Self::cape_image(&choice).and_then(|image| {
             choice
                 .save(&Self::player_dir(), key.as_deref())

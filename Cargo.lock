@@ -4873,6 +4873,7 @@ dependencies = [
  "sunrise-protocol",
  "sunrise-server-files",
  "sunrise-server-profiles-http",
+ "sunrise-shader-api",
  "sunrise-shaders",
  "sunrise-sim",
  "sunrise-system",

@@ -1,6 +1,5 @@
 //! The Stats overlay's numbers from the game (sunrise_client::stats_overlay), its panel over the
 //! HUD, and the `perf` and `overlay` control commands.
-use super::Game;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use sunrise_client::{
@@ -39,6 +38,7 @@ impl crate::game::ClientGame<'_> {
         let now = Instant::now();
         if let Some(r) = &self.client.renderer.0
             && self
+                .client
                 .stats_overlay
                 .gpu_memory
                 .is_none_or(|(.., at)| now.duration_since(at) >= GPU_MEMORY_EVERY)
@@ -51,6 +51,7 @@ impl crate::game::ClientGame<'_> {
             ));
         }
         let (gpu_allocated, gpu_reserved) = self
+            .client
             .stats_overlay
             .gpu_memory
             .map_or((None, None), |(a, r, _)| (a, r));
@@ -80,10 +81,12 @@ impl crate::game::ClientGame<'_> {
                 .map_or(0, |r| r.drawn_sections),
             render_distance: self.client.streaming.radius,
             backend: self
+                .client
                 .renderer
                 .as_ref()
                 .map_or_else(String::new, |r| format!("{:?}", r.info.backend)),
             gpu: self
+                .client
                 .renderer
                 .as_ref()
                 .map_or_else(String::new, |r| r.info.name.clone()),

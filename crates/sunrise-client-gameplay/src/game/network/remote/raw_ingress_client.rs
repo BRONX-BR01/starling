@@ -76,7 +76,9 @@ impl crate::game::ClientGame<'_> {
             // `OVERDUE_CHUNK_PACKETS_PER_FRAME` of them.
             let budget = match overdue {
                 false => CHUNK_PACKETS_PER_FRAME,
-                true if cfg!(target_os = "android") => OVERDUE_CHUNK_PACKETS_PER_FRAME,
+                true if cfg!(target_os = "android") => {
+                    super::session_state::OVERDUE_CHUNK_PACKETS_PER_FRAME
+                }
                 true => Duration::MAX,
             };
             if chunk && !before_tick && *chunks >= budget {

@@ -3,6 +3,7 @@ mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
 use super::*;
+use crate::game::client_side::creative_shift::CREATIVE_SHIFT;
 use sunrise_items::creative_catalog::{item_group_key, mod_item_group_key};
 
 impl crate::game::ClientGame<'_> {

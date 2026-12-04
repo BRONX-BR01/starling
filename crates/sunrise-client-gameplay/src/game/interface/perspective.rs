@@ -1084,7 +1084,7 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game::client_side) fn mob_preview(
         &self,
         m: &Mob,
-        data: &sunrise_client::mobs_render::ClientMobData,
+        data: &sunrise_client::mobs_render::ClientMobRender<'_>,
         batch: &mut HudBatch,
         [x0, y0, x1, y1]: [f32; 4],
         size: f32,

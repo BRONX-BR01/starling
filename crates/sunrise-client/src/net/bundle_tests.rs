@@ -567,6 +567,8 @@ fn invalid_block_state_metadata_fails_wire_decode_with_or_without_a_bundle() {
                 &lang,
                 &send_for_thread,
                 &Cookies::default(),
+                // Starling: far terrain's inbox (lod_net).
+                &Arc::default(),
                 &data,
                 &Arc::new(Mutex::new(None)),
                 &Transport::empty(),
@@ -660,6 +662,8 @@ fn invalid_block_state_metadata_fails_wire_decode_with_or_without_a_bundle() {
                     &lang,
                     &send_for_thread,
                     &Cookies::default(),
+                    // Starling: far terrain's inbox (lod_net).
+                    &Arc::default(),
                     &data,
                     &Arc::new(Mutex::new(None)),
                     &Transport::empty(),

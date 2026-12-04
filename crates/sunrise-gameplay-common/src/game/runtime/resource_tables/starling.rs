@@ -7,7 +7,7 @@ use super::*;
 
 impl Resources {
     /// Whether the world's resources (items, mobs...) have loaded: menus show before they do.
-    pub(in crate::game) fn rest_ready(&self) -> bool {
+    pub fn rest_ready(&self) -> bool {
         self.rest.get().is_some()
     }
 }

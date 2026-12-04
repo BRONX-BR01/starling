@@ -1,5 +1,4 @@
 //! Horizon Android's diagnostic reports, integrated with Starling's game settings.
-use super::Game;
 use serde_json::{Value, json};
 use std::sync::{
     Mutex, OnceLock,
@@ -17,6 +16,7 @@ impl crate::game::ClientGame<'_> {
         context["focused"] = json!(self.client.focused);
         context["paused"] = json!(self.pause);
         context["resolution"] = self
+            .client
             .renderer
             .as_ref()
             .map(|r| json!([r.config.width, r.config.height]))
@@ -28,8 +28,8 @@ impl crate::game::ClientGame<'_> {
         }
         context["runtime"] = json!({"simulation_distance":self.client.settings.simulation_distance,
             "fps_limit":self.framerate_limit(), "in_world":self.player.is_some(),
-            "playing_screen":self.client.screen == super::Screen::Playing,"idle_seconds":self.client.last_input.elapsed().as_secs(),
-            "underwater":self.client.ambience.was_underwater(),"mobs":self.mobs.len(),"particles":self.client.particles.0.len(),
+            "playing_screen":self.client.screen == sunrise_gameplay_common::game::Screen::Playing,"idle_seconds":self.client.last_input.elapsed().as_secs(),
+            "underwater":self.client.ambience.was_underwater(),"mobs":self.common.entities.mobs.len(),"particles":self.client.particles.0.len(),
             "dirty_light":self.world.dirty_light.len(),"remote_backlog":self.remote_backlog(),
             "streaming":self.client.streaming.stages().into_iter().collect::<std::collections::BTreeMap<_,_>>()});
         if let Some(r) = &self.client.renderer.0 {

@@ -82,7 +82,8 @@ impl crate::game::ClientGame<'_> {
     }
     /// ChatType.Bound.decorate (`Decoration::Chat`) and `decorateNarration`
     /// (`Decoration::Narration`): the chat type's decoration from the
-    /// server's registry, applied to `content`.
+    /// server's registry, applied to `content`. Starling: legacy `§` codes in it (which plugins
+    /// still send) style the line, as `remote_text`'s do.
     pub(in crate::game::client_side) fn decorate_chat(
         &self,
         bound: &play::ChatTypeBound,
@@ -91,7 +92,7 @@ impl crate::game::ClientGame<'_> {
     ) -> sunrise_game_data::text::Text {
         use sunrise_game_data::scoreboard::comp_text;
         let Some(r) = self.client.remote.as_ref() else {
-            return comp_text(content);
+            return comp_text(content).resolve_legacy();
         };
         let chat_type = r.registries.data("minecraft:chat_type", bound.chat_type);
         comp_text(&chat_type_decorate(chat_type, decoration, bound, content))
@@ -326,47 +327,5 @@ impl crate::game::ClientGame<'_> {
         self.push_chat_line(line, source, signature, tag);
         self.say_chat_queued(&narration.plain());
         true
-    }
-    /// The server's last `n` chat lines, newest first.
-    pub(in crate::game) fn remote_chat(&self, n: usize) -> Option<Vec<String>> {
-        let r = self.remote.as_ref()?;
-        Some(r.chat.iter().rev().take(n).map(|l| l.0.clone()).collect())
-    }
-    /// ChatType.Bound.decorate (`Decoration::Chat`) and `decorateNarration`
-    /// (`Decoration::Narration`): the chat type's decoration from the
-    /// server's registry, applied to `content`. Starling: legacy `§` codes in it (which plugins
-    /// still send) style the line, as `remote_text`'s do.
-    pub(in crate::game) fn decorate_chat(
-        &self,
-        bound: &play::ChatTypeBound,
-        content: &serde_json::Value,
-        decoration: Decoration,
-    ) -> sunrise_client::text::Text {
-        use sunrise_client::scoreboard::comp_text;
-        let Some(r) = self.remote.as_ref() else {
-            return comp_text(content).resolve_legacy();
-        };
-        let chat_type = r.registries.data("minecraft:chat_type", bound.chat_type);
-        comp_text(&chat_type_decorate(chat_type, decoration, bound, content))
-    }
-    /// ClientPacketListener.sendChat / sendCommand, signed with a chat
-    /// session (game/network/remote_chat.rs). The Chat option's Hidden and System
-    /// levels keep chat out and Hidden keeps the commands out (ChatAbilities).
-    pub(in crate::game) fn send_signed_chat_input(
-        &mut self,
-        message: &str,
-    ) -> Option<crate::game::native_server::ClientCommandOutcome> {
-        if message.is_empty() || !self.chat_abilities().allows(message) {
-            return None;
-        }
-        if let Some(command) = message.strip_prefix('/') {
-            match self.send_command(command) {
-                Ok(outcome) => return outcome,
-                Err(error) => log::warn!("Command input could not be sent: {error}"),
-            }
-        } else if let Err(error) = self.send_chat(message) {
-            log::warn!("Chat input could not be sent: {error}");
-        }
-        None
     }
 }

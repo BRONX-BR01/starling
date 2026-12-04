@@ -7,7 +7,6 @@
 //! After it, the offer of Horizon Android's worlds and resource packs (SunriseImport.java), for a
 //! player who set Starling up before the setup made it (game/setup.rs): on a start while Sunrise
 //! Android is installed, until they answer it (Bring them over, then Done; or Not now).
-use super::Game;
 use super::native_builds::{density, wrapped};
 use super::setup::{SUNRISE_LATER, sunrise_answered};
 use std::cell::Cell;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::game::client_side::creative_shift::CREATIVE_SHIFT;
 use sunrise_gameplay_common::game::inventory_slots::MOD_MENU_SLOT_BASE;
 #[cfg(test)]
 use sunrise_gameplay_common::game::inventory_slots::SLOT_POSITIONS;
@@ -550,7 +551,7 @@ impl crate::game::ClientGame<'_> {
     /// branches in the same order, so the two stay in step.
     pub fn slot_count(&self) -> usize {
         if self.creative_inventory_open() {
-            let craft = if self.bedrock_items.is_some() {
+            let craft = if self.client.bedrock_items.is_some() {
                 BEDROCK_CRAFT.len()
             } else {
                 0
@@ -649,7 +650,8 @@ impl crate::game::ClientGame<'_> {
         SLOT_POSITIONS.with(|count| count.set(count.get() + 1));
         if self.creative_inventory_open()
             && let Some(position) = Creative::inventory_slot_position(i).or_else(|| {
-                self.bedrock_items
+                self.client
+                    .bedrock_items
                     .and_then(|_| Creative::bedrock_craft_position(i))
             })
         {
@@ -751,7 +753,7 @@ impl crate::game::ClientGame<'_> {
     pub fn slots(&self) -> Vec<usize> {
         if self.creative_inventory_open() {
             let mut v: Vec<usize> = Creative::inventory_slots().collect();
-            if self.bedrock_items.is_some() {
+            if self.client.bedrock_items.is_some() {
                 v.extend(BEDROCK_CRAFT);
             }
             return v;

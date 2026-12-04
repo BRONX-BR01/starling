@@ -9,7 +9,7 @@ mod slots;
 mod text_mirror;
 
 use super::input_trace::InputOrigin;
-use super::{Game, Screen, event_loop::EventLoopCtl};
+use super::{Screen, event_loop::EventLoopCtl};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use sunrise_client::debug_keys::KeyAction;
@@ -25,6 +25,7 @@ use sunrise_client::{
     },
     ui_theme::{Face, Ui, color},
 };
+use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
 use winit::{
     event::{ElementState, KeyEvent, TouchPhase, WindowEvent},
     keyboard::{Key, KeyCode, NamedKey},
@@ -614,6 +615,7 @@ impl crate::game::ClientGame<'_> {
             && self.touch_shown()
             && self.client.camera_type.is_first_person()
             && self
+                .client
                 .touch
                 .config
                 .as_ref()
@@ -928,6 +930,7 @@ impl crate::game::ClientGame<'_> {
             .as_ref()
             .is_some_and(|c| c.three_fingers);
         let actions = self
+            .client
             .touch
             .controls
             .event(&layout, t.id, t.phase, p, Instant::now());
@@ -1356,7 +1359,8 @@ impl crate::game::ClientGame<'_> {
         if self.client.screen == Screen::Options
             && (self.client.chat_ui.options.painting()
                 || self
-                    .ui
+                    .client
+                    .chat_ui
                     .options
                     .wardrobe_preview_at((batch.width, batch.height), (x, y)))
         {
@@ -1396,14 +1400,17 @@ impl crate::game::ClientGame<'_> {
             return false;
         }
         let size = self
+            .client
             .renderer
             .as_ref()
             .map_or([1280, 720], |r| [r.config.width, r.config.height]);
         let batch = self.interface_batch(size);
         let cursor = self.interface_point(p, batch.scale);
-        self.ui
-            .options
-            .list_button_at(&self.client.settings, (batch.width, batch.height), cursor)
+        self.client.chat_ui.options.list_button_at(
+            &self.client.settings,
+            (batch.width, batch.height),
+            cursor,
+        )
     }
 
     /// Whether a finger landing at window pixel `p` is on a slider of the settings pages, which
@@ -1413,14 +1420,17 @@ impl crate::game::ClientGame<'_> {
             return false;
         }
         let size = self
+            .client
             .renderer
             .as_ref()
             .map_or([1280, 720], |r| [r.config.width, r.config.height]);
         let batch = self.interface_batch(size);
         let cursor = self.interface_point(p, batch.scale);
-        self.ui
-            .options
-            .list_slider_at(&self.client.settings, (batch.width, batch.height), cursor)
+        self.client.chat_ui.options.list_slider_at(
+            &self.client.settings,
+            (batch.width, batch.height),
+            cursor,
+        )
     }
 
     fn touch_apply(&mut self, actions: Vec<Action>) {
@@ -1551,6 +1561,7 @@ impl crate::game::ClientGame<'_> {
         if self.mobile_controls_enabled() {
             return self.mobile_sneak_held()
                 || self
+                    .client
                     .mobile
                     .controls
                     .state()
@@ -1565,6 +1576,7 @@ impl crate::game::ClientGame<'_> {
     fn touch_sync_sneak(&mut self) {
         let flying = self.player.as_ref().is_some_and(|p| p.flying);
         let mode = self
+            .client
             .touch
             .config
             .as_ref()
@@ -1663,6 +1675,7 @@ impl crate::game::ClientGame<'_> {
             draw_editor(&mut ui, &layout, config, editor, &face, &shape, &skin);
         } else {
             let (base, knob) = self
+                .client
                 .touch
                 .controls
                 .stick
@@ -1880,6 +1893,7 @@ impl crate::game::ClientGame<'_> {
         }
         let atlas = &self.client.gui.atlas;
         let lit = self
+            .client
             .touch
             .chat_key
             .filter(|(_, at)| at.elapsed() < Duration::from_millis(150))
@@ -1991,6 +2005,7 @@ impl crate::game::ClientGame<'_> {
             0
         };
         let id = self
+            .client
             .window
             .as_ref()
             .map(|w| w.id())
@@ -2055,6 +2070,7 @@ impl crate::game::ClientGame<'_> {
         }
         let held = format!("{id}:{bind}");
         let button = self
+            .client
             .touch
             .config
             .as_ref()

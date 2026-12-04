@@ -11,7 +11,7 @@
 //! dragged across the player turns it round. A finger that moves from a slot (nothing picked)
 //! scrolls or drags as the pointer does elsewhere.
 use super::super::input_trace::InputOrigin;
-use super::super::{Game, Screen, event_loop::EventLoopCtl};
+use super::super::{Screen, event_loop::EventLoopCtl};
 use std::time::{Duration, Instant};
 use sunrise_client::{
     creative::Creative,

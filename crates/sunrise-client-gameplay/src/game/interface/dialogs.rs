@@ -1152,7 +1152,7 @@ impl ClientGame<'_> {
             return Ok(false);
         };
         let [wx, wy, ww, wh] = layout.warning;
-        let local = self.dialogs.open.as_ref().is_some_and(|o| o.local);
+        let local = self.client.dialogs.open.as_ref().is_some_and(|o| o.local);
         if !local && ui::hovered(cursor, wx, wy, ww, wh) {
             self.play_audio_button_click();
             self.open_screen_overlay("dialog", |game| game.client.dialogs.0.warning = true);

@@ -2,7 +2,6 @@
 //! the on-screen keyboard show while it is the touch screen. On Android the mouse's events come
 //! here from the input hook (android.rs) and go on as the window events a computer's mouse
 //! makes; a physical keyboard's keys and a controller (game/pad.rs) also count as the input used.
-use super::Game;
 #[cfg(target_os = "android")]
 use super::{event_loop::EventLoopCtl, input_trace::InputOrigin};
 use sunrise_client::input_mode::InputMode;
@@ -42,7 +41,7 @@ impl crate::game::ClientGame<'_> {
     /// on-screen keyboard goes (touch_frame); any input but a controller takes the menus back
     /// from the pad's pointer.
     pub(super) fn input_used(&mut self, input: InputMode) {
-        let mode = self.settings.touch.input_selection.resolve(
+        let mode = self.client.settings.touch.input_selection.resolve(
             self.client
                 .input_mode
                 .after(input, cfg!(target_os = "android")),
@@ -74,6 +73,7 @@ impl crate::game::ClientGame<'_> {
         self.touch_shown()
             || (!down
                 && !self
+                    .client
                     .vanilla_mappings
                     .toggle_state(sunrise_client::keymapping::SNEAK)
                     .needs_toggle(false))

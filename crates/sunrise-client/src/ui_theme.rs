@@ -64,6 +64,11 @@ pub mod color {
     pub fn hover() -> u32 {
         hex(p().ink, 36)
     }
+    /// One-pixel rules between rows, slider tracks. Starling: upstream dropped it
+    /// with its last caller; Starling's overlays (setup, imports, files) still rule rows.
+    pub fn border() -> u32 {
+        hex(p().rule, 255)
+    }
     /// Text and selection (`ink`).
     pub fn text() -> u32 {
         hex(p().ink, 255)

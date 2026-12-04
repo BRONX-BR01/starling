@@ -37,6 +37,8 @@ sunrise-perf-format = { path = "../sunrise-perf-format" }
 sunrise-server-files = { path = "../sunrise-server-files" }
 sunrise-server-profiles-http = { path = "../sunrise-server-profiles-http" }
 sunrise-shaders = { path = "../sunrise-shaders" }
+# Starling: Sunrise's own WGSL shader packs still run (native_shaders/starling.rs).
+sunrise-shader-api = { path = "../sunrise-shader-api" }
 sunrise-system = { path = "../sunrise-system" }
 sunrise-telemetry = { path = "../sunrise-telemetry", default-features = false }
 zip = { version = "9.1.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }

@@ -13,7 +13,7 @@
 //! (`starling_store`: its free plan counts every request), and with an APK whose game is a set of
 //! Rust libraries takes a library per mod from the store into the folder the game opens at its
 //! start (Compile v2, below).
-use super::Game;
+use crate::game::ClientGame;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -2000,6 +2000,7 @@ impl crate::game::ClientGame<'_> {
         let (version, _) = crate::android::app_version()?;
         let mods = &self.client.settings.mods;
         let compiling = self
+            .client
             .native_builds
             .shared
             .lock()
@@ -2158,6 +2159,7 @@ impl crate::game::ClientGame<'_> {
     pub(super) fn poll_native_builds(&mut self) {
         let toggled = std::mem::take(
             &mut self
+                .client
                 .native_builds
                 .shared
                 .lock()
@@ -2189,6 +2191,7 @@ impl crate::game::ClientGame<'_> {
             for sound in sounds {
                 self.client
                     .audio
+                    .0
                     .play_samples(sound.samples(), super::setup::fishing::RATE, 0.3);
             }
         }
@@ -2244,6 +2247,7 @@ impl crate::game::ClientGame<'_> {
         }
         let (builds, done, total, left_out) = {
             let shared = self
+                .client
                 .native_builds
                 .shared
                 .lock()
@@ -2509,6 +2513,7 @@ impl crate::game::ClientGame<'_> {
     fn draw_compiling(&self, batch: &mut HudBatch) {
         let status = {
             let s = self
+                .client
                 .native_builds
                 .shared
                 .lock()
@@ -2622,6 +2627,7 @@ impl crate::game::ClientGame<'_> {
             p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
         };
         let act = self
+            .client
             .native_builds
             .buttons
             .borrow()

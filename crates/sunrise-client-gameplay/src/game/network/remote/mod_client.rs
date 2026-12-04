@@ -1469,7 +1469,7 @@ pub struct RemoteUseWorld<'g, 'a>(
 impl sunrise_client::interaction_input::TargetUseWorld for RemoteUseWorld<'_, '_> {
     fn use_entity(&mut self) -> bool {
         #[cfg(target_os = "android")]
-        if self.0.mobile.touch_shield {
+        if self.0.client.mobile.touch_shield {
             return false;
         }
         self.0.remote_use_entity(Hand::Main)
@@ -1478,14 +1478,14 @@ impl sunrise_client::interaction_input::TargetUseWorld for RemoteUseWorld<'_, '_
         // Starling: with the touch shield up, a use reaches a block only to change it (an axe
         // on a log), and only where the shield has no button of its own.
         #[cfg(target_os = "android")]
-        if self.0.mobile.touch_shield {
+        if self.0.client.mobile.touch_shield {
             let transformer = self
                 .0
                 .stack_in(self.0.selected)
                 .and_then(|s| self.0.items().get(&s.item))
                 .is_some_and(|i| i.block_transformer.is_some());
-            if self.0.mobile.controls.settings.shield_button
-                || self.0.mobile.controls.shield_held()
+            if self.0.client.mobile.controls.settings.shield_button
+                || self.0.client.mobile.controls.shield_held()
                 || !transformer
                 || self.0.pick().is_none()
             {

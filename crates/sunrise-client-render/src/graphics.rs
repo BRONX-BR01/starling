@@ -592,7 +592,9 @@ static TRANSLUCENT_BATCHING_OFFERED: std::sync::atomic::AtomicBool =
 pub(crate) fn offer_translucent_batching(on: bool) {
     TRANSLUCENT_BATCHING_OFFERED.store(on, std::sync::atomic::Ordering::Relaxed);
 }
-pub(crate) fn translucent_batching_offered() -> bool {
+// Starling: `pub`, as client_options_client.rs (sunrise-client-gameplay) reads it for the mods'
+// render controls; Sunrise's `pub(crate)` does not build there.
+pub fn translucent_batching_offered() -> bool {
     TRANSLUCENT_BATCHING_OFFERED.load(std::sync::atomic::Ordering::Relaxed)
 }
 

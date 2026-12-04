@@ -1373,7 +1373,7 @@ impl crate::game::ClientGame<'_> {
         // The build made the box at this size (`ChatScreen.resize`).
         let m = Measure(&self.client.gui.atlas.font);
         let c = Commands {
-            dispatcher: chat_tree(&self.remote),
+            dispatcher: chat_tree(&self.client.remote),
             registries: &self.ui.registries,
         };
         // Options.getBackgroundColor(Integer.MIN_VALUE).

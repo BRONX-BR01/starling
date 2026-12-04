@@ -5036,6 +5036,7 @@ impl crate::game::ClientGame<'_> {
             water_plane: if title
                 || underwater
                 || !self
+                    .client
                     .renderer
                     .as_ref()
                     .is_some_and(|r| r.wants_water_plane())

@@ -149,7 +149,7 @@ impl ClientGame<'_> {
         }
     }
     pub(super) fn static_cutout_command(&mut self, words: &[&str]) -> Result<Option<Value>> {
-        let r = self.renderer.as_mut().ok_or("no renderer")?;
+        let r = self.client.renderer.as_mut().ok_or("no renderer")?;
         match words.get(1).copied() {
             None => {}
             Some("on") => r.set_static_cutout(true)?,

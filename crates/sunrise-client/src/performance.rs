@@ -244,7 +244,7 @@ mod tests {
                 &[spans::Span {
                     name: "tick_blocks",
                     ms: 70.0,
-                    cpu_ms: 65.0,
+                    cpu_ms: Some(65.0),
                     depth: 0,
                 }],
             );

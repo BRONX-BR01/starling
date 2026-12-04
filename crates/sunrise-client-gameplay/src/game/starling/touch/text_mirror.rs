@@ -7,7 +7,7 @@
 // The editor exists on Android only; the rest is the game's side of it.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
-use super::super::{Game, books::BookScreen};
+use super::super::books::BookScreen;
 use sunrise_client::{
     clipboard::{FieldId, filter_text},
     containers::BlockEntity,
@@ -223,6 +223,16 @@ fn digits_set(edit: &mut EditBox, text: &str, cursor: usize, anchor: usize) {
 }
 
 impl crate::game::ClientGame<'_> {
+    /// A backspace in the creative search box: with Ctrl, the whole word before the caret
+    /// (`EditBox.deleteWords(-1)`), otherwise one character; a selection is what it deletes.
+    /// Sunrise's own left clipboard.rs for inventory_input.rs's key handling; the keyboard's
+    /// backspace comes here with no key event.
+    fn creative_search_backspace(&mut self, ctrl: bool) {
+        let creative = &mut self.client.creative_screen.0;
+        creative.search.key(KeyCode::Backspace, ctrl, false);
+        creative.scroll = 0.0;
+    }
+
     /// The game rules' screen whose box takes the keys: World Options' or Create New World's.
     fn typing_rules(&mut self) -> Option<&mut sunrise_client::game_rules_screen::RulesScreen> {
         let rules = match self.text_context()? {
@@ -392,11 +402,12 @@ impl crate::game::ClientGame<'_> {
                     edit_box_set(search, text, cursor, anchor);
                 }
             }
-            "options" => {
-                self.ui
-                    .options
-                    .set_focused_text(&self.client.gui.atlas, text, cursor, anchor)
-            }
+            "options" => self.client.chat_ui.options.set_focused_text(
+                &self.client.gui.atlas,
+                text,
+                cursor,
+                anchor,
+            ),
             // Through the box's responder: the search filters the rules, a number sets its rule.
             "rules" => {
                 if let Some(rules) = self.typing_rules() {
@@ -616,6 +627,7 @@ impl crate::game::ClientGame<'_> {
         let unread = keyboard && field.is_none() && self.text_context().is_some();
         let requested = std::mem::take(&mut self.client.touch.keyboard_request);
         let push = self
+            .client
             .touch
             .mirror
             .sync_requested(field, requested && keyboard);

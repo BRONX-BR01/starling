@@ -652,7 +652,8 @@ pub fn run_loading(
         suspended: false,
     };
     let mut app = App::Loading(Box::new(loading));
-    let result = event_loop()?.run_app(&mut app);
+    // Starling: the activity's event loop on Android (loading_screen/starling.rs).
+    let result = crate::game::client_side::loading_screen::event_loop()?.run_app(&mut app);
     narrator::stop();
     match &mut app {
         App::Ready(game) => leave_fullscreen_after(&result, &mut game.client.settings),

@@ -18,6 +18,8 @@ impl crate::game::ClientGame<'_> {
         Ok(())
     }
     pub(in crate::game::client_side) fn tick_remote_level_body(&mut self) -> Result<()> {
+        // Starling: last tick's hits and uses held back for its move (Free Direction).
+        self.send_held_back();
         // MultiPlayerGameMode.tick, first in Minecraft.tick, before the GUI and its screens tick:
         // the slot chosen since the last tick (the wheel, the last tick's number keys, the
         // server's SetHeldSlot), then its Connection.tick's ClientPacketListener.tick (the key
@@ -108,70 +110,6 @@ impl crate::game::ClientGame<'_> {
             self.native_level_tick_post(level);
         }
         result
-    }
-
-    fn tick_remote_level_body(&mut self) -> Result<()> {
-        // Starling: last tick's hits and uses held back for its move (Free Direction).
-        self.send_held_back();
-        // MultiPlayerGameMode.tick, first in Minecraft.tick, before the GUI and its screens tick:
-        // the slot chosen since the last tick (the wheel, the last tick's number keys, the
-        // server's SetHeldSlot), then its Connection.tick's ClientPacketListener.tick (the key
-        // refresh and setKeyPair: a new chat session), ahead of a closing screen's packet, this
-        // tick's actions and its move.
-        self.remote_send_carried();
-        self.tick_chat_session();
-        self.tick_debug_connection();
-        self.fire_pending_block_entity_loads();
-        self.ticks += 1;
-        self.repro_tick();
-        // Hud.tick ends with ChatComponent.tick.
-        let chat_ticks = self.visual_ticks();
-        self.ui.chat.tick(&self.gui.atlas, chat_ticks);
-        self.tick_sign_editor();
-        self.track_experience_display();
-        self.tick_enchanting_book();
-        self.tick_inventory_screen();
-        // Leaving a slot clears its bundle's selection here and on the server.
-        self.tick_bundle_hover();
-        // Options.broadcastOptions: a changed render distance or Chat option
-        // is sent again.
-        let info = self
-            .settings
-            .client_information(client_view_distance(self.settings.render_distance));
-        if let Some(r) = self.remote.as_mut()
-            && r.joined
-            && r.sent_info != info
-        {
-            r.sent_info = info.clone();
-            self.send(S::ClientInformation(info));
-        }
-        // Minecraft.tick: TickRateManager.tick; ClientLevel.tickTime advances
-        // the time only while the level runs normally.
-        let running = self.clock.world_runs();
-        self.boss_overlay.tick_darken(running);
-        // Under `SUNRISE_STILL` the frame's countdowns (this one, the hotbar's pop, the HUD's
-        // below) wait for the world, as the border's size change does in any frozen level: a
-        // frozen client keeps ticking, as many ticks as the run took.
-        let hold = !running && self.clock.still();
-        if !hold {
-            self.tick_item_activation();
-        }
-        if running {
-            self.world.game_time += 1;
-            self.remote_clock_tick();
-        }
-        // Weather levels drift toward their targets between server updates.
-        let w = &mut self.world.weather;
-        w.rain_level.0 = w.rain_level.1;
-        w.thunder_level.0 = w.thunder_level.1;
-        if self.use_delay > 0 {
-            self.use_delay -= 1;
-        }
-        // Minecraft.handleKeybinds precedes entity ticking and sendChanges.
-        // Window callbacks only queue clicks, so an interaction cannot leak
-        // between CLIENT_TICK_END and a later pong.
-        self.remote_handle_input();
-        self.tick_remote_player(running, hold)
     }
 }
 

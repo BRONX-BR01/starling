@@ -2,6 +2,8 @@
 //! `PackResources`.
 use super::*;
 use sunrise_level::chunk_streamer::ChunkWorkerContext;
+#[path = "resource_tables/starling.rs"]
+mod starling;
 
 impl Resources {
     pub fn rest(&self) -> &WorldRest {

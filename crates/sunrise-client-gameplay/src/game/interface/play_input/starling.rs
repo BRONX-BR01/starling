@@ -19,9 +19,10 @@ impl crate::game::ClientGame<'_> {
         raw: KeyCode,
     ) -> Result<()> {
         self.mapped_key(key, down, false, raw, Source::Keyboard)?;
+        // As `mapped_key_event_from`: a mod's mappings screen holds the click (the replay's
+        // playback, which held it too, left with sync 3).
         if down
             && !self.mod_mappings_screen_open()
-            && !self.replay.playing()
             && let Some(slot) = sunrise_client::keybinds::VanillaMappingSlot::by_default_key(key)
             && Self::tick_mapping(slot.definition().0)
         {
