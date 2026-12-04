@@ -270,18 +270,11 @@ impl crate::game::ClientGame<'_> {
         name
     }
 
-    /// The skin the player wears where no server gives one (single player, the title screen):
-    /// the file Skin Customization chose for the playing profile, else a Microsoft account's own,
-    /// else, playing offline or as Ely.by, the one the name worlds open with has on Ely.by. None
-    /// for the default skin.
-    pub(in crate::game) fn worn_skin(&mut self) -> Option<(String, bool)> {
-        match self.own_worn() {
-            Worn::Skin(skin, slim) => Some((skin, slim)),
-            Worn::Default | Worn::Waiting => None,
-        }
-    }
-
-    /// `worn_skin`, telling a skin still to come from the default one.
+    /// The skin the player wears where no server gives one (the title screen, the wardrobe): the
+    /// file Skin Customization chose for the playing profile, else a Microsoft account's own, else,
+    /// playing offline or as Ely.by, the one the name worlds open with has on Ely.by; telling a skin
+    /// still to come from the default one. A world, single player too since Sunrise plays it
+    /// through its own server, gets the player's skin in `update_remote_skins`.
     fn own_worn(&mut self) -> Worn {
         if let Some((skin, slim)) = self.own_skin_sprite() {
             return Worn::Skin(skin, slim);
