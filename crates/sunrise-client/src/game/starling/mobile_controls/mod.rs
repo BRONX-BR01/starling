@@ -39,6 +39,17 @@ fn controls_drawn(now: bool, drawn: bool, in_world: bool) -> bool {
     now == drawn && (now || in_world)
 }
 
+/// Whether a touch button's action (`action:key.jump` and the rest) presses its bound key on the
+/// open `screen` as a keyboard's would, the screen first (`control_key_down`), rather than only
+/// clicking its mapping: on an inventory, not under the title screen (`title`), where a hotbar key
+/// over a slot moves its stack and Drop throws it. Nowhere else: on the settings, the pause menu
+/// and the other screens Space, Enter, Tab and the arrows drive the keyboard's focus, so since
+/// 29/11 a button bound to Jump pressed the focused settings page or row, and the focus it moved
+/// scrolled the list away from where the finger was (#preview, zangsus and poarthy, 03/12).
+fn action_key_reaches_screen(screen: Screen, title: bool) -> bool {
+    matches!(screen, Screen::Inventory | Screen::Creative) && !title
+}
+
 impl Game<'_> {
     pub(in crate::game) fn mobile_keypad_key(
         &mut self,
@@ -973,10 +984,11 @@ impl Game<'_> {
                 let _ = self.pad_back();
                 return;
             }
-            // On a screen the action's key goes where a keyboard's would, the screen first: a
+            // On an inventory the action's key goes where a keyboard's would, the screen first: a
             // hotbar key over a slot moves its stack there, Drop throws it. Its mapping alone
-            // never reached the screen (an inventory's hotbar keys did nothing, 29/11).
-            if self.screen != Screen::Playing
+            // never reached the screen (an inventory's hotbar keys did nothing, 29/11). Only
+            // there (`action_key_reaches_screen`).
+            if action_key_reaches_screen(self.screen, self.title.is_some())
                 && let Some(key) =
                     sunrise_client::keybinds::key_code(self.settings.keys.get(mapping))
             {
@@ -2238,6 +2250,35 @@ impl Game<'_> {
             },
             InputOrigin::User,
         );
+        // A second finger's drag scrolls the screen under the pointer as a finger does on it
+        // (`android_menu_touch`'s scroll, 18 GUI pixels a step): with the mouse a list moved
+        // only by its thin scrollbar or a Scroll Wheel button (#preview, poarthy 03/12).
+        let scrolled = self.mobile.ui.take_relative_scroll() / 18.0;
+        if scrolled != 0.0 {
+            if self.screen == Screen::Options {
+                self.ui.options.finger_scroll_at(
+                    &self.settings,
+                    (b.width, b.height),
+                    self.cursor,
+                    scrolled,
+                );
+            } else {
+                self.handle_window_event(
+                    events,
+                    id,
+                    WindowEvent::MouseWheel {
+                        device_id: t.device_id,
+                        delta: MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
+                            0.,
+                            f64::from(scrolled) * 30.
+                                / self.settings.mouse_wheel_sensitivity.max(0.01),
+                        )),
+                        phase: TouchPhase::Moved,
+                    },
+                    InputOrigin::User,
+                );
+            }
+        }
         if t.phase == TouchPhase::Ended {
             self.android_virtual_mouse_clicks(events);
         }
@@ -2437,6 +2478,70 @@ mod controls_drawn_tests {
     fn the_controls_draw_in_a_world_and_in_a_menu() {
         assert!(controls_drawn(false, false, true));
         assert!(controls_drawn(true, true, false));
+    }
+}
+
+#[cfg(test)]
+mod action_key_tests {
+    use super::{Screen, action_key_reaches_screen};
+
+    /// An action button's key reaches an inventory (hotbar keys over a slot, Drop), and no other
+    /// screen: Jump's Space pressed the focused settings page or row and the moved focus scrolled
+    /// the settings' list (#preview 03/12).
+    #[test]
+    fn an_action_buttons_key_reaches_only_an_inventory() {
+        assert!(action_key_reaches_screen(Screen::Inventory, false));
+        assert!(action_key_reaches_screen(Screen::Creative, false));
+        for screen in [
+            Screen::Options,
+            Screen::Paused,
+            Screen::Chat,
+            Screen::Playing,
+            Screen::Advancements,
+            Screen::Stats,
+        ] {
+            assert!(!action_key_reaches_screen(screen, false), "{screen:?}");
+        }
+        assert!(
+            !action_key_reaches_screen(Screen::Inventory, true),
+            "under the title screen"
+        );
+    }
+}
+
+#[cfg(test)]
+mod action_key_screen_tests {
+    use super::*;
+    use crate::game::native_entity_refs::tests::with_client_game;
+
+    /// On the settings an action button (Jump, bound to Space) presses no key on the screen: the
+    /// key went through `control_key_down` to the settings, which pressed the focused page (its
+    /// list back to the top) or row (#preview 03/12). On an inventory a hotbar button's key still
+    /// goes to the screen (29/11).
+    #[test]
+    #[ignore = "daily"]
+    fn an_action_button_presses_no_key_on_the_settings() {
+        mod_platform::testing::with_mods(Vec::new().into(), || {
+            with_client_game(|game| {
+                game.title = None;
+                game.screen = Screen::Options;
+                game.android_dispatch_custom_token("action:key.jump", true);
+                game.android_dispatch_custom_token("action:key.jump", false);
+                assert!(
+                    game.touch.pending_keys.is_empty(),
+                    "Jump's key went to the settings: {:?}",
+                    game.touch.pending_keys
+                );
+                game.screen = Screen::Inventory;
+                game.android_dispatch_custom_token("action:key.hotbar.1", true);
+                game.android_dispatch_custom_token("action:key.hotbar.1", false);
+                assert_eq!(
+                    game.touch.pending_keys,
+                    vec![(KeyCode::Digit1, "down"), (KeyCode::Digit1, "up")],
+                    "a hotbar button over an inventory"
+                );
+            });
+        });
     }
 }
 

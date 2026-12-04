@@ -82,6 +82,11 @@ pub struct TouchUi {
     relative_click: Option<bool>,
     /// A hold's right button waits to go up: its finger lifted, or the touch was cancelled.
     relative_hold_up: bool,
+    /// A second finger on the touchpad while the first moves the pointer, and where it was last
+    /// (`relative_touch`): it scrolls, as a laptop touchpad's two-finger drag does.
+    relative_second: Option<(u64, f32)>,
+    /// How far the second finger moved since it was last taken (`take_relative_scroll`).
+    relative_scrolled: f32,
     pub keyboard: Option<Keyboard>,
     gesture: Option<(u64, [f32; 2], [f32; 2], bool)>,
     pointer_drag: Option<u64>,
@@ -143,6 +148,8 @@ impl Default for TouchUi {
             relative: None,
             relative_click: None,
             relative_hold_up: false,
+            relative_second: None,
+            relative_scrolled: 0.0,
             keyboard: None,
             gesture: None,
             pointer_drag: None,
@@ -717,6 +724,8 @@ impl TouchUi {
         self.end_relative_hold();
         self.relative = None;
         self.relative_click = None;
+        self.relative_second = None;
+        self.relative_scrolled = 0.0;
         self.slider_gesture = None;
         self.sensitivity_dragging = false;
         self.pointer_size_dragging = false;
@@ -729,6 +738,13 @@ impl TouchUi {
         self.end_relative_hold();
         self.relative = None;
         self.relative_click = None;
+        self.relative_second = None;
+        self.relative_scrolled = 0.0;
+    }
+    /// How far (GUI pixels, down positive) the touchpad's second finger moved since the last
+    /// call: the screen under the pointer scrolls by it, as under a finger.
+    pub fn take_relative_scroll(&mut self) -> f32 {
+        std::mem::take(&mut self.relative_scrolled)
     }
     /// A touch that pressed the right button by its hold lets it go (`relative_hold`).
     fn end_relative_hold(&mut self) {
@@ -766,6 +782,30 @@ impl TouchUi {
         } else {
             1.0
         };
+        // The second finger scrolls (`take_relative_scroll`) and never moves the pointer: with
+        // the mouse a list moved only by its scrollbar, 6 pixels wide, or a Scroll Wheel button
+        // (#preview, poarthy 03/12).
+        if let Some((second, last)) = self.relative_second.as_mut()
+            && *second == id
+        {
+            self.relative_scrolled += point[1] - *last;
+            *last = point[1];
+            if phase == TouchPhase::Ended {
+                self.relative_second = None;
+            }
+            return cursor;
+        }
+        if phase == TouchPhase::Started
+            && self.relative_second.is_none()
+            && let Some(first) = self.relative.as_mut()
+            && first.id != id
+            && !first.right_sent
+        {
+            // Two fingers are a scroll, not a click when the first lifts.
+            first.dragged = true;
+            self.relative_second = Some((id, point[1]));
+            return cursor;
+        }
         if phase == TouchPhase::Started && self.relative.is_none() {
             self.relative = Some(RelativeTouch {
                 id,
@@ -777,6 +817,8 @@ impl TouchUi {
                 right_sent: false,
             });
         }
+        // While a second finger scrolls the pointer stays where the scroll goes.
+        let still = self.relative_second.is_some();
         let Some(touch) = self.relative.as_mut().filter(|t| t.id == id) else {
             return cursor;
         };
@@ -786,7 +828,12 @@ impl TouchUi {
         touch.dragged |= (point[0] - touch.origin[0]).hypot(point[1] - touch.origin[1]) > 3.0;
         let position = [0, 1].map(|i| {
             let max_bound = (size[i] - 1.0).max(0.0);
-            (touch.cursor[i] + (point[i] - touch.last[i]) * sens).clamp(0.0, max_bound)
+            let moved = if still {
+                0.0
+            } else {
+                (point[i] - touch.last[i]) * sens
+            };
+            (touch.cursor[i] + moved).clamp(0.0, max_bound)
         });
         touch.cursor = position;
         touch.last = point;
@@ -8803,6 +8850,47 @@ mod tests {
         ui.relative_touch(3, [70.0, 50.0], TouchPhase::Moved, cursor, size, 1.0, true);
         ui.relative.as_mut().unwrap().since = Instant::now() - Duration::from_millis(600);
         assert_eq!(ui.relative_hold(true), None);
+    }
+    /// Two fingers on the virtual mouse's touchpad scroll, as a laptop's do: the second finger's
+    /// drag is taken as a scroll, the pointer stays put, and neither finger clicks or holds. With
+    /// the mouse a list moved only by its 6-pixel scrollbar (#preview, poarthy 03/12).
+    #[test]
+    fn a_second_finger_on_the_virtual_mouse_scrolls_and_clicks_nothing() {
+        let mut ui = TouchUi::default();
+        let size = [400.0, 240.0];
+        let cursor = [100.0, 80.0];
+        let start = TouchPhase::Started;
+        let moved = TouchPhase::Moved;
+        ui.relative_touch(1, [50.0, 100.0], start, cursor, size, 1.0, true);
+        assert_eq!(
+            ui.relative_touch(2, [90.0, 100.0], start, cursor, size, 1.0, true),
+            cursor
+        );
+        assert_eq!(ui.take_relative_scroll(), 0.0);
+        // Both fingers go up 30: the second's way is the scroll, the first's moves nothing.
+        assert_eq!(
+            ui.relative_touch(2, [90.0, 70.0], moved, cursor, size, 1.0, true),
+            cursor
+        );
+        assert_eq!(
+            ui.relative_touch(1, [50.0, 70.0], moved, cursor, size, 1.0, true),
+            cursor
+        );
+        assert_eq!(ui.take_relative_scroll(), -30.0);
+        assert_eq!(ui.take_relative_scroll(), 0.0, "taken once");
+        ui.relative.as_mut().unwrap().since = Instant::now() - Duration::from_millis(600);
+        assert_eq!(ui.relative_hold(true), None, "two fingers hold nothing");
+        ui.relative_touch(2, [90.0, 60.0], TouchPhase::Ended, cursor, size, 1.0, true);
+        assert_eq!(ui.take_relative_scroll(), -10.0, "the lift's last move");
+        ui.relative_touch(1, [50.0, 70.0], TouchPhase::Ended, cursor, size, 1.0, true);
+        assert_eq!(ui.relative_click(true), None, "a scroll is no click");
+        // One finger moves the pointer again.
+        ui.relative_touch(3, [50.0, 100.0], start, cursor, size, 1.0, true);
+        assert_eq!(
+            ui.relative_touch(3, [60.0, 100.0], moved, cursor, size, 1.0, true),
+            [110.0, 80.0]
+        );
+        assert_eq!(ui.take_relative_scroll(), 0.0);
     }
     #[test]
     fn simultaneous_f3_f4_and_f6_release_independently() {
