@@ -6,8 +6,8 @@
 use super::*;
 
 impl crate::game::ClientGame<'_> {
-    // Android's alone; the desktop build doesn't reach it.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    // The game itself doesn't call it: the native mods built into it do.
+    #[allow(dead_code)]
     /// Starling: `Screen.hasAltDown`, beside the two above, which native mods made for Sunrise call.
     pub(crate) fn has_alt_down(&self) -> bool {
         self.client.modifiers.alt_key()

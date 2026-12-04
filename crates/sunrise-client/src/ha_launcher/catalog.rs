@@ -1967,8 +1967,10 @@ impl Catalog {
                         on.disabled.remove(bid);
                         on.enabled.insert(bid.to_owned());
                     }
-                    on.save(&game);
-                    self.status = "Selection saved for the next game launch".into();
+                    self.status = match on.save(&game) {
+                        Ok(()) => "Selection saved for the next game launch".into(),
+                        Err(e) => format!("Could not save the selection: {e}"),
+                    };
                     self.refresh(home);
                     return;
                 }
@@ -1981,7 +1983,10 @@ impl Catalog {
                     on.disabled.remove(id);
                     on.enabled.insert(id.to_owned());
                 }
-                on.save(&game);
+                if let Err(e) = on.save(&game) {
+                    self.status = format!("Could not save the selection: {e}");
+                    return;
+                }
             }
             crate::ha_launcher::client::content_files::Kind::Packs => {
                 let id = format!("file/{}", item.file);
@@ -2014,7 +2019,7 @@ impl Catalog {
                 let mut on = crate::ha_launcher::client::mod_list::ModList::load(&game);
                 on.enabled.remove(bid);
                 on.disabled.insert(bid.to_owned());
-                on.save(&game);
+                on.save(&game).map_err(|e| e.to_string())?;
                 return Ok(());
             }
             if item.file.starts_with("sunrise-mods/")
@@ -2045,7 +2050,7 @@ impl Catalog {
                     .or_else(|| id.strip_suffix(".jar"))
                     .unwrap_or(id);
                 on.enabled.remove(id);
-                on.save(&game);
+                on.save(&game).map_err(|e| e.to_string())?;
                 return Ok(());
             }
             if !crate::ha_launcher::client::content_files::plain_name(&item.file) {
@@ -2093,7 +2098,7 @@ impl Catalog {
                 {
                     on.enabled.remove(id);
                 }
-                on.save(&game);
+                on.save(&game).map_err(|e| e.to_string())?;
             }
             Ok(())
         })();

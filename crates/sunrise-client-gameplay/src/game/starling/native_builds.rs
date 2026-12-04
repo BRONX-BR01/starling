@@ -693,7 +693,8 @@ fn store_wanted() -> Result<StoreWanted, String> {
     paths.sort_by_key(|p| (p.extension().is_some_and(|e| e == "smod"), p.clone()));
     let mut seen = BTreeSet::new();
     let mut wanted = Vec::new();
-    let mut old = Vec::new();
+    // None is told apart here yet, as in 0.9.0.
+    let old: Vec<String> = Vec::new();
     for path in paths {
         let Ok(bundle) = sunrise_mod_package::index::native::Bundle::read(&path) else {
             continue;

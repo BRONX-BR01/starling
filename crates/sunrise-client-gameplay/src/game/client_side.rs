@@ -1999,16 +1999,21 @@ pub struct ClientState {
     pub(in crate::game::client_side) tab_list: ClientOnly<sunrise_client::tab_list::TabList>,
     pub adv_ui: ClientOnly<advancements_screen::AdvUi>,
     // Starling's own state.
+    // Their types stay the game's own (`pub(in crate::game)`): `private_interfaces` allowed
+    // where a field holds one.
     /// The pack the renderer is making on its own thread: its ids, set once it draws.
+    #[allow(private_interfaces)]
     pub pack_making: Option<shader_packs::Making>,
     /// The shader pack and profile the renderer's pack was loaded for (`shader_pack_inputs`).
     pub shader_choice: Option<(String, String)>,
     /// The touch controls (game/starling/touch).
+    #[allow(private_interfaces)]
     pub touch: touch::Touch,
     /// The pad the touch controls, GoyControl and a phone's controllers play through
     /// (game/starling/pad.rs).
     pub pad: pad::Pad,
     #[cfg(target_os = "android")]
+    #[allow(private_interfaces)]
     pub mobile: mobile_controls::MobileControls,
     /// What the player plays with: the touch controls show while it is the touch screen
     /// (game/starling/input_mode.rs).
@@ -2016,23 +2021,30 @@ pub struct ClientState {
     /// The last frame's blurred menu could be kept (`ClientGame::menu_blur_cache`).
     pub menu_blur_kept: bool,
     /// The player's own skin from Options > Skin Customization (game/starling/own_skin.rs).
+    #[allow(private_interfaces)]
     pub own_skin: own_skin::OwnSkin,
     /// The pending screenshot's file, when its reply carries the image (`screenshot -`).
     pub inline_screenshot: Option<std::path::PathBuf>,
     /// The Stats overlay's sampler and caches (game/starling/perf.rs).
+    #[allow(private_interfaces)]
     pub stats_overlay: perf::Perf,
     /// Starling's performance test: draw choices and each setup's averages (perf_lab.rs).
+    #[allow(private_interfaces)]
     pub perf_lab: perf_lab::PerfLab,
     /// Files handed to the game from outside (game/starling/imports.rs).
     pub imports: imports::Imports,
     /// The offer of the Starling folder in shared storage (game/starling/files_offer.rs).
     #[cfg(target_os = "android")]
+    #[allow(private_interfaces)]
     pub files_offer: files_offer::FilesOffer,
     #[cfg(target_os = "android")]
+    #[allow(private_interfaces)]
     pub update_offer: update_offer::UpdateOffer,
     #[cfg(target_os = "android")]
+    #[allow(private_interfaces)]
     pub native_builds: native_builds::NativeBuilds,
     #[cfg(target_os = "android")]
+    #[allow(private_interfaces)]
     pub catalog: mod_catalog::Catalog,
     /// Bedrock Inventory with the pointer on its inventory window: the item tab the other window
     /// shows (the creative screen's selected tab is then the Survival Inventory, so every click

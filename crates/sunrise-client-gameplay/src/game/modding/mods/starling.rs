@@ -81,8 +81,8 @@ pub(super) fn content_built(
     }
 }
 
-// Android's alone; the desktop build doesn't reach it.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+// No build says how far it is yet: the loading screen's note only clears (`note(None)`).
+#[allow(dead_code)]
 /// What the content build tells a loading screen while it works.
 pub(in crate::game) enum ContentNote<'a> {
     /// A mod's assets coming from Modrinth: its name, and the bytes so far and in all.
@@ -96,8 +96,7 @@ pub(in crate::game) enum ContentNote<'a> {
 }
 
 impl ContentNote<'_> {
-    // Android's alone; the desktop build doesn't reach it.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[allow(dead_code)]
     /// The loading screen's line for it.
     pub(in crate::game) fn text(&self) -> String {
         let mb = |bytes: u64| bytes as f64 / 1_000_000.0;

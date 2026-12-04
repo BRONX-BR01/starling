@@ -58,7 +58,8 @@ use sunrise_client_gameplay::game::client_side::loading_screen::unclean_start_re
 use sunrise_client_gameplay::game::client_side::loading_window::start_client_game;
 #[cfg(feature = "client")]
 use sunrise_client_gameplay::game::client_side::narrator;
-#[cfg(feature = "client")]
+// Starling: Android asks for the game files on its setup screen (no preflight there).
+#[cfg(all(feature = "client", not(target_os = "android")))]
 use sunrise_client_gameplay::game::client_side::no_resources;
 #[cfg(feature = "client")]
 use sunrise_client_gameplay::game::client_side::resource_load_client::StartupLoadContext;

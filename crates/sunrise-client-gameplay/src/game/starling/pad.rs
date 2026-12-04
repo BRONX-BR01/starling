@@ -18,7 +18,6 @@ use super::*;
 use std::time::Instant;
 use sunrise_client::gamepad::{self, Button, Edges, PadState, Route};
 use sunrise_client::held::Source;
-use winit::event::MouseButton;
 use winit::keyboard::{KeyCode, ModifiersState};
 
 /// The pad's state between loop iterations.

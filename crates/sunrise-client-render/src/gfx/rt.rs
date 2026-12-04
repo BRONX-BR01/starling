@@ -140,18 +140,6 @@ impl RtWorld {
         }
     }
 
-    // Android's alone; the desktop build doesn't reach it.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    /// Drops everything (a dimension or layout change re-meshes the world). The TLAS
-    /// object itself stays: bind groups hold it, and the next sync rebuilds it empty.
-    pub fn clear(&mut self) {
-        self.entries.clear();
-        self.arena = None;
-        self.warned_oom = false;
-        self.tlas_built = false;
-        self.generation += 1;
-    }
-
     /// The TLAS for pack bind groups, creating it empty on first use. The object is
     /// stable afterwards (rebuilds go into it), so groups bound once stay valid.
     pub fn ensure_tlas(&mut self, device: &wgpu::Device) -> &wgpu::Tlas {
