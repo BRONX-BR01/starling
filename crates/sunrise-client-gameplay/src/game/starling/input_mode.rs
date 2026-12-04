@@ -56,6 +56,22 @@ impl crate::game::ClientGame<'_> {
             self.client.pad.in_use = false;
         }
         self.client.input_mode = mode;
+        // Android captures the mouse only for a mouse player (`capture`), so a world the
+        // controller or a finger went back to (a closed inventory, a respawn) holds no capture,
+        // and a mouse that took over left the view still until a click (#dev-chat, 29/11). It
+        // takes the pointer as soon as the mouse or the keyboard is used, as the click would.
+        // Only on the switch: a capture Android took back (`android_input_frame`) still waits
+        // for a click.
+        #[cfg(target_os = "android")]
+        if mode == InputMode::KeyboardMouse
+            && self.client.screen == super::Screen::Playing
+            && self.client.title.0.is_none()
+            && !self.screen_over_playing()
+            && !self.client.captured
+            && self.client.focused
+        {
+            self.capture(true);
+        }
     }
 
     /// The touch controls, the chat's bar and the on-screen keyboard show.
