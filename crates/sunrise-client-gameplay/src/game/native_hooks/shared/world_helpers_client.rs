@@ -247,6 +247,8 @@ impl<'g> crate::game::ClientGame<'g> {
             }
             self.client.hud_layer_bounds.push((id, bounds));
         }
+        // Starling: Horizon's mixin point for a layer's own drawing (gui_layer_draw.rs).
+        self.native_gui_layer_draw(id, batch);
         self.native_gui_layer_post(id, batch);
         self.apply_gui_status_heights();
     }

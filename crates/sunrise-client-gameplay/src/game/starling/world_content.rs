@@ -318,11 +318,7 @@ fn last_from(text: &str, enabled_now: &BTreeSet<String>) -> Option<BTreeSet<Stri
 /// the set a restart asked for (`next_start`), else the last world's while Options > Mods turns
 /// on the same ones as then (`last_start`). Keeps which of those are installed and turned on, for
 /// `entry`.
-pub fn start_set(
-    game_dir: &Path,
-    enabled: &BTreeSet<String>,
-    dev: &[PathBuf],
-) -> BTreeSet<String> {
+pub fn start_set(game_dir: &Path, enabled: &BTreeSet<String>, dev: &[PathBuf]) -> BTreeSet<String> {
     use sunrise_mod_package::{Capability, Package, find, mod_list::DIR};
     let mut paths = find(&game_dir.join(DIR));
     paths.retain(|p| !dev.contains(p));

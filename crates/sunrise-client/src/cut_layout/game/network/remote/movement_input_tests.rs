@@ -221,17 +221,18 @@ fn free_direction_moves_where_the_stick_points() {
     mod_platform::testing::with_mods(Vec::new().into(), || {
         with_client_game(|game| {
             let server = connect(game);
-            game.last_connection = Some(sunrise_hooks::connection::Server::new(
+            game.set_last_connection_for_tests(Some(sunrise_hooks::connection::Server::new(
                 "example.test",
                 "movement-client",
                 false,
-            ));
-            game.settings.controller.enabled = false;
-            game.settings.controller.server_stick = sunrise_client::gamepad::ServerStick::Free;
+            )));
+            game.client.settings.controller.enabled = false;
+            game.client.settings.controller.server_stick =
+                sunrise_client::gamepad::ServerStick::Free;
             reset_player(game, 20);
             game.yaw = 0.0;
             // The touch stick held straight back, the view facing south (+z).
-            game.pad.touch_stick([0.0, -1.0]);
+            game.client.pad.touch_stick([0.0, -1.0]);
             tick(game);
             let player = game.player.as_ref().unwrap();
             assert!(
@@ -242,11 +243,11 @@ fn free_direction_moves_where_the_stick_points() {
             assert!((player.position.x - 8.0).abs() < 1.0e-6);
             assert_eq!(game.yaw, 0.0, "the view stays");
             assert_eq!(
-                game.remote.as_ref().unwrap().last_input,
+                game.client.remote.as_ref().unwrap().last_input,
                 1,
                 "forward, as the steering sends it"
             );
-            game.pad.touch_stick([0.0, 0.0]);
+            game.client.pad.touch_stick([0.0, 0.0]);
             server.shutdown();
         });
     });

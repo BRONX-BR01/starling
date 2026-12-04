@@ -1,9 +1,9 @@
 //! Startup shared by the gameplay library and its executable.
-#[path = "entry/starling.rs"]
-mod starling;
 #[cfg(not(feature = "client"))]
 #[path = "crash_retention.rs"]
 mod crash_retention;
+#[path = "entry/starling.rs"]
+mod starling;
 #[cfg(feature = "client")]
 #[path = "sunrise_look.rs"]
 mod sunrise_look;

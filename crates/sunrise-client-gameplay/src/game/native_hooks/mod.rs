@@ -93,6 +93,8 @@ pub(in crate::game) mod render_hand;
 pub(in crate::game) mod render_gui_pre;
 
 pub(in crate::game) mod render_gui_post;
+// Starling: Horizon's hook point for mixin mods (gui_layer_draw.rs).
+mod gui_layer_draw;
 
 #[path = "cut_merged_render_frame_pre.rs"]
 pub(in crate::game) mod render_frame_pre;

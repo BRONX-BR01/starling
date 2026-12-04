@@ -224,8 +224,8 @@ impl crate::game::ClientGame<'_> {
             if capture {
                 self.client.mouse.set_ignore_first_move();
             }
-            self.client.captured =
-                capture && self.client.input_mode == sunrise_client::input_mode::InputMode::KeyboardMouse;
+            self.client.captured = capture
+                && self.client.input_mode == sunrise_client::input_mode::InputMode::KeyboardMouse;
             self.client.capture_mode = None;
             if self.client.captured != was_grabbed {
                 crate::android::capture_pointer(self.client.captured);

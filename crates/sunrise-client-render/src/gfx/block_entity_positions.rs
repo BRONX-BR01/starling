@@ -41,7 +41,8 @@ impl Renderer {
             None => None,
         };
         if fading.is_none()
-            && let std::collections::hash_map::Entry::Vacant(entry) = self.section_uploaded.entry(key)
+            && let std::collections::hash_map::Entry::Vacant(entry) =
+                self.section_uploaded.entry(key)
         {
             let now = std::time::Instant::now();
             entry.insert(now);

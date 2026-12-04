@@ -2166,7 +2166,9 @@ impl Loader<'_> {
                     }
                 },
             };
-            match contained(&path, || crate::translate::translate_compute_with(&pp, indirect)) {
+            match contained(&path, || {
+                crate::translate::translate_compute_with(&pp, indirect)
+            }) {
                 Ok(program) => {
                     self.post
                         .notes

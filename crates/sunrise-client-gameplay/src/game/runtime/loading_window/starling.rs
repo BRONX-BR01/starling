@@ -11,7 +11,8 @@ use super::*;
 #[cfg(target_os = "android")]
 pub(super) fn start_marker(previous: Option<&Renderer>) -> Option<std::path::PathBuf> {
     previous.is_none().then(|| {
-        let marker = ClientGame::options_path().with_file_name(sunrise_client::graphics::RENDERER_MARKER);
+        let marker =
+            ClientGame::options_path().with_file_name(sunrise_client::graphics::RENDERER_MARKER);
         let _ = std::fs::write(&marker, "the renderer was starting\n");
         sunrise_client::graphics::note_start_marker(&marker);
         marker

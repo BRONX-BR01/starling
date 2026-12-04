@@ -1,6 +1,8 @@
 use crate::game::client_side::key_codes::{glfw_button, glfw_modifiers};
 use crate::game::client_side::{context_menu, input_trace};
-use crate::game::client_side::{creative_shift::CREATIVE_SHIFT, hud_room, starling::MOBILE_PLATFORM};
+use crate::game::client_side::{
+    creative_shift::CREATIVE_SHIFT, hud_room, starling::MOBILE_PLATFORM,
+};
 use crate::game::event_loop::EventLoopCtl;
 use crate::game::loading_window::{build_renderer, loading_frame};
 use crate::game::motion_ids::motion_block_entity;
@@ -911,9 +913,10 @@ impl crate::game::ClientGame<'_> {
         // shader pack's sun shadows replace them, or a native pack's.
         self.mark_translucent_entity(out.len(), "minecraft:entity_shadow");
         let overworld_skybox = self.overworld_skybox();
-        let pack_shadows = self.client.renderer.0.as_ref().is_some_and(|r| {
-            r.pack_entity_shadows() || (overworld_skybox && r.native_shadow())
-        });
+        let pack_shadows =
+            self.client.renderer.0.as_ref().is_some_and(|r| {
+                r.pack_entity_shadows() || (overworld_skybox && r.native_shadow())
+            });
         let shadows = self.client.settings.entity_shadows
             && self.client.client_pack.polytone_colors.entity_shadows();
         let shadow_sprite = (shadows && !pack_shadows)
@@ -2626,7 +2629,8 @@ impl crate::game::ClientGame<'_> {
                             hi,
                             inputs.right_handed,
                             inputs.offhand,
-                            MOBILE_PLATFORM.then_some(g.client.settings.touch.attack_indicator_left),
+                            MOBILE_PLATFORM
+                                .then_some(g.client.settings.touch.attack_indicator_left),
                             progress,
                             &mut draws,
                         );

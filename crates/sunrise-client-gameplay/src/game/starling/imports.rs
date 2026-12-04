@@ -650,7 +650,11 @@ impl super::Game<'_> {
         #[cfg(target_os = "android")]
         self.poll_wardrobe_import();
         if !self.button_image_wait() {
-            match self.client.imports.poll(&self.common.ui.vanilla_root.clone()) {
+            match self
+                .client
+                .imports
+                .poll(&self.common.ui.vanilla_root.clone())
+            {
                 Some(Kind::Resources) => self.client.imports.say(
                     "Minecraft resources imported",
                     "Restart the game to use them".into(),
@@ -668,7 +672,9 @@ impl super::Game<'_> {
             }
         }
         for chime in self.client.imports.take_sounds() {
-            self.client.audio.play_samples(chime.samples(), RATE, chime.gain());
+            self.client
+                .audio
+                .play_samples(chime.samples(), RATE, chime.gain());
         }
     }
 

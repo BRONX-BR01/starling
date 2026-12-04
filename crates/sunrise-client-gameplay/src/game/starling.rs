@@ -92,7 +92,8 @@ impl crate::game::ClientGame<'_> {
             _event,
             WindowEvent::KeyboardInput { .. } | WindowEvent::Focused(false)
         ) {
-            self.client.modifiers = sunrise_client::input_mode::held_modifiers(&self.client.physical_keys);
+            self.client.modifiers =
+                sunrise_client::input_mode::held_modifiers(&self.client.physical_keys);
         }
     }
     pub(super) fn platform_frame_hint(&self, _rendered: bool, _cpu: Duration) {

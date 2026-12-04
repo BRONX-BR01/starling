@@ -42,11 +42,11 @@ impl crate::game::ClientGame<'_> {
     /// on-screen keyboard goes (touch_frame); any input but a controller takes the menus back
     /// from the pad's pointer.
     pub(super) fn input_used(&mut self, input: InputMode) {
-        let mode = self
-            .settings
-            .touch
-            .input_selection
-            .resolve(self.client.input_mode.after(input, cfg!(target_os = "android")));
+        let mode = self.settings.touch.input_selection.resolve(
+            self.client
+                .input_mode
+                .after(input, cfg!(target_os = "android")),
+        );
         if mode == self.client.input_mode {
             return;
         }
@@ -54,7 +54,7 @@ impl crate::game::ClientGame<'_> {
             self.touch_release_all();
         }
         if mode != InputMode::Pad {
-            self.pad.in_use = false;
+            self.client.pad.in_use = false;
         }
         self.client.input_mode = mode;
     }
@@ -188,12 +188,18 @@ mod touch_sneak_tests {
                     !game.touch_sneak_follows_option(true),
                     "a stick's click toggles"
                 );
-                game.client.vanilla_mappings.toggle_state_mut(SNEAK).pad_toggle();
+                game.client
+                    .vanilla_mappings
+                    .toggle_state_mut(SNEAK)
+                    .pad_toggle();
                 assert!(
                     !game.touch_sneak_follows_option(false),
                     "the sneak the stick toggled on stays"
                 );
-                game.client.vanilla_mappings.toggle_state_mut(SNEAK).pad_toggle();
+                game.client
+                    .vanilla_mappings
+                    .toggle_state_mut(SNEAK)
+                    .pad_toggle();
                 assert!(game.touch_sneak_follows_option(false));
             });
         });

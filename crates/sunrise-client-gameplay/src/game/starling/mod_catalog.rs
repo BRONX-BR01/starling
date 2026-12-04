@@ -703,7 +703,8 @@ impl crate::game::ClientGame<'_> {
             .installing
             .is_some();
         if busy {
-            self.client.catalog.notice = Some(("Wait for the install to finish first.".to_owned(), true));
+            self.client.catalog.notice =
+                Some(("Wait for the install to finish first.".to_owned(), true));
             return;
         }
         let title = project.title.clone();

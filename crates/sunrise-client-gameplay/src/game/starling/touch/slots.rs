@@ -287,9 +287,10 @@ impl crate::game::ClientGame<'_> {
                 // drags).
                 let start = self.client.touch.slots.down.take().expect("down").touch;
                 let gui_scale = self.touch_gui_batch().scale;
-                self.client.touch
-                    .pointer
-                    .set_gui_scale(gui_scale, self.client.settings.mouse_wheel_sensitivity as f32);
+                self.client.touch.pointer.set_gui_scale(
+                    gui_scale,
+                    self.client.settings.mouse_wheel_sensitivity as f32,
+                );
                 let now = Instant::now();
                 let mut events = self.client.touch.pointer.event(&start, slop, now);
                 events.extend(self.client.touch.pointer.event(t, slop, now));
@@ -311,7 +312,8 @@ impl crate::game::ClientGame<'_> {
                     }
                     return true;
                 }
-                let Some(down) = self.client.touch.slots.down.take_if(|d| d.touch.id == t.id) else {
+                let Some(down) = self.client.touch.slots.down.take_if(|d| d.touch.id == t.id)
+                else {
                     return self.client.touch.slots.down.is_some();
                 };
                 if t.phase == TouchPhase::Ended && !down.held {
@@ -732,7 +734,10 @@ impl crate::game::ClientGame<'_> {
     /// The slots a finger drew the pick across, framed, each with what it would get: the stack
     /// shared out evenly (AbstractContainerMenu.getQuickCraftPlaceCount).
     fn draw_spread(&mut self, batch: &mut HudBatch) {
-        let (Some(p), Some(spread)) = (self.client.touch.slots.picked, &self.client.touch.slots.spread) else {
+        let (Some(p), Some(spread)) = (
+            self.client.touch.slots.picked,
+            &self.client.touch.slots.spread,
+        ) else {
             return;
         };
         let slots = spread.slots.clone();

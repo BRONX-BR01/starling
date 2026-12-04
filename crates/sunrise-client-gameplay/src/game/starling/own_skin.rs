@@ -332,7 +332,13 @@ impl crate::game::ClientGame<'_> {
         let Some(url) = textures.skin.clone() else {
             return Worn::Default;
         };
-        match self.client.skin_downloads.0.borrow_mut().state(Kind::Skin, &url) {
+        match self
+            .client
+            .skin_downloads
+            .0
+            .borrow_mut()
+            .state(Kind::Skin, &url)
+        {
             Download::Pending => return Worn::Waiting,
             Download::Failed => return Worn::Default,
             Download::Ready => {}
@@ -437,7 +443,9 @@ impl crate::game::ClientGame<'_> {
 
     /// Another profile plays than the one whose choice is on: its own goes on at the next look.
     fn follow_skin_profile(&mut self) {
-        if self.client.own_skin.loaded && self.client.own_skin.profile != sunrise_client::accounts::player_key() {
+        if self.client.own_skin.loaded
+            && self.client.own_skin.profile != sunrise_client::accounts::player_key()
+        {
             self.client.own_skin.loaded = false;
         }
     }
@@ -480,7 +488,9 @@ impl crate::game::ClientGame<'_> {
 
     /// Whether the title screen is on its main page, where its player stands.
     fn title_main(&self) -> bool {
-        self.client.title.0
+        self.client
+            .title
+            .0
             .as_ref()
             .is_some_and(|t| matches!(t.mode, Mode::Main))
     }
@@ -490,7 +500,10 @@ impl crate::game::ClientGame<'_> {
     fn title_layout(&self, w: f32, h: f32) -> Option<TitleLayout> {
         // The options and the credits opened over the title hide it without drawing it again, so
         // `title_visible` keeps the last frame's: under them, its place takes no finger or click.
-        let hidden = matches!(self.client.screen, super::Screen::Options | super::Screen::Win);
+        let hidden = matches!(
+            self.client.screen,
+            super::Screen::Options | super::Screen::Win
+        );
         (self.title_main() && self.client.own_skin.title_visible && !hidden)
             .then(|| title_layout_in(w, h))
             .flatten()
@@ -524,7 +537,8 @@ impl crate::game::ClientGame<'_> {
     /// itself only turns while dragged (a tap there does nothing, so a drag never opens it).
     pub(in crate::game) fn press_title_player(&mut self) {
         if self.on_title_player(self.client.cursor) {
-            self.client.own_skin.title_drag = Some((self.client.cursor.0, self.client.own_skin.title_turn));
+            self.client.own_skin.title_drag =
+                Some((self.client.cursor.0, self.client.own_skin.title_turn));
         } else if self.title_player_at(self.client.cursor) {
             self.client.audio.play_button_click();
             self.open_options_at(true, Page::Skin);
@@ -534,7 +548,8 @@ impl crate::game::ClientGame<'_> {
     /// The pointer moved: a drag on the title screen's player turns it, rightward to its left.
     pub(in crate::game) fn drag_title_player(&mut self) {
         if let Some((x, turn)) = self.client.own_skin.title_drag {
-            self.client.own_skin.title_turn = turn - (self.client.cursor.0 - x) * TITLE_TURN_PER_PIXEL;
+            self.client.own_skin.title_turn =
+                turn - (self.client.cursor.0 - x) * TITLE_TURN_PER_PIXEL;
         }
     }
 
@@ -561,7 +576,11 @@ impl crate::game::ClientGame<'_> {
         // atlas slot or its download shows the first frame it has one, and the default one only
         // when it takes long (the first time a name is asked of Ely.by).
         let worn = self.own_worn();
-        let since = *self.client.own_skin.title_since.get_or_insert_with(Instant::now);
+        let since = *self
+            .client
+            .own_skin
+            .title_since
+            .get_or_insert_with(Instant::now);
         if matches!(worn, Worn::Waiting) && since.elapsed() < SKIN_WAIT {
             return;
         }

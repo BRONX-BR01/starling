@@ -505,7 +505,9 @@ impl crate::game::ClientGame<'_> {
                 .creative_screen
                 .0
                 .display_window(&self.common.pack.names);
-            for (slot, (x, y)) in Creative::display_slots_for(self.client.creative_screen.0.shown_rows) {
+            for (slot, (x, y)) in
+                Creative::display_slots_for(self.client.creative_screen.0.shown_rows)
+            {
                 let Some(stack) = shown.stack(slot) else {
                     continue;
                 };
@@ -554,7 +556,8 @@ impl crate::game::ClientGame<'_> {
             } else {
                 Creative::WIDTH + 2.0 * BEDROCK_SHIFT
             };
-            self.client.creative_effect_tip = self.draw_inventory_effects(batch, (ox, oy), width as i32);
+            self.client.creative_effect_tip =
+                self.draw_inventory_effects(batch, (ox, oy), width as i32);
             self.draw_creative_pages(batch, ox, oy);
         }
         self.client.creative_hovered = hovered;

@@ -1,8 +1,8 @@
 //! Starling: the start of the process on Android, from the cdylib's `android_main`
 //! (android_lib.rs). The Android hooks are sunrise-client-lib's `android` (android.rs), below the
 //! game, which calls them; this adds what of the start needs the game and the start above it.
-pub use sunrise_client_lib::android::*;
 use std::sync::OnceLock;
+pub use sunrise_client_lib::android::*;
 use winit::platform::android::activity::AndroidApp;
 
 /// Before sunrise-android opens the native mod libraries (`native-libs`): they follow the native
@@ -17,7 +17,11 @@ static START: OnceLock<fn(crate::entry::Startup)> = OnceLock::new();
 /// The process's start-up (sunrise-client-lib's `android::main`): the game folder, the
 /// environment, the platform hooks, then the game as the desktop binary starts it
 /// (`entry::prepare`, then `start`), and the activity's end.
-pub fn main(app: AndroidApp, platform: fn() -> Result<(), String>, start: fn(crate::entry::Startup)) {
+pub fn main(
+    app: AndroidApp,
+    platform: fn() -> Result<(), String>,
+    start: fn(crate::entry::Startup),
+) {
     let _ = START.set(start);
     sunrise_client_lib::android::main(
         app,

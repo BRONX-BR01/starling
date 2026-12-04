@@ -4,9 +4,9 @@
 
 #[allow(unused_imports)]
 use super::*;
-use sunrise_client::hud::HudBatch;
 #[cfg(target_os = "android")]
 use crate::game::Screen;
+use sunrise_client::hud::HudBatch;
 
 /// The HUD works in local safe-area coordinates. Move its vertices and item
 /// scissors back into the full frame after drawing it.
@@ -130,7 +130,8 @@ impl crate::game::ClientGame<'_> {
             || self.remote_loading()
         {
             // Keep the editor in place while its sliders preview the menu bounds.
-            let editing = self.client.screen == Screen::Options && self.client.chat_ui.options.display_open();
+            let editing =
+                self.client.screen == Screen::Options && self.client.chat_ui.options.display_open();
             return self.menu_margins(batch, editing);
         }
         let _ = batch;
@@ -169,7 +170,8 @@ impl crate::game::ClientGame<'_> {
         {
             let full = HudBatch::new(size, self.client.settings.gui_scale_inputs());
             let [x, y, _, _] = self.interface_insets(&full);
-            let [old_x, old_y] = std::mem::replace(&mut self.client.chat_ui.interface_origin, [x, y]);
+            let [old_x, old_y] =
+                std::mem::replace(&mut self.client.chat_ui.interface_origin, [x, y]);
             self.client.cursor.0 += old_x - x;
             self.client.cursor.1 += old_y - y;
         }

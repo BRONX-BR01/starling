@@ -64,10 +64,14 @@ impl crate::game::ClientGame<'_> {
     pub(super) fn poll_diagnostics(&mut self) {
         self.client.chat_ui.options.diagnostics_status = status();
         if let Some(r) = &self.client.renderer.0 {
-            self.client.chat_ui.options.diagnostics_status.push(lang::tr(
-                "starling.diagnostics.hardware",
-                &[&r.info.name, &format!("{:?}", r.info.backend)],
-            ));
+            self.client
+                .chat_ui
+                .options
+                .diagnostics_status
+                .push(lang::tr(
+                    "starling.diagnostics.hardware",
+                    &[&r.info.name, &format!("{:?}", r.info.backend)],
+                ));
         }
         let (buttons, notes) = self.perf_lab_page();
         self.client.chat_ui.options.perf_lab = buttons;

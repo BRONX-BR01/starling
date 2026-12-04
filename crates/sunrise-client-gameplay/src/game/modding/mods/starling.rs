@@ -73,7 +73,9 @@ pub(super) fn content_built(
             .map(|m| m.id.clone())
             .collect(),
     );
-    crate::game::client_side::world_content::set_loaded(mods.iter().map(|m| m.id.clone()).collect());
+    crate::game::client_side::world_content::set_loaded(
+        mods.iter().map(|m| m.id.clone()).collect(),
+    );
     if let Some(note) = note {
         note(None);
     }
@@ -84,7 +86,11 @@ pub(super) fn content_built(
 /// What the content build tells a loading screen while it works.
 pub(in crate::game) enum ContentNote<'a> {
     /// A mod's assets coming from Modrinth: its name, and the bytes so far and in all.
-    Fetching { name: &'a str, done: u64, total: u64 },
+    Fetching {
+        name: &'a str,
+        done: u64,
+        total: u64,
+    },
     /// The mods' root being built: their ids.
     Building(&'a str),
 }

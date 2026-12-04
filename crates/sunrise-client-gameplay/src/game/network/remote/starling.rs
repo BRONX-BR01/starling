@@ -257,6 +257,16 @@ impl crate::game::ClientGame<'_> {
         self.client.remote.as_ref().map(|r| r.starling.stick_mode)
     }
 
+    /// The joined pair's tests (crates/sunrise-client/src/cut_layout) connect as to a server
+    /// elsewhere, where the stick's server modes apply.
+    #[doc(hidden)]
+    pub fn set_last_connection_for_tests(
+        &mut self,
+        server: Option<sunrise_hooks::connection::Server>,
+    ) {
+        self.client.last_connection = server;
+    }
+
     /// The stick's mode on this connection: Analog in single player and for a LAN host.
     pub(super) fn update_stick_mode(&mut self) -> ServerStick {
         let setting = self.client.settings.controller.server_stick;

@@ -271,7 +271,11 @@ impl crate::game::ClientGame<'_> {
         );
         // Starling: Free Direction's steering in place of the view's yaw; else the look a finger
         // aims with (tap to interact), so the server sees the player look at what it acts on.
-        let steer = self.client.remote.as_ref().and_then(|r| r.starling.steer_yaw);
+        let steer = self
+            .client
+            .remote
+            .as_ref()
+            .and_then(|r| r.starling.steer_yaw);
         let (look_yaw, look_pitch) = self.interaction_rotation();
         let (yaw, pitch) = (steer.unwrap_or(look_yaw), look_pitch);
         let riding = self.common.riding.is_some();

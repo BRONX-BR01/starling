@@ -38,6 +38,9 @@ impl crate::game::ClientGame<'_> {
             self.interface_batch([r.config.width, r.config.height])
                 .scale
         });
-        (self.client.cursor.0, self.client.cursor.1 + self.chat_lift(scale))
+        (
+            self.client.cursor.0,
+            self.client.cursor.1 + self.chat_lift(scale),
+        )
     }
 }

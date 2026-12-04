@@ -4297,9 +4297,9 @@ impl OptionsUi {
                     None => Event::OpenPackFolder,
                 }),
                 crate::pack_screen::Action::Done => events.extend(self.back(s)),
-            crate::pack_screen::Action::Catalog => {
-                events.push(Event::OpenCatalog(CatalogShelf::ResourcePacks));
-            }
+                crate::pack_screen::Action::Catalog => {
+                    events.push(Event::OpenCatalog(CatalogShelf::ResourcePacks));
+                }
                 crate::pack_screen::Action::Options(id) => self.open_pack_options(&id),
                 crate::pack_screen::Action::None => {}
             }

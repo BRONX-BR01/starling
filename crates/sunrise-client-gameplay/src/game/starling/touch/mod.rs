@@ -549,7 +549,8 @@ impl crate::game::ClientGame<'_> {
     /// A screen opened in a world that the back key or the close button leaves.
     fn touch_closable(&self) -> bool {
         self.client.title.0.is_none()
-            && (!matches!(self.client.screen, Screen::Playing | Screen::Dead) || self.over_world_screen())
+            && (!matches!(self.client.screen, Screen::Playing | Screen::Dead)
+                || self.over_world_screen())
     }
 
     /// The touch controls turn the view as a grabbed pointer does (mouse.rs).
@@ -627,16 +628,23 @@ impl crate::game::ClientGame<'_> {
         }
         #[cfg(target_os = "android")]
         if self.mobile_controls_enabled() {
-            return self.client.mobile.controls.aim.or(self.client.mobile.touch_aim).map(|p| {
-                let [w, h] = self.touch_size();
-                [p[0] * w as f32, p[1] * h as f32]
-            });
+            return self
+                .client
+                .mobile
+                .controls
+                .aim
+                .or(self.client.mobile.touch_aim)
+                .map(|p| {
+                    let [w, h] = self.touch_size();
+                    [p[0] * w as f32, p[1] * h as f32]
+                });
         }
         if !self.touch_taps() {
             return None;
         }
         self.client.touch.controls.aim().or_else(|| {
-            self.client.touch
+            self.client
+                .touch
                 .tapped
                 .filter(|(until, _)| Instant::now() < *until)
                 .map(|(_, p)| p)
@@ -843,20 +851,35 @@ impl crate::game::ClientGame<'_> {
         if t.phase == TouchPhase::Started
             && let Some((id, bind)) = self.extra_button_at(p)
         {
-            self.client.touch.extra_keys.push((t.id, id.clone(), bind.clone()));
+            self.client
+                .touch
+                .extra_keys
+                .push((t.id, id.clone(), bind.clone()));
             self.extra_button(&id, &bind, true);
             return true;
         }
-        if let Some(i) = self.client.touch.extra_keys.iter().position(|(f, ..)| *f == t.id) {
+        if let Some(i) = self
+            .client
+            .touch
+            .extra_keys
+            .iter()
+            .position(|(f, ..)| *f == t.id)
+        {
             if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                 let (_, id, bind) = self.client.touch.extra_keys.remove(i);
                 self.extra_button(&id, &bind, false);
             }
             return true;
         }
-        if self.client.touch.editor.is_some() && (self.touch_playing() || self.client.title.0.is_some()) {
+        if self.client.touch.editor.is_some()
+            && (self.touch_playing() || self.client.title.0.is_some())
+        {
             let [w, h] = self.touch_size();
-            let config = self.client.touch.config.get_or_insert_with(LayoutConfig::default);
+            let config = self
+                .client
+                .touch
+                .config
+                .get_or_insert_with(LayoutConfig::default);
             let editor = self.client.touch.editor.as_mut().unwrap();
             let action = editor.event(config, w as f32, h as f32, t.id, t.phase, p);
             if matches!(action, Some(EditorAction::Done | EditorAction::Add)) {
@@ -869,7 +892,10 @@ impl crate::game::ClientGame<'_> {
                     sunrise_client::options_ui::Page::Controls,
                 );
                 self.open_custom_buttons();
-                self.client.chat_ui.options.add_custom_button(&mut self.client.settings);
+                self.client
+                    .chat_ui
+                    .options
+                    .add_custom_button(&mut self.client.settings);
             }
             return true;
         }
@@ -895,8 +921,12 @@ impl crate::game::ClientGame<'_> {
             self.touch_menu_pointer(event_loop, id, t, p, slop);
             return true;
         }
-        self.client.touch.controls.three_fingers =
-            self.client.touch.config.as_ref().is_some_and(|c| c.three_fingers);
+        self.client.touch.controls.three_fingers = self
+            .client
+            .touch
+            .config
+            .as_ref()
+            .is_some_and(|c| c.three_fingers);
         let actions = self
             .touch
             .controls
@@ -929,10 +959,12 @@ impl crate::game::ClientGame<'_> {
                 self.client.touch.pointer.prefer_slider();
             }
         }
-        let gui_scale = HudBatch::new(self.touch_size(), self.client.settings.gui_scale_inputs()).scale;
-        self.client.touch
-            .pointer
-            .set_gui_scale(gui_scale, self.client.settings.mouse_wheel_sensitivity as f32);
+        let gui_scale =
+            HudBatch::new(self.touch_size(), self.client.settings.gui_scale_inputs()).scale;
+        self.client.touch.pointer.set_gui_scale(
+            gui_scale,
+            self.client.settings.mouse_wheel_sensitivity as f32,
+        );
         for mouse in self.client.touch.pointer.event(t, slop, Instant::now()) {
             self.handle_window_event(events, id, mouse, InputOrigin::User);
         }
@@ -1003,7 +1035,8 @@ impl crate::game::ClientGame<'_> {
         }
         if let Some(id) = self.client.window.0.as_ref().map(|w| w.id()) {
             self.client.touch.pointer.set_hold_presses(
-                self.client.title.0.is_none() && matches!(self.client.screen, Screen::Inventory | Screen::Creative),
+                self.client.title.0.is_none()
+                    && matches!(self.client.screen, Screen::Inventory | Screen::Creative),
             );
             for mouse in self.client.touch.pointer.frame_events(now) {
                 self.handle_window_event(event_loop, id, mouse, InputOrigin::User);
@@ -1030,11 +1063,11 @@ impl crate::game::ClientGame<'_> {
         self.touch_apply(actions);
         if self.client.touch.use_until.is_some_and(|t| now >= t) {
             self.client.touch.use_until = None;
-            self.pad.touch_trigger(0, 0.0);
+            self.client.pad.touch_trigger(0, 0.0);
         }
         if self.client.touch.attack_until.is_some_and(|t| now >= t) {
             self.client.touch.attack_until = None;
-            self.pad.touch_trigger(1, 0.0);
+            self.client.pad.touch_trigger(1, 0.0);
         }
         if self.client.touch.tapped.is_some_and(|(t, _)| now >= t) {
             self.client.touch.tapped = None;
@@ -1145,7 +1178,12 @@ impl crate::game::ClientGame<'_> {
 
     /// What the screen shown is, for [`tap_opened_screen`].
     fn screen_mark(&self) -> ScreenMark {
-        let title = self.client.title.0.as_ref().map(|t| (t.mode.id(), t.preparing()));
+        let title = self
+            .client
+            .title
+            .0
+            .as_ref()
+            .map(|t| (t.mode.id(), t.preparing()));
         ScreenMark::new(&self.client.screen, title)
     }
 
@@ -1209,19 +1247,32 @@ impl crate::game::ClientGame<'_> {
             Some("chat")
         } else if self.client.sign_edit.is_some() {
             Some("sign")
-        } else if matches!(self.client.book, Some(super::books::BookScreen::Edit { .. })) {
+        } else if matches!(
+            self.client.book,
+            Some(super::books::BookScreen::Edit { .. })
+        ) {
             Some("book")
         } else if self.client.command_block_screen.0.is_some() {
             Some("command")
         } else if self.station_typing() {
             Some("anvil")
-        } else if self.client.screen == Screen::Creative && self.client.creative_screen.0.tab().search {
+        } else if self.client.screen == Screen::Creative
+            && self.client.creative_screen.0.tab().search
+        {
             Some("creative")
         } else if self.recipe_search_focused() {
             Some("recipe")
-        } else if self.client.title.0.as_mut().is_some_and(|t| t.text_focused()) {
+        } else if self
+            .client
+            .title
+            .0
+            .as_mut()
+            .is_some_and(|t| t.text_focused())
+        {
             Some("title")
-        } else if self.client.screen == Screen::Options && self.client.chat_ui.options.text_focused() {
+        } else if self.client.screen == Screen::Options
+            && self.client.chat_ui.options.text_focused()
+        {
             Some("options")
         } else if self.client.screen == Screen::WorldOptions && self.world_options_typing() {
             // The open world's game rules and the LAN port: boxes of digits.
@@ -1247,8 +1298,18 @@ impl crate::game::ClientGame<'_> {
             cursor.0 >= r[0] && cursor.0 < r[0] + r[2] && cursor.1 >= r[1] && cursor.1 < r[1] + r[3]
         };
         match self.text_context()? {
-            "title" => self.client.title.0.as_mut().map(|t| t.text_field_at(cursor, size)),
-            "options" => Some(self.client.chat_ui.options.text_field_at(cursor.0, cursor.1)),
+            "title" => self
+                .client
+                .title
+                .0
+                .as_mut()
+                .map(|t| t.text_field_at(cursor, size)),
+            "options" => Some(
+                self.client
+                    .chat_ui
+                    .options
+                    .text_field_at(cursor.0, cursor.1),
+            ),
             // The tap's click focused the box under it, or none.
             "world" => Some(self.world_options_typing()),
             "dialog" => Some(self.dialog_typing()),
@@ -1307,7 +1368,11 @@ impl crate::game::ClientGame<'_> {
         }
         if self.client.screen == Screen::Creative {
             let (ox, oy) = Self::creative_origin(&batch);
-            return self.client.creative_screen.0.inside_scrollbar(x - ox, y - oy);
+            return self
+                .client
+                .creative_screen
+                .0
+                .inside_scrollbar(x - ox, y - oy);
         }
         false
     }
@@ -1361,41 +1426,41 @@ impl crate::game::ClientGame<'_> {
     fn touch_apply(&mut self, actions: Vec<Action>) {
         for action in actions {
             match action {
-                Action::Stick(stick) => self.pad.touch_stick(stick),
+                Action::Stick(stick) => self.client.pad.touch_stick(stick),
                 // Held as the left stick's click (key.sprint) while the stick sprints.
-                Action::Sprint(on) => self.pad.touch_hold(Pad::LeftStick, on),
+                Action::Sprint(on) => self.client.pad.touch_hold(Pad::LeftStick, on),
                 // Relative motion as a grabbed mouse makes it (MouseHandler.onMove).
                 Action::Look(dx, dy) => self.client.mouse.add_motion(dx as f64, dy as f64),
-                Action::Press(Button::Jump) => self.pad.touch_hold(Pad::South, true),
-                Action::Release(Button::Jump) => self.pad.touch_hold(Pad::South, false),
-                Action::Press(Button::Attack) => self.pad.touch_trigger(1, 1.0),
-                Action::Release(Button::Attack) => self.pad.touch_trigger(1, 0.0),
+                Action::Press(Button::Jump) => self.client.pad.touch_hold(Pad::South, true),
+                Action::Release(Button::Jump) => self.client.pad.touch_hold(Pad::South, false),
+                Action::Press(Button::Attack) => self.client.pad.touch_trigger(1, 1.0),
+                Action::Release(Button::Attack) => self.client.pad.touch_trigger(1, 0.0),
                 // Held on a block it breaks it; on a mob or the air it is the right button
                 // held (interact, eat, draw a bow), as Bedrock's press.
                 Action::HoldStart(_) => {
                     self.client.touch.hold_uses = !self.touch_on_block();
                     let trigger = if self.client.touch.hold_uses { 0 } else { 1 };
-                    self.pad.touch_trigger(trigger, 1.0);
+                    self.client.pad.touch_trigger(trigger, 1.0);
                 }
                 Action::HoldStop => {
                     let trigger = if self.client.touch.hold_uses { 0 } else { 1 };
                     self.client.touch.hold_uses = false;
-                    self.pad.touch_trigger(trigger, 0.0);
+                    self.client.pad.touch_trigger(trigger, 0.0);
                 }
                 Action::Press(Button::Use) => {
                     self.client.touch.use_until = None;
-                    self.pad.touch_trigger(0, 1.0);
+                    self.client.pad.touch_trigger(0, 1.0);
                 }
-                Action::Release(Button::Use) => self.pad.touch_trigger(0, 0.0),
+                Action::Release(Button::Use) => self.client.pad.touch_trigger(0, 0.0),
                 // Sneak holds the key itself, in its own mode (touch_sync_sneak); the pad's
                 // buttons for the rest (docs/controllers.md).
                 Action::Press(Button::Sneak) => {}
-                Action::Press(Button::Inventory) => self.pad.touch_tap(Pad::North),
-                Action::Press(Button::Chat) => self.pad.touch_tap(Pad::DPadRight),
-                Action::Press(Button::Pause) => self.pad.touch_tap(Pad::Start),
-                Action::Press(Button::Drop) => self.pad.touch_tap(Pad::East),
-                Action::Press(Button::Offhand) => self.pad.touch_tap(Pad::West),
-                Action::Press(Button::Camera) => self.pad.touch_tap(Pad::DPadUp),
+                Action::Press(Button::Inventory) => self.client.pad.touch_tap(Pad::North),
+                Action::Press(Button::Chat) => self.client.pad.touch_tap(Pad::DPadRight),
+                Action::Press(Button::Pause) => self.client.pad.touch_tap(Pad::Start),
+                Action::Press(Button::Drop) => self.client.pad.touch_tap(Pad::East),
+                Action::Press(Button::Offhand) => self.client.pad.touch_tap(Pad::West),
+                Action::Press(Button::Camera) => self.client.pad.touch_tap(Pad::DPadUp),
                 Action::Press(Button::Command) => {
                     // key.command: the chat opened with a slash.
                     let _ = self.touch_key_tap(KeyCode::Slash);
@@ -1441,10 +1506,10 @@ impl crate::game::ClientGame<'_> {
                     ];
                     let _ = self.touch_key_tap(KEYS[i]);
                 }
-                Action::Press(Button::Pick) => self.pad.touch_tap(Pad::DPadLeft),
+                Action::Press(Button::Pick) => self.client.pad.touch_tap(Pad::DPadLeft),
                 // Held as the pad's View (key.playerlist) while the finger is on it.
-                Action::Press(Button::Players) => self.pad.touch_hold(Pad::Select, true),
-                Action::Release(Button::Players) => self.pad.touch_hold(Pad::Select, false),
+                Action::Press(Button::Players) => self.client.pad.touch_hold(Pad::Select, true),
+                Action::Release(Button::Players) => self.client.pad.touch_hold(Pad::Select, false),
                 Action::Release(_) => {}
                 Action::Tap(p) => {
                     let now = Instant::now();
@@ -1454,10 +1519,10 @@ impl crate::game::ClientGame<'_> {
                     }
                     // A mob under the finger is hit, as Bedrock's tap; the rest is used.
                     if self.touch_taps() && self.pick_entity_hit().is_some() {
-                        self.pad.touch_trigger(1, 1.0);
+                        self.client.pad.touch_trigger(1, 1.0);
                         self.client.touch.attack_until = Some(now + USE_PULSE);
                     } else {
-                        self.pad.touch_trigger(0, 1.0);
+                        self.client.pad.touch_trigger(0, 1.0);
                         self.client.touch.use_until = Some(now + USE_PULSE);
                     }
                 }
@@ -1474,7 +1539,8 @@ impl crate::game::ClientGame<'_> {
     /// hold counts for sneak whatever the key says.
     pub(in crate::game) fn touch_set_toggle(&mut self, slot: usize, down: bool) {
         let down = down || (slot == 0 && self.touch_sneaking());
-        self.client.vanilla_mappings
+        self.client
+            .vanilla_mappings
             .toggle_state_mut(slot)
             .set_down(down, false);
     }
@@ -1551,7 +1617,10 @@ impl crate::game::ClientGame<'_> {
         }
         let (playing, closable) = (self.touch_playing(), self.touch_closable());
         // F1 hides the buttons with the HUD; they still work, and F3 held shows them again.
-        if playing && self.client.chat_ui.hide_gui && !self.client.touch.controls.held(Button::Debug) {
+        if playing
+            && self.client.chat_ui.hide_gui
+            && !self.client.touch.controls.held(Button::Debug)
+        {
             return;
         }
         // The editor also over the title, before a world.
@@ -1566,7 +1635,9 @@ impl crate::game::ClientGame<'_> {
             let (c, r) = layout.close;
             circle(&mut ui, c, r, color::with_alpha(color::bg(), 0.7));
             label(&mut ui, c, r, "X", ink(1.0));
-        } else if let (Some(editor), Some(config)) = (&self.client.touch.editor, &self.client.touch.config) {
+        } else if let (Some(editor), Some(config)) =
+            (&self.client.touch.editor, &self.client.touch.config)
+        {
             let face = |target: Target| match target {
                 Target::Button(b) => (self.control_face(b).label, None),
                 Target::Extra(i) => {
@@ -1671,8 +1742,8 @@ impl crate::game::ClientGame<'_> {
                 if *a <= 0.0 {
                     continue;
                 }
-                let on =
-                    self.client.touch.controls.held(*button) || (*button == Button::Sneak && sneaking);
+                let on = self.client.touch.controls.held(*button)
+                    || (*button == Button::Sneak && sneaking);
                 let face = self.control_face(*button);
                 // A pack's button is drawn whole, else it is a plate with its label.
                 if let Some((skin, lit)) = &face.skin {
@@ -1716,7 +1787,12 @@ impl crate::game::ClientGame<'_> {
             }
             // The player's own buttons, lit while held.
             for (i, c, r, a, shape) in &layout.extra {
-                let extra = self.client.touch.config.as_ref().and_then(|c| c.extra.get(*i));
+                let extra = self
+                    .client
+                    .touch
+                    .config
+                    .as_ref()
+                    .and_then(|c| c.extra.get(*i));
                 let (Some(extra), true) = (extra.map(|e| e.key.clone()), *a > 0.0) else {
                     continue;
                 };
@@ -2056,7 +2132,9 @@ impl crate::game::ClientGame<'_> {
         if sunrise_client::platform::pick_file() {
             self.client.touch.import_image = Some(id);
         } else {
-            self.client.imports.say_failed("No file picker opened".into());
+            self.client
+                .imports
+                .say_failed("No file picker opened".into());
         }
     }
 
@@ -2077,8 +2155,12 @@ impl crate::game::ClientGame<'_> {
         self.client.touch.import_image = None;
         match picture {
             Ok((w, h, pixels)) => {
-                self.client.chat_ui.options.import_button_image(w, h, &pixels);
-                self.client.imports
+                self.client
+                    .chat_ui
+                    .options
+                    .import_button_image(w, h, &pixels);
+                self.client
+                    .imports
                     .say("Picture imported", "On the canvas: Done keeps it".into());
             }
             Err(e) => self.client.imports.say_failed(e),
@@ -2096,7 +2178,11 @@ impl crate::game::ClientGame<'_> {
     /// those that went.
     pub(super) fn save_custom_buttons(&mut self) {
         let buttons = self.client.settings.custom_buttons.clone();
-        let config = self.client.touch.config.get_or_insert_with(LayoutConfig::default);
+        let config = self
+            .client
+            .touch
+            .config
+            .get_or_insert_with(LayoutConfig::default);
         config.set_custom(buttons);
         self.save_touch_layout();
     }

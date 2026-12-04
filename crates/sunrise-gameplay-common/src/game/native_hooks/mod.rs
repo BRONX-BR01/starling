@@ -564,8 +564,6 @@ pub mod render_arm;
 pub mod render_frame_post;
 pub mod render_frame_pre;
 pub mod render_gui_post;
-// Starling: Horizon's hook point for mixin mods (gui_layer_draw.rs).
-mod gui_layer_draw;
 pub mod render_gui_pre;
 pub mod render_hand;
 pub mod render_item_in_frame;

@@ -1275,13 +1275,12 @@ impl crate::game::ClientGame<'_> {
             dev_pack().is_some(),
         );
         let file = path.file_name().unwrap_or_default().to_string_lossy();
-        let picked = if selected.is_empty()
-            || active_pack(&file, &self.client.settings.mods).is_empty()
-        {
-            String::new()
-        } else {
-            path.to_string_lossy().into_owned()
-        };
+        let picked =
+            if selected.is_empty() || active_pack(&file, &self.client.settings.mods).is_empty() {
+                String::new()
+            } else {
+                path.to_string_lossy().into_owned()
+            };
         self.apply_shader_pack_pick(&picked);
         let dimension = match self.common.dim {
             Dim::Overworld | Dim::Extra(_) => 0,
@@ -1559,7 +1558,8 @@ impl crate::game::ClientGame<'_> {
                             dimension,
                             served,
                             move || {
-                                let mut post = load_post(&pack, &folder, &properties, &macros, &inputs);
+                                let mut post =
+                                    load_post(&pack, &folder, &properties, &macros, &inputs);
                                 if !post.skipped.is_empty() {
                                     let fell: Vec<&str> =
                                         post.skipped.iter().map(|s| s.name.as_str()).collect();
@@ -1908,7 +1908,6 @@ impl crate::game::ClientGame<'_> {
             0xFF5555,
         ));
     }
-
 
     /// Whether the game's vignette draws: the option, unless the loaded pack turns it off.
     pub(in crate::game::client_side) fn vignette_shown(&self) -> bool {
@@ -2515,7 +2514,6 @@ pub(in crate::game) mod terrain_source_tests {
         assert_eq!(running_block_state_id(true, Some("iris"), None, 1), None);
     }
 }
-
 
 #[cfg(test)]
 pub(in crate::game) mod rendered_item_tests {

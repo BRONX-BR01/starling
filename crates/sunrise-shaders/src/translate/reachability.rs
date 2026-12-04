@@ -5,7 +5,9 @@ use std::{
     ops::Range,
 };
 
-use super::{Error, anonymous_structs, atomic_vectors, interface_blocks, scan::is_ident, shadowed_types};
+use super::{
+    Error, anonymous_structs, atomic_vectors, interface_blocks, scan::is_ident, shadowed_types,
+};
 use crate::{Preprocessed, macros::lex};
 
 struct Token<'a> {

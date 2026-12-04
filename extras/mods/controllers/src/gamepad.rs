@@ -5,8 +5,7 @@
 //! This module is the backend-free part: positional buttons, the action
 //! bindings, deadzones and the look curve, button edges from successive pad
 //! states, and `sunrise-controller.txt`, kept next to `options.txt` so that
-//! file stays exactly vanilla's. The game reads the pads with gilrs, and on Android from the
-//! system's events ([`android`]).
+//! file stays exactly vanilla's. The game reads the pads with gilrs.
 use std::{
     collections::BTreeMap,
     fs,
@@ -14,7 +13,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub mod android;
 /// `[x, y, width, height]` in GUI pixels.
 pub type Rect = [f32; 4];
 
@@ -706,41 +704,6 @@ pub fn steam_keyboard(choice: TextKeyboard) -> bool {
     }
 }
 
-/// How the stick moves on a server (Starling's). Java moves only by its keys, eight directions
-/// at full speed, and a server's anticheat may refuse any other move; single player and a LAN
-/// host always take the stick as it is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ServerStick {
-    /// Its own speed and angle: for servers that do not check moves.
-    #[default]
-    Analog,
-    /// Any angle at full speed, by turning the rotation the server sees toward it.
-    Free,
-    /// The keys of its nearest of the eight directions, at full speed.
-    Keys,
-}
-impl ServerStick {
-    pub const ALL: [ServerStick; 3] = [ServerStick::Analog, ServerStick::Free, ServerStick::Keys];
-    pub fn name(self) -> &'static str {
-        match self {
-            ServerStick::Analog => "analog",
-            ServerStick::Free => "free",
-            ServerStick::Keys => "keys",
-        }
-    }
-    pub fn parse(s: &str) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|m| m.name() == s.trim())
-            .unwrap_or_default()
-    }
-    /// The lang key of its name (`sunrise.server_stick.*`).
-    pub fn lang_key(self) -> String {
-        format!("sunrise.server_stick.{}", self.name())
-    }
-    pub fn next(self) -> Self {
-        let i = Self::ALL.iter().position(|m| *m == self).unwrap_or(0);
-        Self::ALL[(i + 1) % Self::ALL.len()]
 /// PS5-style adaptive trigger effect intensity (`Off`, `Weak`, `Medium`, `Strong`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TriggerIntensity {
@@ -803,12 +766,6 @@ pub struct PadSettings {
     /// The sneak button flips sneaking (Bedrock's default) instead of
     /// holding it, unless vanilla's toggle crouch is on already.
     pub toggle_sneak: bool,
-    /// Starling's: how the stick moves on a server (`game/remote.rs`); a server may also have
-    /// one of its own (`stick_memory`).
-    pub server_stick: ServerStick,
-    /// Starling's: ask which [`ServerStick`] to use when a server keeps pulling the player
-    /// back while the stick moves it.
-    pub stick_prompt: bool,
     /// LT + A on a recipe crafts on every server, not only in single player and on LAN worlds
     /// found in the server list. Off by default: a server's rules may count a repeated craft as a
     /// macro.
@@ -859,8 +816,6 @@ impl Default for PadSettings {
             look_deadzone: 0.12,
             trigger_threshold: 0.4,
             toggle_sneak: true,
-            server_stick: ServerStick::Analog,
-            stick_prompt: true,
             craft_on_servers: false,
             glyphs: GlyphStyle::Auto,
             nintendo_letters: cfg!(target_os = "horizon"),
@@ -991,8 +946,6 @@ impl PadSettings {
                     s.trigger_threshold = unit(s.trigger_threshold).clamp(0.1, 0.9)
                 }
                 "toggleSneak" => s.toggle_sneak = flag(s.toggle_sneak),
-                "serverStick" => s.server_stick = ServerStick::parse(value),
-                "stickPrompt" => s.stick_prompt = flag(s.stick_prompt),
                 "craftOnServers" => s.craft_on_servers = flag(s.craft_on_servers),
                 "glyphs" => s.glyphs = GlyphStyle::parse(value),
                 "nintendoLetters" => s.nintendo_letters = flag(s.nintendo_letters),
@@ -1098,7 +1051,7 @@ impl PadSettings {
     }
     pub fn serialize(&self) -> String {
         let mut text = format!(
-            "enabled:{}\nvibration:{}\nadaptiveTriggers:{}\nlightbar:{}\nlookSensitivity:{}\ninvertX:{}\ninvertY:{}\nmoveDeadzone:{}\nlookDeadzone:{}\ntriggerThreshold:{}\ntoggleSneak:{}\nserverStick:{}\nstickPrompt:{}\nglyphs:{}\nnintendoLetters:{}\nkeyboard:{}\n",
+            "enabled:{}\nvibration:{}\nadaptiveTriggers:{}\nlightbar:{}\nlookSensitivity:{}\ninvertX:{}\ninvertY:{}\nmoveDeadzone:{}\nlookDeadzone:{}\ntriggerThreshold:{}\ntoggleSneak:{}\nglyphs:{}\nnintendoLetters:{}\nkeyboard:{}\n",
             bool_text(self.enabled),
             bool_text(self.vibration),
             self.adaptive_triggers.name(),
@@ -1110,8 +1063,6 @@ impl PadSettings {
             self.look_deadzone,
             self.trigger_threshold,
             bool_text(self.toggle_sneak),
-            self.server_stick.name(),
-            bool_text(self.stick_prompt),
             self.glyphs.name(),
             bool_text(self.nintendo_letters),
             self.keyboard.name(),
@@ -1272,22 +1223,6 @@ pub fn radial(v: [f32; 2], deadzone: f32) -> [f32; 2] {
 pub fn move_vector(stick: [f32; 2], deadzone: f32) -> Option<[f32; 2]> {
     let v = radial(stick, deadzone);
     (v != [0.0, 0.0]).then_some([-v[0], v[1]])
-}
-
-/// Java servers receive boolean directional input, so Android uses the same
-/// KeyboardInput vector for prediction and for the input packet.
-/// The stick deadzone is applied before this conversion.
-pub fn java_move_vector(stick: [f32; 2], deadzone: f32) -> Option<[f32; 2]> {
-    move_vector(stick, deadzone).map(|[left, forward]| {
-        // Eight 45-degree sectors: small sideways finger jitter stays forward.
-        let threshold = left.abs().max(forward.abs()) * (std::f32::consts::SQRT_2 - 1.0);
-        crate::input::keyboard_direction(
-            forward > threshold,
-            forward < -threshold,
-            left > threshold,
-            left < -threshold,
-        )
-    })
 }
 
 /// Degrees per second at full tilt and the default sensitivity.
@@ -2533,17 +2468,5 @@ bind_key.hotbar.2:north
             GlyphStyle::PlayStation
         );
         assert_eq!(GlyphStyle::of_device(Some(0x0f0d), None), GlyphStyle::Xbox);
-    }
-}
-
-#[cfg(test)]
-mod android_movement_port_tests {
-    #[test]
-    fn default_touch_movement_uses_java_sectors_instead_of_analog_angles() {
-        assert_eq!(super::java_move_vector([0.02, 1.], 0.1), Some([0., 1.]));
-        assert_eq!(super::java_move_vector([1., 0.02], 0.1), Some([-1., 0.]));
-        assert_eq!(super::java_move_vector([0., 0.], 0.1), None);
-        let d = std::f32::consts::FRAC_1_SQRT_2;
-        assert_eq!(super::java_move_vector([1., 1.], 0.1), Some([-d, d]));
     }
 }

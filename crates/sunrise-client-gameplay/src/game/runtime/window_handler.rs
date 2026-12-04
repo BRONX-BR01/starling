@@ -413,6 +413,8 @@ impl crate::game::ClientGame<'_> {
         #[cfg(target_os = "android")]
         self.android_input_frame(event_loop);
         self.touch_frame(event_loop);
+        // Starling: the touch controls' and a phone controller's pad (game/starling/pad.rs).
+        self.pad_frame(event_loop);
         self.poll_imports();
         if let Some(folder) = &self.client.content_record
             && world_content::record(folder, &world_content::running())
@@ -436,13 +438,7 @@ impl crate::game::ClientGame<'_> {
             event_loop.exit();
             return;
         }
-        if self
-            .client
-            .renderer
-            .0
-            .as_ref()
-            .is_some_and(|r| r.detached)
-        {
+        if self.client.renderer.0.as_ref().is_some_and(|r| r.detached) {
             // No window to draw in (Android in the background): wake now and then for the
             // control socket instead of spinning.
             event_loop.set_control_flow(ControlFlow::WaitUntil(

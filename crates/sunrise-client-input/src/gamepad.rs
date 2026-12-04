@@ -2246,8 +2246,9 @@ bind_key.hotbar.2:north
                 let keys = eight_direction_keys([tilt * s, tilt * c]);
                 let sector = ((degrees / 45.0).round() as usize) % 8;
                 assert_eq!(keys, headings[sector], "{degrees} at {tilt}");
-                let [left, forward] =
-                    sunrise_game_data::move_input::keyboard_direction(keys[0], keys[1], keys[2], keys[3]);
+                let [left, forward] = sunrise_game_data::move_input::keyboard_direction(
+                    keys[0], keys[1], keys[2], keys[3],
+                );
                 let off = (left.atan2(forward).to_degrees() - degrees).rem_euclid(360.0);
                 assert!(off.min(360.0 - off) <= 22.5 + 1e-3, "{degrees}: {off}");
             }

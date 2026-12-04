@@ -603,7 +603,8 @@ impl crate::game::ClientGame<'_> {
 
     /// This APK's version where it is a test build, looked up once.
     fn perf_lab_test_build(&mut self) -> Option<String> {
-        self.client.perf_lab
+        self.client
+            .perf_lab
             .test_build
             .get_or_insert_with(test_build)
             .clone()
@@ -802,13 +803,14 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         self.client.perf_lab.dirty = false;
-        let text = match serde_json::to_vec_pretty(&self.client.perf_lab.file(self.perf_lab_device())) {
-            Ok(text) => text,
-            Err(e) => {
-                log::warn!("Starling: performance test: {e}");
-                return;
-            }
-        };
+        let text =
+            match serde_json::to_vec_pretty(&self.client.perf_lab.file(self.perf_lab_device())) {
+                Ok(text) => text,
+                Err(e) => {
+                    log::warn!("Starling: performance test: {e}");
+                    return;
+                }
+            };
         let write = move || {
             let dir = folder();
             let path = dir.join(SESSIONS);
@@ -1518,7 +1520,13 @@ impl crate::game::ClientGame<'_> {
     /// game, its line over the hotbar once a second, and once it is done, out of the test world,
     /// the world deleted, and its end.
     fn perf_calibrate_frame(&mut self) {
-        let Some(shared) = self.client.perf_lab.calibration.as_ref().map(|c| c.shared.clone()) else {
+        let Some(shared) = self
+            .client
+            .perf_lab
+            .calibration
+            .as_ref()
+            .map(|c| c.shared.clone())
+        else {
             return;
         };
         let now = Instant::now();
@@ -1540,7 +1548,8 @@ impl crate::game::ClientGame<'_> {
         };
         let on_title = self.client.title.0.is_some();
         // The world is closed and saved: nothing holds it open any more.
-        let closed = on_title && self.client.pending_save.0.is_none() && self.client.integrated.is_none();
+        let closed =
+            on_title && self.client.pending_save.0.is_none() && self.client.integrated.is_none();
         let Some(run) = self.client.perf_lab.calibration.as_mut() else {
             return;
         };
@@ -1644,7 +1653,9 @@ impl crate::game::ClientGame<'_> {
     /// The calibration page's lines and buttons, while it shows: before the options lay out
     /// and draw (`draw_options`), as the Diagnostics page's, so a tap lands on what shows.
     pub(super) fn perf_calibrate_page(&mut self) {
-        if self.client.screen != Screen::Options || self.client.chat_ui.options.page() != Page::PerfCalibration {
+        if self.client.screen != Screen::Options
+            || self.client.chat_ui.options.page() != Page::PerfCalibration
+        {
             return;
         }
         let lab = &self.client.perf_lab;

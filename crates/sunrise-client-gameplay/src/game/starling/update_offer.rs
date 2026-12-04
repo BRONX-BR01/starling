@@ -232,7 +232,8 @@ impl crate::game::ClientGame<'_> {
     }
 
     fn release(&self) -> Option<Release> {
-        self.client.update_offer
+        self.client
+            .update_offer
             .shared
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

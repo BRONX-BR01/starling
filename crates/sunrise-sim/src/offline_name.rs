@@ -117,7 +117,11 @@ mod tests {
     #[test]
     fn a_new_name_keeps_the_files_other_lines() {
         let d = dir("others");
-        fs::write(d.join(FILE), "skin:steve.png\r\nchosen:true\nname:has space\n").unwrap();
+        fs::write(
+            d.join(FILE),
+            "skin:steve.png\r\nchosen:true\nname:has space\n",
+        )
+        .unwrap();
         let name = load_or_create(&d);
         assert_eq!(
             fs::read_to_string(d.join(FILE)).unwrap(),

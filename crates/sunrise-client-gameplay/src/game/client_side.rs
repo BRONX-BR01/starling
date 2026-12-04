@@ -1228,6 +1228,9 @@ pub use native_builds::{
 #[path = "starling/own_skin.rs"]
 pub(in crate::game) mod own_skin;
 #[cfg(feature = "client")]
+#[path = "starling/pad.rs"]
+pub(in crate::game) mod pad;
+#[cfg(feature = "client")]
 #[path = "starling/perf.rs"]
 pub(in crate::game) mod perf;
 #[cfg(feature = "client")]
@@ -1999,6 +2002,9 @@ pub struct ClientState {
     pub shader_choice: Option<(String, String)>,
     /// The touch controls (game/starling/touch).
     pub touch: touch::Touch,
+    /// The pad the touch controls, GoyControl and a phone's controllers play through
+    /// (game/starling/pad.rs).
+    pub pad: pad::Pad,
     #[cfg(target_os = "android")]
     pub mobile: mobile_controls::MobileControls,
     /// What the player plays with: the touch controls show while it is the touch screen
@@ -2515,6 +2521,7 @@ impl ClientState {
             pack_making: None,
             shader_choice: None,
             touch: Default::default(),
+            pad: Default::default(),
             #[cfg(target_os = "android")]
             mobile: Default::default(),
             input_mode: sunrise_client::input_mode::InputMode::first(cfg!(target_os = "android")),

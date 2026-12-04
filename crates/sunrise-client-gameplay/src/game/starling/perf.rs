@@ -66,8 +66,18 @@ impl crate::game::ClientGame<'_> {
             streaming_queue: stage("queued"),
             meshing: stage("meshing"),
             pending_uploads: self.client.pending_uploads.0.len(),
-            draw_calls: self.client.renderer.0.as_ref().map_or(0, |r| r.section_draw_calls),
-            drawn_sections: self.client.renderer.0.as_ref().map_or(0, |r| r.drawn_sections),
+            draw_calls: self
+                .client
+                .renderer
+                .0
+                .as_ref()
+                .map_or(0, |r| r.section_draw_calls),
+            drawn_sections: self
+                .client
+                .renderer
+                .0
+                .as_ref()
+                .map_or(0, |r| r.drawn_sections),
             render_distance: self.client.streaming.radius,
             backend: self
                 .renderer
@@ -82,7 +92,10 @@ impl crate::game::ClientGame<'_> {
 
     /// A drawn frame's times, for the Stats overlay's frames.
     pub(super) fn stats_frame(&mut self, frame_ms: f32, cpu_ms: f32, gpu_ms: Option<f32>) {
-        self.client.stats_overlay.frames.record(frame_ms, cpu_ms, gpu_ms);
+        self.client
+            .stats_overlay
+            .frames
+            .record(frame_ms, cpu_ms, gpu_ms);
     }
 
     /// The Stats overlay's panel, when it shows.

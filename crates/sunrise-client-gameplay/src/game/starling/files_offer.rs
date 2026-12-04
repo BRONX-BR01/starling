@@ -162,7 +162,10 @@ impl crate::game::ClientGame<'_> {
 
     pub(super) fn files_offer_shown(&self) -> Option<Card> {
         let offer = &self.client.files_offer;
-        if let Some(stage) = offer.stage.filter(|_| self.client.title.0.is_some() || offer.asked) {
+        if let Some(stage) = offer
+            .stage
+            .filter(|_| self.client.title.0.is_some() || offer.asked)
+        {
             return Some(Card::Folder(stage));
         }
         offer
@@ -213,7 +216,10 @@ impl crate::game::ClientGame<'_> {
             );
         }
         ui.finish();
-        self.client.files_offer.buttons.set([primary_rect, other_rect]);
+        self.client
+            .files_offer
+            .buttons
+            .set([primary_rect, other_rect]);
     }
 
     /// While the card shows it takes every touch; a lifted finger on a button acts.
@@ -257,7 +263,9 @@ impl crate::game::ClientGame<'_> {
                 if crate::android::import_sunrise_android() {
                     offer.sunrise = Some(true);
                 } else {
-                    self.client.imports.say_failed("No folder picker opened".into());
+                    self.client
+                        .imports
+                        .say_failed("No folder picker opened".into());
                 }
             }
             (Card::Sunrise(true), _) => {

@@ -659,12 +659,12 @@ impl PackScreen {
             return (Action::None, took);
         }
         // Starling: Open Folder's short label beside the Catalog button.
-            let open_folder = if self.catalog {
-                tr(SHORT_OPEN_FOLDER)
-            } else {
-                tr("pack.openFolder")
-            };
-            let footer_labels = [open_folder, tr("gui.done")];
+        let open_folder = if self.catalog {
+            tr(SHORT_OPEN_FOLDER)
+        } else {
+            tr("pack.openFolder")
+        };
+        let footer_labels = [open_folder, tr("gui.done")];
         for (i, (bx, by)) in self.footer().into_iter().enumerate() {
             let w = self.footer_w(i);
             if x >= bx as f64

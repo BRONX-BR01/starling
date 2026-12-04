@@ -357,7 +357,10 @@ mod block_id_tests {
 /// (`block/oak_leaves` for `oak_leaves`, and still/flow sprites for their fluid), else the id
 /// most blocks drawing it share (ties: the lowest); -1 when no block drawing it has one.
 /// y is 1 for the fluid sprites, 0 otherwise (`fluid_pairs`).
-pub(in crate::game) fn block_id_table(pack: &super::super::PackResources, ids: &BlockIds) -> Vec<i32> {
+pub(in crate::game) fn block_id_table(
+    pack: &super::super::PackResources,
+    ids: &BlockIds,
+) -> Vec<i32> {
     let layers = pack
         .render
         .sprite_layers

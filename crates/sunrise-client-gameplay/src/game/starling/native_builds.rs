@@ -1983,7 +1983,11 @@ impl crate::game::ClientGame<'_> {
 
     /// The Native mods row is gone: the Mods page's top says which game runs (`native_game`).
     pub(super) fn list_native_builds_row(&mut self) {
-        self.client.settings.mods.installed.retain(|row| row.id != ID);
+        self.client
+            .settings
+            .mods
+            .installed
+            .retain(|row| row.id != ID);
     }
 
     /// What the Mods page says above the mods: which game runs, which the next start runs, whether
@@ -2176,13 +2180,15 @@ impl crate::game::ClientGame<'_> {
             self.client.native_builds.fishing.update(Instant::now());
             let [w, h] = self.touch_size();
             let d = density(w as f32, h as f32);
-            self.client.native_builds
+            self.client
+                .native_builds
                 .mining
                 .prepare(w as f32 / d, h as f32 / d);
             let mut sounds = self.client.native_builds.fishing.take_sounds();
             sounds.extend(self.client.native_builds.mining.take_sounds());
             for sound in sounds {
-                self.client.audio
+                self.client
+                    .audio
                     .play_samples(sound.samples(), super::setup::fishing::RATE, 0.3);
             }
         }
@@ -2556,7 +2562,8 @@ impl crate::game::ClientGame<'_> {
             if card.digging { "Fish" } else { "Mine" },
         );
         ui.finish();
-        *self.client.native_builds.buttons.borrow_mut() = vec![(rect, Act::Close), (other, Act::Switch)];
+        *self.client.native_builds.buttons.borrow_mut() =
+            vec![(rect, Act::Close), (other, Act::Switch)];
     }
 
     /// While the card shows it takes every touch; a lifted finger on a button acts. Under a build
@@ -2569,18 +2576,27 @@ impl crate::game::ClientGame<'_> {
         let d = density(w as f32, h as f32);
         let at = [touch.location.x as f32 / d, touch.location.y as f32 / d];
         if self.client.native_builds.stage == Some(Stage::Compiling) {
-            let on_button = self.client.native_builds.buttons.borrow().iter().any(|(r, _)| {
-                at[0] >= r[0] && at[0] <= r[0] + r[2] && at[1] >= r[1] && at[1] <= r[1] + r[3]
-            });
+            let on_button = self
+                .client
+                .native_builds
+                .buttons
+                .borrow()
+                .iter()
+                .any(|(r, _)| {
+                    at[0] >= r[0] && at[0] <= r[0] + r[2] && at[1] >= r[1] && at[1] <= r[1] + r[3]
+                });
             let now = Instant::now();
             let digging = self.client.native_builds.digging;
             match touch.phase {
                 TouchPhase::Started if !on_button && digging => {
-                    self.client.native_builds
+                    self.client
+                        .native_builds
                         .mining
                         .press(at, w as f32 / d, h as f32 / d);
                 }
-                TouchPhase::Started if !on_button => self.client.native_builds.fishing.press(now, at),
+                TouchPhase::Started if !on_button => {
+                    self.client.native_builds.fishing.press(now, at)
+                }
                 TouchPhase::Ended | TouchPhase::Cancelled => {
                     if !digging {
                         self.client.native_builds.fishing.release(now);

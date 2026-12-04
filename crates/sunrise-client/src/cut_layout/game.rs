@@ -609,8 +609,7 @@ pub(crate) fn run_with(
     #[cfg(target_os = "android")]
     if options.execution_role.is_client()
         && vanilla_root.join("sunrise-resources.json").is_file()
-        && let Err(e) =
-            sunrise_client_lib::android_control_assets::fetch(&vanilla_root, |_, _| {})
+        && let Err(e) = sunrise_client_lib::android_control_assets::fetch(&vanilla_root, |_, _| {})
     {
         log::warn!("Original Android control textures: {e}");
     }

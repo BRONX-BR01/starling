@@ -392,10 +392,11 @@ impl crate::game::ClientGame<'_> {
                     edit_box_set(search, text, cursor, anchor);
                 }
             }
-            "options" => self
-                .ui
-                .options
-                .set_focused_text(&self.client.gui.atlas, text, cursor, anchor),
+            "options" => {
+                self.ui
+                    .options
+                    .set_focused_text(&self.client.gui.atlas, text, cursor, anchor)
+            }
             // Through the box's responder: the search filters the rules, a number sets its rule.
             "rules" => {
                 if let Some(rules) = self.typing_rules() {
@@ -575,7 +576,10 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         self.mirror_write(text, cursor, anchor);
-        self.client.touch.mirror.edited(generation, text, cursor, anchor);
+        self.client
+            .touch
+            .mirror
+            .edited(generation, text, cursor, anchor);
     }
 
     /// The keyboard on Android, each frame once `keyboard` (wanted, the window focused) is
