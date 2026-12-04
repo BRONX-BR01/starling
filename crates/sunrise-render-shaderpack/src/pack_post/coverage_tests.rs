@@ -117,8 +117,9 @@ fn core_covers(position: &str) -> bool {
 #[test]
 fn a_core_profile_quad_covers_the_screen() {
     assert!(core_covers("vec4(vaPosition.xy * 2.0 - 1.0, 0.0, 1.0)"));
-    // In a composite program these are the frame's uniforms (`ScanResult::core_matrix`).
-    assert!(!core_covers(
+    // Starling: a full-screen pass that declares these reads its own transform, as Iris gives
+    // it (`ScanResult::core_matrix`, scan/starling.rs), not the frame's: the quad then.
+    assert!(core_covers(
         "projectionMatrix * modelViewMatrix * vec4(vaPosition, 1.0)"
     ));
 }

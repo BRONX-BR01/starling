@@ -320,5 +320,17 @@
   "sunrise.touch.sprint": "Sprint",
   "sunrise.touch.swap": "Swap",
   "sunrise.touch.up": "Up",
-  "sunrise.touch.use": "Use"
+  "sunrise.touch.use": "Use",
+  "sunrise.pad.action.radial": "Radial Menu",
+  "sunrise.radial.action.key_advancements": "Advancements",
+  "sunrise.radial.action.key_chat": "Chat",
+  "sunrise.radial.action.key_command": "Commands",
+  "sunrise.radial.action.key_debug_overlay": "Debug Screen",
+  "sunrise.radial.action.key_drop": "Drop",
+  "sunrise.radial.action.key_fullscreen": "Fullscreen",
+  "sunrise.radial.action.key_inventory": "Inventory",
+  "sunrise.radial.action.key_screenshot": "Screenshot",
+  "sunrise.radial.page.camera": "Camera",
+  "sunrise.radial.page.general": "General",
+  "sunrise.radial.page.new": "New Page"
 }
