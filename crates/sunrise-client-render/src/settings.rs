@@ -795,6 +795,8 @@ pub enum Opt {
     // pulling the player back asks (network/remote/starling.rs). Sunrise's controller page had them.
     ServerStick,
     StickPrompt,
+    // Starling: a phone's controller rumbles (game/starling/pad.rs); Sunrise's controller page had it.
+    PadVibration,
     AndroidInputSelection,
 
     Fov,

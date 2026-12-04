@@ -68,6 +68,15 @@ impl ClientGame<'_> {
                 .unwrap_or_else(|| "minecraft:entity.generic.explode".to_owned());
             self.play_audio(&sound, Some(p.center), 4.0, pitch);
         }
+        // Starling: the phone's controller feels a blast near the player (game/starling/pad.rs).
+        if let Some(at) = self.common.player.as_ref().map(|p| p.position) {
+            let d = [at.x - p.center[0], at.y - p.center[1], at.z - p.center[2]];
+            let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            self.pad_feedback(sunrise_client::input_source::Feedback::Explosion {
+                distance,
+                radius: p.radius,
+            });
+        }
         if let Some(options) = self.received_particle(&p.particle, p.center) {
             let level = ParticleLevel::new(
                 &self.common.world,

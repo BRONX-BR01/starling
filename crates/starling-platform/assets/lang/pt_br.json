@@ -13,6 +13,8 @@
   "sunrise.options.server_stick.tooltip": "Como o joystick anda num servidor. O Java só anda pelas teclas, então o anticheat de um servidor pode te puxar de volta pela velocidade e o ângulo do joystick. Analógico: do jeito que você empurra (servidores que não conferem). Direção livre: qualquer ângulo, na velocidade cheia, girando a rotação que o servidor vê (os outros veem sua cabeça acompanhar; ela volta pra sua visão a cada golpe, uso e bloco). Direcional: setas na tela no lugar do joystick (o joystick de um controle vai na mais próxima das oito direções delas), na velocidade cheia. Um servidor em que você escolheu um modo ao ser puxado fica com ele; mude isto jogando nele para trocar.",
   "sunrise.options.stick_prompt": "Perguntar ao ser puxado",
   "sunrise.options.stick_prompt.tooltip": "Quando um servidor te puxa de volta seguidas vezes enquanto o joystick te move, pergunta como o joystick deve andar ali.",
+  "sunrise.options.pad_vibration": "Vibração do controle",
+  "sunrise.options.pad_vibration.tooltip": "O controle conectado vibra quando você toma dano, quebra um bloco, usa um totem ou uma explosão acontece perto.",
   "sunrise.server_stick.analog": "Analógico",
   "sunrise.server_stick.free": "Direção livre",
   "sunrise.server_stick.keys": "Direcional (8 direções)",

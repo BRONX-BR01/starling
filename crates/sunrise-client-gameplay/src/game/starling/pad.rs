@@ -44,6 +44,8 @@ pub struct Pad {
     look: gamepad::SmoothLook,
     /// When the last poll ran, for the right stick's turn.
     last_poll: Option<Instant>,
+    /// The player's health between polls: a drop is felt (`Rumble::Hurt`).
+    health: gamepad::HealthWatch,
     /// The phone's controllers.
     #[cfg(target_os = "android")]
     devices: Devices,
@@ -153,6 +155,18 @@ impl crate::game::ClientGame<'_> {
             self.client.pad.in_use =
                 self.client.input_mode == sunrise_client::input_mode::InputMode::Pad;
         }
+        // Damage from any source, here or on a server; nothing counts on the title screen.
+        let health = self
+            .common
+            .player
+            .as_ref()
+            .filter(|_| self.client.title.0.is_none())
+            .map(|p| p.health.health());
+        if let Some(damage) = self.client.pad.health.observe(health)
+            && enabled
+        {
+            self.pad_rumble(gamepad::Rumble::Hurt(damage));
+        }
         let state = hardware.merge(&self.client.pad.touch);
         for button in std::mem::take(&mut self.client.pad.touch_taps) {
             self.client.pad.touch.set(button, false);
@@ -188,6 +202,43 @@ impl crate::game::ClientGame<'_> {
         self.pad_look(seconds);
         #[cfg(target_os = "android")]
         self.mobile_pad_end(state.triggers == [0.; 2] && self.client.pad.late_releases.is_empty());
+    }
+
+    /// Something happened to the player (a block broken, a totem, an explosion nearby) that the
+    /// phone's controller lets them feel.
+    pub(in crate::game) fn pad_feedback(&mut self, event: sunrise_client::input_source::Feedback) {
+        self.pad_rumble(event.into());
+    }
+
+    /// The local player was replaced (a respawn, a dimension change): its health is not compared
+    /// with the old body's.
+    pub(in crate::game) fn pad_player_replaced(&mut self) {
+        self.client.pad.health.forget();
+    }
+
+    /// Vibrate the phone's active controller, when vibration is on and the pad is what plays (a
+    /// controller lying idle while the touch screen plays stays still). Sunrise's rumble went with
+    /// its controllers mod, which the APK leaves out (crates/sunrise-android/build.rs).
+    fn pad_rumble(&mut self, rumble: gamepad::Rumble) {
+        let settings = &self.client.settings.controller;
+        if !settings.enabled || !settings.vibration || !self.client.pad.in_use {
+            return;
+        }
+        let Some(pulse) = rumble.pulse() else {
+            return;
+        };
+        #[cfg(target_os = "android")]
+        if let Some(device) = self.client.pad.devices.active {
+            let level = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as i32;
+            crate::android::vibrate_pad(
+                device,
+                i32::try_from(pulse.millis).unwrap_or(i32::MAX),
+                level(pulse.strong),
+                level(pulse.weak),
+            );
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = pulse;
     }
 
     fn pad_edge(&mut self, event_loop: &dyn EventLoopCtl, button: Button, down: bool) {

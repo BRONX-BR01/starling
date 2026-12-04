@@ -293,6 +293,7 @@ impl Opt {
             Opt::TouchAvoidCutout => "Avoid camera cutout",
             Opt::ServerStick => "sunrise.options.server_stick",
             Opt::StickPrompt => "sunrise.options.stick_prompt",
+            Opt::PadVibration => "sunrise.options.pad_vibration",
 
             Opt::Fov => "options.fov",
             Opt::RenderDistance | Opt::VanillaRenderDistance => "options.renderDistance",
@@ -898,6 +899,7 @@ impl Opt {
         match self {
             Opt::ServerStick => tr(&s.controller.server_stick.lang_key()),
             Opt::StickPrompt => on_off(s.controller.stick_prompt),
+            Opt::PadVibration => on_off(s.controller.vibration),
             Opt::TextBackground => tr(if s.file.bool("backgroundForChatOnly") {
                 "options.accessibility.text_background.chat"
             } else {
@@ -1235,6 +1237,7 @@ impl Opt {
             Opt::TouchAvoidCutout => s.touch.avoid_cutout ^= true,
             Opt::ServerStick => s.controller.server_stick = s.controller.server_stick.next(),
             Opt::StickPrompt => s.controller.stick_prompt ^= true,
+            Opt::PadVibration => s.controller.vibration ^= true,
             Opt::AndroidInputSelection => s.touch.input_selection.cycle(back),
 
             Opt::GuiScale => {
@@ -3587,8 +3590,13 @@ impl OptionsUi {
                         ),
                         None,
                     ));
-                    // Starling: the touch stick on a server, which Sunrise's controller page had.
-                    rows.extend(pairs(&[Opt::ServerStick, Opt::StickPrompt]));
+                    // Starling: the touch stick on a server and the phone's controller's rumble,
+                    // which Sunrise's controller page had.
+                    rows.extend(pairs(&[
+                        Opt::ServerStick,
+                        Opt::StickPrompt,
+                        Opt::PadVibration,
+                    ]));
                 }
                 rows.push(Row::Buttons(
                     button(

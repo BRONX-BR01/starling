@@ -97,6 +97,29 @@ fn a_calibration_button_set_after_the_page_opened_is_the_one_tapped() {
     assert_eq!(ui.page(), Page::PerfCalibration);
 }
 
+/// Sunrise's controller page left with its controllers mod, which the APK leaves out: a phone's
+/// controller still rumbles (game/starling/pad.rs), switched on Controls, and the switch is kept in
+/// sunrise-controller.txt as that page kept it.
+#[test]
+fn controller_vibration_switches_on_controls_and_is_kept() {
+    let mut s = Settings::default();
+    assert!(s.controller.vibration, "on by default");
+    assert_eq!(Opt::PadVibration.caption(), "sunrise.options.pad_vibration");
+    Opt::PadVibration.cycle(&mut s, false, [854, 480]);
+    assert!(!s.controller.vibration);
+    let kept = sunrise_client_input::gamepad::PadSettings::parse(&s.controller.serialize());
+    assert!(!kept.vibration);
+    Opt::PadVibration.cycle(&mut s, false, [854, 480]);
+    assert!(s.controller.vibration);
+    let mut ui = OptionsUi::default();
+    ui.show(Page::Controls);
+    let on_page = ui
+        .list_rows(&s)
+        .iter()
+        .any(|r| matches!(r, Row::Pair(a, b) if *a == Opt::PadVibration || *b == Some(Opt::PadVibration)));
+    assert_eq!(on_page, cfg!(target_os = "android"));
+}
+
 /// The GUI sizes a landscape phone has, across its GUI scales.
 const PHONE_GUI: [(f32, f32); 5] = [
     (427.0, 240.0),

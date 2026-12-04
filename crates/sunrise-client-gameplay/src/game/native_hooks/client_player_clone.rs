@@ -15,6 +15,8 @@ impl crate::game::ClientGame<'_> {
         if let Some(body) = self.common.player.as_mut() {
             body.collision_exclusions.clear();
         }
+        // Starling: the new body's health is not compared with the old one's (pad.rs).
+        self.pad_player_replaced();
         self.fire_client_player_clone(old_id, new_id, uuid, died, dimension_changed);
     }
 }

@@ -49,6 +49,8 @@ impl ClientGame<'_> {
             self.client
                 .item_activation
                 .activate(totem, self.client.particles.0.random());
+            // Starling: the phone's controller swells with it (game/starling/pad.rs).
+            self.pad_feedback(sunrise_client::input_source::Feedback::Totem);
         }
     }
     /// `ClientPacketListener.findTotem`: the first hand's item with
