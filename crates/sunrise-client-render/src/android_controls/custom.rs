@@ -317,47 +317,45 @@ impl TouchControls {
         if let Some(key) = self.custom_fingers.get(&id).cloned() {
             if ended {
                 self.custom_fingers.remove(&id);
-                let was_passthrough = self
-                    .fingers
-                    .remove(&id)
-                    .is_some_and(|(r, _)| matches!(r, Role::Look { .. }));
-                if !self.custom_fingers.values().any(|k| *k == key)
-                    && !self.latched_custom.contains(&key)
-                {
-                    let mut extra_tokens = Vec::new();
-                    for btn in &self.settings.custom_buttons {
-                        if btn.key == key {
-                            for extra in [&btn.second_key, &btn.third_key] {
-                                if !extra.is_empty()
-                                    && CustomButton::valid_token(extra)
-                                    && extra != "key.keyboard.unknown"
-                                    && !self.latched_custom.contains(extra)
-                                    && !extra_tokens.contains(extra)
-                                {
-                                    extra_tokens.push(extra.clone());
-                                }
-                            }
-                        }
-                    }
-                    self.custom_events.push((key, false));
-                    for extra in extra_tokens {
-                        self.custom_events.push((extra, false));
-                    }
-                }
-                let _ = was_passthrough;
+                self.fingers.remove(&id);
+                self.release_custom_key(key);
                 return true;
             }
             // If this custom button has Pass-through enabled in gameplay, let TouchControls::update
             // also compute camera look delta for this finger!
-            if !self.in_menu
+            let passthrough = !self.in_menu
                 && self
                     .fingers
                     .get(&id)
-                    .is_some_and(|(r, _)| matches!(r, Role::Look { .. }))
+                    .is_some_and(|(r, _)| matches!(r, Role::Look { .. }));
+            // A finger that slides off its button onto another swipeable one lets go of the first
+            // and presses the second, as a finger from outside does. Before, a held finger kept
+            // its first button whatever it slid onto (#1173, #554: swiping from a hotbar + Use
+            // button to the next did only the first). A pass-through button's finger turns the
+            // view and stays.
+            if !started
+                && !passthrough
+                && let Some(index) = self.custom_at(point)
+                && self.custom_placement(index).swipeable
+                && let Some(btn) = self.settings.custom_buttons.get(index)
             {
-                return false;
+                let active = btn.active_tokens();
+                if let Some(next) = active.first().cloned()
+                    && next != key
+                    && !self.custom_fingers.values().any(|k| *k == next)
+                    && !self.latched_custom.contains(&next)
+                {
+                    self.custom_fingers.remove(&id);
+                    self.release_custom_key(key);
+                    self.custom_fingers.insert(id, next.clone());
+                    self.custom_events.push((next, true));
+                    for extra in active.into_iter().skip(1) {
+                        self.custom_events.push((extra, true));
+                    }
+                    self.clicked = true;
+                }
             }
-            return true;
+            return !passthrough;
         }
         // Swipeable custom buttons activate when a moving finger slides over them.
         if !started
@@ -449,6 +447,32 @@ impl TouchControls {
             return true;
         }
         false
+    }
+    /// Lets go of `key`, which a finger stopped holding, and of the second and third keys of the
+    /// buttons it is the key of: unless another finger still holds it or it is latched.
+    fn release_custom_key(&mut self, key: String) {
+        if self.custom_fingers.values().any(|k| *k == key) || self.latched_custom.contains(&key) {
+            return;
+        }
+        let mut extra_tokens = Vec::new();
+        for btn in &self.settings.custom_buttons {
+            if btn.key == key {
+                for extra in [&btn.second_key, &btn.third_key] {
+                    if !extra.is_empty()
+                        && CustomButton::valid_token(extra)
+                        && extra != "key.keyboard.unknown"
+                        && !self.latched_custom.contains(extra)
+                        && !extra_tokens.contains(extra)
+                    {
+                        extra_tokens.push(extra.clone());
+                    }
+                }
+            }
+        }
+        self.custom_events.push((key, false));
+        for extra in extra_tokens {
+            self.custom_events.push((extra, false));
+        }
     }
     pub fn held_custom_tokens(&self) -> impl Iterator<Item = &str> {
         let extra_tokens = self
@@ -646,5 +670,51 @@ mod tests {
         assert!(up.contains(&("key.keyboard.x".into(), false)));
         assert!(up.contains(&("key.mouse.left".into(), false)));
         assert_eq!(t.settings.custom_buttons[0].layouts[0].size, stored);
+    }
+    #[test]
+    fn a_held_finger_slides_onto_the_next_swipeable_button() {
+        // #1173: a hotbar slot + Use button beside the next, both with Swipe on.
+        let mut t = TouchControls::default();
+        t.viewport(1920, 1080);
+        let mode = t.settings.mode.index();
+        for (i, key) in ["key.keyboard.4", "key.keyboard.5", "key.keyboard.6"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut btn = CustomButton::new(key.into(), i);
+            btn.set_event_slot(1, "key.mouse.right".into());
+            btn.layouts[mode].swipeable = i < 2;
+            t.settings.custom_buttons.push(btn);
+        }
+        let [a, b, c] = [0, 1, 2].map(|i| t.custom_placement(i).center);
+        t.update(1, a, true, false);
+        assert_eq!(
+            t.key_events(),
+            [
+                ("key.keyboard.4".into(), true),
+                ("key.mouse.right".into(), true)
+            ]
+        );
+        t.update(1, b, false, false);
+        assert_eq!(
+            t.key_events(),
+            [
+                ("key.keyboard.4".into(), false),
+                ("key.mouse.right".into(), false),
+                ("key.keyboard.5".into(), true),
+                ("key.mouse.right".into(), true)
+            ]
+        );
+        // Onto a button without Swipe the finger keeps the one it holds.
+        t.update(1, c, false, false);
+        assert!(t.key_events().is_empty());
+        t.update(1, c, false, true);
+        assert_eq!(
+            t.key_events(),
+            [
+                ("key.keyboard.5".into(), false),
+                ("key.mouse.right".into(), false)
+            ]
+        );
     }
 }
