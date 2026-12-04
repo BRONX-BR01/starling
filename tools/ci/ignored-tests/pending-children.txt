@@ -23,3 +23,5 @@ sunrise-client cut_layout::game::creatures::pending_birth_tests::a_waiting_baby_
 sunrise-client cut_layout::game::server_side::creatures_server::pending_birth_tests::breeding_spawns_after_parent_host_edit_and_cancel_resets_both_parents lib daily game-boot
 sunrise-client cut_layout::game::creatures::pending_birth_tests::detached_constructed_baby_preserves_attachments_and_reattaches_across_worlds_without_collision lib daily game-boot
 sunrise-client cut_layout::game::creatures::pending_birth_matrix_tests::native_pending_children_shared_matrix lib daily child-process
+sunrise-client cut_layout::game::server_side::native_pending_children::tests::pending_editor_and_owned_mob_forward_no_ai_and_invulnerable lib daily game-boot
+sunrise-client cut_layout::game::creatures::pending_birth_tests::split_listener_reads_the_parents_drop_chance_and_child_flags_reach_the_spawn lib daily child-process
