@@ -40,6 +40,8 @@ pub(crate) mod tests {
             ])),
             splashes: Arc::from(""),
             plain_texts: Default::default(),
+            // Starling: what the resources were read from (`StartupMenu::set_root`); a test has none.
+            source: None,
         }
     }
     pub fn saved_pack_options() -> sunrise_client::options_file::OptionsFile {
@@ -83,6 +85,17 @@ pub(crate) mod tests {
             title_drawn: false,
             menu: StartupMenu::default(),
             error: None,
+            // Starling's (runtime/loading_screen.rs): nothing booted, set up, imported or heard.
+            boot_renderer: None,
+            world_renderer: None,
+            pick_hdr: Default::default(),
+            failure: None,
+            setup: Default::default(),
+            touch_pointer: Default::default(),
+            imports: Default::default(),
+            audio: None,
+            sound_registry: None,
+            suspended: false,
         }
     }
     #[test]
@@ -116,6 +129,7 @@ pub(crate) mod tests {
                 let mut menu = StartupMenu::default();
                 menu.set_root(
                     scratch.path().to_path_buf(),
+                    None,
                     &Settings::default(),
                     Arc::from([]),
                     "",
