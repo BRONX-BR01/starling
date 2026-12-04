@@ -109,7 +109,11 @@
     "sunrise-mod-vocab": "engine",
     "sunrise-level": "engine",
     "sunrise-sim": "engine",
-    "sunrise-entity-data": "engine"
+    "sunrise-entity-data": "engine",
+    "starling-account": "engine",
+    "starling-platform": "platform",
+    "starling-catalog": "platform",
+    "sunrise-android": "sunrise"
   },
   "sides": {
     "_doc": "Gameplay's two sides (#2210): neither may depend on the other, directly or through another crate.",
@@ -191,7 +195,20 @@
     "sunrise-client -> sunrise-telemetry",
     "sunrise-client-gameplay -> sunrise-friends",
     "sunrise-client-gameplay -> sunrise-shaders",
-    "sunrise-client-gameplay -> sunrise-telemetry"
+    "sunrise-client-gameplay -> sunrise-telemetry",
+    "sunrise-gameplay-common -> sunrise-shader-api",
+    "sunrise-client -> sunrise-friends",
+    "sunrise-client -> sunrise-port-pack",
+    "sunrise-client -> sunrise-shader-api",
+    "sunrise-client -> starling-catalog",
+    "sunrise-client-gameplay -> starling-catalog",
+    "sunrise-client-input -> sunrise-dualsense",
+    "sunrise-client-lib -> sunrise-port-pack",
+    "sunrise-client-lib -> sunrise-theme",
+    "sunrise-client-render -> sunrise-perf-overlay",
+    "sunrise-android -> sunrise-client",
+    "sunrise-android -> sunrise-hooks",
+    "sunrise-android -> sunrise-mod-package"
   ],
   "_fork_baselines": {
     "sunrise-internals": "Existing fork mod/platform boundary; no engine ownership moved by this sync.",

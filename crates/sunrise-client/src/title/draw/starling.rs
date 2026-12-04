@@ -24,6 +24,7 @@ impl Title {
             cursor,
             hide_splash,
             hide_server_address,
+            TooltipFocus::default(),
             &mut |_, _| {},
         );
     }

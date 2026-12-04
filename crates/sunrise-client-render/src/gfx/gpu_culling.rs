@@ -2673,7 +2673,7 @@ pub(super) mod tests {
                 }
             }
             let mut out = Vec::new();
-            r.visible(camera, radius, &frustum, |_| true, &mut out);
+            r.visible(camera, radius, &frustum, |_| true, |_, _| false, &mut out);
             for v in &out {
                 let record = Record::new(v.key, 0, 0, 1, *r.get(v.slot));
                 assert!(
@@ -3507,7 +3507,7 @@ pub(super) mod tests {
                 );
                 assert!(gpu.collect().is_empty());
                 assert!(frame(&mut gpu, 5));
-                assert_eq!(landed(&mut gpu), vec![(5, [5 + 5, 10 + 7, 3])]);
+                assert_eq!(landed(&mut gpu), vec![(5, [5 + 5, 10 + 7, 3], false)]);
                 // Frame 6's buffer destroyed after its mapping (#6320).
                 let lost = gpu.next;
                 assert!(frame(&mut gpu, 6));

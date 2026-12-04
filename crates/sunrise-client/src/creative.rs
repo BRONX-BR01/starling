@@ -142,6 +142,7 @@ impl Creative {
             shown: Mutex::new(None),
             lines_cache: Mutex::new(None),
             pack: self.pack.clone(),
+            shown_rows: self.shown_rows,
         }
     }
 }

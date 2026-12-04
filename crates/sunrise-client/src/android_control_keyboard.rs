@@ -357,10 +357,16 @@ impl Keyboard {
                 );
             }
         }
-        // Upstream names a button only by the job it does in menus (pad_glyph::Glyph).
-        use sunrise_client_input::gamepad::MenuJob;
-        use sunrise_client_render::pad_glyph::{Glyph, Glyphs};
-        let shown = Glyphs::of(&Default::default(), glyphs);
+        // Upstream names a button only by the job it does in menus. Its glyphs went to the
+        // controllers mod (`pad_glyph`), so the label printed on the pad is read here.
+        use sunrise_client_input::gamepad::{MenuJob, PadSettings};
+        let settings = PadSettings::default();
+        let family = settings.glyphs.resolve(glyphs);
+        let letters = family == GlyphStyle::Nintendo && settings.by_letter(glyphs);
+        let label = |job: MenuJob| {
+            let button = job.button();
+            printed(if letters { button.by_letter() } else { button }, family)
+        };
         let hints = [
             (MenuJob::Confirm, "Type"),
             (MenuJob::Alternate, "Delete"),
@@ -372,7 +378,7 @@ impl Keyboard {
         ];
         let line: Vec<String> = hints
             .iter()
-            .map(|(job, what)| format!("{} {what}", Glyph::menu(*job, shown).label()))
+            .map(|(job, what)| format!("{} {what}", label(*job)))
             .collect();
         ui.text_centered(
             Face::Regular,
@@ -382,6 +388,24 @@ impl Keyboard {
             color::MUTED,
             &line.join("   "),
         );
+    }
+}
+
+/// What is printed on `button` in a pad family, as the controllers mod's `pad_glyph` has it.
+fn printed(button: Button, style: GlyphStyle) -> &'static str {
+    let i = button as usize;
+    match style {
+        GlyphStyle::PlayStation => [
+            "×", "○", "□", "△", "L1", "R1", "L2", "R2", "Create", "Options", "L3", "R3", "↑", "↓",
+            "←", "→",
+        ][i],
+        GlyphStyle::Nintendo => [
+            "B", "A", "Y", "X", "L", "R", "ZL", "ZR", "−", "+", "LS", "RS", "↑", "↓", "←", "→",
+        ][i],
+        _ => [
+            "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "LS", "RS", "↑", "↓", "←",
+            "→",
+        ][i],
     }
 }
 

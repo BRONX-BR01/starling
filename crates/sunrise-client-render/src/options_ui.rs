@@ -7766,6 +7766,7 @@ mod tests {
                     label: "Trails".into(),
                     tooltip: None,
                     category: None,
+                    visible_when: None,
                     value: crate::mod_list::NativeSettingValue::Toggle(true),
                 }],
                 ..Default::default()

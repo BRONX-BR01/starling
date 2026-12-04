@@ -93,6 +93,8 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
 # Contain recursive native item renderers before a stack overflow can abort the process.
 stacker = "0.1.25"
+# Starling: the diagnostics report's redaction of addresses and names (diagnostics.rs).
+regex = "1"
 
 [target.'cfg(unix)'.dependencies]
 # The server thread's CPU time per tick (`SUNRISE_SPIKES`, spans.rs).
@@ -107,6 +109,8 @@ jni = "0.21.1"
 # The launcher's proxy settings and the Java mods' checks, as Sunrise's launcher shares them.
 sunrise-port-pack = { path = "../sunrise-port-pack" }
 url = "2"
+# The installed mods' `sunrise-mod.toml` ids (ha_launcher/catalog.rs).
+toml = "1.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 
 [target.'cfg(windows)'.dependencies]

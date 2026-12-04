@@ -186,14 +186,15 @@ fn undo_follows_graphics_changes_and_leaves_gameplay_alone() {
     let mut s = Settings::default();
     let mut shell = Shell::<SunriseScreen>::default();
     shell.show(Tab::Gameplay);
-    let sort = SunriseRow::Extra(ExtraRow::Item(ExtraItem::Sort));
-    let at = shell.point_at(&s, SIZE, sort);
+    // Starling: Sort went to the inventory mod; Own Name Tag is an extra on Gameplay too.
+    let tag = SunriseRow::Extra(ExtraRow::Item(ExtraItem::OwnNameTag));
+    let at = shell.point_at(&s, SIZE, tag);
     assert!(
         !shell
             .click(&mut s, at, SIZE, false, false, false)
             .is_empty()
     );
-    assert!(s.extras.sort);
+    assert!(s.extras.own_name_tag);
     assert!(!shell.changed(), "no Undo for an extra");
     shell.show(Tab::Graphics(G::Quality));
     let sky = SunriseRow::Graphics(Item::Sunrise(H::Sky));
@@ -216,7 +217,7 @@ fn undo_follows_graphics_changes_and_leaves_gameplay_alone() {
         false,
     );
     assert!(s.sunrise.sky, "the graphics change is put back");
-    assert!(s.extras.sort, "the extra stays");
+    assert!(s.extras.own_name_tag, "the extra stays");
 }
 
 /// Starling: Turn Off Heavy Packs is on the Shaders page, on by default, and a click there turns
