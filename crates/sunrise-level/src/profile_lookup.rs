@@ -227,15 +227,13 @@ pub const MAX_PROPERTY_VALUE_LENGTH: usize = 32767;
 /// `ExtraCodecs.MAX_PROPERTY_SIGNATURE_LENGTH`, in UTF-16 units.
 pub const MAX_PROPERTY_SIGNATURE_LENGTH: usize = 1024;
 
-/// `ClientAsset.ResourceTexture`: a texture of the resource packs that a
-/// `PlayerSkin.Patch` field names.
+/// `ClientAsset.ResourceTexture`: a pack texture named by a `PlayerSkin.Patch` field.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceTexture {
     /// Its `id`, e.g. `minecraft:entity/player/wide/steve`.
     pub id: String,
-    /// Its `texturePath`, the image in the packs: `textures/<path>.png` in
-    /// the id's namespace.
+    /// Its `texturePath` (`textures/<path>.png` in the id's namespace).
     pub texture_path: String,
 }
 
@@ -249,13 +247,11 @@ pub enum PlayerModelType {
     Wide,
 }
 
-/// `PlayerSkin.Patch`: the skin a profile carries itself, each field replacing
-/// the resolved one. Decoded by [`skin_patch_nbt`].
+/// `PlayerSkin.Patch`: per-profile skin overrides decoded by [`skin_patch_nbt`].
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SkinPatch {
-    /// `body`, the decoded `texture` field: a pack texture drawn instead of
-    /// the profile's skin.
+    /// `body` (`texture` field): pack texture drawn instead of the profile's skin.
     pub texture: Option<ResourceTexture>,
     pub cape: Option<ResourceTexture>,
     pub elytra: Option<ResourceTexture>,
@@ -263,10 +259,7 @@ pub struct SkinPatch {
     pub model: Option<PlayerModelType>,
 }
 
-/// What a skull's skin needs from its `profile` NBT, decoded once: the
-/// `textures` property's value, the `Dynamic` key, the partial profile's
-/// id and its `PlayerSkin.Patch`. Public for the `skull_profile_fixture`
-/// parity probe (tools/test_skull_profile_parity.py).
+/// Decoded skull `profile` NBT (`textures`, `Dynamic` key, partial id, `PlayerSkin.Patch`); public for `skull_profile_fixture`.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SkullProfile {
@@ -577,21 +570,7 @@ pub fn skull_profile_nbt(profile: &sunrise_core::nbt::Tag) -> Option<SkullProfil
     })
 }
 
-/// `PlayerSkin.Patch.MAP_CODEC` on a skull's `profile` NBT: the four patch
-/// fields, each a strict optional field (`Codec.optionalFieldOf`), so a bad
-/// one is dropped alone and never fails the profile (`TagValueInput.read`
-/// keeps the decode's partial value):
-///
-/// - `texture` (`body`), `cape` and `elytra` are read as
-///   `ClientAsset.ResourceTexture.CODEC`, an `Identifier.CODEC` whose texture
-///   path is `textures/<path>.png` in the same namespace;
-/// - `model` as `PlayerModelType.CODEC`, exactly `slim` or `wide`;
-/// - a value that is not a string, or an identifier with a character outside
-///   `a-z0-9/._-` (a namespace also outside `a-z0-9_.-`, or `..`), is the
-///   error whose partial value is no texture.
-///
-/// Every field is optional and none is a required one, so the patch always
-/// decodes (with an error only when a field is bad).
+/// `PlayerSkin.Patch.MAP_CODEC` on skull `profile` NBT: strict optional `texture`/`cape`/`elytra`/`model` fields keeping partial values.
 pub fn skin_patch_nbt(profile: &sunrise_core::nbt::Tag) -> SkinPatch {
     use sunrise_core::nbt::Tag;
     /// `optionalFieldOf(key)`: the string, or the partial value of its error.
@@ -615,33 +594,12 @@ pub fn skin_patch_nbt(profile: &sunrise_core::nbt::Tag) -> SkinPatch {
     }
 }
 
-/// `Identifier.CODEC` on a resource location's text, as `ClientAsset.ResourceTexture.CODEC`
-/// reads a patch field: the namespace defaults to `minecraft` (as it does for `:path`), and both
-/// parts take only `Identifier`'s characters (`isValidNamespace`/`isValidPath`).
-fn resource_location(text: &str) -> Option<(&str, &str)> {
-    let (namespace, path) = text.split_once(':').unwrap_or(("minecraft", text));
-    let namespace = if namespace.is_empty() {
-        "minecraft"
-    } else {
-        namespace
-    };
-    let namespace_ok = namespace != ".."
-        && namespace
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.-".contains(&c));
-    let path_ok = path
-        .bytes()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"/._-".contains(&c));
-    (namespace_ok && path_ok).then_some((namespace, path))
-}
-
 /// `ClientAsset.ResourceTexture.CODEC`: a patch field's resource location.
 pub fn resource_texture(text: &str) -> Option<ResourceTexture> {
-    let (namespace, path) = resource_location(text)?;
-    Some(ResourceTexture {
-        id: format!("{namespace}:{path}"),
-        texture_path: format!("{namespace}:textures/{path}.png"),
-    })
+    let id = sunrise_core::identifier::canonicalize(text.to_owned()).ok()?;
+    let (namespace, path) = id.split_once(':')?;
+    let texture_path = format!("{namespace}:textures/{path}.png");
+    Some(ResourceTexture { id, texture_path })
 }
 
 /// `GameProfile` as `fetchProfile` returns it: the account's id, name and
@@ -1248,13 +1206,7 @@ mod tests {
         );
     }
 
-    /// `PlayerSkin.Patch.MAP_CODEC` reads the four patch fields as
-    /// `ClientAsset.ResourceTexture.CODEC` (`Identifier.CODEC`, the namespace
-    /// defaulting to `minecraft`) and `PlayerModelType.CODEC` (`slim`, `wide`),
-    /// each a strict optional field: a bad field is dropped alone with its
-    /// empty partial value, and the profile itself is always kept (`{}` is a
-    /// complete patch). The same cases run against vanilla 26.3 in
-    /// tools/test_skull_profile_parity.py.
+    /// Verifies `PlayerSkin.Patch.MAP_CODEC` decoding and partial-value retention on skull profiles.
     #[test]
     fn skull_profiles_decode_their_skin_patch_fields() {
         use super::{
@@ -1272,8 +1224,7 @@ mod tests {
         };
         let cases = [
             ("{}", SkinPatch::default()),
-            // `Identifier.CODEC`: the namespace defaults, an empty one is
-            // `minecraft`, and an empty path is only the empty path.
+            // `Identifier.CODEC`: omitted/empty namespace defaults to `minecraft`, empty path allowed.
             (
                 r#"{texture:"foo"}"#,
                 texture_only(Some(rt("minecraft", "foo"))),
@@ -1292,9 +1243,7 @@ mod tests {
             ),
             (r#"{texture:"foo:"}"#, texture_only(Some(rt("foo", "")))),
             (r#"{texture:""}"#, texture_only(Some(rt("minecraft", "")))),
-            // A character outside `a-z0-9/._-` (or a namespace outside
-            // `a-z0-9_.-`, or `..`), a second `:`, or not a string: an error
-            // whose partial value is no texture.
+            // Invalid characters, `..` namespace, extra `:`, or non-string drop only that texture.
             (r#"{texture:"Not An Id!"}"#, SkinPatch::default()),
             (r#"{texture:"MineCraft:foo"}"#, SkinPatch::default()),
             (r#"{texture:"a:b:c"}"#, SkinPatch::default()),
@@ -1330,8 +1279,7 @@ mod tests {
                     model: Some(PlayerModelType::Slim),
                 },
             ),
-            // Each field keeps its own partial value: one bad field drops
-            // alone and the others stay.
+            // One bad field drops alone while valid siblings stay.
             (
                 r#"{texture:"bad id",cape:"cap",elytra:1,model:"wide"}"#,
                 SkinPatch {
@@ -1345,9 +1293,7 @@ mod tests {
         for (snbt, expected) in cases {
             assert_eq!(patch(snbt), expected, "{snbt}");
         }
-        // A bad patch field never drops the profile (`TagValueInput.read`
-        // keeps the partial value): the skull keeps its skin, the lookup key
-        // and fallback, and only the patch field is gone.
+        // A bad patch field never drops the profile (`TagValueInput.read` keeps partial values).
         for bad in [
             r#"{name:"T",texture:"Not An Id!"}"#,
             r#"{name:"T",texture:1}"#,

@@ -1,13 +1,4 @@
-//! Skull profiles for tools/test_skull_profile_parity.py: reads one JSON case
-//! per line (see VanillaSkullProfileOracle) and prints what a player head's
-//! block entity keeps of its `profile` NBT, as the oracle prints
-//! `getOwnerProfile()`: "null" when `Skull::new` gives the head no skin, else
-//! "static" or "dynamic" with the key its `SkullSkin` resolves the head by,
-//! the partial profile's id (the fallback skin's key, from
-//! `skull_profile_nbt`), the first `textures` value as its UTF-16 length
-//! and first 32 units, and the decoded `PlayerSkin.Patch` fields.
-//!
-//! usage: skull_profile_fixture INPUT OUTPUT
+//! Skull profile probe for tools/test_skull_profile_parity.py (usage: skull_profile_fixture INPUT OUTPUT).
 use serde_json::Value;
 use std::fs;
 use sunrise_core::nbt::parse_snbt;
@@ -25,7 +16,7 @@ fn texture(texture: &Option<ResourceTexture>) -> String {
     )
 }
 
-fn patch(patch: &SkinPatch) -> String {
+fn patch(body: &Option<ResourceTexture>, patch: &SkinPatch) -> String {
     let model = match patch.model {
         Some(PlayerModelType::Slim) => "slim",
         Some(PlayerModelType::Wide) => "wide",
@@ -33,7 +24,7 @@ fn patch(patch: &SkinPatch) -> String {
     };
     format!(
         "body:{} cape:{} elytra:{} model:{model}",
-        texture(&patch.texture),
+        texture(body),
         texture(&patch.cape),
         texture(&patch.elytra)
     )
@@ -63,7 +54,7 @@ fn case(line: &str) -> Option<String> {
     Some(format!(
         "{kind} partial={} textures={textures} patch={}",
         uuid(kept.id),
-        patch(&kept.patch)
+        patch(&skin.texture, &kept.patch)
     ))
 }
 

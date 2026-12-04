@@ -90,8 +90,7 @@ def cases():
         out += ['{name:%s}' % name, '{name:%s,properties:{%s}}' % (name, MAP_TEXTURES),
                 '{%sname:%s,properties:[%s]}' % (ID, name, TEXTURES)]
     out += ['"T"', '"bad name!"', '""', '1', '[]']
-    # PlayerSkin.Patch's four strict optional fields: each bad one keeps a
-    # partial value, so it is dropped alone and never drops the profile.
+    # PlayerSkin.Patch's four strict optional fields keep partial values so bad fields drop alone.
     for field in ('texture', 'cape', 'elytra'):
         for value in ('"foo"', '"minecraft:foo/bar"', '":foo"', '"ns:path"', '"foo:"', '""',
                       '"Not An Id!"', '"MineCraft:foo"', '"a:b:c"', '"..:foo"', '"a//b"', '1', '{}'):
@@ -103,6 +102,7 @@ def cases():
             '{name:"T",texture:"bad id",cape:"cap",elytra:"ely",model:"slim"}',
             '{name:"T",texture:"t",cape:"bad id",elytra:1,model:"slim"}',
             '{id:[I;1,2,3,4],name:"T",texture:"t",cape:"bad id",elytra:1,model:"slim"}',
+            '{name:"T",properties:[%s],elytra:1}' % TEXTURES,
             '{texture:"t"}', '{texture:"bad id",model:"slim"}']
     # The profile_lookup unit tests' shapes (their textures value is dGV4dHVyZXM=).
     for owner in ('', ID):
@@ -129,7 +129,11 @@ def main():
     (work / 'cases.jsonl').write_text(''.join(json.dumps(c) + '\n' for c in all_cases), encoding='utf-8')
     vanilla.run('VanillaSkullProfileOracle', work / 'cases.jsonl', work / 'native.txt')
     lib.cargo_example('sunrise-client', 'skull_profile_fixture', work / 'cases.jsonl', work / 'rust.txt')
-    errors = sum(line == 'error' for line in (work / 'native.txt').read_text(encoding='utf-8').split('\n'))
+    native_lines = (work / 'native.txt').read_text(encoding='utf-8').splitlines()
+    rust_lines = (work / 'rust.txt').read_text(encoding='utf-8').splitlines()
+    if not all_cases or len(native_lines) != len(all_cases) or len(rust_lines) != len(all_cases):
+        sys.exit(f'expected {len(all_cases)} lines, got native={len(native_lines)} rust={len(rust_lines)}')
+    errors = sum(line == 'error' for line in native_lines)
     if errors:
         print(f'{errors} cases fail in vanilla')
     total = lib.compare(all_cases, work / 'native.txt', work / 'rust.txt',

@@ -8,13 +8,13 @@ fn host_nbt_and_owned_stack_text_follow_component_semantics() {
     use mod_api::{Host, Identifier, ItemStack, Tag, Text, TextHover};
     use serde_json::json;
     use std::sync::Arc;
-    use sunrise_gameplay::game::native_entity_refs::tests::{run_fresh_cases, with_game};
+    use sunrise_gameplay::game::native_entity_refs::tests::{run_fresh_cases, with_game_at};
 
     let name = "cut_layout::game::native_text_json_tests::host_nbt_and_owned_stack_text_follow_component_semantics";
     if run_fresh_cases(name, "SUNRISE_ITEM_STACK_TEXT_CHILD", &["components"]) {
         return;
     }
-    with_game(|game| {
+    with_game_at(crate::prepared_test_root::prepared_root(&[]), |game| {
         let models = Arc::make_mut(&mut game.pack.item_models);
         let prototypes = Arc::make_mut(&mut models.prototypes);
         prototypes.insert(
@@ -58,8 +58,7 @@ fn host_nbt_and_owned_stack_text_follow_component_semantics() {
         assert_eq!(host.text_from_nbt(&deep_tag), Err(TextFormError::TooDeep));
         sunrise_core::nbt::discard_tag(deep_tag);
 
-        // A separator uses one container per parent; extra uses a compound
-        // and a list. A string leaf adds none; a styled literal adds one.
+        // A separator uses one container per parent; extra uses a compound and a list.
         let selector = |child| {
             Text::new(TextContent::Selector {
                 pattern: "@s".into(),
@@ -252,13 +251,12 @@ fn host_nbt_and_owned_stack_text_follow_component_semantics() {
     });
 }
 
-/// Through the public host: literal valid components read, literal invalid ones are
-/// `Ok(None)`, and a text over the nesting limit is the named refusal.
+/// Public host reads valid components, returns `Ok(None)` for invalid ones, and rejects excessive nesting.
 #[test]
 #[ignore = "daily"]
 fn the_host_reads_components_and_returns_none_for_the_rest() {
-    use sunrise_gameplay::game::native_entity_refs::tests::with_game;
-    with_game(|game| {
+    use sunrise_gameplay::game::native_entity_refs::tests::with_game_at;
+    with_game_at(crate::prepared_test_root::prepared_root(&[]), |game| {
         let host: &dyn mod_api::Host = game;
         let read = |json: &str| {
             host.text_from_json(json)

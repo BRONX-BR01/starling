@@ -53,6 +53,36 @@ fn seed(game: &mut CommonGame, entries: &[(u32, [f64; 3])]) {
     }
 }
 
+fn seed_remote(
+    game: &mut sunrise_client_gameplay::game::ClientGame<'_>,
+    entries: &[(u32, [f64; 3])],
+) {
+    game.entities.falling.clear();
+    let state = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:sand")
+        .unwrap();
+    for &(id, at) in entries {
+        assert!(game.spawn_remote_projectile(
+            "minecraft:falling_block",
+            &sunrise_protocol::packets::play::AddEntity {
+                id: id as i32,
+                uuid: u128::from(id),
+                kind: 0,
+                position: at,
+                velocity: [0.0; 3],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: state.0 as i32,
+            },
+            (0.0, 0.0),
+        ));
+    }
+}
+
 fn ids(game: &CommonGame) -> Vec<u32> {
     game.entities.falling.iter().map(|f| f.core.id).collect()
 }
@@ -60,54 +90,58 @@ fn ids(game: &CommonGame) -> Vec<u32> {
 #[test]
 #[ignore = "daily"]
 fn falling_client_tick_commits_state_without_detaching_its_owner() {
-    sunrise_client_gameplay::game::native_entity_refs::tests::with_client_game(|game| {
-        game.world
-            .chunks
-            .insert((0, 0), Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)));
-        seed(game, &[(71, [0.5, 70.0, 0.5])]);
-        let holder = mod_api::EntityRef::new(game.native_lifecycle.epoch().unwrap(), 71);
-        let index = Arc::new(Mutex::new(AttachmentIndex::default()));
-        let mut values = Attachments::default();
-        VALUE.set(&mut values, Holder::Entity(71), 10).unwrap();
-        let original = game.entities.falling.update(0, |f| {
-            f.attachment_lifetime().bind(&mut values, &index, holder);
-            f.attachment_lifetime().registration().unwrap()
-        });
-        let key = ("test".into(), "falling_lifetime".into());
-        let before = index.lock().unwrap().snapshot(&key);
-        assert_eq!(before.len(), 1);
+    sunrise_client_gameplay::game::native_entity_refs::tests::with_game_role_client(
+        crate::prepared_test_root::prepared_root(&[]),
+        sunrise_gameplay_common::game::execution_role::ExecutionRole::Client,
+        |game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)));
+            seed(game, &[(71, [0.5, 70.0, 0.5])]);
+            let holder = mod_api::EntityRef::new(game.native_lifecycle.epoch().unwrap(), 71);
+            let index = Arc::new(Mutex::new(AttachmentIndex::default()));
+            let mut values = Attachments::default();
+            VALUE.set(&mut values, Holder::Entity(71), 10).unwrap();
+            let original = game.entities.falling.update(0, |f| {
+                f.attachment_lifetime().bind(&mut values, &index, holder);
+                f.attachment_lifetime().registration().unwrap()
+            });
+            let key = ("test".into(), "falling_lifetime".into());
+            let before = index.lock().unwrap().snapshot(&key);
+            assert_eq!(before.len(), 1);
 
-        game.remote_projectile_data(
-            71,
-            &[(
-                8,
-                10,
-                sunrise_protocol::entity_data::Value::Pos([8, 90, -4]),
-            )],
-        );
-        assert_eq!(game.entities.falling[0].start_pos, BlockPos::new(8, 90, -4));
-        for age in 1..=3 {
-            let previous = game.entities.falling[0].core.position;
-            game.tick_remote_projectiles(|_, at| at);
-            assert_eq!(game.entities.falling[0].age, age);
-            assert_eq!(game.entities.falling[0].previous, previous);
-            assert!(game.entities.falling[0].core.position.y < previous.y);
-            assert!(game.entities.falling[0].core.velocity.y < 0.0);
-        }
+            game.remote_projectile_data(
+                71,
+                &[(
+                    8,
+                    10,
+                    sunrise_protocol::entity_data::Value::Pos([8, 90, -4]),
+                )],
+            );
+            assert_eq!(game.entities.falling[0].start_pos, BlockPos::new(8, 90, -4));
+            for age in 1..=3 {
+                let previous = game.entities.falling[0].core.position;
+                game.tick_remote_projectiles(|_, at| at);
+                assert_eq!(game.entities.falling[0].age, age);
+                assert_eq!(game.entities.falling[0].previous, previous);
+                assert!(game.entities.falling[0].core.position.y < previous.y);
+                assert!(game.entities.falling[0].core.velocity.y < 0.0);
+            }
 
-        let current = game
-            .entities
-            .falling
-            .update(0, |f| f.attachment_lifetime().registration().unwrap());
-        assert!(original.same_registration(&current));
-        assert_eq!(index.lock().unwrap().snapshot(&key).len(), 1);
-        assert_eq!(VALUE.get(&mut values, Holder::Entity(71)), Ok(10));
-        // Exercise the production clear before any fixture cleanup can mask it.
-        game.clear_remote_projectiles();
-        assert!(game.entities.falling.is_empty());
-        assert!(index.lock().unwrap().snapshot(&key).is_empty());
-        assert_eq!(before[0].entry.read(&VALUE), Ok(&10));
-    });
+            let current = game
+                .entities
+                .falling
+                .update(0, |f| f.attachment_lifetime().registration().unwrap());
+            assert!(original.same_registration(&current));
+            assert_eq!(index.lock().unwrap().snapshot(&key).len(), 1);
+            assert_eq!(VALUE.get(&mut values, Holder::Entity(71)), Ok(10));
+            // Exercise the production clear before any fixture cleanup can mask it.
+            game.clear_remote_projectiles();
+            assert!(game.entities.falling.is_empty());
+            assert!(index.lock().unwrap().snapshot(&key).is_empty());
+            assert_eq!(before[0].entry.read(&VALUE), Ok(&10));
+        },
+    );
 }
 
 #[test]
@@ -129,7 +163,7 @@ fn falling_lifecycle_commands_unload_park_and_remote() {
         identities.observe(&mut game.entities.falling, epoch, |f| f.core.id);
     });
     run_remote_lifecycle(
-        |game, entries| seed(game, entries),
+        seed_remote,
         |game| ids(game),
         RemoteLifecycle {
             prepare: |game| game.clear_remote_projectiles(),

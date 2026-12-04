@@ -20,19 +20,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.SkullBlockEntity;
 
-/**
- * Original oracle: what a player head's block entity keeps of its saved
- * "profile" NBT. Each case line is JSON with the profile as SNBT ("profile");
- * the head is loaded with BlockEntity.loadStatic, so SkullBlockEntity.loadAdditional
- * reads it with ResolvableProfile.CODEC through TagValueInput.read, which keeps an
- * error's partial value. Prints "null" when getOwnerProfile() is null, else
- * "static" or "dynamic" plus Dynamic's nameOrId ("name:..." or "id:<uuid>"), then
- * partialProfile().id() (the key of the DefaultPlayerSkin.get fallback that
- * PlayerSkinRenderCache.getOrDefault draws), then the first "textures" property
- * value of partialProfile() as its UTF-16 length and first 32 characters, or "-",
- * then skinPatch()'s four fields: each texture as "<id>|<texturePath>" or "-", and
- * "model:" as "slim", "wide" or "-".
- */
+/** Original oracle: loads each player-head `profile` SNBT via `BlockEntity.loadStatic` and prints owner, partial id, textures, and `skinPatch()` fields. */
 public final class VanillaSkullProfileOracle {
     static final BlockPos POS = new BlockPos(0, 64, 0);
 

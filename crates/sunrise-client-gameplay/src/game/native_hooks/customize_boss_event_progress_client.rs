@@ -1,6 +1,6 @@
-#[cfg(test)]
+#[cfg(all(test, feature = "client"))]
 mod customize_boss_event_progress_tests {
-    use crate::game::native_entity_refs::tests::{run_fresh_cases, with_client_game};
+    use crate::game::native_entity_refs::tests::{run_fresh_cases, with_game_role_client};
     use mod_api::{
         BossBarColor, ClientHost, CustomizeBossEventProgressEvent, Flow, Hooks, ModEntry,
         text::TextFormError,
@@ -9,12 +9,12 @@ mod customize_boss_event_progress_tests {
     use std::sync::{Arc, Mutex};
     use sunrise_client::hud_layout::GuiDraw;
     use sunrise_core::nbt::Tag;
+    use sunrise_gameplay_common::game::execution_role::ExecutionRole;
     use sunrise_protocol::packets::play::{BossAction, BossEvent};
 
     type Seen = Arc<Mutex<Vec<(u128, BossBarColor, i32, i32, i32)>>>;
 
-    /// Spaces the pink bar 30 pixels from the next, hides the blue one and moves the red one
-    /// 10 pixels right, logging what it was told.
+    /// Spaces pink by 30px, hides blue, shifts red right by 10px, and records each callback.
     struct Rearrange(Seen);
     #[mod_api::__subscriptions]
     impl Hooks for Rearrange {
@@ -79,74 +79,79 @@ mod customize_boss_event_progress_tests {
         ) {
             return;
         }
-        with_client_game(|game| {
-            // Inject a malformed local component without the packet codec. Its UUID has
-            // three words instead of the four required by vanilla's UUIDUtil.CODEC.
-            let name = Tag::compound([
-                ("object", Tag::String("player".into())),
-                (
-                    "player",
-                    Tag::compound([
-                        ("name", Tag::String("Steve".into())),
-                        ("id", Tag::IntArray(vec![1, 2, 3])),
-                    ]),
-                ),
-            ]);
-            game.client.boss_overlay.apply(
-                &BossEvent {
-                    id: 1,
-                    action: BossAction::Add {
-                        name,
-                        progress: 1.0,
-                        color: 0,
-                        overlay: 0,
-                        darken: false,
-                        music: false,
-                        fog: false,
+        with_game_role_client(
+            crate::prepared_test_root::prepared_root(&[]),
+            ExecutionRole::Client,
+            |game| {
+                // Inject a malformed 3-word UUID past packet decoding so conversion fails cleanly.
+                let name = Tag::compound([
+                    ("object", Tag::String("player".into())),
+                    (
+                        "player",
+                        Tag::compound([
+                            ("name", Tag::String("Steve".into())),
+                            ("id", Tag::IntArray(vec![1, 2, 3])),
+                        ]),
+                    ),
+                ]);
+                game.client.boss_overlay.apply(
+                    &BossEvent {
+                        id: 1,
+                        action: BossAction::Add {
+                            name,
+                            progress: 1.0,
+                            color: 0,
+                            overlay: 0,
+                            darken: false,
+                            music: false,
+                            fog: false,
+                        },
                     },
-                },
-                0,
-            );
-            assert!(matches!(
-                crate::game::client_side::api_values_client::mod_bar_value(
-                    &game.client.boss_overlay.mod_bar(0, 0).unwrap()
-                ),
-                Err(TextFormError::Malformed)
-            ));
-            let vanilla = game.boss_bar_draws(480, 270);
-            assert!(!backgrounds(&vanilla).is_empty());
-            let seen = Seen::default();
-            let mods = vec![ModEntry::new(
-                "rearrange",
-                Box::new(Rearrange(Arc::clone(&seen))),
-            )]
-            .into();
-            with_mods(mods, || {
-                assert_eq!(game.boss_bar_draws(480, 270), vanilla);
-                assert!(seen.lock().unwrap().is_empty());
-            });
-        });
+                    0,
+                );
+                assert!(matches!(
+                    crate::game::client_side::api_values_client::mod_bar_value(
+                        &game.client.boss_overlay.mod_bar(0, 0).unwrap()
+                    ),
+                    Err(TextFormError::Malformed)
+                ));
+                let vanilla = game.boss_bar_draws(480, 270);
+                assert!(!backgrounds(&vanilla).is_empty());
+                let seen = Seen::default();
+                let mods = vec![ModEntry::new(
+                    "rearrange",
+                    Box::new(Rearrange(Arc::clone(&seen))),
+                )]
+                .into();
+                with_mods(mods, || {
+                    assert_eq!(game.boss_bar_draws(480, 270), vanilla);
+                    assert!(seen.lock().unwrap().is_empty());
+                });
+            },
+        );
     }
 
-    /// `CustomizeGuiOverlayEvent.BossEventProgress`: with no mod the bars sit 19 pixels apart from
-    /// y = 12; a mod hears each bar at vanilla's place, and hides one, spaces the next and moves
-    /// another without touching the rest.
+    /// Verifies `CustomizeGuiOverlayEvent.BossEventProgress` vanilla bar spacing and mod hide/offset/spacing overrides.
     #[test]
     #[ignore = "daily"]
     fn a_client_mod_hides_and_spaces_boss_bars() {
         let (w, h) = (480, 270);
         let left = w / 2 - 91;
-        with_client_game(|game| {
-            add_bars(game);
-            assert_eq!(
-                backgrounds(&game.boss_bar_draws(w, h)),
-                [
-                    ("boss_bar/pink_background".to_owned(), left, 12),
-                    ("boss_bar/blue_background".to_owned(), left, 31),
-                    ("boss_bar/red_background".to_owned(), left, 50),
-                ]
-            );
-        });
+        with_game_role_client(
+            crate::prepared_test_root::prepared_root(&[]),
+            ExecutionRole::Client,
+            |game| {
+                add_bars(game);
+                assert_eq!(
+                    backgrounds(&game.boss_bar_draws(w, h)),
+                    [
+                        ("boss_bar/pink_background".to_owned(), left, 12),
+                        ("boss_bar/blue_background".to_owned(), left, 31),
+                        ("boss_bar/red_background".to_owned(), left, 50),
+                    ]
+                );
+            },
+        );
         let seen = Seen::default();
         let mods: mod_api::Mods = vec![ModEntry::new(
             "rearrange",
@@ -154,28 +159,32 @@ mod customize_boss_event_progress_tests {
         )]
         .into();
         with_mods(mods, || {
-            with_client_game(|game| {
-                add_bars(game);
-                assert_eq!(
-                    backgrounds(&game.boss_bar_draws(w, h)),
-                    [
-                        ("boss_bar/pink_background".to_owned(), left, 12),
-                        (
-                            "boss_bar/red_background".to_owned(),
-                            left + 10,
-                            12 + 30 + 19
-                        ),
-                    ]
-                );
-                assert_eq!(
-                    *seen.lock().unwrap(),
-                    [
-                        (1, BossBarColor::Pink, left, 12, 19),
-                        (2, BossBarColor::Blue, left, 42, 19),
-                        (3, BossBarColor::Red, left, 61, 19),
-                    ]
-                );
-            });
+            with_game_role_client(
+                crate::prepared_test_root::prepared_root(&[]),
+                ExecutionRole::Client,
+                |game| {
+                    add_bars(game);
+                    assert_eq!(
+                        backgrounds(&game.boss_bar_draws(w, h)),
+                        [
+                            ("boss_bar/pink_background".to_owned(), left, 12),
+                            (
+                                "boss_bar/red_background".to_owned(),
+                                left + 10,
+                                12 + 30 + 19
+                            ),
+                        ]
+                    );
+                    assert_eq!(
+                        *seen.lock().unwrap(),
+                        [
+                            (1, BossBarColor::Pink, left, 12, 19),
+                            (2, BossBarColor::Blue, left, 42, 19),
+                            (3, BossBarColor::Red, left, 61, 19),
+                        ]
+                    );
+                },
+            );
         });
     }
 }

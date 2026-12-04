@@ -151,8 +151,7 @@ mod tests {
         text.try_into_api().unwrap()
     }
 
-    /// JSON and SNBT components keep their structure: styles, children, translations
-    /// and click events; what is not one component is refused.
+    /// JSON and SNBT components preserve structure while non-components are refused.
     #[test]
     fn text_from_json_reads_components_as_tellraw_does() {
         let text = api(&component_from_json(

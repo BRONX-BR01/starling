@@ -11,6 +11,7 @@ import argparse
 import json
 import re
 import sys
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,10 +97,20 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / "crates/sunrise-world/src/component_value/component.rs")
     args = parser.parse_args()
     try:
-        text = render(load_report(args.report.read_text()), lab.version_info(args.client_jar))
-    except ReportError as error:
-        sys.exit(f"{args.report}: {error}")
-    args.out.write_text(text)
+        raw_report = args.report.read_text(encoding="utf-8")
+        report = load_report(raw_report)
+    except (OSError, json.JSONDecodeError, ReportError) as error:
+        sys.exit(f"--report {args.report}: {error}")
+    jar_label = args.client_jar or "pinned client jar"
+    try:
+        info = lab.version_info(args.client_jar)
+        text = render(report, info)
+    except (OSError, zipfile.BadZipFile, json.JSONDecodeError, KeyError, ValueError, ReportError) as error:
+        sys.exit(f"--client-jar {jar_label}: {error}")
+    try:
+        args.out.write_text(text, encoding="utf-8")
+    except OSError as error:
+        sys.exit(f"--out {args.out}: {error}")
 
 
 if __name__ == "__main__":
