@@ -1,7 +1,7 @@
 //! `ChunkHolder.broadcastChanges`: the light and blocks that changed in the level in place, to
 //! the players sent those chunks, and, wrapped with the level, to the players whose client views
 //! it (`viewed_levels`).
-use super::Hub;
+use super::{Guest, Hub};
 use crate::{
     chunk::{Chunk, ConnectionCell},
     fast_hash::FxHashSet,

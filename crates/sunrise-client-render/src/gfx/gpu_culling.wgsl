@@ -68,7 +68,7 @@ struct Section {
     key: vec4<i32>,
     // The first vertex of its solid quads, its solid quads (where its last
     // bucket by facing side ends), its box (gpu_culling.rs `rounded_box`), then
-    // its flags (`FADING`).
+    // its flags (`FADING`, `BOX_SHIFT`).
     a: vec4<u32>,
     // Where its first six buckets end (mesher/sides.rs `BUCKETS`): +X, +Z, the
     // other bucket, +Y, -Z, -X.
@@ -238,10 +238,12 @@ fn term(at: u32) -> i32 {
 
 // gfx.rs `Frustum::intersects` for the box `b` of the section in cell `c` of the
 // tables, in integers (gpu_culling.rs `tables`): it keeps every box the CPU keeps.
-fn in_frustum(c: vec3<u32>, b: u32) -> bool {
+fn in_frustum(c: vec3<u32>, b: u32, shift: u32) -> bool {
     if (b & UNBOUNDED) != 0u {
         return true;
     }
+    let sx = (shift >> BOX_SHIFT) & 15u;
+    let sy = (shift >> (BOX_SHIFT + 4u)) & 15u;
     let nx = params.cells.x;
     let ny = params.cells.y;
     let n = nx + ny + params.cells.z;
@@ -255,8 +257,8 @@ fn in_frustum(c: vec3<u32>, b: u32) -> bool {
         let code_terms = 7u * n + 96u * j;
         let sum = params.w[j / 4u][j % 4u] + term(origin_terms + c.x)
             + term(origin_terms + nx + c.y) + term(origin_terms + nx + ny + c.z)
-            + term(code_terms + kx) + term(code_terms + 32u + ky)
-            + term(code_terms + 64u + kz);
+            + (term(code_terms + kx) << sx) + (term(code_terms + 32u + ky) << sy)
+            + (term(code_terms + 64u + kz) << sx);
         if sum < 0 {
             return false;
         }
@@ -390,7 +392,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
         skip_frustum = state == 2u;
         test_box = FULL_SECTION_BOX;
     }
-    if !skip_frustum && !in_frustum(c, test_box) {
+    if !skip_frustum && !in_frustum(c, test_box, s.a.w) {
         return;
     }
     // Kept, whether or not a quad of it can face the eye.

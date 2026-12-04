@@ -161,7 +161,8 @@ impl Session {
             session.configuring.clone(),
             session.payload_events.clone(),
         );
-        let (recorder, cookies, pings) = (
+        let (far, recorder, cookies, pings) = (
+            session.far.clone(),
             session.recorder.clone(),
             session.cookies.clone(),
             session.pings.clone(),
@@ -175,6 +176,7 @@ impl Session {
                 &Arc::new(Language::new()),
                 &send,
                 &cookies,
+                &far,
                 &data,
                 &recorder,
                 &crate::raw_payloads::Transport::empty(),
