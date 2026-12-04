@@ -657,8 +657,10 @@ fn pack_reads_vertices(path: &std::path::Path) -> bool {
 /// change (`forget`): a load of the pack, an options save, a resource reload, a scan of the
 /// packs; and once the identity scan it was read without has landed. Each frame otherwise
 /// compares the pick's name (and, while that scan runs, whether it has landed) and reads nothing.
+// Starling: `pub` so the joined pair's tests (crates/sunrise-client/src/cut_layout) can build a
+// `Loading` that holds one.
 #[derive(Default)]
-pub(crate) struct PickHdr {
+pub struct PickHdr {
     /// The pick (`picked_pack`) the rest is for, and its Iris compatibility switch.
     pick: String,
     mode: IrisCompat,

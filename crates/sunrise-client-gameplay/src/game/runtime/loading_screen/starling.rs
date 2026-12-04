@@ -42,8 +42,9 @@ pub(in crate::game) fn event_loop() -> Result<EventLoop<()>> {
 }
 
 /// The world's renderer, made on a thread of its own on the boot renderer's device
-/// (`Loading::begin_world_renderer`).
-pub(in crate::game) enum WorldRenderer {
+/// (`Loading::begin_world_renderer`). `pub` for the joined pair's tests
+/// (crates/sunrise-client/src/cut_layout), which build a `Loading` without one.
+pub enum WorldRenderer {
     Building {
         thread: JoinHandle<std::result::Result<(Renderer, Vec<u8>), String>>,
         /// The resources it is made from (`RenderAssets::generation`): a pack reload on the title

@@ -194,9 +194,10 @@ impl Banner {
     }
 }
 
-/// The inbox and its banner: held by the loading screen and the game alike.
+/// The inbox and its banner: held by the loading screen and the game alike. `pub` for the joined
+/// pair's tests (crates/sunrise-client/src/cut_layout), which build a `Loading` with an empty one.
 #[derive(Default)]
-pub(super) struct Imports {
+pub struct Imports {
     inbox: Option<Inbox>,
     polled: Option<Instant>,
     banner: Option<Banner>,

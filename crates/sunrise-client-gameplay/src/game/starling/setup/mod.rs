@@ -127,8 +127,10 @@ enum Action {
     FinishOnboarding(bool),
 }
 
+/// `pub` for the joined pair's tests (crates/sunrise-client/src/cut_layout), which build a
+/// `Loading` with an empty one.
 #[derive(Default)]
-pub(super) struct Setup {
+pub struct Setup {
     /// The saved sign-in renewed, once.
     resumed: bool,
     /// The Starling folder's setting opened, waiting for the player to come back from it.
