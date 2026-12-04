@@ -184,7 +184,7 @@ impl crate::game::ClientGame<'_> {
         ui.fill(0.0, 0.0, w, h, color::with_alpha(color::bg(), 0.72));
         let card_w = (w - 48.0).min(470.0);
         let pad = 22.0;
-        let lines = wrapped(&ui, Face::Regular, 14.0, card_w - 2.0 * pad, &body);
+        let lines = wrapped(&ui, Face::Regular, 14.0, card_w - 2.0 * pad, body);
         let button_h = 40.0;
         let card_h = pad + 26.0 + 12.0 + lines.len() as f32 * 21.0 + 22.0 + button_h + pad;
         let (x, y) = ((w - card_w) / 2.0, ((h - card_h) / 2.0).max(8.0));

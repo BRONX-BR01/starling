@@ -357,7 +357,7 @@ impl crate::game::ClientGame<'_> {
             _ => return Ok(()),
         };
         self.client.pad.in_use = true;
-        Ok(self.inject_key_with_loop(event_loop, key, down, false, mods)?)
+        self.inject_key_with_loop(event_loop, key, down, false, mods)
     }
 
     /// B and Start: what Escape does where the pad is (the touch keys' path, which every screen,
