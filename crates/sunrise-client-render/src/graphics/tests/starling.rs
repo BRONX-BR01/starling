@@ -20,6 +20,23 @@ fn the_old_phone_defaults_go_to_the_window_size_and_other_scales_stay() {
 }
 
 #[test]
+fn a_pack_that_says_it_is_light_is_one_until_it_says_otherwise() {
+    assert!(light_shader_pack("Starling Visuals v1.zip"));
+    assert!(light_shader_pack("MakeUp-UltraFast-9.4"));
+    let pack = "Tiny Glow 1.0.zip";
+    assert!(!light_shader_pack(pack));
+    note_light_shader_pack(pack, Some(" true "));
+    assert!(light_shader_pack(pack));
+    // The word is the pack's own: another pack with a similar name is not light.
+    assert!(!light_shader_pack("Tiny Glow 2.0.zip"));
+    note_light_shader_pack(pack, Some("false"));
+    assert!(!light_shader_pack(pack));
+    note_light_shader_pack(pack, Some("true"));
+    note_light_shader_pack(pack, None);
+    assert!(!light_shader_pack(pack));
+}
+
+#[test]
 fn a_driver_crash_at_start_leaves_vulkan_for_opengl() {
     assert_eq!(after_driver_crash(GraphicsApi::Auto), GraphicsApi::OpenGl);
     assert_eq!(after_driver_crash(GraphicsApi::Vulkan), GraphicsApi::OpenGl);

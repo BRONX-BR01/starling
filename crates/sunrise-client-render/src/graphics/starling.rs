@@ -143,11 +143,37 @@ pub fn auto_shader_scale() -> f32 {
     })
 }
 
+/// The packs whose `shaders.properties` said `starling.light = true` as they last loaded
+/// (`note_light_shader_pack`), by folder or zip name.
+static DECLARED_LIGHT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// A pack made to be cheap, which keeps the player's resolution and draws no depth first:
-/// Starling Visuals and MakeUp Ultra Fast.
+/// Starling Visuals and MakeUp Ultra Fast by their names, and any pack that says so of itself
+/// (`starling.light = true`), from its first load on.
 pub fn light_shader_pack(name: &str) -> bool {
-    let name = name.replace(['-', '_', ' '], "").to_ascii_lowercase();
-    name.starts_with("starlingvisuals") || name.starts_with("makeup")
+    let plain = name.replace(['-', '_', ' '], "").to_ascii_lowercase();
+    plain.starts_with("starlingvisuals")
+        || plain.starts_with("makeup")
+        || DECLARED_LIGHT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|n| n == name)
+}
+
+/// What a loading pack's `shaders.properties` says of itself: `starling.light = true`, Starling's
+/// own key (Iris and OptiFine ignore it), is a creator's word that the pack is made to be cheap
+/// (docs/creators/visuals.md), so Auto leaves its resolution alone and terrain draws no depth
+/// first. Any other value, or none, takes the word back.
+pub fn note_light_shader_pack(name: &str, value: Option<&str>) {
+    let declared = value.is_some_and(|v| v.trim() == "true");
+    let mut light = DECLARED_LIGHT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    light.retain(|n| n != name);
+    if declared {
+        light.push(name.to_owned());
+    }
 }
 
 /// The graphics API a start uses after the last one died in the driver before its first frame

@@ -12,7 +12,7 @@ pub use self::starling::*;
 use super::remote_camera::CameraFogEffects;
 use sunrise_client::camera::CameraFluid;
 use sunrise_client::gfx::pack_uniforms::{PackInputs, PlayerStatus, ViewEntity};
-use sunrise_client::graphics::{AUTO_PROFILE, light_shader_pack};
+use sunrise_client::graphics::{AUTO_PROFILE, light_shader_pack, note_light_shader_pack};
 use sunrise_client::shader_options::ShaderOptions;
 use sunrise_game_data::text::Text;
 use sunrise_items::items::{BlockTagFlags, EntityTypeTags, Items};
@@ -1459,6 +1459,8 @@ impl crate::game::ClientGame<'_> {
                         }
                         let separate_ao = properties.separate_ao();
                         renderer.set_separate_ao(separate_ao);
+                        // Starling: a pack can say it is made to be cheap (`starling.light`).
+                        note_light_shader_pack(name, properties.get("starling.light"));
                         // Starling: on a phone whatever the profile: it pays for itself even on a
                         // pack's highest settings, and the player picks a profile for how it looks.
                         renderer.set_pack_prepass(
