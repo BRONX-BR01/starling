@@ -6,6 +6,10 @@ use crate::java_text::{self, Json};
 use std::sync::LazyLock;
 use sunrise_game_data::key_names;
 
+#[path = "options_file/starling.rs"]
+mod starling;
+pub use self::starling::*;
+
 /// A stored option value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum V {
@@ -260,9 +264,7 @@ static TABLE: LazyLock<Vec<Def>> = LazyLock::new(|| {
         t.push(pb(&format!("modelPart_{part}"), true));
     }
     if cfg!(target_os = "android") {
-        t.extend(
-            crate::android_display::DisplayOption::ALL.map(|item| i(item.key(), 0, item.max(), 0)),
-        );
+        t.extend(ANDROID_DISPLAY_OPTIONS.map(|(key, max)| i(key, 0, max, 0)));
     }
     t
 });

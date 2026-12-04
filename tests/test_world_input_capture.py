@@ -85,7 +85,8 @@ class WorldInputCaptureTests(unittest.TestCase):
                         level.index("self.tick_remote_own_player()"))
         self.assertIn("self.tick_local_player(", method(tick, "tick_remote_own_player"))
         # The extracted local-player pass owns the movement input now.
-        self.assertIn("self.sample_movement_keys(None)", method(tick, "tick_local_player"))
+        # Starling: the touch controls' stick, where Sunrise passes no stick.
+        self.assertIn("self.sample_movement_keys(stick)", method(tick, "tick_local_player"))
 
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
     def test_capture_lifecycle(self):

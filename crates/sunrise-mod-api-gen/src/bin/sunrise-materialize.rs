@@ -8,15 +8,6 @@
 #[cfg(not(test))]
 use std::path::Path;
 
-// The catalog's loader, read from its source because the library keeps it private. Left out of a
-// test build: its own tests (`#[cfg(test)]`) name the library's items. rustfmt formats it where the
-// library declares it.
-#[cfg(not(test))]
-#[allow(dead_code, unused)]
-#[rustfmt::skip]
-#[path = "../catalog.rs"]
-mod catalog;
-
 #[cfg(not(test))]
 fn main() {
     let mut args = std::env::args_os().skip(1);
@@ -37,11 +28,10 @@ const HOOK_VERSION: u64 = 1;
 
 #[cfg(not(test))]
 fn materialize(root: &Path) -> Result<(), String> {
-    let hooks: Vec<_> = catalog::Catalog::load(root)?
-        .hooks
+    let hooks: Vec<_> = sunrise_mod_api_gen::hook_targets(root)?
         .into_iter()
-        .map(|hook| {
-            serde_json::json!({ "name": hook.name, "version": HOOK_VERSION, "target": hook.target })
+        .map(|(name, target)| {
+            serde_json::json!({ "name": name, "version": HOOK_VERSION, "target": target })
         })
         .collect();
     sunrise_mod_api_gen::materialize_generated_host(root)?;

@@ -32,7 +32,8 @@ pub(super) fn collect(role: &'static str, span: Span) {
     let total = trace.entry((role, span.name)).or_default();
     total.0 += 1;
     total.1 += f64::from(span.ms);
-    total.2 += f64::from(span.cpu_ms);
+    // An unmeasured thread's CPU time (Sunrise's None) stands at its wall time.
+    total.2 += f64::from(span.cpu_ms.unwrap_or(span.ms));
     total.3 = total.3.max(span.ms);
 }
 
@@ -59,7 +60,7 @@ pub fn job<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
     let ms = started.elapsed().as_secs_f32() * 1000.0;
     let cpu_ms = thread_cpu()
         .zip(cpu)
-        .map_or(ms, |(end, start)| (end - start).as_secs_f32() * 1000.0);
+        .map(|(end, start)| (end - start).as_secs_f32() * 1000.0);
     let thread = std::thread::current();
     let role = if thread.name() == Some("Server thread") {
         "server"
@@ -85,7 +86,7 @@ pub fn add(name: &'static str, ms: f32) {
         emit(Span {
             name,
             ms,
-            cpu_ms: ms,
+            cpu_ms: Some(ms),
             depth: DEPTH.with(Cell::get),
         });
     }

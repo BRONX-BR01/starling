@@ -27,6 +27,12 @@ SUNRISE_PIPELINE = {
     "test_release_job_graph",
     "test_release_train",
 }
+# Single cases of modules Starling runs otherwise, which read a workflow of that pipeline (dyna-ci.yml,
+# ignored-tests.yml).
+SUNRISE_PIPELINE_CASES = {
+    "test_wired_into_pr_ready_and_dyna_ci",
+    "test_ignored_tests_workflow_prepares_witnesses_for_gameplay_shards",
+}
 
 
 def module_of(test):
@@ -44,6 +50,8 @@ def without(suite, skipped, dropped):
             kept.addTest(without(test, skipped, dropped))
         elif module_of(test) in skipped:
             dropped.add(module_of(test))
+        elif test.id().rsplit(".", 1)[-1] in SUNRISE_PIPELINE_CASES:
+            dropped.add(test.id())
         else:
             kept.addTest(test)
     return kept

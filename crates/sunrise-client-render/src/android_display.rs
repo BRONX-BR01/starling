@@ -172,4 +172,11 @@ mod tests {
         );
         assert_eq!(interface_safe_zone([310.0, 230.0], [20, 20]), [0.0; 4]);
     }
+
+    /// options.txt keeps each display option within its range (sunrise-level's copy of the list).
+    #[test]
+    fn the_options_file_knows_every_display_option() {
+        let options = DisplayOption::ALL.map(|item| (item.key(), item.max()));
+        assert_eq!(options, crate::options_file::ANDROID_DISPLAY_OPTIONS);
+    }
 }

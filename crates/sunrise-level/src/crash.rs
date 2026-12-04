@@ -29,6 +29,10 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local};
 use sunrise_system::{command_output, machine_arch};
 
+#[path = "crash/starling.rs"]
+mod starling;
+pub use self::starling::after_panic;
+
 static REPORTED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
@@ -887,7 +891,7 @@ pub fn install(
         }
         // A panic is the game's, not the graphics driver's: the next start keeps its graphics API
         // (`graphics::RENDERER_MARKER`).
-        crate::graphics::forget_start_markers_after_panic();
+        starling::run_after_panic();
         default(info);
         let name = std::thread::current().name().map(str::to_owned);
         let origin = if name.as_deref() == Some(INTEGRATED_SERVER_THREAD) {

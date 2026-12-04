@@ -10,6 +10,10 @@ pub(crate) use source::LEGACY_LAYOUT;
 pub use source::SourceLayout;
 mod hook_wiring;
 pub use game_modules::materialize_generated_host;
+// Starling: the catalog's hooks for sunrise-materialize (lib/starling.rs).
+#[path = "lib/starling.rs"]
+mod starling;
+pub use starling::hook_targets;
 mod hook_fill;
 mod host;
 #[cfg(test)]

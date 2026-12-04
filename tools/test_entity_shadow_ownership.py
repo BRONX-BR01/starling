@@ -32,6 +32,9 @@ def program(root):
     game = (game_client if game_client.is_file() else root / "crates/sunrise-gameplay-common/src/game.rs").read_text()
     geometry = game.index("fn entity_geometry(")
     start = game.index("let pack_shadows =", geometry)
+    # Starling: the native pack's shadows ask the dimension first, a line above.
+    native = game.rfind("let overworld_skybox =", geometry, start)
+    start = native if native != -1 else start
     end = game.index("if let Some(sprite) = shadow_sprite", start)
     guard = game[start:end]
     getter = method(gfx, "pack_entity_shadows") if "pub fn pack_entity_shadows(" in gfx else ""
