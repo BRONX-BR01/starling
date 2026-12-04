@@ -195,7 +195,6 @@ impl Title {
         let (w, h) = (w.ceil(), h.ceil());
         let b = button;
         match &self.mode {
-<<<<<<< HEAD
             Mode::Main => {
                 let mut buttons = self.main_buttons(w, h);
                 // Starling's account, where the game signs in itself: in the top left corner,
@@ -203,14 +202,8 @@ impl Title {
                 if crate::accounts::in_game() {
                     buttons.push(b(4.0, 4.0, 120.0, &account::main_label(), true, 80));
                 }
-                // Starling on Android: the way back to the launcher is the control hub's "H"
-                // (android_control_ui's Launcher), from any screen.
-                buttons.retain(|button| !self.removed_children.contains(&button.id));
                 buttons
             }
-=======
-            Mode::Main => self.main_buttons(w, h),
->>>>>>> sunrise/main
             Mode::Select { worlds, selected } => {
                 let world = selected.and_then(|i| worlds.get(i));
                 // SelectWorldScreen.updateButtonStatus: primaryActionMessage, canEdit, canRecreate.

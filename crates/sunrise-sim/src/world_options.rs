@@ -6,8 +6,12 @@ pub use sunrise_server_files::properties::DIFFICULTIES;
 
 /// DimensionType.Y_SIZE: the most blocks a flat generator takes.
 const Y_SIZE: i32 = 4064;
+#[path = "world_options/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FlatLayer {
     /// A block id such as `minecraft:dirt`.
     pub block: String,
@@ -17,7 +21,7 @@ pub struct FlatLayer {
 
 /// FlatLevelGeneratorSettings: the layers (bottom to top), the biome and the
 /// decorations CreateFlatWorldScreen edits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FlatSettings {
     pub biome: String,
     pub features: bool,
@@ -207,14 +211,18 @@ fn namespaced(id: &str) -> String {
     }
 }
 
-/// WorldCreationUiState beyond the name and seed.
-#[derive(Clone, Debug, PartialEq)]
+/// WorldCreationUiState beyond the name and seed. Kept as JSON when the game starts again to
+/// create the world with other content mods (Starling's world_content.rs `request_create`).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct WorldOptions {
     /// Selected data-pack preset; none selects `world_type`.
     pub custom_preset: Option<String>,
-    /// Committed editor output, saved as the world's dimension stems.
+    /// Committed editor output, saved as the world's dimension stems (not kept across a restart).
+    #[serde(skip)]
     pub preset_dimensions: Option<sunrise_core::nbt::Tag>,
     /// Available enabled data-pack presets, refreshed when the pack selection changes.
+    #[serde(skip)]
     pub presets: std::collections::BTreeMap<String, sunrise_core::nbt::Tag>,
     /// The enabled `minecraft:normal` world-preset tag's selection order.
     pub preset_order: Vec<String>,
@@ -226,7 +234,9 @@ pub struct WorldOptions {
     pub difficulty: usize,
     /// Allow Cheats as toggled; unset follows the game mode.
     pub commands: Option<bool>,
-    /// The world preset the world is created with.
+    /// The world preset the world is created with, kept across a restart by its registry id
+    /// (`minecraft:flat`; an id this build doesn't know reads as Normal).
+    #[serde(with = "world_type_id", default = "normal_world")]
     pub world_type: crate::save::WorldPreset,
     /// The biome the single-biome preset fixes (`CreateBuffetWorldScreen`'s
     /// choice), `minecraft:plains` until another is picked.
@@ -236,13 +246,19 @@ pub struct WorldOptions {
     pub structures: bool,
     pub bonus_chest: bool,
     /// `getGameRules`: the Game Rules screen's values, saved with the world.
+    #[serde(with = "rules_text")]
     pub rules: crate::gamerules::GameRules,
     /// The Data Packs screen's selection, lowest priority first.
     pub data_packs: Vec<String>,
     /// The folder of packs for the new world (vanilla's `mcworld-`
     /// temporary folder), made when Data Packs first opens.
     pub pack_dir: Option<std::path::PathBuf>,
-    /// Additional repository sources retained for this creation configuration.
+    /// Starling: the content mods adding blocks or items the world plays with; none chosen, the
+    /// ones running now (world_content.rs).
+    pub mods: Option<std::collections::BTreeSet<String>>,
+    /// Additional repository sources retained for this creation configuration (not kept in the
+    /// JSON a restart reads back).
+    #[serde(skip)]
     pub additional_data_packs: std::sync::Arc<[std::sync::Arc<crate::datapack::DataPack>]>,
     /// Alt is held (`CycleButton.DEFAULT_ALT_LIST_SELECTOR`): the world type
     /// button cycles the extended list, with Debug Mode.
@@ -270,6 +286,7 @@ impl Default for WorldOptions {
             rules: crate::gamerules::GameRules::default(),
             data_packs: vec!["vanilla".into()],
             pack_dir: None,
+            mods: None,
             additional_data_packs: std::sync::Arc::from([]),
             alt_down: false,
         }

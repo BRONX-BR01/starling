@@ -693,7 +693,8 @@ pub fn button(
             }
         });
     out.push(Draw::Sprite {
-        sprite: sprite_id.to_owned(),
+        // Starling: a skin draws its buttons in several takes (`ui::button_take`).
+        sprite: crate::ui::button_take(sprite_id, x, y),
         x,
         y,
         w,
@@ -707,29 +708,6 @@ pub fn button(
         let color = crate::widgets::label_argb_color(active, None, alpha);
         scrolling_string_colored(out, m, label, x, y, w, h, 2, now_ms, color);
     } else {
-<<<<<<< HEAD
-        "widget/button"
-    };
-    sprite(out, &crate::ui::button_take(sprite_id, x, y), x, y, w, h);
-    // `AbstractWidget.WithInactiveMessage.defaultInactiveMessage`: an inactive
-    // widget's message is -6250336 (0xFFA0A0A0), not the active white.
-    let inactive;
-    let label = if active {
-        label
-    } else {
-        inactive = label.clone().with_color(0xFFA0_A0A0);
-        &inactive
-    };
-    // A skin whose pressed buttons turn whiter writes on them in its dark ink, unshadowed.
-    let label = match crate::ui::pressed_label() {
-        Some(rgb) if active && highlighted => label.clone().with_style(&Style {
-            shadow_color: Some(0),
-            ..Style::color(rgb)
-        }),
-        _ => label.clone(),
-    };
-    scrolling_string_over_contents(out, m, &label, x, y, w, h, 2, now_ms);
-=======
         // `AbstractWidget.WithInactiveMessage.defaultInactiveMessage`: an inactive
         // widget's message is -6250336 (0xFFA0A0A0), not the active white.
         let inactive;
@@ -739,9 +717,16 @@ pub fn button(
             inactive = label.clone().with_color(0xFFA0_A0A0);
             &inactive
         };
-        scrolling_string_over_contents(out, m, label, x, y, w, h, 2, now_ms);
+        // A skin whose pressed buttons turn whiter writes on them in its dark ink, unshadowed.
+        let label = match crate::ui::pressed_label() {
+            Some(rgb) if active && highlighted => label.clone().with_style(&Style {
+                shadow_color: Some(0),
+                ..Style::color(rgb)
+            }),
+            _ => label.clone(),
+        };
+        scrolling_string_over_contents(out, m, &label, x, y, w, h, 2, now_ms);
     }
->>>>>>> sunrise/main
 }
 /// `Tooltip.splitTooltip` of a widget's tooltip, shown under the mouse.
 pub fn tooltip(out: &mut Vec<Draw>, m: &Measure, message: &Text, mouse: (i32, i32)) {

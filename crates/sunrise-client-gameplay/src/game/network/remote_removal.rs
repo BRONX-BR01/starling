@@ -101,6 +101,8 @@ impl ClientGame<'_> {
                 r.stepped.remove(&id);
                 r.head_lerps.remove(&id);
                 r.pending_items.remove(&id);
+                // Starling: the entity's name tag goes with it.
+                r.names.remove(&id);
             }
         }
         let keep = |id: u32| {

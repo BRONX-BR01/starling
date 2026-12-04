@@ -1,16 +1,13 @@
 use super::*;
 use std::path::Path;
-<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/resource_tables.rs
-#[path = "resource_tables/starling.rs"]
-mod starling;
-#[allow(unused_imports)]
-pub use self::starling::*;
-=======
 use sunrise_client_render::streaming::{MeshWorkerContext, WorkerContext};
 use sunrise_gameplay_common::game::api_values::{self, TryIntoApi};
 use sunrise_gameplay_common::game::resource_tables::PackParts;
 use sunrise_level::chunk_streamer::ChunkWorkerContext;
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/resource_tables_client.rs
+#[path = "resource_tables/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 
 #[cfg(feature = "client")]
 impl crate::game::ClientGame<'_> {
@@ -24,25 +21,6 @@ impl crate::game::ClientGame<'_> {
     }
 }
 
-<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/resource_tables.rs
-/// Everything the title and menus draw: the GUI atlas with its font, the
-/// title panorama and the splash pool. Kept apart from the world bundle so the
-/// title can appear before the block sprites, models and gameplay tables are ready.
-pub struct UiResources {
-    /// The GUI, font, particle, map and skin atlas.
-    pub atlas: HudAtlas,
-    /// The title screen's panorama faces.
-    pub panorama: Arc<sunrise_client::gfx::panorama::Faces>,
-    /// The title screen's splashes (`sunrise_client::splashes::pool`).
-    pub splashes: Arc<str>,
-    /// Starling: what it was read from, the packs over the game's own, whose sprites' nine-slice
-    /// metadata and translations the title takes with it (`StartupMenu::set_root`). The loader
-    /// names only the game's own folder, and a 20 x 20 pack button nine-sliced as vanilla's
-    /// 200 x 20 one stretched its ends tenfold. None where it was read from no source.
-    pub source: Option<sunrise_assets::resource_source::ResourceSource>,
-    /// The `Text` of each plain string mods draw (`DrawContext::text`).
-    pub plain_texts: PlainTexts,
-=======
 pub(in crate::game) trait PackResourcesClientExt: Sized {
     fn load(
         root: &sunrise_assets::resource_source::ResourceRoot,
@@ -110,7 +88,6 @@ impl PackResourcesClientExt for PackResources {
         )?;
         Ok((pack, client_pack))
     }
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/resource_tables_client.rs
 }
 
 impl PlainTexts {
@@ -538,6 +515,11 @@ pub struct UiResources {
     pub panorama: Arc<sunrise_client::gfx::panorama::Faces>,
     /// The title screen's splashes (`sunrise_client::splashes::pool`).
     pub splashes: Arc<str>,
+    /// Starling: what it was read from, the packs over the game's own, whose sprites' nine-slice
+    /// metadata and translations the title takes with it (`StartupMenu::set_root`). The loader
+    /// names only the game's own folder, and a 20 x 20 pack button nine-sliced as vanilla's
+    /// 200 x 20 one stretched its ends tenfold. None where it was read from no source.
+    pub source: Option<sunrise_assets::resource_source::ResourceSource>,
     /// The `Text` of each plain string mods draw (`DrawContext::text`).
     pub plain_texts: PlainTexts,
 }

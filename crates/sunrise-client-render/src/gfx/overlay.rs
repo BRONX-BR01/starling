@@ -229,26 +229,23 @@ impl Renderer {
             // GameRenderer.render -> preparePostEffects(Collections.emptyList()).
             post.clear_active(frame.post_effects.root);
         }
-<<<<<<< HEAD
         // The layered frame's light eases into the peak, before the camera overlays draw on it,
-        // unless a 0.2 pack's own `[tonemap]` did.
-        let pack_tonemap = self
+        // unless the pack that drew it owns the curve, or a 0.2 pack's own `[tonemap]` did.
+        let native_tonemap = self
             .native
             .as_ref()
             .and_then(|n| n.post.as_ref())
             .is_some_and(native_post::NativePost::tonemaps);
-        if sunrise_tone_curve(layered, !frame.title, pack_tonemap)
-            && let Some(hdr) = &self.hdr
-        {
-=======
-        // The layered frame's light eases into the peak, before the camera overlays draw on it.
-        let curve = sunrise_tone_curve(layered, !frame.title, overlay.pack_tonemap);
+        let curve = sunrise_tone_curve(
+            layered,
+            !frame.title,
+            overlay.pack_tonemap || native_tonemap,
+        );
         #[cfg(feature = "test-support")]
         if overlay.real {
             self.test_hooks.tone_curve_ran = curve && self.hdr.is_some();
         }
         if curve && let Some(hdr) = &self.hdr {
->>>>>>> sunrise/main
             hdr.tonemap(encoder, timing.as_mut());
         }
         if !frame.screen.is_empty() {

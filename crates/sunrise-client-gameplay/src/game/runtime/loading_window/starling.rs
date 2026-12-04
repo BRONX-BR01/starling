@@ -25,7 +25,7 @@ pub(super) fn start_marker(previous: Option<&Renderer>) -> Option<std::path::Pat
 pub(in super::super) struct RendererParts<'a> {
     pub(super) window: Arc<Window>,
     pub(super) offscreen: bool,
-    pub(super) pack: Cow<'a, PackResources>,
+    pub(super) pack: Cow<'a, ClientPackResources>,
     // The GUI atlas's RGBA (`HudAtlas::pixels`), its width and its height.
     pub(super) atlas: (Cow<'a, [u8]>, u32, u32),
     pub(super) glint: (Cow<'a, [u8]>, u32, u32),
@@ -51,7 +51,7 @@ impl<'a> RendererParts<'a> {
     pub(in super::super) fn new(
         window: Arc<Window>,
         offscreen: bool,
-        pack: &'a PackResources,
+        pack: &'a ClientPackResources,
         gui: &'a UiResources,
         // `gui`'s atlas pixels: `HudAtlas::pixels`, or the ones taken from it for a thread.
         atlas_pixels: Cow<'a, [u8]>,
@@ -80,7 +80,7 @@ impl<'a> RendererParts<'a> {
         }
     }
 
-    /// The same parts, owning what they borrowed: the pack is shared (`PackResources` clones its
+    /// The same parts, owning what they borrowed: the pack is shared (`ClientPackResources` clones its
     /// handles), the glint textures and the settings copied, and atlas pixels given owned stay
     /// as they are.
     pub(in super::super) fn into_owned(self) -> RendererParts<'static> {
@@ -129,6 +129,7 @@ impl<'a> RendererParts<'a> {
         });
         let (atlas_pixels, atlas_width, atlas_height) = self.atlas;
         let pack_hdr = self.shader_pack.hdr;
+        let pack_hdr_pick = self.shader_pack.pick.clone();
         let mut renderer = pollster::block_on(Renderer::new(
             self.window,
             self.offscreen,
@@ -154,6 +155,7 @@ impl<'a> RendererParts<'a> {
             self.display,
         ))?;
         renderer.pack_hdr = pack_hdr;
+        renderer.pack_hdr_pick = pack_hdr_pick;
         #[cfg(target_os = "android")]
         if let Some(marker) = marker {
             renderer.forget_start_marker(marker);

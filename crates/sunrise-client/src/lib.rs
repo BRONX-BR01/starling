@@ -29,18 +29,6 @@ pub mod ha_launcher;
 #[cfg(all(not(test), not(feature = "system-allocator")))]
 #[global_allocator]
 static ALLOCATOR: sunrise_threads::GameAllocator = sunrise_threads::GAME_ALLOCATOR;
-<<<<<<< ours
-#[cfg_attr(
-    sunrise_parity_fixtures,
-    allow(dead_code, unused_imports, unused_macros)
-)]
-pub mod game;
-
-pub mod diagnostics;
-pub mod orb_limits;
-pub mod performance;
-#[cfg(test)]
-=======
 mod cut_layout;
 pub mod game_facade;
 pub use cut_layout::game;
@@ -60,8 +48,10 @@ pub(crate) use sunrise_sim::{datapack_net, entities, motion, raw_payloads};
 pub use sunrise_sim::{lan, orb_limits, save};
 #[cfg(all(test, feature = "client"))]
 mod fresh_process;
+// Starling: the diagnostics ZIP and the performance lab.
+pub mod diagnostics;
+pub mod performance;
 #[cfg(any(test, feature = "parity-fixtures"))]
->>>>>>> theirs
 mod test_game_dir;
 
 // The one way a unit test gets prepared data: `SUNRISE_TEST_RESOURCES`, else the checkout's

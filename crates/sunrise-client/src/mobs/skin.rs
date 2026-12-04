@@ -936,26 +936,6 @@ mod tests {
             return;
         }
         let types = MobTypes::load(&root).unwrap();
-<<<<<<< HEAD
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: MobData::load_animations(&root).unwrap(),
-            biome_tags: Default::default(),
-            villager_hats: Default::default(),
-            frame_models: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            armor_atlases: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            resolved: Default::default(),
-=======
         let mob_models = ClientMobModels::load(&root).unwrap();
         let data = ClientMobData {
             animations: ClientMobData::load_animations(&root).unwrap(),
@@ -964,7 +944,6 @@ mod tests {
         let render_source = ClientMobRender {
             models: &mob_models,
             data: &data,
->>>>>>> sunrise/main
         };
         // Every texture its own rect, so a swapped texture shows.
         let atlas = |name: &str| {

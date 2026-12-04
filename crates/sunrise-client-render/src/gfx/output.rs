@@ -142,38 +142,9 @@ pub struct FrameConfiguration {
     pub(crate) linear_light: bool,
 }
 
-/// The display a 0.2 pack's `Frame` describes (docs/api/shaders-reference-0.2.md).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct DisplayValues {
-    pub hdr: bool,
-    /// The peak over paper white, at least 1.
-    pub headroom: f32,
-    pub paper_white: f32,
-    pub peak: f32,
-    pub black_level: f32,
-}
-impl DisplayValues {
-    pub const SDR: Self = Self {
-        hdr: false,
-        headroom: 1.0,
-        paper_white: 80.0,
-        peak: 80.0,
-        black_level: 0.0,
-    };
-    /// The values HDR output's last pass maps to: the headroom never below 1, and the black
-    /// level never above paper white.
-    fn hdr([paper_white, peak, black]: [f32; 3]) -> Self {
-        let paper_white = paper_white.max(1.0);
-        let headroom = (peak / paper_white).max(1.0);
-        Self {
-            hdr: true,
-            headroom,
-            paper_white,
-            peak: paper_white * headroom,
-            black_level: black.clamp(0.0, paper_white),
-        }
-    }
-}
+/// The display a 0.2 pack's `Frame` describes (docs/api/shaders-reference-0.2.md): the one
+/// Sunrise's HDR extension serves `shaders/` packs (`EffectiveOutput::display`).
+pub(crate) type DisplayValues = Display;
 
 /// One renderer's output as applied, with what its destination offers and reports.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -271,21 +242,12 @@ impl EffectiveOutput {
     pub fn requests_hdr(&self, mode: HdrMode) -> bool {
         !self.held && requests_hdr(mode, self.offered.is_some(), self.system_hdr)
     }
-<<<<<<< ours
-    /// What a 0.2 pack's `Frame` describes: the HDR display on the layered frame, whose
-    /// picture is light; SDR otherwise, where the frame holds SDR's picture, the one HDR
-    /// output's last pass expands.
-    pub(crate) fn display(&self) -> DisplayValues {
-        if self.encoding.is_some() && self.frame.hud_layer {
-            DisplayValues::hdr(self.nits)
-        } else {
-            DisplayValues::SDR
-=======
     /// The display a shader pack served Sunrise's HDR extension reads (#5827 step 3,
-    /// `pack_uniforms::DISPLAY`): HDR only where HDR output is on and the frame is the layered
-    /// one, with `nits` clamped as `Hdr::params` takes them (paper white at least 1, the headroom
-    /// at least 1, the black level within 0 and paper white); SDR's 80-nit paper white and peak
-    /// elsewhere.
+    /// `pack_uniforms::DISPLAY`), and what a 0.2 pack's `Frame` describes: HDR only where HDR
+    /// output is on and the frame is the layered one, with `nits` clamped as `Hdr::params` takes
+    /// them (paper white at least 1, the headroom at least 1, the black level within 0 and paper
+    /// white); SDR's 80-nit paper white and peak elsewhere, where the frame holds SDR's picture,
+    /// the one HDR output's last pass expands.
     pub(crate) fn display(&self) -> Display {
         if self.encoding.is_none() || !self.frame.hud_layer {
             return Display::SDR;
@@ -299,7 +261,6 @@ impl EffectiveOutput {
             paper_white,
             peak: paper_white * headroom,
             black_level: black.clamp(0.0, paper_white),
->>>>>>> theirs
         }
     }
     /// What a scaled screenshot's frame is drawn for (`Renderer::draw_scaled_frame`): the
@@ -924,23 +885,5 @@ pub(crate) mod tests {
             assert_eq!((shot.encoding, shot.display()), (None, DisplayValues::SDR));
             assert_eq!(shot.frame, out.frame);
         }
-    }
-
-    /// What a 0.2 pack reads of the display: the headroom the tone curve eases into, never
-    /// below 1, and the black Sunrise lifts after it, never above paper white.
-    #[test]
-    fn the_display_a_pack_reads_is_the_one_the_curve_maps_to() {
-        let d = DisplayValues::hdr([203.0, 1000.0, 0.05]);
-        assert_eq!(
-            (d.headroom, d.paper_white, d.black_level),
-            (1000.0 / 203.0, 203.0, 0.05)
-        );
-        assert!((d.peak - 1000.0).abs() < 1e-3, "{}", d.peak);
-        // A peak under paper white has no headroom: the display tops out at white.
-        let d = DisplayValues::hdr([203.0, 150.0, 400.0]);
-        assert_eq!(
-            (d.headroom, d.paper_white, d.peak, d.black_level),
-            (1.0, 203.0, 203.0, 203.0)
-        );
     }
 }

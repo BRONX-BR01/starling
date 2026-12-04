@@ -159,13 +159,8 @@ impl crate::game::ClientGame<'_> {
                 .block_names
                 .retain(|p, _| !gone.contains(&(p.0 >> 4, p.2 >> 4)));
         }
-<<<<<<< ours
         let (far_distance, far_coarseness) =
-            sunrise_client::spans::time("far_terrain_choice", || self.far_terrain_choice());
-=======
-        let (far_distance, far_reduced) =
             sunrise_level::spans::time("far_terrain_choice", || self.far_terrain_choice());
->>>>>>> theirs
         // Terrain still on its way from the server (single player's integrated one
         // too): the view's outermost columns not all in, or its events not all handled.
         let radius = match &self.client.remote {
@@ -300,22 +295,14 @@ impl crate::game::ClientGame<'_> {
             renderer.set_terrain_loading(
                 arriving || (meshing && self.client.view_arrival.recent(now)) || sampling,
             );
-<<<<<<< ours
-            if let (Some(lod), Some(player)) = (&mut self.lod, &self.player) {
+            if let (Some(lod), Some(player)) = (&mut self.client.lod.0, &self.common.player) {
                 let lod_distance = sunrise_client::graphics::lod_distance_capped(
                     far_distance,
                     &renderer.info,
-                    self.settings.sunrise.far_detail,
+                    self.client.settings.sunrise.far_detail,
                 );
-                lod.set_near_loading(self.streaming.terrain_loading());
-                lod.set_far_coarseness(far_coarseness);
-=======
-            if let (Some(lod), Some(player)) = (&mut self.client.lod.0, &self.common.player) {
-                let lod_distance =
-                    sunrise_client::graphics::lod_distance_capped(far_distance, &renderer.info);
                 lod.set_near_loading(self.client.streaming.terrain_loading());
-                lod.set_reduced_detail(far_reduced);
->>>>>>> theirs
+                lod.set_far_coarseness(far_coarseness);
                 // The covered columns change only with the complete ones and
                 // the render area: rebuilt then, not every frame.
                 let at = (

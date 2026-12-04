@@ -1450,23 +1450,11 @@ mod tests {
     ) -> Vec<usize> {
         let data = crate::mobs_render::ClientMobData {
             cem: std::sync::RwLock::new(models.clone()),
-<<<<<<< HEAD
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            armor_atlases: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            resolved: Default::default(),
-=======
             ..Default::default()
         };
         let source = crate::mobs_render::ClientMobRender {
             models: visuals,
             data: &data,
->>>>>>> sunrise/main
         };
         // Sprite i spans u and v from 0.2 i to 0.2 i + 0.1.
         let atlas = |name: &str| -> Option<[f32; 4]> {

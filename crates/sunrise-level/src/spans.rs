@@ -146,7 +146,10 @@ pub fn recording_here() -> bool {
 /// Read thread CPU time for global spike collection and captures that request it.
 #[inline]
 fn cpu_if_enabled() -> Option<Duration> {
-    if ENABLED.load(Ordering::Relaxed) || RECORDING.load(Ordering::Relaxed) || HERE.get() & ONGOING_CPU != 0 {
+    if ENABLED.load(Ordering::Relaxed)
+        || RECORDING.load(Ordering::Relaxed)
+        || HERE.get() & ONGOING_CPU != 0
+    {
         thread_cpu()
     } else {
         None

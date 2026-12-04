@@ -11,15 +11,12 @@ use crate::game::client_side::key_codes::{glfw_button, glfw_modifiers};
 use crate::game::client_side::launch_options_client::{is_client_start, time_limit};
 #[cfg(feature = "client")]
 use sunrise_client::window::PointerSample;
-<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
+#[cfg(feature = "client")]
+use winit::event::WindowEvent;
 #[path = "window_handler/starling.rs"]
 mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
-=======
-#[cfg(feature = "client")]
-use winit::event::WindowEvent;
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
 
 #[cfg(feature = "client")]
 impl crate::game::ClientGame<'_> {
@@ -194,7 +191,6 @@ impl crate::game::ClientGame<'_> {
             self.client.focus_after_run = Some(focused);
             return;
         }
-<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
         self.save_when_focus_leaves(&event);
         #[cfg(target_os = "android")]
         self.sync_interface_cursor(self.touch_size());
@@ -206,10 +202,7 @@ impl crate::game::ClientGame<'_> {
         {
             return;
         }
-        match at_unclaimed(origin, self.unclaimed_window, &event) {
-=======
         match at_unclaimed(origin, self.client.unclaimed_window, &event) {
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
             Unclaimed::Claims => self.claim_window(event_loop),
             Unclaimed::Dropped => return,
             Unclaimed::Passes => {}
@@ -220,13 +213,8 @@ impl crate::game::ClientGame<'_> {
             && *button == MouseButton::Left
             && self.client.right_click_emulation.is_right_click(
                 *state == ElementState::Pressed,
-<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
-                self.modifiers.control_key(),
-                MACOS_PLATFORM && self.settings.ctrl_click_emulates_right_click,
-=======
                 self.client.modifiers.control_key(),
-                cfg!(target_os = "macos") && self.client.settings.ctrl_click_emulates_right_click,
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+                MACOS_PLATFORM && self.client.settings.ctrl_click_emulates_right_click,
             )
         {
             *button = MouseButton::Right;
@@ -421,16 +409,15 @@ impl crate::game::ClientGame<'_> {
         if self.client.pending_save.0.is_some() {
             return;
         }
-<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
         // The mouse and the keyboard as Android's input hook saw them (game/input_mode.rs).
         #[cfg(target_os = "android")]
         self.android_input_frame(event_loop);
         self.touch_frame(event_loop);
         self.poll_imports();
-        if let Some(folder) = &self.content_record
+        if let Some(folder) = &self.client.content_record
             && world_content::record(folder, &world_content::running())
         {
-            self.content_record = None;
+            self.client.content_record = None;
         }
         #[cfg(target_os = "android")]
         {
@@ -439,10 +426,7 @@ impl crate::game::ClientGame<'_> {
             self.poll_native_builds();
             self.poll_catalog();
         }
-        sunrise_client::spans::time("pads", || self.poll_pads(event_loop));
-=======
         sunrise_level::spans::time("menu_focus", || self.menu_focus_frame(event_loop));
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
         self.settle_after_run(event_loop);
         self.pause_if_inactive();
         if let Some(limit) = time_limit(&self.common.options)
@@ -452,8 +436,13 @@ impl crate::game::ClientGame<'_> {
             event_loop.exit();
             return;
         }
-<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
-        if self.renderer.as_ref().is_some_and(|r| r.detached) {
+        if self
+            .client
+            .renderer
+            .0
+            .as_ref()
+            .is_some_and(|r| r.detached)
+        {
             // No window to draw in (Android in the background): wake now and then for the
             // control socket instead of spinning.
             event_loop.set_control_flow(ControlFlow::WaitUntil(
@@ -461,12 +450,8 @@ impl crate::game::ClientGame<'_> {
             ));
             return;
         }
-        if let Some(w) = &self.window {
-            if self.options.offscreen {
-=======
         if let Some(w) = &self.client.window.0 {
             if self.common.options.offscreen {
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
                 // Offscreen frames don't wait for the window to be drawn: an
                 // occluded window (a locked macOS session) gets no redraws.
                 let id = w.id();
@@ -502,22 +487,18 @@ impl crate::game::ClientGame<'_> {
 #[cfg(feature = "client")]
 impl ApplicationHandler for crate::game::ClientGame<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-<<<<<<< HEAD:crates/sunrise-client/src/game/runtime/window_handler.rs
-        if let Some(window) = &self.window {
+        if let Some(window) = &self.client.window.0 {
             // Back from the background (Android): the same window, a new native surface.
             let size = window.inner_size();
-            if let Some(r) = &mut self.renderer
+            if let Some(r) = &mut self.client.renderer.0
                 && let Err(e) = r.resume(size.width, size.height)
             {
                 log::warn!("Sunrise: the window's surface did not come back: {e}");
             }
-            self.audio.resume_output();
+            self.client.audio.resume_output();
             window.request_redraw();
             // The next time it goes, it saves again.
-            self.saved_for_background = false;
-=======
-        if self.client.window.0.is_some() {
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+            self.client.saved_for_background = false;
             return;
         }
         debug_keys::warm_debug_cpu();

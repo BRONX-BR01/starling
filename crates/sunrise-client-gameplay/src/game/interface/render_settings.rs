@@ -5,12 +5,8 @@ use super::*;
 #[derive(Default)]
 pub(in crate::game) struct FrameAttempt<K = FrameKey>(Option<K>);
 
-<<<<<<< ours
 /// The frame the renderer would be made with (`Renderer::requested_frame`), the pick's path,
 /// the loader's outcome for it, and its HDR request (`PickedPack::hdr`).
-=======
-/// Requested frame, pick path, load outcome and HDR tonemap.
->>>>>>> theirs
 type FrameKey = (
     Option<sunrise_client::gfx::FrameConfiguration>,
     PathBuf,
@@ -91,18 +87,12 @@ impl crate::game::ClientGame<'_> {
         if !native_shaders::linear_frame_switch() {
             return;
         }
-<<<<<<< ours
-        let picked = shader_packs::picked_pack(&self.settings);
-        let path = self.native_shaders.resolve_path(
+        let picked = shader_packs::picked_pack(&self.client.settings);
+        let path = self.client.native_shaders.resolve_path(
             &Self::shader_packs_dir(),
             picked,
             shader_packs::dev_pack().is_some(),
         );
-=======
-        let picked = shader_packs::picked_pack(&self.client.settings);
-        let dir = Self::shader_packs_dir();
-        let path = dir.join(picked);
->>>>>>> theirs
         let available = path.exists()
             && path.file_name().is_none_or(|f| {
                 !shader_packs::active_pack(&f.to_string_lossy(), &self.client.settings.mods)
@@ -181,26 +171,13 @@ impl crate::game::ClientGame<'_> {
         Ok(())
     }
 
-<<<<<<< ours
-    pub(super) fn apply_settings(&mut self) {
+    pub fn apply_settings(&mut self) {
         #[cfg(target_os = "android")]
-        crate::android::apply_display_settings(&self.settings);
-        self.bind_mod_mappings();
+        crate::android::apply_display_settings(&self.client.settings);
         // A paused menu's kept blurred frame shows the world as the old settings drew it.
-        if let Some(renderer) = self.renderer.as_mut() {
+        if let Some(renderer) = self.client.renderer.0.as_mut() {
             renderer.forget_menu_blur();
         }
-        // LocalPlayer.refreshChatAbilities: the chat shows what the Chat option allows.
-        let abilities = self.chat_abilities();
-        self.ui.chat.set_abilities(&self.gui.atlas.font, abilities);
-        let streaming_target = crate::game::entity_culling::streaming_radius_for(
-            self.settings.render_distance,
-            self.remote.as_ref().map(|r| r.view_distance),
-        );
-        let render_distance_changed = self.streaming.radius != streaming_target;
-        self.streaming.radius = streaming_target;
-=======
-    pub fn apply_settings(&mut self) {
         self.apply_client_settings();
     }
 
@@ -212,7 +189,6 @@ impl crate::game::ClientGame<'_> {
             );
         let render_distance_changed = self.client.streaming.radius != streaming_target;
         self.client.streaming.radius = streaming_target;
->>>>>>> theirs
         // Options.renderDistance, biomeBlendRadius, ambientOcclusion,
         // cutoutLeaves, Opaque Ice and the leaf-culling mode:
         // LevelExtractor.allChanged when they change.
@@ -273,16 +249,10 @@ impl crate::game::ClientGame<'_> {
 
     /// LOD Distance and Far Detail Reduced as the player chose them, the
     /// distance no farther than a server sampling far terrain for us allows.
-<<<<<<< ours
     /// LOD Distance as asked for (a server may offer less), and how much
     /// coarser than Full far detail is (`FarDetail::coarseness`).
-    pub(super) fn far_terrain_choice(&self) -> (u32, u8) {
-        let g = &self.settings.sunrise;
-=======
-    pub(in crate::game::client_side) fn far_terrain_choice(&self) -> (u32, bool) {
+    pub(in crate::game::client_side) fn far_terrain_choice(&self) -> (u32, u8) {
         let g = &self.client.settings.sunrise;
-        let reduced = g.far_detail == sunrise_client::graphics::FarDetail::Reduced;
->>>>>>> theirs
         let distance = match self.server_far_terrain() {
             Some(offer) => g.lod_distance.min(offer.distance),
             None => g.lod_distance,
@@ -305,19 +275,12 @@ impl crate::game::ClientGame<'_> {
     /// LOD Distance as far terrain uses it (`graphics::lod_distance_capped`).
     pub(in crate::game::client_side) fn lod_distance(&self) -> u32 {
         let (distance, _) = self.far_terrain_choice();
-<<<<<<< ours
-        match &self.renderer {
+        match &self.client.renderer.0 {
             Some(renderer) => sunrise_client::graphics::lod_distance_capped(
                 distance,
                 &renderer.info,
-                self.settings.sunrise.far_detail,
+                self.client.settings.sunrise.far_detail,
             ),
-=======
-        match &self.client.renderer.0 {
-            Some(renderer) => {
-                sunrise_client::graphics::lod_distance_capped(distance, &renderer.info)
-            }
->>>>>>> theirs
             None => distance.min(sunrise_client::lod::MAX_CHUNKS),
         }
     }
@@ -380,8 +343,8 @@ impl crate::game::ClientGame<'_> {
                 .streaming
                 .reload_resources(&mut self.common.world, context);
         }
-        self.native_shaders = native_shaders::NativeShaders::picking(&std::mem::take(
-            &mut self.native_shaders.picked,
+        self.client.native_shaders = native_shaders::NativeShaders::picking(&std::mem::take(
+            &mut self.client.native_shaders.picked,
         ));
         self.apply_ui_settings();
     }
@@ -412,8 +375,7 @@ mod tests {
     fn a_new_hdr_request_alone_is_looked_at_again() {
         let mut attempts = FrameAttempt::default();
         let path = PathBuf::from("pack");
-<<<<<<< ours
-        let mut installed = Some(Tonemap::Pack);
+        let (mut pick, mut installed) = ("pack".to_owned(), Some(Tonemap::Pack));
         let mut look = |hdr| {
             look_again(
                 &mut attempts,
@@ -423,11 +385,6 @@ mod tests {
                 hdr,
             )
         };
-=======
-        let (mut pick, mut installed) = ("pack".to_owned(), Some(Tonemap::Pack));
-        let mut look =
-            |hdr| look_again(&mut attempts, Some("8-bit"), path.clone(), Some(true), hdr);
->>>>>>> theirs
         assert!(look(Some(Tonemap::Pack)));
         assert!(!look(Some(Tonemap::Pack)));
         assert!(look(Some(Tonemap::Sunrise)));

@@ -1077,27 +1077,6 @@ fn resolve_dispatch_transients(
     }
 }
 
-<<<<<<< HEAD
-/// Validate a transient target sampler binding against its descriptor during draw recording.
-pub fn validate_transient_color_binding(
-    desc: &RenderTargetDescriptor,
-    attachment: u8,
-    filterable: bool,
-    float32_filterable: bool,
-) -> bool {
-    let Some(&fmt) = desc.color_targets.get(attachment as usize) else {
-        return false;
-    };
-    !(filterable && fmt == RenderTargetFormat::R32Float && !float32_filterable)
-}
-
-/// Validate a transient target depth sampler binding against its descriptor during draw recording.
-pub fn validate_transient_depth_binding(desc: &RenderTargetDescriptor, filterable: bool) -> bool {
-    !filterable && desc.depth != RenderTargetDepth::None
-}
-
-=======
->>>>>>> sunrise/main
 #[cfg(test)]
 mod tests {
     use super::*;

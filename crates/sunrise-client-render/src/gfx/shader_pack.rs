@@ -286,13 +286,28 @@ impl Renderer {
         }
         Ok(())
     }
-    /// As `set_shader_pack` with the pack `pack` returns, but its programs are translated and their
-    /// pipelines built on a thread of their own while the game keeps drawing without one: the
-    /// driver compiles a big pack's programs for seconds (about five on a phone).
+    /// As `set_shader_pack` with a pack, but its pipelines build on a thread of their own while
+    /// the game keeps drawing without one: the driver compiles a big pack's programs for seconds.
     /// `poll_shader_pack` runs it once they are built. `label` and `started` come back with it.
     pub fn load_shader_pack(
         &mut self,
         dimension: i32,
+        pack: sunrise_shaders::Post,
+        block_ids: Vec<i32>,
+        label: String,
+        started: std::time::Instant,
+    ) {
+        let served = pack.hdr;
+        self.load_shader_pack_with(dimension, served, move || pack, block_ids, label, started);
+    }
+    /// Starling: as `load_shader_pack` with the pack `pack` returns, its programs translated on
+    /// the build thread too, with their pipelines: a frame can't give the seconds a phone takes
+    /// (about five). `served` is Sunrise's HDR as the translation serves it (`Post::hdr`), which
+    /// the game decides before it runs (`shader_pack_loaded_for`).
+    pub fn load_shader_pack_with(
+        &mut self,
+        dimension: i32,
+        served: Option<sunrise_shaders::Tonemap>,
         pack: impl FnOnce() -> sunrise_shaders::Post + Send + 'static,
         block_ids: Vec<i32>,
         label: String,
@@ -334,7 +349,6 @@ impl Renderer {
         // translated, and the layouts follow it while its pipelines are built.
         let draws_sections = std::sync::Arc::new(std::sync::OnceLock::new());
         let translated = draws_sections.clone();
-        let served = pack.hdr;
         #[cfg(feature = "test-support")]
         {
             self.test_hooks.pack_loads += 1;
@@ -423,8 +437,7 @@ impl Renderer {
         let thread = std::thread::Builder::new()
             .name("Shader pack".into())
             // naga's GLSL front end recurses into a pack's longest expressions.
-            .stack_size(16 << 20)
-            .stack_size(sunrise_threads::GAME_THREAD_STACK_BYTES)
+            .stack_size(sunrise_threads::GAME_THREAD_STACK_BYTES.max(16 << 20))
             .spawn(move || {
                 #[cfg(feature = "test-support")]
                 let _running = running;
@@ -849,12 +862,6 @@ impl Renderer {
         }
     }
 
-<<<<<<< ours
-    /// The dimension the shader pack was last set or started for.
-    pub fn shader_pack_dimension(&self) -> Option<i32> {
-        let loading = self.pack_loading.as_ref().map(|l| l.dimension);
-        loading.or_else(|| self.pack_post.as_ref().map(|p| p.0))
-=======
     /// The dimension the shader pack building or running was set for and Sunrise's HDR as it
     /// was served then (`Post::hdr`): a pack set for another dimension or another answer is
     /// loaded again.
@@ -863,7 +870,6 @@ impl Renderer {
             Some(loading) => Some((loading.dimension, loading.served)),
             None => self.pack_post.as_ref().map(|p| (p.0, self.pack_served)),
         }
->>>>>>> theirs
     }
 }
 

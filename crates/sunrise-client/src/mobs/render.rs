@@ -3762,30 +3762,9 @@ mod tests {
             0.0,
         );
         mob.age = 37;
-<<<<<<< ours
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            villager_hats: Default::default(),
-            frame_models: BakedFrameModels::bake([mob.kind.as_ref()]),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            resolved: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            armor_atlases: Default::default(),
-=======
         let data = ClientMobData {
             frame_models: BakedFrameModels::bake(models.types.values()),
             ..Default::default()
->>>>>>> theirs
         };
         (mob, models, data)
     }
@@ -4105,32 +4084,11 @@ mod tests {
         }
         let mut types = super::super::MobTypes::load(&root).unwrap();
         let kind = std::sync::Arc::new(types.types.remove("minecraft:sulfur_cube").unwrap());
-<<<<<<< ours
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            villager_hats: Default::default(),
-            frame_models: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            resolved: Default::default(),
-            armor_atlases: Default::default(),
-=======
         let models = ClientMobModels::load(&root).unwrap();
         let client_data = ClientMobData::default();
         let data = ClientMobRender {
             models: &models,
             data: &client_data,
->>>>>>> theirs
         };
         let atlas = |name: &str| {
             Some(if name.contains("_inner") {
@@ -4210,32 +4168,11 @@ mod tests {
         }
         let types = super::super::MobTypes::load(&root).unwrap();
         let kind = std::sync::Arc::new(types.types["minecraft:copper_golem"].clone());
-<<<<<<< ours
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            villager_hats: Default::default(),
-            frame_models: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            resolved: Default::default(),
-            armor_atlases: Default::default(),
-=======
         let models = ClientMobModels::load(&root).unwrap();
         let client_data = ClientMobData::default();
         let data = ClientMobRender {
             models: &models,
             data: &client_data,
->>>>>>> theirs
         };
         let atlas = |name: &str| {
             Some(if name.contains("copper_golem_eyes") {
@@ -4279,32 +4216,11 @@ mod tests {
         let types = super::super::MobTypes::load(&root).unwrap();
         let kind = std::sync::Arc::new(types.types["minecraft:vex"].clone());
         let mob = Mob::new(1, kind, sunrise_core::geometry::Vec3::ZERO, 0.0);
-<<<<<<< ours
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            villager_hats: Default::default(),
-            frame_models: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            resolved: Default::default(),
-            armor_atlases: Default::default(),
-=======
         let models = ClientMobModels::load(&root).unwrap();
         let client_data = ClientMobData::default();
         let data = ClientMobRender {
             models: &models,
             data: &client_data,
->>>>>>> theirs
         };
         for left in [false, true] {
             let t = held_item_transform(&mob, 0.5, glam::DVec3::ZERO, &data, left).unwrap();
@@ -4412,32 +4328,11 @@ mod tests {
         let kind = std::sync::Arc::new(types.types["minecraft:zombie"].clone());
         let mut mob = Mob::new(1, kind.clone(), sunrise_core::geometry::Vec3::ZERO, 0.0);
         mob.hurt_time = 5;
-<<<<<<< ours
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            villager_hats: Default::default(),
-            frame_models: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            resolved: Default::default(),
-            armor_atlases: Default::default(),
-=======
         let models = ClientMobModels::load(&root).unwrap();
         let client_data = ClientMobData::default();
         let data = ClientMobRender {
             models: &models,
             data: &client_data,
->>>>>>> theirs
         };
         let atlas = |_: &str| Some([0.0, 0.0, 0.25, 0.25]);
         let part = models.model("minecraft:zombie").unwrap();
@@ -4737,31 +4632,10 @@ mod scroll_tests {
                 m
             })
             .collect();
-<<<<<<< ours
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            villager_hats: Default::default(),
-            frame_models: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            resolved: Default::default(),
-            armor_atlases: Default::default(),
-=======
         let client_data = ClientMobData::default();
         let data = ClientMobRender {
             models: &mob_models,
             data: &client_data,
->>>>>>> theirs
         };
         let atlas = |name: &str| {
             let h = name.len() as f32 / 64.0;
@@ -4931,7 +4805,6 @@ mod emissive_tests {
             emissive: RwLock::new(Arc::new(emissive)),
             blinks: RwLock::new(blinks),
             ..Default::default()
-            armor_atlases: Default::default(),
         }
     }
 
@@ -5268,19 +5141,7 @@ mod random_texture_tests {
         let _ = std::fs::remove_dir_all(&root);
         ClientMobData {
             random_textures: RwLock::new(random),
-<<<<<<< ours
-            emissive: Default::default(),
-            blinks: Default::default(),
-            biome_tags: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            resolved: Default::default(),
-            armor_atlases: Default::default(),
-=======
             ..Default::default()
->>>>>>> theirs
         }
     }
 
@@ -5518,7 +5379,6 @@ mod translate_to_hand_tests {
         let data = ClientMobRender {
             models: &models,
             data: &client_data,
-            armor_atlases: Default::default(),
         };
         let (alpha, camera) = (0.5, glam::DVec3::new(-2.0, 1.0, 3.0));
         let (posed, poses, _) = posed_body(&m, alpha, &data).unwrap();
@@ -5960,26 +5820,6 @@ mod compile_part_tests {
             main.clone(),
             &[("drowned#main", main), ("drowned#outer", outer)],
         );
-<<<<<<< ours
-        let data = MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            biome_tags: Default::default(),
-            villager_hats: Default::default(),
-            frame_models: BakedFrameModels::bake([m.kind.as_ref()]),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            resolved: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            armor_atlases: Default::default(),
-=======
         let client_data = ClientMobData {
             frame_models: BakedFrameModels::bake(mob_models.types.values()),
             ..Default::default()
@@ -5987,7 +5827,6 @@ mod compile_part_tests {
         let data = ClientMobRender {
             models: &mob_models,
             data: &client_data,
->>>>>>> theirs
         };
         // The outer layer's sprite apart from the body's, so the two draws differ.
         let atlas = |texture: &str| {

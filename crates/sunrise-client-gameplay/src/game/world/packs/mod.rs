@@ -31,28 +31,17 @@ use sunrise_gameplay_common::game::packs_common::cache_dir;
 #[cfg(feature = "client")]
 use sunrise_level::assets::Assets;
 
-<<<<<<< ours
-/// Where overlay roots are built (beside options.txt, or in the private folder: `logging::cache_dir`).
-pub fn cache_dir() -> PathBuf {
-    sunrise_client::logging::cache_dir().join("resourcepacks")
-}
-=======
->>>>>>> theirs
 pub fn packs_dir() -> PathBuf {
     std::env::current_dir()
         .unwrap_or_default()
         .join("resourcepacks")
 }
 /// `Blaze3D.openPath`: the desktop's handler on the folder (the default file manager).
-<<<<<<< ours
-pub fn open_folder(dir: &Path) {
+pub(in crate::game::client_side) fn open_folder(dir: &Path) {
     // Starling: Android's file manager, through the activity.
     if sunrise_client::platform::open_folder(dir).is_some() {
         return;
     }
-=======
-pub(in crate::game::client_side) fn open_folder(dir: &Path) {
->>>>>>> theirs
     if let Err(e) = sunrise_client::desktop::open_path(dir) {
         log::warn!("Sunrise: could not open {}: {e}", dir.display());
     }
@@ -689,32 +678,23 @@ impl crate::game::ClientGame<'_> {
                 game.client.map_frame_model,
                 game.client.glow_map_frame_model,
             ] = frame_models;
-<<<<<<< ours
-            game.waypoint_styles = waypoint_styles;
-            game.armor_stand_assets.apply_resources(armor_stand_assets);
-            // Starling: mobs and players wear the reloaded packs' custom armour (ItemsAdder's).
-            *game
-                .res
-                .mob_data()
-                .armor_atlases
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                sunrise_client::custom_armor::load_from(&game.armor_stand_assets.root);
-            game.armor_stand_assets.extensions = item_extensions;
-            game.entity_models = entity_models;
-            game.random_tick_sections.clear();
-            game.portals.sections.clear();
-=======
             game.client.waypoint_styles = waypoint_styles;
             game.client
                 .armor_stand_assets
                 .0
                 .apply_resources(armor_stand_assets);
+            // Starling: mobs and players wear the reloaded packs' custom armour (ItemsAdder's).
+            *game
+                .client_res()
+                .client_mob_data()
+                .armor_atlases
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                sunrise_client::custom_armor::load_from(&game.client.armor_stand_assets.0.root);
             game.client.armor_stand_assets.0.extensions = item_extensions;
             game.client.entity_models = entity_models;
             game.side_clear_random_tick_sections();
             game.portal_sections.clear();
->>>>>>> theirs
             game.options.resources = root.clone();
             game.client.falling_vertices.get_mut().clear();
             game.pack = pack;
@@ -822,16 +802,12 @@ impl crate::game::ClientGame<'_> {
             if has_renderer {
                 game.apply_ui_settings();
             }
-<<<<<<< ours
             // Sunrise's own shader pack is built again: its sprite tags name the old atlas's
             // layers, and a new renderer runs no pack.
-            game.native_shaders = super::native_shaders::NativeShaders::picking(&std::mem::take(
-                &mut game.native_shaders.picked,
-            ));
-            game.ui.chat.rescale(&game.gui.atlas);
-=======
+            game.client.native_shaders = super::native_shaders::NativeShaders::picking(
+                &std::mem::take(&mut game.client.native_shaders.picked),
+            );
             game.client.chat_ui.chat.rescale(&game.client.gui.atlas);
->>>>>>> theirs
             game.install_loop_context(loop_context);
             game.resolve_entity_renderers();
             game.native_model_baking_completed();

@@ -248,27 +248,6 @@ mod tests {
         choose(m, textures, names, seen, seed);
     }
 
-<<<<<<< HEAD
-    fn data() -> MobData {
-        MobData {
-            states: Vec::new(),
-            placements: Default::default(),
-            heightmaps: Default::default(),
-            animations: Default::default(),
-            villager_hats: Default::default(),
-            frame_models: Default::default(),
-            cem: Default::default(),
-            random_textures: Default::default(),
-            emissive: Default::default(),
-            blinks: Default::default(),
-            biome_tags: Default::default(),
-            pois: Default::default(),
-            species_placements: Default::default(),
-            armor_atlases: Default::default(),
-            mod_spawns: Default::default(),
-            vanilla_spawn_placements: None,
-            resolved: Default::default(),
-=======
     fn data() -> Fixture {
         let mut models = ClientMobModels::default();
         models.insert(
@@ -283,7 +262,6 @@ mod tests {
         Fixture {
             models,
             data: ClientMobData::default(),
->>>>>>> sunrise/main
         }
     }
 

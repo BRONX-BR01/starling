@@ -1081,21 +1081,12 @@ pub(crate) fn focused_button(
     active: bool,
     hover: bool,
     focused: bool,
-    left_padding: f32,
 ) {
     button_core(
         batch,
         atlas,
         rect,
         label,
-<<<<<<< ours
-        active,
-        hover,
-        focused,
-        room.max(left_padding),
-        None,
-        |rect| crate::widgets::Narratable::button(label.plain(), rect, active),
-=======
         ButtonVisualState {
             active,
             hovered: hover,
@@ -1106,7 +1097,6 @@ pub(crate) fn focused_button(
             crate::widgets::Narratable::button(label.plain(), rect, active)
                 .hovered(hover || focused)
         },
->>>>>>> theirs
     );
 }
 
@@ -1198,7 +1188,8 @@ fn button_draw_resolved(
     style: ButtonStyle<'_>,
     narration: impl FnOnce([f32; 4]) -> crate::widgets::Narratable,
 ) {
-    let room = 0.0_f32;
+    // Starling: the room a skin button keeps at its left for the face drawn there.
+    let room = starling::left_room();
     let plain = label.plain();
     crate::widgets::record(&plain, [x, y, w, h], active);
     // An icon button has no label to record, and A presses it all the same.
@@ -1238,22 +1229,16 @@ fn button_draw_resolved(
         } else {
             "widget/button"
         };
-<<<<<<< ours
         let vanilla = button_take(vanilla, x.round() as i32, y.round() as i32);
-        nine_slice(batch, atlas, &vanilla, x, y, w, h, u32::MAX);
-=======
-        nine_slice(batch, atlas, vanilla, x, y, w, h, sprite_tint);
->>>>>>> theirs
+        nine_slice(batch, atlas, &vanilla, x, y, w, h, sprite_tint);
     }
-<<<<<<< ours
     let color = match pressed_label() {
-        Some(rgb) if active && highlighted => {
-            rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255)
+        // A skin whose pressed buttons turn whiter writes on them in its dark ink.
+        Some(rgb) if active && highlighted && style.label_text_color.is_none() => {
+            crate::widgets::label_abgr_color(active, Some(0xFF00_0000 | rgb), style.alpha)
         }
-        _ if active => rgba(255, 255, 255, 255),
-        _ => rgba(160, 160, 160, 255),
-=======
-    let color = crate::widgets::label_abgr_color(active, style.label_text_color, style.alpha);
+        _ => crate::widgets::label_abgr_color(active, style.label_text_color, style.alpha),
+    };
     if let Some(ButtonIcon::Centered { sprite, size }) = style.icon {
         // CenteredIcon divides the button and sprite sizes separately:
         // a 15px icon in a 20px button starts at 10 - 7 = 3, not 2.
@@ -1271,7 +1256,6 @@ fn button_draw_resolved(
     let trailing_width = match style.icon {
         Some(ButtonIcon::Trailing { size, .. }) => Some(size),
         _ => None,
->>>>>>> theirs
     };
     // Centre the label (keeping it out from under a glyph), then apply the mod's offset.
     let offset = style

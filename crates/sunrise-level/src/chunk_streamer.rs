@@ -1160,17 +1160,28 @@ impl<G: ChunkGenerator, A: AuxiliaryJobs> Source for Jobs<G, A> {
             Job::Auxiliary(payload) => A::classify(payload).1,
             Job::Save(..) | Job::LightView(..) => "stream.other",
         });
-        let done = self.locals.with(
-            worker,
-            || {
-                let _tag = sunrise_threads::heap_tag("stream.worker_state");
-                WorkerLocal {
-                    worker: self.generator.worker(),
-                    aux: self.aux.worker(),
-                }
-            },
-            |local| self.run_job(job.job, local),
-        );
+        // Starling: each job's time under its stage, for the diagnostics' worker timings.
+        let stage = match &job.job {
+            Job::Generate(..) => "generate",
+            Job::Decorate(..) => "decorate",
+            Job::Finish(..) => "finish",
+            Job::Light(..) => "light",
+            Job::Auxiliary(payload) => A::classify(payload).1.trim_start_matches("stream."),
+            Job::Save(..) | Job::LightView(..) => "other",
+        };
+        let done = crate::spans::job(stage, || {
+            self.locals.with(
+                worker,
+                || {
+                    let _tag = sunrise_threads::heap_tag("stream.worker_state");
+                    WorkerLocal {
+                        worker: self.generator.worker(),
+                        aux: self.aux.worker(),
+                    }
+                },
+                |local| self.run_job(job.job, local),
+            )
+        });
         if let Some((kind, started)) = started {
             // A generation job that found the column saved loaded it.
             let kind = if kind == 1 && matches!(done, Some(Mail::Chunk(Done::Generated(_)))) {

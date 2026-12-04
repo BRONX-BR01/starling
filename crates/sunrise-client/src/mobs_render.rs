@@ -179,6 +179,10 @@ pub struct ClientMobData {
     pub emissive: RwLock<Arc<sunrise_optifine::emissive::Emissive>>,
     /// ETF's blinking textures; replaced when the resource packs change.
     pub blinks: RwLock<sunrise_optifine::blink::Blinks>,
+    /// Starling: the packs' custom armour drawn by a core shader (ItemsAdder's, keyed by the
+    /// leather's dye colour: `custom_armor`), by the leather layer's texture; replaced with the
+    /// resource packs.
+    pub armor_atlases: RwLock<HashMap<String, crate::custom_armor::ArmorAtlas>>,
 }
 
 impl ClientMobData {
@@ -203,6 +207,7 @@ impl ClientMobData {
             random_textures: RwLock::new(random),
             emissive: RwLock::new(Arc::new(emissive)),
             blinks: RwLock::new(blinks),
+            armor_atlases: RwLock::new(crate::custom_armor::load_from(source)),
         })
     }
 

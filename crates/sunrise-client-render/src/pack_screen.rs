@@ -658,15 +658,18 @@ impl PackScreen {
             }
             return (Action::None, took);
         }
-        let footer_labels = [tr("pack.openFolder"), tr("gui.done")];
+        // Starling: Open Folder's short label beside the Catalog button.
+            let open_folder = if self.catalog {
+                tr(SHORT_OPEN_FOLDER)
+            } else {
+                tr("pack.openFolder")
+            };
+            let footer_labels = [open_folder, tr("gui.done")];
         for (i, (bx, by)) in self.footer().into_iter().enumerate() {
-<<<<<<< ours
             let w = self.footer_w(i);
-            if x >= bx as f64 && y >= by as f64 && x < (bx + w) as f64 && y < (by + 20) as f64 {
-=======
             if x >= bx as f64
                 && y >= by as f64
-                && x < (bx + 150) as f64
+                && x < (bx + w) as f64
                 && y < (by + 20) as f64
                 && crate::widgets::matches_selected_engine_widget(
                     crate::widgets::WidgetBucket::Button,
@@ -675,7 +678,6 @@ impl PackScreen {
                     0,
                 )
             {
->>>>>>> theirs
                 self.set_focus(Focus::Button(i));
                 let action = if i == 0 {
                     Action::OpenFolder
@@ -1014,14 +1016,12 @@ impl PackScreen {
         for side in 0..2 {
             self.draw_list(&mut out, m, side, mouse);
         }
-<<<<<<< ours
         let open_folder = if self.catalog {
             tr(SHORT_OPEN_FOLDER)
         } else {
             tr("pack.openFolder")
         };
         self.draw_footer(&mut out, m, mouse, now_ms, [&open_folder, &tr("gui.done")]);
-        self.draw_browser(&mut out, m, mouse, now_ms);
         if let Some((x, y, width)) = self.catalog_button() {
             let hover = d::inside(mouse, x, y, width, 20);
             crate::widgets::widget_cursor(hover, true);
@@ -1038,15 +1038,6 @@ impl PackScreen {
                 now_ms,
             );
         }
-=======
-        self.draw_footer(
-            &mut out,
-            m,
-            mouse,
-            now_ms,
-            [&tr("pack.openFolder"), &tr("gui.done")],
-        );
->>>>>>> theirs
         out
     }
     /// The options button on the card of row `i` of list `side`, when its pack has

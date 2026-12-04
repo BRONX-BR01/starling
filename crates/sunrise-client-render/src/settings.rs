@@ -328,11 +328,7 @@ impl Settings {
                 let text = String::from_utf8_lossy(&bytes);
                 Self {
                     sunrise,
-<<<<<<< ours
-                    controller,
                     keypad,
-=======
->>>>>>> theirs
                     extras,
                     mods,
                     ..Self::parse(&text)
@@ -340,11 +336,7 @@ impl Settings {
             }
             Err(_) => Self {
                 sunrise,
-<<<<<<< ours
-                controller,
                 keypad,
-=======
->>>>>>> theirs
                 extras,
                 mods,
                 ..Self::default()
@@ -639,11 +631,7 @@ impl Settings {
         file.set_text(key, value)?;
         Ok(Self {
             sunrise: self.sunrise.clone(),
-<<<<<<< ours
-            controller: self.controller.clone(),
             keypad: self.keypad.clone(),
-=======
->>>>>>> theirs
             extras: self.extras.clone(),
             mods: self.mods.clone(),
             video_modes: self.video_modes.clone(),
@@ -666,11 +654,7 @@ impl Settings {
         }
         if let Some(dir) = path.parent() {
             self.sunrise.save(dir);
-<<<<<<< ours
-            self.controller.save(dir);
             let _ = self.keypad.save(&dir.join("sunrise-keypad.json"));
-=======
->>>>>>> theirs
             self.extras.save(dir);
             for (file, e) in sunrise_hooks::settings::engine::save_own(
                 dir,
@@ -883,38 +867,6 @@ pub enum Opt {
     HighContrastBlockOutlines,
     ForceUnicode,
     JapaneseGlyphs,
-<<<<<<< ours
-    /// Sunrise's controller settings (`sunrise-controller.txt`).
-    PadEnabled,
-    PadVibration,
-    PadPlayInBackground,
-    PadAdaptiveTriggers,
-    PadLightbar,
-    PadLookSensitivity,
-    PadPointerSpeed,
-    PadScrollSpeed,
-    PadRepeatDelay,
-    PadRepeatInterval,
-    PadInvertX,
-    PadInvertY,
-    PadCraftOnServers,
-    PadToggleSneak,
-    PadServerStick,
-    PadStickPrompt,
-    PadMoveDeadzone,
-    PadLookDeadzone,
-    PadTriggerThreshold,
-    PadGlyphs,
-    /// A Nintendo pad's face buttons by place or by letter (`PadSettings::nintendo_letters`).
-    PadNintendoButtons,
-    PadKeyboard,
-    PadGameplayGuide,
-    /// The radial menu's opener held or pressed once (`PadSettings::radial_mode`).
-    PadRadialMode,
-    /// The stick the radial menu selects with (`PadSettings::radial_stick`).
-    PadRadialStick,
-=======
->>>>>>> theirs
     /// `options.modelPart.*`: one skin layer (index into `options_file::MODEL_PARTS`).
     ModelPart(usize),
     /// A slider of a page a crate registered (`sunrise_hooks::pages`): (page, row).

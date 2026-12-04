@@ -417,7 +417,7 @@ fn pack_async(
 ) -> bool {
     let post = post(renderer, folder, probe);
     let started = std::time::Instant::now();
-    renderer.load_shader_pack(0, move || post, ids.to_vec(), "ids".into(), started);
+    renderer.load_shader_pack(0, post, ids.to_vec(), "ids".into(), started);
     renderer.upload(SECTION, &mesh());
     let frame = folder.join("loading.png");
     let report = loop {

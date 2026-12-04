@@ -1116,34 +1116,6 @@ mod sprite_upload_tests;
 #[cfg(test)]
 mod shadow_tests;
 
-<<<<<<< ours
-/// A `shaders/` pack building on its own thread (`Renderer::load_shader_pack`): the dimension it
-/// is for, the thread (a panic in it contained), and what the game named it with and when.
-/// Dropping it (another pack, none, or another dimension) cancels the build: the thread stops at
-/// the next program instead of compiling the rest for nothing.
-pub(crate) struct PackLoading {
-    dimension: i32,
-    /// Held to be dropped with it: that cancels the build.
-    _cancel: CancelOnDrop,
-    #[allow(clippy::type_complexity)]
-    thread: std::thread::JoinHandle<
-        std::result::Result<
-            (
-                std::result::Result<pack_post::PackPost, pack_post::Refused>,
-                Vec<i32>,
-            ),
-            String,
-        >,
-    >,
-    label: String,
-    started: std::time::Instant,
-    /// What its terrain and shadow programs will draw from the game's sections, as the built
-    /// pack's `has_terrain` and `has_shadow` will say (`PackLoading::draws_of`), for the layouts
-    /// the frames drawn meanwhile keep (`Renderer::pack_pending`). Starling: set on the build
-    /// thread once the pack is translated there (`load_shader_pack`); empty until then.
-    draws: std::sync::Arc<std::sync::OnceLock<PackDraws>>,
-}
-=======
 #[cfg(test)]
 mod pack_build_retire_tests;
 
@@ -1152,7 +1124,6 @@ mod pack_builds;
 pub use pack_builds::PackBuildWatch;
 pub use pack_builds::PackBuilds;
 pub(crate) use pack_builds::{BuildOrigin, PackDraws, PackLoading, RetiredPackBuilds};
->>>>>>> theirs
 
 /// A running `shaders/` pack's block ids (`Renderer::pack_block_ids`).
 #[derive(Debug)]

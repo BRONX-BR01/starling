@@ -42,6 +42,34 @@ pub fn button_take(sprite: &str, x: i32, y: i32) -> String {
     }
 }
 
+thread_local! {
+    /// The room kept free at the left of the button being drawn (`focused_button_padded`).
+    static LEFT_ROOM: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// The room the button being drawn keeps at its left, out of its label's way.
+pub(super) fn left_room() -> f32 {
+    LEFT_ROOM.with(std::cell::Cell::get)
+}
+
+/// `focused_button` with `left_padding` GUI pixels at its left that its label keeps out of (the
+/// face on a skin's button).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn focused_button_padded(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    rect: [f32; 4],
+    label: &Text,
+    active: bool,
+    hover: bool,
+    focused: bool,
+    left_padding: f32,
+) {
+    let kept = LEFT_ROOM.with(|room| room.replace(left_padding));
+    focused_button(batch, atlas, rect, label, active, hover, focused);
+    LEFT_ROOM.with(|room| room.set(kept));
+}
+
 /// The writing on a pressed button when the skin darkens it (0xRRGGBB).
 pub fn pressed_label() -> Option<u32> {
     match PRESSED_LABEL.load(std::sync::atomic::Ordering::Relaxed) {

@@ -225,23 +225,6 @@ pub struct MobData {
     pub placements: HashMap<String, Placement>,
     /// Each entity type's `SpawnPlacements.getHeightmapType`.
     pub heightmaps: HashMap<String, Heightmap>,
-    pub animations: HashMap<String, Animation>,
-    /// Baked vanilla frame layouts, empty for resources that do not draw.
-    pub frame_models: super::render::BakedFrameModels,
-    /// Replaced when the resource packs change (the rest of `MobData` never is).
-    pub villager_hats: std::sync::RwLock<super::villager_hats::VillagerHats>,
-    /// Starling: the packs' custom armour drawn by a core shader (ItemsAdder's, keyed by the
-    /// leather's dye colour: `custom_armor`), by the leather layer's texture; replaced with the
-    /// resource packs.
-    pub armor_atlases: std::sync::RwLock<HashMap<String, crate::custom_armor::ArmorAtlas>>,
-    /// The packs' custom entity models (OptiFine CEM); replaced when the resource packs change.
-    pub cem: std::sync::RwLock<std::sync::Arc<super::cem::CemModels>>,
-    /// The packs' random entity textures, replaced with them too.
-    pub random_textures: std::sync::RwLock<sunrise_optifine::random_textures::RandomTextures>,
-    /// The packs' emissive overlays of entity textures, replaced with them too.
-    pub emissive: std::sync::RwLock<std::sync::Arc<sunrise_optifine::emissive::Emissive>>,
-    /// ETF's blinking textures, replaced with the packs too.
-    pub blinks: std::sync::RwLock<sunrise_optifine::blink::Blinks>,
     /// Biome tags (spawns_warm_variant_farm_animals, is_ocean...) by tag id.
     pub biome_tags: HashMap<String, std::collections::HashSet<String>>,
     /// The villager POI type of every block state (`PoiTypes.forState`),
@@ -294,19 +277,6 @@ impl MobData {
             &sunrise_world::loot::PackOverlay::NONE,
         )
         .unwrap_or_default();
-        if draws {
-            data.animations = Self::load_animations(root)?;
-            data.villager_hats =
-                std::sync::RwLock::new(super::villager_hats::VillagerHats::load(source));
-            data.armor_atlases = std::sync::RwLock::new(crate::custom_armor::load_from(source));
-            let random = sunrise_optifine::random_textures::RandomTextures::scan(source);
-            let blinks = sunrise_optifine::blink::Blinks::scan(source, &random);
-            let mut emissive = sunrise_optifine::emissive::Emissive::scan(source, &random);
-            emissive.pair_beside(source, blinks.files());
-            data.emissive = std::sync::RwLock::new(std::sync::Arc::new(emissive));
-            data.blinks = std::sync::RwLock::new(blinks);
-            data.random_textures = std::sync::RwLock::new(random);
-        }
         Ok(data)
     }
     fn install_vanilla_placements(&mut self, rules: HashMap<String, SpawnRule>) {

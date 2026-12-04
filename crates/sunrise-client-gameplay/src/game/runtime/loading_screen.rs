@@ -2,12 +2,6 @@
 //! takes over (`App`), and the checks a start makes first: missing or damaged prepared files,
 //! an unclean last exit, a fullscreen the window system could not show.
 use super::*;
-<<<<<<< ours
-#[path = "loading_screen/starling.rs"]
-mod starling;
-#[allow(unused_imports)]
-pub use self::starling::*;
-=======
 #[cfg(feature = "client")]
 use crate::game::client_side::{
     launch_options_client::is_client_start, resource_tables_client::UiResources,
@@ -17,7 +11,10 @@ use sunrise_gameplay_common::game::integrated_link::{
     ProfileResolverFactory, RunComponentHarness, Serve,
 };
 use sunrise_sim::lan::SessionVerifier;
->>>>>>> theirs
+#[path = "loading_screen/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 
 /// The window system ended the event loop with a failure (on Linux, a compositor dropping the
 /// connection after a protocol error) while fullscreen was on: the next start opens windowed, so a
@@ -75,19 +72,6 @@ pub fn run_event_loop(mut game: crate::game::ClientGame<'_>) -> Result<()> {
 }
 
 /// The loading screen's state while the worker loads the resources.
-<<<<<<< ours
-pub(super) struct Loading {
-    pub(super) window: Option<Arc<Window>>,
-    pub(super) renderer: Option<Renderer>,
-    /// What the loading screen draws with until the world's renderer is built from it
-    /// (`finish`): the panorama and the HUD, and none of the world's pipelines.
-    pub(super) boot_renderer: Option<sunrise_client::gfx::boot::BootRenderer>,
-    /// The world's renderer, made on the boot renderer's device while the title stays up.
-    pub(super) world_renderer: Option<WorldRenderer>,
-    /// The pick's HDR request as the world's renderer was made for it (`startup_pack_shape`),
-    /// which the game keeps (`NativeShaders::pick_hdr`).
-    pub(super) pick_hdr: shader_packs::PickHdr,
-=======
 #[cfg(feature = "client")]
 pub struct Loading {
     pub serve_integrated: Serve,
@@ -96,7 +80,14 @@ pub struct Loading {
     pub session_verifier: SessionVerifier,
     pub window: Option<Arc<Window>>,
     pub renderer: Option<Renderer>,
->>>>>>> theirs
+    /// What the loading screen draws with until the world's renderer is built from it
+    /// (`finish`): the panorama and the HUD, and none of the world's pipelines.
+    pub boot_renderer: Option<sunrise_client::gfx::boot::BootRenderer>,
+    /// The world's renderer, made on the boot renderer's device while the title stays up.
+    pub world_renderer: Option<WorldRenderer>,
+    /// The pick's HDR request as the world's renderer was made for it (`startup_pack_shape`),
+    /// which the game keeps (`NativeShaders::pick_hdr`).
+    pub pick_hdr: shader_packs::PickHdr,
     /// The opened GPU device's `max_texture_dimension_2d`, shared with the background loader.
     pub max_atlas_size: Arc<AtomicU32>,
     /// The boot screen's atlas, until the pack's GUI atlas replaces it.
@@ -122,35 +113,28 @@ pub struct Loading {
     /// When the menu bundle arrived (`set_ui`), and whether a title frame with
     /// it was presented since: the world renderer waits for that frame
     /// (`ready_for_handoff`).
-<<<<<<< ours
-    pub(super) ui_at: Option<Instant>,
-    pub(super) title_drawn: bool,
-    pub(super) menu: startup_menu::StartupMenu,
-    /// Why the resources did not load, kept on screen instead of quitting where no terminal
-    /// shows the error (Android).
-    pub(super) failure: Option<String>,
-    /// Android: the game set up on the phone in place of that failure (game/setup.rs).
-    pub(super) setup: setup::Setup,
-    /// The finger acting as the mouse (sunrise_client::touch::TouchPointer).
-    pub(super) touch_pointer: sunrise_client::touch::TouchPointer,
-    /// Files handed to the game from outside: prepared resources end the failure.
-    pub(super) imports: imports::Imports,
-    /// The sound output, opened once the first frame is up so the menu clicks before the game
-    /// loads (Game takes it over at the handoff).
-    pub(super) audio: Option<Audio>,
-    /// The sound events, read on a thread of their own from the start.
-    pub(super) sound_registry: Option<JoinHandle<sunrise_client::sound_events::SoundRegistry>>,
-    /// The window is in the background (Android): the game waits for it to take over, since
-    /// its renderer needs the window's surface (one asked for meanwhile, as a screen recorder's
-    /// prompt over the app, ended the start).
-    pub(super) suspended: bool,
-    pub(super) error: Option<Box<dyn std::error::Error>>,
-=======
     pub ui_at: Option<Instant>,
     pub title_drawn: bool,
     pub menu: startup_menu::StartupMenu,
+    /// Why the resources did not load, kept on screen instead of quitting where no terminal
+    /// shows the error (Android).
+    pub failure: Option<String>,
+    /// Android: the game set up on the phone in place of that failure (game/setup.rs).
+    pub setup: setup::Setup,
+    /// The finger acting as the mouse (sunrise_client::touch::TouchPointer).
+    pub touch_pointer: sunrise_client::touch::TouchPointer,
+    /// Files handed to the game from outside: prepared resources end the failure.
+    pub imports: imports::Imports,
+    /// The sound output, opened once the first frame is up so the menu clicks before the game
+    /// loads (Game takes it over at the handoff).
+    pub audio: Option<Audio>,
+    /// The sound events, read on a thread of their own from the start.
+    pub sound_registry: Option<JoinHandle<sunrise_client::sound_events::SoundRegistry>>,
+    /// The window is in the background (Android): the game waits for it to take over, since
+    /// its renderer needs the window's surface (one asked for meanwhile, as a screen recorder's
+    /// prompt over the app, ended the start).
+    pub suspended: bool,
     pub error: Option<Box<dyn std::error::Error>>,
->>>>>>> theirs
 }
 /// How long the handoff waits for the first title frame before building the
 /// world renderer anyway (a hidden window may never be asked to redraw).
@@ -164,24 +148,16 @@ impl Loading {
         self.loaded.take().map(|result| result.map_err(Into::into))
     }
 
-<<<<<<< ours
     /// The handoff and, offscreen, the world renderer's build run on the main
     /// thread, so either before the title is on the screen holds the title back.
     /// Wait for one title frame first, unless a world is waiting to open.
-    pub(super) fn ready_for_handoff(&self) -> bool {
-=======
-    /// The world renderer is built on the main thread, so building it before
-    /// the title is on the screen holds the title back by that build. Wait for
-    /// one title frame first, unless a world is waiting to open.
     pub fn ready_for_handoff(&self) -> bool {
->>>>>>> theirs
         self.title_drawn
             || (self.show_startup_console() && self.shown)
             || self.menu.pending.is_some()
             || self.ui_at.is_none_or(|at| at.elapsed() >= TITLE_FRAME_WAIT)
     }
-<<<<<<< ours
-    pub(super) fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+    pub(in crate::game::client_side) fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.suspended = false;
         if let Some(window) = &self.window {
             // Back from the background (Android), as Game::resumed.
@@ -197,10 +173,6 @@ impl Loading {
                 log::warn!("Sunrise: the window's surface did not come back: {e}");
             }
             window.request_redraw();
-=======
-    pub(in crate::game::client_side) fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
->>>>>>> theirs
             return;
         }
         // The Window constructor: created fullscreen when options.txt or --fullscreen says so.
@@ -450,11 +422,9 @@ impl Loading {
             self.error = Some(error);
             return;
         }
-<<<<<<< ours
-        let additional = self
-            .options
-            .as_ref()
-            .map_or_else(Vec::new, |options| pack_finders::data_packs(&options.mods));
+        let additional = self.options.as_ref().map_or_else(Vec::new, |options| {
+            sunrise_gameplay_common::game::pack_discovery::data_packs(&options.mods)
+        });
         self.menu.set_root(
             root,
             gui.source.clone(),
@@ -462,13 +432,6 @@ impl Loading {
             additional.into(),
             &gui.splashes,
         );
-=======
-        let additional = self.options.as_ref().map_or_else(Vec::new, |options| {
-            sunrise_gameplay_common::game::pack_discovery::data_packs(&options.mods)
-        });
-        self.menu
-            .set_root(root, &self.settings, additional.into(), &gui.splashes);
->>>>>>> theirs
         self.gui = Some(gui);
         self.setup.starting = false;
         self.title_drawn = false;
@@ -604,8 +567,7 @@ impl Loading {
         }
         event_loop.set_control_flow(ControlFlow::Poll);
     }
-<<<<<<< ours
-    pub(super) fn draw(&mut self) {
+    pub(in crate::game::client_side) fn draw(&mut self) {
         let console = self.show_startup_console();
         let onboarding = self.setup.onboarding_visible();
         if onboarding && self.setup.onboarding_already_chosen() {
@@ -622,9 +584,6 @@ impl Loading {
             .diagnostic_frame
             .replace(diagnostic_started)
             .map(|at| diagnostic_started.duration_since(at).as_secs_f32() * 1000.0);
-=======
-    pub(in crate::game::client_side) fn draw(&mut self) {
->>>>>>> theirs
         let Some(size) = self
             .renderer
             .as_ref()
@@ -772,10 +731,10 @@ impl Loading {
             }
         }
     }
-<<<<<<< ours
     /// What the app does next (`App::about_to_wait`): nothing yet, or the game, made from the
     /// loaded resources and the world's renderer.
-    fn poll_handoff(&mut self) -> Option<Result<Option<Game<'static>>>> {
+    #[cfg(feature = "client")]
+    fn poll_handoff(&mut self) -> Option<Result<Option<crate::game::ClientGame<'static>>>> {
         if self.setup.onboarding_visible() {
             return None;
         }
@@ -792,7 +751,7 @@ impl Loading {
         }
         // Keep the boot menu responsive while the world tables load. Client
         // model publication needs them even for a start without mods.
-        if self.options.as_ref().is_some_and(Options::is_client_start)
+        if self.options.as_ref().is_some_and(is_client_start)
             && let Some(Ok(loaded)) = &self.loaded
             && let Some(loader) = &loaded.rest_loader
             && !loader.handle.is_finished()
@@ -814,20 +773,14 @@ impl Loading {
             Ok(loaded) => self.finish(loaded, renderer),
         })
     }
-    pub(super) fn finish(
+    #[cfg(feature = "client")]
+    pub(in crate::game::client_side) fn finish(
         &mut self,
         mut loaded: Loaded,
         // The world's renderer made on the loading screen's device (`begin_world_renderer`);
         // none builds it here.
         built: Option<Renderer>,
-    ) -> Result<Option<Game<'static>>> {
-=======
-    #[cfg(feature = "client")]
-    pub(in crate::game::client_side) fn finish(
-        &mut self,
-        mut loaded: Loaded,
     ) -> Result<Option<crate::game::ClientGame<'static>>> {
->>>>>>> theirs
         let handoff_at = Instant::now();
         let mut options = self.options.take().ok_or("loading already finished")?;
         options.resources = loaded.root.clone();
@@ -840,7 +793,6 @@ impl Loading {
         let window = self.window.clone().ok_or("window closed")?;
         let filtering = self.settings.texture_atlas_settings();
         let renderer_at = Instant::now();
-<<<<<<< ours
         let renderer_step = startup::step("handoff.renderer");
         // The pick's HDR request as the world's renderer was made for it, with its notes already
         // logged: `begin_world_renderer`'s, or the one this builds.
@@ -860,7 +812,7 @@ impl Loading {
                 }
                 let required = finish_renderer(
                     &mut renderer,
-                    &loaded.pack,
+                    &client_pack,
                     &gui,
                     filtering,
                     (self.settings.vsync, self.settings.sunrise.present_mode),
@@ -876,7 +828,7 @@ impl Loading {
                     build_renderer(
                         window.clone(),
                         options.offscreen,
-                        &loaded.pack,
+                        &client_pack,
                         &gui,
                         self.renderer.as_ref().map_or(
                             sunrise_client::gfx::RendererDevice::New,
@@ -898,32 +850,6 @@ impl Loading {
             }
         };
         drop(renderer_step);
-=======
-        let mut pick_hdr = shader_packs::PickHdr::default();
-        let (renderer, required) = startup::time("renderer.world", || {
-            build_renderer(
-                window.clone(),
-                options.offscreen,
-                &client_pack,
-                &gui,
-                self.renderer.as_ref().map_or(
-                    sunrise_client::gfx::RendererDevice::New,
-                    sunrise_client::gfx::RendererDevice::Reuse,
-                ),
-                loaded.renderer_cpu,
-                self.settings.sunrise.api,
-                self.settings.sunrise.translucent_batching,
-                self.settings.vsync,
-                &self.settings.sunrise,
-                shader_packs::startup_pack_shape(&self.settings, &mut pick_hdr),
-                self.renderer
-                    .as_ref()
-                    .map(|r| r.display_reading())
-                    .unwrap_or_default(),
-                self.settings.texture_atlas_settings(),
-            )
-        })?;
->>>>>>> theirs
         log::info!(
             "Sunrise: world renderer ready after {} ms",
             self.started.elapsed().as_millis()
@@ -949,19 +875,12 @@ impl Loading {
         // The menu read its language from the prepared root alone (`set_root`) and
         // `load_resources` skips it on this path: read it again with the mods' layers, in the
         // language picked in the menu.
-<<<<<<< ours
         startup::time("handoff.language", || {
-            sunrise_client::lang::set(sunrise_client::lang::Language::load(
+            sunrise_game_data::lang::set(sunrise_game_data::lang::Language::load(
                 &[&loaded.pack.source],
-                &sunrise_client::lang::code(),
+                &sunrise_game_data::lang::code(),
             ));
         });
-=======
-        sunrise_game_data::lang::set(sunrise_game_data::lang::Language::load(
-            &[&loaded.pack.source],
-            &sunrise_game_data::lang::code(),
-        ));
->>>>>>> theirs
         let pack_error = loaded.pack_error.or_else(|| self.pack_error.take());
         // The game borrows its shared resources for the process's lifetime,
         // like the single copy an integrated server would share.
@@ -1111,87 +1030,6 @@ impl ApplicationHandler for App {
         if let App::Ready(game) = self {
             game.exiting(event_loop);
         }
-    }
-}
-
-/// Every launch reads the prepared game files (`sunrise-prepare`'s output, whose
-/// manifest is `sunrise-resources.json`): without them, say where they were
-/// looked for and how to get them, before a window or a loader starts. `get` is
-/// the page a hook sends the player to (`sunrise_hooks::engine::get_the_game`).
-#[cfg(not(target_os = "android"))]
-pub(super) fn preflight_resources(
-    root: &std::path::Path,
-    get: Option<sunrise_hooks::GetTheGame>,
-    dedicated: bool,
-) -> std::result::Result<sunrise_core::prepared_profile::Profile, String> {
-    use sunrise_core::{
-        prepared_profile::{MANIFEST, Manifest, Profile},
-        version::VERSION_ID,
-    };
-
-    if !root.join(MANIFEST).is_file() {
-        let launcher = get.filter(|_| !dedicated).map_or(String::new(), |get| {
-            format!(
-                "Sunrise is started from its launcher: download it at {} (Download). It needs \
-                 your own Minecraft: Java Edition; the launcher signs you in and prepares the \
-                 game files.\nDevelopers: ",
-                get.address
-            )
-        });
-        let shown = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
-        let profile = if dedicated {
-            Profile::Server
-        } else {
-            Profile::Full
-        };
-        return Err(format!(
-            "Sunrise's prepared game files are missing: no {MANIFEST} in {}\n\
-             {launcher}{}, or pass --resources <folder>",
-            shown.display(),
-            profile.repair(root),
-        ));
-    }
-    let manifest = Manifest::read(root).map_err(|problem| {
-        format!(
-            "Sunrise's prepared game files at {} are damaged: {problem}",
-            root.display(),
-        )
-    })?;
-    let profile = manifest.profile();
-    if profile == Profile::Server && !dedicated {
-        return Err(format!(
-            "{} contains server-only game files, not a full client preparation. Run \
-             `sunrise-prepare --prepare --server-jar PATH --output FULL_DIR` with your own \
-             client files, then pass --resources FULL_DIR.",
-            root.display(),
-        ));
-    }
-    let mut problems = manifest.version_problems(root, VERSION_ID);
-    if profile == Profile::Server {
-        problems.extend(manifest.server_inventory_problems(root));
-    }
-    // An empty JSON file left by an interrupted export fails with a generic
-    // parse error later. Name the file now, before starting a loader or a window.
-    if let Ok(entries) = std::fs::read_dir(root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension() == Some(std::ffi::OsStr::new("json"))
-                && std::fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() == 0)
-            {
-                problems.push(format!("{} is empty", entry.file_name().to_string_lossy()));
-            }
-        }
-    }
-    if problems.is_empty() {
-        Ok(profile)
-    } else {
-        Err(format!(
-            "Sunrise's prepared game files in {} are stale or damaged:\n  {}\n\
-             Prepare them again with `{}`.",
-            root.display(),
-            problems.join("\n  "),
-            profile.repair(root),
-        ))
     }
 }
 

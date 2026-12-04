@@ -1,13 +1,10 @@
 //! Startup shared by the gameplay library and its executable.
-<<<<<<< ours
 #[path = "entry/starling.rs"]
 mod starling;
-=======
 #[cfg(not(feature = "client"))]
 #[path = "crash_retention.rs"]
 mod crash_retention;
 #[cfg(feature = "client")]
->>>>>>> theirs
 #[path = "sunrise_look.rs"]
 mod sunrise_look;
 #[allow(unused_imports)]

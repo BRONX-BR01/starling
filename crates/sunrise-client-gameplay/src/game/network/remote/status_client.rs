@@ -160,13 +160,8 @@ impl crate::game::ClientGame<'_> {
         let mut skins = HashMap::new();
         {
             // PlayerInfo.createSkinLookup: only the local player's own skin
-<<<<<<< HEAD:crates/sunrise-client/src/game/network/remote/status.rs
             // may be unsigned; Ely.by's never are.
-            let mut downloads = self.skin_downloads.borrow_mut();
-=======
-            // may be unsigned.
             let mut downloads = self.client.skin_downloads.0.borrow_mut();
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/network/remote/status_client.rs
             let mut resolve = |uuid, textures: &skins::Textures| {
                 if let skins::SkinLookup::Ready(skin) = skins::lookup(
                     textures,
@@ -256,7 +251,6 @@ impl crate::game::ClientGame<'_> {
                 skins::drawable_skin(local, skins.get(&local), show_cape, |sprite| {
                     self.again_skin(sprite)
                 });
-<<<<<<< HEAD:crates/sunrise-client/src/game/network/remote/status.rs
             let (skin, cape) = (skin.to_owned(), cape.map(str::to_owned));
             // Starling: the wardrobe's cape (Android), in place of the account's.
             #[cfg(target_os = "android")]
@@ -265,12 +259,8 @@ impl crate::game::ClientGame<'_> {
             } else {
                 None
             };
-            if let Some(mob) = self.player_model.as_mut() {
-                mob.skin = Some(skin);
-=======
             if let Some(mob) = self.client.player_model.as_mut() {
-                mob.skin = Some(skin.to_owned());
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/network/remote/status_client.rs
+                mob.skin = Some(skin);
                 mob.slim = is_slim;
                 mob.cape = cape;
             }

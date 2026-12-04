@@ -405,98 +405,6 @@ fn pack_boundaries_fire_in_order_and_draw_pack_custom_depth_tests_mod_pipelines(
                 .to_owned(),
         ),
     ];
-<<<<<<< HEAD
-    let terrain_inputs = sunrise_shaders::GbuffersInputs {
-        declarations: "layout(location=0)in vec3 fixture_position;\n\
-                       layout(location=2)in uint hz_v_layer;\n\
-                       layout(location=3)in vec4 hz_v_color;\n"
-            .into(),
-        body: "hz_Vertex=vec4(fixture_position,1.0);hz_Color=vec4(1.0);hz_MultiTexCoord0=vec4(0.0);\
-               hz_MultiTexCoord1=vec4(240.0);hz_MultiTexCoord2=vec4(240.0);hz_Normal=vec3(0.0,0.0,1.0);\n"
-            .into(),
-        ..Default::default()
-    };
-    let inputs = crate::gfx::pack_atlas::game_terrain(Some(terrain_inputs), &[]);
-    const ATTRS: [wgpu::VertexAttribute; 3] =
-        wgpu::vertex_attr_array![0=>Float32x3,2=>Uint32,3=>Unorm8x4];
-    let layouts = [Some(wgpu::VertexBufferLayout {
-        array_stride: 20,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &ATTRS,
-    })];
-    let color = gpu.texture(T::Rgba8Unorm);
-    let depth = gpu.texture(T::Depth32Float);
-    gpu.clear(&color, &depth, 0.0);
-    let mut post = gpu.load(
-        files,
-        World {
-            atlas: None,
-            material_maps: None,
-            lightmap: color.clone(),
-            terrain: Some(Geometry {
-                prepass: false,
-                buffers: &layouts,
-                table: None,
-                depth_write: true,
-                atlas: None,
-                material_maps: false,
-                ids: None,
-                cull: false,
-                pages: false,
-            }),
-            block_ids: &[],
-            sprite_rects: &[],
-            celestial: None,
-            gui_size: SIZE,
-            clouds: None,
-            weather: false,
-            hand: false,
-        },
-        inputs,
-    );
-    assert!(post.has_terrain(), "pack terrain refused: {:?}", post.notes);
-
-    let opaque = u32::from(crate::mesher::OPAQUE_LAYER) | 1;
-    let corners = [[-1.0f32, -1.0], [0.0, -1.0], [0.0, 1.0], [-1.0, 1.0]];
-    let mut terrain_verts: Vec<u32> = Vec::new();
-    for c in [0, 1, 2, 0, 2, 3] {
-        let [x, y] = corners[c];
-        terrain_verts.extend([
-            x.to_bits(),
-            y.to_bits(),
-            0f32.to_bits(),
-            opaque,
-            0xFFFF_FFFFu32,
-        ]);
-    }
-    let terrain_buf = gpu
-        .device
-        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Mod stage terrain fixture"),
-            contents: bytemuck::cast_slice(&terrain_verts),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-    let atlas = gpu.device.create_texture_with_data(
-        &gpu.queue,
-        &wgpu::TextureDescriptor {
-            label: Some("Mod stage white atlas"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: T::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        },
-        wgpu::util::TextureDataOrder::LayerMajor,
-        &[255, 255, 255, 255],
-    );
-    let atlas_view = atlas.create_view(&Default::default());
-=======
     let StageFixture {
         gpu,
         color,
@@ -507,7 +415,6 @@ fn pack_boundaries_fire_in_order_and_draw_pack_custom_depth_tests_mod_pipelines(
         screen,
         read,
     } = stage_fixture(files);
->>>>>>> sunrise/main
 
     let id = Identifier::parse("test:pack_custom").unwrap();
     let shader = Identifier::parse("test:core/pack_custom").unwrap();
@@ -735,98 +642,6 @@ fn pack_composite_inverts_mod_glsl_quad_drawn_once_after_opaque_blocks() {
                 .to_owned(),
         ),
     ];
-<<<<<<< HEAD
-    let terrain_inputs = sunrise_shaders::GbuffersInputs {
-        declarations: "layout(location=0)in vec3 fixture_position;\n\
-                       layout(location=2)in uint hz_v_layer;\n\
-                       layout(location=3)in vec4 hz_v_color;\n"
-            .into(),
-        body: "hz_Vertex=vec4(fixture_position,1.0);hz_Color=vec4(1.0);hz_MultiTexCoord0=vec4(0.0);\
-               hz_MultiTexCoord1=vec4(240.0);hz_MultiTexCoord2=vec4(240.0);hz_Normal=vec3(0.0,0.0,1.0);\n"
-            .into(),
-        ..Default::default()
-    };
-    let inputs = crate::gfx::pack_atlas::game_terrain(Some(terrain_inputs), &[]);
-    const ATTRS: [wgpu::VertexAttribute; 3] =
-        wgpu::vertex_attr_array![0=>Float32x3,2=>Uint32,3=>Unorm8x4];
-    let layouts = [Some(wgpu::VertexBufferLayout {
-        array_stride: 20,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &ATTRS,
-    })];
-    let color = gpu.texture(T::Rgba8Unorm);
-    let depth = gpu.texture(T::Depth32Float);
-    gpu.clear(&color, &depth, 0.0);
-    let mut post = gpu.load(
-        files,
-        World {
-            atlas: None,
-            material_maps: None,
-            lightmap: color.clone(),
-            terrain: Some(Geometry {
-                prepass: false,
-                buffers: &layouts,
-                table: None,
-                depth_write: true,
-                atlas: None,
-                material_maps: false,
-                ids: None,
-                cull: false,
-                pages: false,
-            }),
-            block_ids: &[],
-            sprite_rects: &[],
-            celestial: None,
-            gui_size: SIZE,
-            clouds: None,
-            weather: false,
-            hand: false,
-        },
-        inputs,
-    );
-    assert!(post.has_terrain(), "pack terrain refused: {:?}", post.notes);
-
-    let opaque = u32::from(crate::mesher::OPAQUE_LAYER) | 1;
-    let corners = [[-1.0f32, -1.0], [0.0, -1.0], [0.0, 1.0], [-1.0, 1.0]];
-    let mut terrain_verts: Vec<u32> = Vec::new();
-    for c in [0, 1, 2, 0, 2, 3] {
-        let [x, y] = corners[c];
-        terrain_verts.extend([
-            x.to_bits(),
-            y.to_bits(),
-            0f32.to_bits(),
-            opaque,
-            0xFFFF_FFFFu32,
-        ]);
-    }
-    let terrain_buf = gpu
-        .device
-        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Mod composite test terrain"),
-            contents: bytemuck::cast_slice(&terrain_verts),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-    let atlas = gpu.device.create_texture_with_data(
-        &gpu.queue,
-        &wgpu::TextureDescriptor {
-            label: Some("Mod composite white atlas"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: T::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        },
-        wgpu::util::TextureDataOrder::LayerMajor,
-        &[255, 255, 255, 255],
-    );
-    let atlas_view = atlas.create_view(&Default::default());
-=======
     let StageFixture {
         gpu,
         color,
@@ -837,7 +652,6 @@ fn pack_composite_inverts_mod_glsl_quad_drawn_once_after_opaque_blocks() {
         screen,
         read,
     } = stage_fixture(files);
->>>>>>> sunrise/main
 
     // Additive red (100, 0, 0) quad: drawn once over black gives (100, 0, 0), inverted by
     // composite to (155, 255, 255); drawn twice would give (200, 0, 0) -> (55, 255, 255).

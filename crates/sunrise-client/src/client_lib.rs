@@ -33,34 +33,15 @@ mod test_resources_tests;
 pub use sunrise_client_render::moving_colliders;
 pub use sunrise_client_render::{
     assets, atlas_sources, audio, auth, autotune, ban_notice, bidi, biome, block_edit,
-<<<<<<< ours
-    block_entities, block_entity_anim, block_entity_render, block_sprites, block_states, bluemap,
-    border_render, breaking, brewing, camera, chat, chunk, chunk_map, cit, cit_armor, cit_assets,
-    cit_glint, client_resources, clouds, collisions, columns, command_block, containers,
-    controller_ui, crash, custom_sky, datapack, dynamic_light, dynamic_resolution, effects, elyby,
-    environment, extras, fast_hash, fluid_models, fluid_render, fog, font, gfx, gpu_drivers,
-    graphics, graphics_style, graphics_ui, hdr_calibration, hud, hud_kit, hud_layout, hud_overlays,
-=======
     block_entities, block_entity_anim, block_entity_render, block_entity_ticks, block_sprites,
     block_states, bluemap, border_render, breaking, brewing, camera, chat, chat_options, chunk,
     chunk_map, cit, cit_armor, cit_assets, cit_glint, client_resources, clouds, collisions,
     columns, command_block, containers, crash, custom_lightmap, custom_sky, datapack, dynamic_light,
     dynamic_resolution, effects, environment, extras, fast_hash, fluid_models, fluid_render, fog,
-    font, gfx, graphics, graphics_style, graphics_ui, hdr_calibration, hud, hud_kit, hud_layout, hud_overlays,
->>>>>>> theirs
+    font, gfx, graphics, graphics_style, graphics_ui, hdr_calibration, hud, hud_kit, hud_layout, hud_overlays, elyby, gpu_drivers,
     inventory_effects, java_text, jigsaw_block, json_folder, level_loading, light, lod, logging,
     mark_sprite, menu_blur, menu_style, mesher, mipmap, mod_chunk_tickets, mod_hooks, mod_list,
     mod_pipelines, model_library, models, mods_screen, monitor, multiline_edit, native_emissive,
-<<<<<<< ours
-    offline_name, options_file, options_fixes, options_ui, overlay, own_buttons, own_skin,
-    pack_browser, pack_formats, pack_hooks, pack_palette, pack_screen, packs, pad_cursor,
-    pad_glyph, par, particles, poi_sections, polytone_creative_tabs, polytone_post, post_chain,
-    potent_sulfur, preedit, providers, pvp, pvp_hud, random_source, resource_source, screen_draw,
-    screen_effects, sculk, section_mask, server_terrain, settings, shader_options,
-    shader_pack_list, signs, skins, social, sound_engine, sound_events, sound_preview, spans,
-    sprites, streaming, structure_block, system_stats, tab_list, terrain_model, test_block,
-    test_instance_block, testgen, trims, ui, vault, weather, widgets, world, worldborder, zip,
-=======
     options_file, options_fixes, options_ui, overlay, pack_formats, pack_hooks, pack_image,
     pack_palette, pack_screen, packs, par, particle_options, particles, poi_sections,
     polytone_creative_tabs, polytone_post, post_chain, potent_sulfur, preedit, providers,
@@ -68,14 +49,14 @@ pub use sunrise_client_render::{
     server_terrain, settings, shader_options, shader_pack_list, shulker_box, signs, skins, social,
     sound_engine, sound_events, sound_preview, spans, sprites, streaming, structure_block,
     tab_list, terrain_model, test_block, test_instance_block, testgen, trims, ui, vault, weather,
-    widgets, world, worldborder, zip,
->>>>>>> theirs
+    widgets, world, worldborder, zip, offline_name, own_buttons, own_skin,
+    system_stats,
 };
-<<<<<<< ours
-pub mod attack_strength;
-pub mod attribute_updates;
-pub mod auto_jump;
-pub mod banner;
+pub use sunrise_sim::attack_strength;
+pub use sunrise_sim::attribute_updates;
+pub use sunrise_sim::auto_jump;
+pub use sunrise_sim::banner;
+pub use sunrise_sim::beehive;
 pub mod bedrock_touch;
 pub use sunrise_client_render::{android_controls, android_display, keypad};
 pub mod android_control_assets;
@@ -83,14 +64,6 @@ pub mod android_control_keyboard;
 pub mod android_control_text;
 pub mod android_control_theme;
 pub mod android_control_ui;
-pub mod beehive;
-=======
-pub use sunrise_sim::attack_strength;
-pub use sunrise_sim::attribute_updates;
-pub use sunrise_sim::auto_jump;
-pub use sunrise_sim::banner;
-pub use sunrise_sim::beehive;
->>>>>>> theirs
 pub mod benchmark;
 pub use sunrise_sim::block_entity_item;
 pub use sunrise_sim::block_pattern;
@@ -110,18 +83,12 @@ pub use sunrise_sim::content_identity;
 pub use sunrise_sim::control;
 pub use sunrise_sim::crafting;
 pub mod creative;
-<<<<<<< ours
-pub mod cushion;
-pub mod custom_armor;
-pub mod data_cmd;
-pub mod datapack_net;
-=======
 pub use sunrise_sim::cushion;
 pub use sunrise_sim::custom_registry_net;
 pub use sunrise_sim::data_cmd;
 pub use sunrise_sim::data_map_net;
 pub use sunrise_sim::datapack_net;
->>>>>>> theirs
+pub mod custom_armor;
 pub mod debug_chart;
 pub mod debug_entries;
 pub mod debug_keys;
@@ -151,17 +118,10 @@ pub mod game_rules_screen;
 pub mod gizmos;
 pub use sunrise_sim::gossip;
 pub mod gui_layers;
-<<<<<<< ours
-pub mod health;
-pub mod hotbar;
-pub mod hunger;
-pub mod import;
-pub mod inv_sort;
-=======
 pub use sunrise_sim::health;
 pub use sunrise_sim::hotbar;
 pub use sunrise_sim::hunger;
->>>>>>> theirs
+pub mod import;
 pub mod item_activation;
 pub use sunrise_sim::item_attributes;
 pub use sunrise_sim::item_models;
@@ -194,45 +154,20 @@ pub use sunrise_sim::modgen;
 pub use sunrise_sim::motion;
 pub mod multiplayer;
 pub mod music;
-<<<<<<< ours
-pub mod native_client_hooks;
-pub mod native_data;
-pub mod native_stack_hooks;
-pub mod neoforge_mob_maps;
-=======
 pub use sunrise_sim::native_client_hooks;
 pub use sunrise_sim::native_stack_hooks;
 pub use sunrise_sim::neoforge_mob_maps;
->>>>>>> theirs
+pub mod native_data;
 pub mod net;
 pub use sunrise_sim::nether_portal;
 pub mod no_resources;
-<<<<<<< ours
-pub mod old_world;
-pub mod osk;
-pub mod patrol;
-pub mod perf_net;
-pub mod pick_item;
-pub mod platform;
-=======
-pub use sunrise_sim::offline_name;
 pub use sunrise_sim::old_world;
 pub use sunrise_sim::patrol;
 pub use sunrise_sim::perf_net;
 pub use sunrise_sim::perf_types;
 pub use sunrise_sim::pick_item;
->>>>>>> theirs
+pub mod platform;
 pub mod player_sync;
-<<<<<<< ours
-pub mod portal_sections;
-pub mod pose;
-pub mod pregen;
-pub mod preparer;
-pub mod projectiles;
-pub mod raid;
-pub mod random_tick_sections;
-pub mod raw_payloads;
-=======
 pub use sunrise_sim::portal_sections;
 pub use sunrise_sim::pose;
 pub use sunrise_sim::pregen;
@@ -240,7 +175,7 @@ pub use sunrise_sim::projectiles;
 pub use sunrise_sim::raid;
 pub use sunrise_sim::random_tick_sections;
 pub use sunrise_sim::raw_payloads;
->>>>>>> theirs
+pub mod preparer;
 pub mod realms;
 pub use sunrise_sim::recipe_book;
 pub mod recipe_book_screen;
@@ -269,22 +204,13 @@ pub mod spear;
 pub use sunrise_sim::spear_sim;
 pub mod spectator_menu;
 pub mod splashes;
-<<<<<<< ours
-pub mod sprint;
-pub mod stand_up;
-pub mod stations;
-pub mod stats_overlay;
-pub mod stick_memory;
-pub mod stopwatches;
-pub mod structure_blocks;
-pub mod studio;
-=======
 pub use sunrise_sim::sprint;
 pub use sunrise_sim::stand_up;
 pub use sunrise_sim::stations;
 pub use sunrise_sim::stopwatches;
 pub use sunrise_sim::structure_blocks;
->>>>>>> theirs
+pub mod stats_overlay;
+pub mod stick_memory;
 pub mod telemetry;
 pub mod text_display;
 pub use sunrise_sim::text_display_data;

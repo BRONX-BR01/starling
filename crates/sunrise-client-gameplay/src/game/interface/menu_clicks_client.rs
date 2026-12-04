@@ -23,36 +23,7 @@ impl crate::game::ClientGame<'_> {
             &dyn Fn(usize) -> Option<usize>,
         ) -> Option<bool>,
     ) -> bool {
-<<<<<<< HEAD:crates/sunrise-client/src/game/interface/menu_clicks.rs
-        if let Some(slot) = slot {
-            self.bedrock_for_slot(slot);
-        }
-        if let Some(slot) = slot
-            && slot >= Creative::DISPLAY
-            && self.creative_tab_open()
-        {
-            self.creative_display_click(slot, button, input);
-            return true;
-        }
-        if self.screen == Screen::Creative
-            && input == sunrise_client::menu::Input::Throw
-            && !self.drop_spam_throttler.is_under_threshold()
-        {
-            return true;
-        }
-        if let Some(slot) = slot
-            && input == sunrise_client::menu::Input::Throw
-            && self.carried.is_some()
-            && self.remote.is_some()
-            && ((slot < 9 && self.creative_tab_open()) || self.creative_inventory_open())
-        {
-            self.creative_throw_carrying(slot, button);
-            return true;
-        }
-        self.menu_ops(&[(slot, button, input)])
-=======
         self.menu_session_with_game(|_, menu, env, to_menu| run(menu, env, to_menu))
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/interface/menu_clicks_client.rs
     }
     /// A sound a menu click made the player play (a bundle's insert or
     /// remove): `Entity.playSound` at the player.
@@ -223,6 +194,9 @@ impl crate::game::ClientGame<'_> {
         button: i32,
         input: sunrise_sim::menu::Input,
     ) -> bool {
+        if let Some(slot) = slot {
+            self.bedrock_for_slot(slot);
+        }
         if let Some(slot) = slot
             && slot >= Creative::DISPLAY
             && self.creative_tab_open()
@@ -332,7 +306,7 @@ impl crate::game::ClientGame<'_> {
             .0
             .as_ref()
             .map(|r| [r.config.width, r.config.height])?;
-        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
+        let batch = self.interface_batch(size);
         self.slot_at(&batch, self.client.cursor.0, self.client.cursor.1)
     }
     /// Several clicks on one menu instance (a quick craft drag is three).
@@ -358,15 +332,11 @@ impl crate::game::ClientGame<'_> {
             return done;
         }
         let ops = ops.to_vec();
-<<<<<<< HEAD:crates/sunrise-client/src/game/interface/menu_clicks.rs
         // CreativeModeInventoryScreen.slotClicked clicks the player's InventoryMenu itself, its
         // result slot too; other screens take a crafting result their own way (`click_inventory`).
-        let menu_result = self.screen == Screen::Creative;
-        let creative_remote = self.remote.is_some() && self.screen == Screen::Creative;
-=======
+        let menu_result = self.client.screen == Screen::Creative;
         let creative_remote =
             self.client.remote.is_some() && self.client.screen == Screen::Creative;
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/interface/menu_clicks_client.rs
         let done = self.menu_session_with_game(move |game, menu, env, to_menu| {
             let mut clicks = Vec::new();
             for &(slot, button, input) in &ops {
@@ -972,324 +942,7 @@ impl crate::game::ClientGame<'_> {
         menu.track_results(false);
         Ok(())
     }
-<<<<<<< HEAD:crates/sunrise-client/src/game/interface/menu_clicks.rs
-    /// Like `menu_session_with_game` for a server's open anvil menu, releasing `Env` between
-    /// steps so `run` can dispatch live `anvil_update` hooks at every `AnvilMenu.createResult`
-    /// without re-running `station_changed` once at the end.
-    pub(in crate::game) fn anvil_menu_session(
-        &mut self,
-        run: impl FnOnce(
-            &mut Self,
-            &mut sunrise_client::menu::Menu,
-            &dyn Fn(usize) -> Option<usize>,
-        ) -> Option<bool>,
-    ) -> bool {
-        use sunrise_client::menu::{Env, Kind, Menu};
-        if !self
-            .station
-            .as_ref()
-            .is_some_and(|s| s.kind == stations::Kind::Anvil)
-            || self.remote.is_none()
-        {
-            return false;
-        }
-        let mut game_of: Vec<Option<usize>> = vec![
-            Some(stations::INPUT),
-            Some(stations::INPUT + 1),
-            Some(stations::RESULT),
-        ];
-        game_of.extend((9..36).chain(0..9).map(Some));
-        let to_menu = |g: usize| game_of.iter().position(|x| *x == Some(g));
-        let mut menu = Menu::new(Kind::Anvil);
-        if self.remote.is_some() {
-            menu.set_drop_spam_throttler(self.drop_spam_throttler);
-        }
-        // Prediction must dispatch the result update between the two input writes in onTake.
-        menu.anvil_hook = true;
-        menu.set_registry_id(self.remote_menu_type());
-        let before: Vec<Option<ItemStack>> = game_of
-            .iter()
-            .map(|g| g.and_then(|g| self.slot_mut(g).clone()))
-            .collect();
-        menu.creative = self.creative;
-        menu.on_client = true;
-        menu.selected = self.selected;
-        menu.levels = self.experience.level;
-        menu.anvil.name = self.station.as_ref().and_then(|s| s.anvil_sent.clone());
-        {
-            let env = Env {
-                enchantments: self.item_enchantments(),
-                ..self.menu_env()
-            };
-            for (i, stack) in before.iter().enumerate() {
-                menu.set_slot(&env, i, stack.clone());
-            }
-            for (i, stack) in self.armor.iter().enumerate() {
-                menu.set_player_item(39 - i, stack.clone());
-            }
-            menu.set_player_item(40, self.offhand.clone());
-            menu.settle(&env);
-        }
-        if let Some(s) = self.station.as_ref() {
-            menu.data[0] = s.anvil.cost;
-            menu.anvil.repair_count = s.anvil.repair_item_count_cost;
-            menu.anvil.only_renaming = s.anvil.only_renaming;
-        }
-        menu.carried = self.carried.clone();
-        menu.drops.clear();
-        // The AnvilScreen listens while the click is predicted (its slotChanged).
-        menu.anvil.seen_input = before[0].clone();
-        menu.anvil.screen = true;
-        // Clear any createResult flag raised while populating the scratch menu.
-        let _ = menu.anvil_created();
-        match run(self, &mut menu, &to_menu) {
-            None => return false,
-            Some(false) => return true,
-            Some(true) => {}
-        }
-        let _ = self.deliver_client_anvil_update(&mut menu);
-        let after: Vec<Option<ItemStack>> = (0..menu.slot_count())
-            .map(|i| menu.slot(i).cloned())
-            .collect();
-        let carried = menu.carried.take();
-        for sound in std::mem::take(&mut menu.player_sounds) {
-            self.player_menu_sound(sound);
-        }
-        for (_, stack, _) in std::mem::take(&mut menu.item_crafted) {
-            self.tutorial_get_item(Some(&stack));
-        }
-        for (i, stack) in after.into_iter().enumerate() {
-            if let Some(g) = game_of[i] {
-                *self.slot_mut(g) = stack;
-            }
-        }
-        self.carried = carried;
-        self.offhand = menu.player_item(40).cloned();
-        // The names AnvilScreen.onNameChanged sent while the click ran go out before it.
-        for name in std::mem::take(&mut menu.anvil.renamed) {
-            if let Some(s) = self.station.as_mut() {
-                s.anvil_sent = Some(name.clone());
-            }
-            self.send(sunrise_protocol::packets::play::Serverbound::RenameItem(
-                sunrise_protocol::packets::play::RenameItem { name },
-            ));
-        }
-        self.anvil_session_end(&menu);
-        self.apply_equipment();
-        true
-    }
-    /// `CrafterBlockEntity.setSlotState`: the menu's slot states land on the
-    /// block entity, whose `setChanged` marks the chunk for saving.
-    pub(super) fn apply_crafter_slot_states(&mut self, menu: &sunrise_client::menu::Menu) {
-        let Some(key) = self.container else {
-            return;
-        };
-        let Some(BlockEntity::Crafter(c)) = self.world.block_entities.get_mut(&key) else {
-            return;
-        };
-        let mut changed = false;
-        for (i, d) in c.disabled.iter_mut().enumerate() {
-            let disabled = menu.data[i] == 1;
-            changed |= *d != disabled;
-            *d = disabled;
-        }
-        if changed {
-            self.container_changed(key);
-        }
-    }
-    pub(super) fn click_inventory(&mut self, right: bool) -> bool {
-        if self.mod_browser_press(right) || self.mount_click(right) {
-            return true;
-        }
-        if self.recipe_book_click(right) {
-            return true;
-        }
-        if self.station_click(right) {
-            return true;
-        }
-        if self.remote.is_some() {
-            return self.remote_click(right);
-        }
-        let Some(size) = self
-            .renderer
-            .as_ref()
-            .map(|r| [r.config.width, r.config.height])
-        else {
-            return false;
-        };
-        let batch = self.interface_batch(size);
-        let Some(slot) = self.slot_at(&batch, self.cursor.0, self.cursor.1) else {
-            return false;
-        };
-        let held_shift = self.has_shift_down();
-        if self.crafter_click(slot, held_shift, right) {
-            return true;
-        }
-        if held_shift && self.container.is_some() && self.container_quick_move(slot) {
-            if let Some(key) = self.container {
-                self.world.modified.insert((key.0 >> 4, key.2 >> 4));
-            }
-            return true;
-        }
-        if let Some(c) = &self.carried
-            && self.refuses(slot, c)
-        {
-            return true;
-        }
-        let max = |items: &Items, s: &ItemStack| items.get(&s.item).map_or(64, |i| i.max_stack);
-        let shift = held_shift;
-        if slot >= 300
-            && let Some(key) = self.container
-        {
-            self.world.modified.insert((key.0 >> 4, key.2 >> 4));
-        }
-        let is_furnace = matches!(self.container_kind(), Some(BlockEntity::Furnace(_)));
-        if is_furnace && slot == 302 {
-            // FurnaceResultSlot: take only.
-            let Some(result) = self.slot_mut(302).take() else {
-                return true;
-            };
-            match &mut self.carried {
-                None => self.carried = Some(result),
-                Some(c)
-                    if c.item == result.item
-                        && c.count + result.count <= max(world_items!(self), c) =>
-                {
-                    c.count += result.count
-                }
-                _ => *self.slot_mut(302) = Some(result),
-            }
-            return true;
-        }
-        // Changing the input restarts cooking (AbstractFurnaceBlockEntity.setItem).
-        let furnace_input = (is_furnace && slot == 300).then(|| self.slot_mut(300).clone());
-        if slot == 200 {
-            // ResultSlot: take the crafted stack and consume one of each ingredient.
-            let mut crafted = 0;
-            while let Some((recipe, result)) = self.craft_recipe() {
-                let made = (result.item.clone(), result.count);
-                let taken = result.clone();
-                let cells = self.craft_size * self.craft_size;
-                let ingredients = self.craft_grid[..cells].to_vec();
-                if shift {
-                    if self.add_stack_to_inventory(result).is_some() {
-                        break;
-                    }
-                } else {
-                    match &mut self.carried {
-                        None => self.carried = Some(result),
-                        Some(c)
-                            if c.item == result.item
-                                && c.count + result.count <= max(world_items!(self), c) =>
-                        {
-                            c.count += result.count
-                        }
-                        _ => return true,
-                    }
-                }
-                let remainders = self.craft_grid_remainders(&recipe);
-                for cell in self.craft_grid.iter_mut() {
-                    if let Some(s) = cell {
-                        s.count -= 1;
-                        if s.count == 0 {
-                            *cell = None;
-                        }
-                    }
-                }
-                for (i, rest) in remainders.into_iter().enumerate() {
-                    let Some(rest) = rest else { continue };
-                    match &mut self.craft_grid[i] {
-                        cell @ None => *cell = Some(rest),
-                        Some(c) if c.same_item_same_components(&rest) => c.count += rest.count,
-                        _ => self.give_or_drop(rest),
-                    }
-                }
-                crafted += 1;
-                // `ResultSlot.onTake` (native_item_crafted): recipe, stack taken, grid before.
-                let player = self.native_acting_id();
-                let id = sunrise_client::crafting::qualified(&recipe);
-                self.native_item_crafted(player, &id, &taken, &ingredients);
-                self.tutorial_get_item(Some(&taken));
-                self.award_stat("crafted", &made.0, made.1 as i32);
-                self.award_crafted(&[(id, ingredients)]);
-                if !shift || crafted >= 64 {
-                    break;
-                }
-            }
-            return true;
-        }
-        if shift
-            && (slot < 36 || (500..504).contains(&slot) || (100..109).contains(&slot))
-            && self.inventory_quick_move(slot)
-        {
-            return true;
-        }
-        if (500..504).contains(&slot) {
-            let wanted = ["head", "chest", "legs", "feet"][slot - 500];
-            let fits = self.carried.as_ref().is_none_or(|c| {
-                self.res
-                    .items()
-                    .get(&c.item)
-                    .and_then(|i| i.equip_slot.as_deref())
-                    == Some(wanted)
-            });
-            if !fits {
-                return true;
-            }
-            std::mem::swap(&mut self.carried, &mut self.armor[slot - 500]);
-            self.apply_equipment();
-            return true;
-        }
-        let carried = self.carried.take();
-        let current = self.slot_mut(slot).take();
-        let items = self.items();
-        let (new_slot, new_carried) = match (carried, current) {
-            (None, Some(mut s)) if right => {
-                let half = s.count.div_ceil(2);
-                s.count -= half;
-                let taken = ItemStack {
-                    count: half,
-                    ..s.clone()
-                };
-                ((s.count > 0).then_some(s), Some(taken))
-            }
-            (None, s) => (None, s),
-            (Some(mut c), None) if right => {
-                let one = ItemStack {
-                    count: 1,
-                    ..c.clone()
-                };
-                c.count -= 1;
-                (Some(one), (c.count > 0).then_some(c))
-            }
-            (Some(c), None) => (Some(c), None),
-            (Some(mut c), Some(mut s)) if c.same_item_same_components(&s) => {
-                let room = max(items, &s).saturating_sub(s.count);
-                let moved = if right {
-                    1.min(room).min(c.count)
-                } else {
-                    room.min(c.count)
-                };
-                s.count += moved;
-                c.count -= moved;
-                (Some(s), (c.count > 0).then_some(c))
-            }
-            (Some(c), Some(s)) => (Some(c), Some(s)),
-        };
-        self.carried = new_carried;
-        *self.slot_mut(slot) = new_slot;
-        if let Some(before) = furnace_input
-            && let Some(BlockEntity::Furnace(f)) = self
-                .container
-                .and_then(|k| self.world.block_entities.get_mut(&k))
-        {
-            f.input_clicked(&self.loop_context, world_recipes!(self), before);
-        }
-        true
-    }
-=======
 }
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/interface/menu_clicks_client.rs
 
 use sunrise_gameplay_common::game::api_values_common::ApiValuesCommonGameExt1 as _;
 

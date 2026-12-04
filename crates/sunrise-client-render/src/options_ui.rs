@@ -3,13 +3,10 @@
 //! Language and Resource Packs, laid out like vanilla's HeaderAndFooter /
 //! OptionsList screens and drawn with the shared widgets.
 mod draw;
-<<<<<<< ours
+mod input_resolver;
 mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
-=======
-mod input_resolver;
->>>>>>> theirs
 mod pack_drop;
 pub(crate) use input_resolver::tab_step_grouped;
 
@@ -384,36 +381,6 @@ impl Opt {
             Opt::HighContrastBlockOutlines => "options.accessibility.high_contrast_block_outline",
             Opt::ForceUnicode => "options.forceUnicodeFont",
             Opt::JapaneseGlyphs => "options.japaneseGlyphVariants",
-<<<<<<< ours
-            // Sunrise's own options: vanilla has no keys for them, so they read
-            // the namespace the client bundles (assets/sunrise/lang).
-            Opt::PadEnabled => "sunrise.options.controller",
-            Opt::PadVibration => "sunrise.options.vibration",
-            Opt::PadPlayInBackground => "sunrise.options.play_in_background",
-            Opt::PadAdaptiveTriggers => "sunrise.options.adaptive_triggers",
-            Opt::PadLightbar => "sunrise.options.lightbar",
-            Opt::PadLookSensitivity => "sunrise.options.look_sensitivity",
-            Opt::PadPointerSpeed => "sunrise.options.pointer_speed",
-            Opt::PadScrollSpeed => "sunrise.options.scroll_speed",
-            Opt::PadRepeatDelay => "sunrise.options.repeat_delay",
-            Opt::PadRepeatInterval => "sunrise.options.repeat_interval",
-            Opt::PadInvertX => "sunrise.options.invert_x",
-            Opt::PadInvertY => "sunrise.options.invert_y",
-            Opt::PadCraftOnServers => "sunrise.options.craft_on_servers",
-            Opt::PadToggleSneak => "sunrise.options.sneak_button",
-            Opt::PadServerStick => "sunrise.options.server_stick",
-            Opt::PadStickPrompt => "sunrise.options.stick_prompt",
-            Opt::PadMoveDeadzone => "sunrise.options.move_deadzone",
-            Opt::PadLookDeadzone => "sunrise.options.look_deadzone",
-            Opt::PadTriggerThreshold => "sunrise.options.trigger_threshold",
-            Opt::PadGlyphs => "sunrise.options.button_glyphs",
-            Opt::PadNintendoButtons => "sunrise.options.nintendo_buttons",
-            Opt::PadKeyboard => "sunrise.options.on_screen_keyboard",
-            Opt::PadGameplayGuide => "sunrise.options.gameplay_guide",
-            Opt::PadRadialMode => "sunrise.options.radial_mode",
-            Opt::PadRadialStick => "sunrise.options.radial_stick",
-=======
->>>>>>> theirs
             Opt::ModelPart(i) => [
                 "options.modelPart.cape",
                 "options.modelPart.jacket",
@@ -1068,50 +1035,6 @@ impl Opt {
             ][s.file.int("musicFrequency").clamp(0, 2) as usize]),
             Opt::ForceUnicode => on_off(s.force_unicode),
             Opt::JapaneseGlyphs => on_off(s.japanese_glyphs),
-<<<<<<< ours
-            Opt::PadEnabled => on_off(s.controller.enabled),
-            Opt::PadVibration => on_off(s.controller.vibration),
-            Opt::PadPlayInBackground => on_off(s.controller.play_in_background),
-            Opt::PadAdaptiveTriggers => on_off(s.controller.adaptive_triggers),
-            Opt::PadGameplayGuide => tr(match s.controller.guide_detail {
-                gamepad::GuideDetail::Full => "sunrise.options.gameplay_guide.full",
-                gamepad::GuideDetail::Basic => "sunrise.options.gameplay_guide.basic",
-                gamepad::GuideDetail::Off => "sunrise.options.gameplay_guide.off",
-            }),
-            Opt::PadInvertX => on_off(s.controller.invert_x),
-            Opt::PadInvertY => on_off(s.controller.invert_y),
-            Opt::PadServerStick => tr(&s.controller.server_stick.lang_key()),
-            Opt::PadStickPrompt => on_off(s.controller.stick_prompt),
-            Opt::PadCraftOnServers => on_off(s.controller.craft_on_servers),
-            Opt::PadToggleSneak => tr(if s.controller.toggle_sneak {
-                "options.key.toggle"
-            } else {
-                "options.key.hold"
-            }),
-            Opt::PadLightbar => tr(match s.controller.lightbar {
-                gamepad::Lightbar::Health => "sunrise.options.lightbar.health",
-                gamepad::Lightbar::Dimension => "sunrise.options.lightbar.dimension",
-                gamepad::Lightbar::Off => "options.off",
-            }),
-            Opt::PadGlyphs => tr(match s.controller.glyphs {
-                GlyphStyle::Auto => "sunrise.options.glyphs.auto",
-                GlyphStyle::Xbox => "sunrise.options.glyphs.xbox",
-                GlyphStyle::PlayStation => "sunrise.options.glyphs.playstation",
-                GlyphStyle::Nintendo => "sunrise.options.glyphs.nintendo",
-            }),
-            Opt::PadNintendoButtons => tr(if s.controller.nintendo_letters {
-                "sunrise.options.nintendo_buttons.letter"
-            } else {
-                "sunrise.options.nintendo_buttons.position"
-            }),
-            Opt::PadKeyboard => tr(match s.controller.keyboard {
-                gamepad::TextKeyboard::Auto => "sunrise.options.keyboard.auto",
-                gamepad::TextKeyboard::Sunrise => "sunrise.options.keyboard.sunrise",
-                gamepad::TextKeyboard::Steam => "sunrise.options.keyboard.steam",
-            }),
-            Opt::PadRadialMode | Opt::PadRadialStick => self.radial_text(s),
-=======
->>>>>>> theirs
             Opt::Page(page, row) => pages::slider_text(page, row),
             _ => Text::empty(),
         }
@@ -1472,60 +1395,6 @@ impl Opt {
             }
             Opt::ForceUnicode => s.force_unicode = !s.force_unicode,
             Opt::JapaneseGlyphs => s.japanese_glyphs = !s.japanese_glyphs,
-<<<<<<< ours
-            Opt::PadEnabled => s.controller.enabled = !s.controller.enabled,
-            Opt::PadVibration => s.controller.vibration = !s.controller.vibration,
-            Opt::PadPlayInBackground => {
-                s.controller.play_in_background = !s.controller.play_in_background
-            }
-            Opt::PadAdaptiveTriggers => {
-                s.controller.adaptive_triggers = !s.controller.adaptive_triggers
-            }
-            Opt::PadInvertX => s.controller.invert_x = !s.controller.invert_x,
-            Opt::PadInvertY => s.controller.invert_y = !s.controller.invert_y,
-            Opt::PadCraftOnServers => {
-                s.controller.craft_on_servers = !s.controller.craft_on_servers
-            }
-            Opt::PadToggleSneak => s.controller.toggle_sneak = !s.controller.toggle_sneak,
-            Opt::PadServerStick => s.controller.server_stick = s.controller.server_stick.next(),
-            Opt::PadStickPrompt => s.controller.stick_prompt = !s.controller.stick_prompt,
-            Opt::PadNintendoButtons => {
-                s.controller.nintendo_letters = !s.controller.nintendo_letters
-            }
-            Opt::PadLightbar => {
-                let all = gamepad::Lightbar::ALL;
-                let i = all
-                    .iter()
-                    .position(|l| *l == s.controller.lightbar)
-                    .unwrap_or(0) as u8;
-                s.controller.lightbar = all[usize::from(next(i, 3))];
-            }
-            Opt::PadGlyphs => {
-                let i = GlyphStyle::ALL
-                    .iter()
-                    .position(|g| *g == s.controller.glyphs)
-                    .unwrap_or(0) as u8;
-                s.controller.glyphs = GlyphStyle::ALL[usize::from(next(i, 4))];
-            }
-            Opt::PadGameplayGuide => {
-                let all = gamepad::GuideDetail::ALL;
-                let i = all
-                    .iter()
-                    .position(|d| *d == s.controller.guide_detail)
-                    .unwrap_or(0) as u8;
-                s.controller.guide_detail = all[usize::from(next(i, 3))];
-            }
-            Opt::PadKeyboard => {
-                let all = gamepad::TextKeyboard::ALL;
-                let i = all
-                    .iter()
-                    .position(|k| *k == s.controller.keyboard)
-                    .unwrap_or(0) as u8;
-                s.controller.keyboard = all[usize::from(next(i, 3))];
-            }
-            Opt::PadRadialMode | Opt::PadRadialStick => self.radial_step(s, back),
-=======
->>>>>>> theirs
             _ => {}
         }
         if self.affects_preset() {
@@ -1833,23 +1702,12 @@ pub enum Page {
     GraphicsHdr,
     /// HDR calibration, full screen (`calibration`).
     HdrCalibration,
-<<<<<<< ours
     /// Starling's performance calibration, from the graphics screen's Calibrate...: what it
     /// found, and its buttons (`calibrate`, set by game/starling/perf_lab.rs).
     PerfCalibration,
     /// Custom GPU drivers (Android arm64, `gpu_drivers`, #470): the system's or one installed,
     /// from the graphics screen's GPU Drivers...; the pick loads at the next start.
     GpuDrivers,
-    /// Sunrise's controller settings and button binds.
-    Controller,
-    PadBinds,
-    /// The radial menu's pages (`radial_editor`), on the settings shell, and a page's name.
-    ControllerRadial,
-    ControllerRadialName,
-    /// The list of every action for one of its slots.
-    ControllerRadialPick,
-=======
->>>>>>> theirs
     /// Sunrise Settings at its Gameplay page (the extras, `extras_ui`).
     Extras,
     /// CreditsAndAttributionScreen.
@@ -2338,11 +2196,6 @@ pub struct OptionsUi {
     /// The list's rows as last laid out: each row's top and bottom (GUI
     /// pixels), for the narration's row under the mouse.
     row_bands: Vec<[f32; 2]>,
-<<<<<<< ours
-    /// The Shader Packs page's chosen pack's profiles ("" first: its defaults).
-    /// The PvP & HUD items that take a whole row (`wide_extras`), measured
-    /// when the page is drawn.
-    wide_extras: Vec<crate::extras::Item>,
     /// Whether Options opens Skin Customization: the game's options do; the menus before the
     /// game, which can't put a skin on, keep vanilla's greyed button.
     pub skin_page: bool,
@@ -2367,8 +2220,6 @@ pub struct OptionsUi {
     /// game's options on a phone (`offer_catalog`). The menus before the game can't show it.
     catalog_buttons: bool,
     skin: SkinPage,
-=======
->>>>>>> theirs
     /// The page layout's revision: every change to an input the layout reads
     /// (the page, the scroll, the search text, a setting's shown value) bumps
     /// it, so the layout is made again once and not on every draw or click.
@@ -3094,19 +2945,10 @@ impl OptionsUi {
         if let Some(at) = Self::sunrise_tab(page) {
             self.sunrise.show(at);
         }
-<<<<<<< ours
-        if let Some(at) = Self::controller_page(page) {
-            self.controller.show(at);
-        }
         if page == Page::Skin {
             self.skin.name.focused = false;
             self.refresh_skin_page();
         }
-        if page == Page::Studio {
-            self.studio.refresh();
-        }
-=======
->>>>>>> theirs
     }
     /// A controller's or the keyboard's focus landed on `rect`: a row of a shell screen's list
     /// that is partly hidden scrolls all into view. How far it moved down, when it moved.
@@ -3330,7 +3172,6 @@ impl OptionsUi {
 
     fn list_rows(&self, s: &Settings) -> Vec<Row> {
         match self.page() {
-<<<<<<< ours
             Page::Diagnostics => {
                 let mut rows = vec![
                     Row::Paragraph(lang::get("starling.diagnostics.notice")),
@@ -3418,69 +3259,6 @@ impl OptionsUi {
                 }
                 rows
             }
-            Page::Pvp => {
-                // Each section's switches two to a row, as vanilla's
-                // OptionsList.addSmall lays out an options screen; one whose label would run
-                // past half a row in this language (`wide_extras`) gets the whole row.
-                let extra = |item: crate::extras::Item, width: f32| {
-                    let value = Text::option_name_value(
-                        Text::literal(item.caption_text()),
-                        Text::literal(item.value(&s.extras)),
-                    )
-                    .plain();
-                    let label = if item.key_name().is_some() && self.selected_key == item.key_name()
-                    {
-                        Text::literal(format!("> {value} <")).with_color(text::YELLOW)
-                    } else {
-                        Text::literal(value)
-                    };
-                    let widget = button(0.0, 0.0, width, label, Act::Extra(item));
-                    // A setting of a switch that is off does nothing: inactive,
-                    // as vanilla greys out an option that can't apply.
-                    if item
-                        .parent()
-                        .is_some_and(|parent| parent.switch(&s.extras) == Some(false))
-                    {
-                        inactive(widget)
-                    } else {
-                        widget
-                    }
-                };
-                // PvP & HUD opens with its preset (Sunrise Settings has the way there).
-                let preset = button(0.0, 0.0, 150.0, tr("sunrise.pvp.preset"), Act::PvpPreset);
-                // The editor moves what the game shows: only from a world.
-                let edit = button(0.0, 0.0, 150.0, tr("sunrise.pvp.editor"), Act::HudEditor);
-                let edit = if self.in_world { edit } else { inactive(edit) };
-                let mut rows = vec![Row::Buttons(preset, Some(edit))];
-                let mut section = Vec::new();
-                let flush = |rows: &mut Vec<Row>, section: &mut Vec<crate::extras::Item>| {
-                    let mut half = None;
-                    for item in section.drain(..) {
-                        if self.wide_extras.contains(&item) {
-                            rows.extend(half.take().map(|h| Row::Buttons(extra(h, 150.0), None)));
-                            rows.push(Row::Buttons(extra(item, 310.0), None));
-                        } else if let Some(h) = half.take() {
-                            rows.push(Row::Buttons(extra(h, 150.0), Some(extra(item, 150.0))));
-                        } else {
-                            half = Some(item);
-                        }
-                    }
-                    rows.extend(half.map(|h| Row::Buttons(extra(h, 150.0), None)));
-                };
-                for row in pvp_rows() {
-                    match row {
-                        Err(header) => {
-                            flush(&mut rows, &mut section);
-                            rows.push(Row::Header(header));
-                        }
-                        Ok(item) => section.push(item),
-                    }
-                }
-                flush(&mut rows, &mut section);
-                rows
-            }
-=======
->>>>>>> theirs
             Page::Agent => {
                 // No AI first: it hides every AI feature, so with it on it is all the page has,
                 // and turns them back on from here.
@@ -3782,21 +3560,16 @@ impl OptionsUi {
                 let mut rows = Vec::new();
                 if android {
                     rows.push(Row::Big(Opt::AndroidInputSelection));
+                    // Sunrise's controller page went to its controllers mod.
                     rows.push(Row::Buttons(
                         button(
                             0.,
                             0.,
-                            150.,
+                            310.,
                             Text::literal("Touch Controls..."),
                             Act::Push(Page::Touch),
                         ),
-                        Some(button(
-                            0.,
-                            0.,
-                            150.,
-                            tr("sunrise.pages.open.controller"),
-                            Act::Push(Page::Controller),
-                        )),
+                        None,
                     ));
                 }
                 rows.push(Row::Buttons(
@@ -3815,18 +3588,6 @@ impl OptionsUi {
                         Act::Push(Page::Mouse),
                     )),
                 ));
-                if !android {
-                    rows.push(Row::Buttons(
-                        button(
-                            0.,
-                            0.,
-                            310.,
-                            tr("sunrise.pages.open.controller"),
-                            Act::Push(Page::Controller),
-                        ),
-                        None,
-                    ));
-                }
                 let mut controls = vanilla_control_options();
                 if android {
                     let at = controls.iter().position(|o| *o == Opt::AutoJump).unwrap() + 1;
@@ -3834,7 +3595,6 @@ impl OptionsUi {
                     controls.retain(|o| *o != Opt::OperatorItemsTab);
                 }
                 rows.extend(pairs(&controls));
-<<<<<<< ours
                 rows.push(Row::Buttons(
                     button(
                         0.,
@@ -3910,8 +3670,6 @@ impl OptionsUi {
                     ),
                     None,
                 ));
-=======
->>>>>>> theirs
                 self.filter_option_rows(rows)
             }
             Page::Mouse => pairs(MOUSE_OPTIONS),
@@ -4439,7 +4197,6 @@ impl OptionsUi {
             }
             return (Vec::new(), false);
         }
-<<<<<<< ours
         // Starling: a press on the wardrobe's player starts turning it (`drag` goes on).
         if self.page() == Page::Skin && self.wardrobe_enabled && !right {
             self.finish_wardrobe_drag();
@@ -4449,29 +4206,6 @@ impl OptionsUi {
                 return (Vec::new(), true);
             }
         }
-        if self.page() == Page::Studio {
-            if right {
-                return (Vec::new(), false);
-            }
-            use crate::studio_ui::StudioAction;
-            let events = match self.studio.click((x, y), size) {
-                StudioAction::None => Vec::new(),
-                StudioAction::Refresh => vec![Event::ButtonClick],
-                StudioAction::OpenReplay(path) => {
-                    vec![Event::ButtonClick, Event::OpenStudioReplay(path)]
-                }
-                StudioAction::OpenFolder => vec![Event::ButtonClick, Event::OpenStudioFolder],
-                StudioAction::Back => {
-                    let mut events = vec![Event::ButtonClick];
-                    events.extend(self.back(s));
-                    events
-                }
-            };
-            let handled = !events.is_empty();
-            return (events, handled);
-        }
-=======
->>>>>>> theirs
         if self.page() == Page::HdrCalibration
             && let Some(c) = &mut self.calibration
         {
@@ -4563,9 +4297,9 @@ impl OptionsUi {
                     None => Event::OpenPackFolder,
                 }),
                 crate::pack_screen::Action::Done => events.extend(self.back(s)),
-                crate::pack_screen::Action::Catalog => {
-                    events.push(Event::OpenCatalog(CatalogShelf::ResourcePacks));
-                }
+            crate::pack_screen::Action::Catalog => {
+                events.push(Event::OpenCatalog(CatalogShelf::ResourcePacks));
+            }
                 crate::pack_screen::Action::Options(id) => self.open_pack_options(&id),
                 crate::pack_screen::Action::None => {}
             }
@@ -4848,7 +4582,6 @@ impl OptionsUi {
                                 events.push(Event::NativeSetting(*i, *j));
                             }
                         }
-<<<<<<< ours
                         Act::NativeGame(act) => events.push(Event::NativeGame(*act)),
                         Act::OpenCatalog(shelf) => events.push(Event::OpenCatalog(*shelf)),
                         Act::CustomButtons => {
@@ -4943,15 +4676,8 @@ impl OptionsUi {
                         Act::CanvasClear => self.painter.clear(),
                         Act::CanvasPlate => self.painter.plate(atlas),
                         Act::CanvasImport(id) => events.push(Event::ImportButtonImage(*id)),
-                        Act::PvpPreset => {
-                            crate::pvp::apply_preset(s);
-                            events.push(Event::Changed);
-                        }
                         Act::TouchLayout => events.push(Event::TouchLayout),
                         Act::BedrockInventory => s.bedrock_inventory = !s.bedrock_inventory,
-                        Act::HudEditor => events.push(Event::HudEditor),
-=======
->>>>>>> theirs
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
@@ -5264,10 +4990,9 @@ impl OptionsUi {
             None => (false, Vec::new()),
         }
     }
-<<<<<<< ours
-    /// The mouse wheel at the cursor.
     /// Starling: a finger's drag landed at `cursor`. A settings shell's page list under it scrolls
-    /// (`Hosted::finger_scroll`); anything else as `scroll_at`.
+    /// (`Hosted::finger_scroll`); the Mods and Resource Packs lists and any other page's list
+    /// scroll as the wheel scrolls them, without the wheel's setting steps.
     pub fn finger_scroll_at(
         &mut self,
         s: &Settings,
@@ -5275,41 +5000,26 @@ impl OptionsUi {
         cursor: (f32, f32),
         amount: f32,
     ) {
-        if self.resource_error.is_none()
-            && let Some(shell) = self.shell_mut()
-        {
-            shell.finger_scroll(s, size, cursor, amount);
-            return;
-        }
-        self.scroll_at(s, size, cursor, amount);
-    }
-    pub fn scroll_at(&mut self, s: &Settings, size: (f32, f32), cursor: (f32, f32), amount: f32) {
         if self.resource_error.is_some() {
             return;
         }
         if let Some(shell) = self.shell_mut() {
-            shell.scroll(s, size, amount);
-            return;
-        }
-        if self.page() == Page::Studio {
-            self.studio.wheel(amount);
+            shell.finger_scroll(s, size, cursor, amount);
             return;
         }
         if self.page() == Page::Mods {
             if let Some(p) = &mut self.mods_screen {
-                p.scroll(cursor.0 as f64, cursor.1 as f64, amount as f64);
+                p.scroll(cursor.0.into(), cursor.1.into(), amount.into());
             }
             return;
         }
         match &mut self.pack_screen {
             Some(p) if self.stack.last() == Some(&Page::Packs) => {
-                p.scroll(cursor.0 as f64, cursor.1 as f64, amount as f64);
+                p.scroll(cursor.0.into(), cursor.1.into(), amount.into());
             }
             _ => self.scroll(s, size, amount),
         }
     }
-=======
->>>>>>> theirs
     /// `VideoSettingsScreen.mouseScrolled`: with Ctrl held the wheel steps the GUI scale
     /// (auto counts as one past the maximum) and the list goes back to the top.
     pub fn video_wheel_gui_scale(

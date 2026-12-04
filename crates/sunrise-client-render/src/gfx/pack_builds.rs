@@ -43,8 +43,9 @@ pub(crate) struct PackLoading {
     pub(crate) started: std::time::Instant,
     /// What its terrain and shadow programs will draw from the game's sections, as the built
     /// pack's `has_terrain` and `has_shadow` will say (`PackLoading::draws_of`), for the layouts
-    /// the frames drawn meanwhile keep (`Renderer::pack_pending`).
-    pub(crate) draws: PackDraws,
+    /// the frames drawn meanwhile keep (`Renderer::pack_pending`). Starling: set on the build
+    /// thread once the pack is translated there (`load_shader_pack_with`); empty until then.
+    pub(crate) draws: Arc<std::sync::OnceLock<PackDraws>>,
     /// Sunrise's HDR as served to it (`Post::hdr`).
     pub(crate) served: Option<sunrise_shaders::Tonemap>,
     /// Block ids given while it builds (`Renderer::set_pack_block_ids`), which it runs with in

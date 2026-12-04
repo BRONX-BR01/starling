@@ -607,39 +607,6 @@ pub(crate) fn framed(
 /// handlers and its entity tick, and after each step the view is read at each partial tick and
 /// compared with vanilla's float bits exactly.
 #[test]
-<<<<<<< HEAD:crates/sunrise-client/src/game/network/remote/camera_view_tests.rs
-#[ignore = "daily"]
-fn the_frame_reads_the_eye_light_in_first_and_third_person() {
-    use crate::game::native_entity_refs::tests::run_fresh_cases;
-    if run_fresh_cases(FRAME_NAME, FRAME_CASE, &["frame"]) {
-        return;
-    }
-    with_client_game(|game| {
-        let _event_loop = crate::game::native_hooks::particle_count_tests::frame_scene(game);
-        game.screen = crate::game::Screen::Playing;
-        // The view's uniforms are worked out while a pack is picked: an empty Sunrise pack.
-        let packs = tempfile::tempdir().unwrap();
-        let pack = packs.path().join("eye_light");
-        std::fs::create_dir_all(&pack).unwrap();
-        std::fs::write(
-            pack.join(sunrise_shader_api::MANIFEST),
-            "schema = 1\nid = \"eye_light\"\nname = \"Eye light\"\nversion = \"1\"\napi = \"0.1\"\n",
-        )
-        .unwrap();
-        game.settings.sunrise.shader_pack = pack.to_string_lossy().into_owned();
-        for camera_type in [CameraType::FirstPerson, CameraType::ThirdPersonBack] {
-            game.apply_camera_type(camera_type);
-            let (camera, eye, _) = framed(game);
-            let (at_eye, at_camera) = (eye.floor().as_ivec3(), camera.floor().as_ivec3());
-            assert_eq!(
-                at_eye == at_camera,
-                camera_type == CameraType::FirstPerson,
-                "{camera_type:?}"
-            );
-            // Sky 5, block 12 at the eye; sky 3, block 0 at a third-person camera.
-            if at_eye != at_camera {
-                set_light(game, at_camera, 0x30);
-=======
 #[ignore = "run by tools/test_camera_effects_parity.py"]
 fn the_camera_entitys_effects_match_vanilla_frame_by_frame() {
     run_the_camera_entitys_effects_match_vanilla_frame_by_frame();
@@ -724,7 +691,6 @@ pub(crate) fn run_the_camera_entitys_effects_match_vanilla_frame_by_frame() {
                     );
                     frames += 1;
                 }
->>>>>>> sunrise/main:crates/sunrise-client/src/cut_layout/game/network/remote/camera_view_tests.rs
             }
             ride(game, id, Vec::new());
             set_camera(game, OWN);

@@ -130,18 +130,12 @@ pub(super) async fn open_adapter(
     // video memory go to system memory. Shader packs' 16-bit normalized buffers (render
     // targets with the adapter's own format features) and R11F_G11F_B10F: a float
     // stand-in neither clamps nor drops NaN. Subgroups: shader packs' compute programs
-<<<<<<< HEAD
-    // (`MC_GL_KHR_shader_subgroup_*`); storage buffers in vertex shaders, clearing and
+    // (`MC_GL_KHR_shader_subgroup_*`), plus `SUBGROUP_BARRIER` for `subgroupBarrier()`
+    // (offered by Vulkan and Metal, not DX12); storage buffers in vertex shaders, clearing and
     // atomics on images: their buffers and images. Depth clamping: what lies between the light
     // and a shader pack's shadow camera still casts its shadow (`light_frustum`). Filtering
     // 32-bit float textures: shader packs' RGBA32F buffers, which GL filters and mipmaps. Count
     // draws: GPU culling's (`gpu_culling`).
-=======
-    // (`MC_GL_KHR_shader_subgroup_*`), plus `SUBGROUP_BARRIER` for `subgroupBarrier()`
-    // (offered by Vulkan and Metal, not DX12); storage buffers in vertex shaders, clearing and
-    // atomics on images: their buffers and images. Filtering 32-bit float textures: shader
-    // packs' RGBA32F buffers, which GL filters and mipmaps. Count draws: GPU culling's (`gpu_culling`).
->>>>>>> sunrise/main
     let features = timing::GpuTimer::features(adapter)
         | pack_timing::PassTiming::features(adapter)
         | cull::Cull::features(adapter)

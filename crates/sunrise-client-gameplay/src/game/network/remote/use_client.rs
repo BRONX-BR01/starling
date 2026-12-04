@@ -158,7 +158,7 @@ impl crate::game::ClientGame<'_> {
         else {
             return false;
         };
-        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
+        let batch = self.interface_batch(size);
         let Some(internal) = self.slot_at(&batch, self.client.cursor.0, self.client.cursor.1)
         else {
             return false;
@@ -221,25 +221,13 @@ impl crate::game::ClientGame<'_> {
         if !self.may_build() && !self.stack_can_place_on_in_adventure(stack, hit.pos) {
             return None;
         }
-<<<<<<< HEAD:crates/sunrise-client/src/game/network/remote/use.rs
-        let ctx = sunrise_world::level::PlaceContext {
-            clicked_pos: sunrise_core::position::BlockPos::new(hit.pos[0], hit.pos[1], hit.pos[2]),
-            face: sunrise_core::geometry::Direction::ALL[face_direction(hit.face) as usize],
-            hit: Vec3::new(hit.point[0], hit.point[1], hit.point[2]),
-            inside: hit.inside,
-            source: sunrise_world::level::PlacementSource::Player {
-                yaw: self.interaction_rotation().0,
-                pitch: self.interaction_rotation().1,
-                sneaking: self.remote_shift_down(),
-            },
-            item: stack.item.to_string(),
-            can_use_game_master_blocks: self.can_use_game_master_blocks(),
-        };
-        let registry = self.pack.assets.registry;
-=======
-        let ctx = self.block_place_context(hit, &stack.item, self.remote_shift_down());
+        let mut ctx = self.block_place_context(hit, &stack.item, self.remote_shift_down());
+        // Starling: the look a finger aims with (tap to interact), not the view's.
+        let (aim_yaw, aim_pitch) = self.interaction_rotation();
+        if let sunrise_world::level::PlacementSource::Player { yaw, pitch, .. } = &mut ctx.source {
+            (*yaw, *pitch) = (aim_yaw, aim_pitch);
+        }
         let registry = self.common.pack.assets.registry;
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/network/remote/use_client.rs
         let stack_state = |state| {
             sunrise_gameplay_common::game::block_items::item_block_state(
                 registry,
@@ -474,8 +462,9 @@ impl crate::game::ClientGame<'_> {
     ) {
         // Starling: the touch controls' shield raises whichever hand holds one, and nothing else.
         #[cfg(target_os = "android")]
-        if self.mobile.touch_shield {
+        if self.client.mobile.touch_shield {
             let hand = if self
+                .common
                 .offhand
                 .as_ref()
                 .is_some_and(|s| self.blocks_attacks(s).is_some())
@@ -485,7 +474,7 @@ impl crate::game::ClientGame<'_> {
                 Hand::Main
             };
             if self.remote_use_item(hand) {
-                self.heights.item_used(hand);
+                self.client.heights.item_used(hand);
             }
             return;
         }
@@ -565,46 +554,8 @@ impl crate::game::ClientGame<'_> {
             .items()
             .can_destroy_block(self.common.held(), self.common.creative)
         {
-<<<<<<< HEAD:crates/sunrise-client/src/game/network/remote/use.rs
-            // FoodData.eat(nutrition, saturation), as finish_consuming does;
-            // the next ClientboundSetHealth replaces it.
-            let (_, food, sat) = &mut r.health;
-            *food = (*food + nutrition as i32).clamp(0, 20);
-            *sat = (*sat + saturation).clamp(0.0, *food as f32);
-            self.apply_remote_health();
-        }
-        // applyAfterUseComponentSideEffects, then LivingEntityUseItemEvent.Finish.
-        self.remote_use_item_finished(slot, &stack, &info);
-    }
-
-    /// A container click: the server answers with the authoritative slots.
-    pub(in crate::game) fn remote_click(&mut self, right: bool) -> bool {
-        let Some(size) = self
-            .renderer
-            .as_ref()
-            .map(|r| [r.config.width, r.config.height])
-        else {
-            return false;
-        };
-        let batch = self.interface_batch(size);
-        let Some(internal) = self.slot_at(&batch, self.cursor.0, self.cursor.1) else {
-            return false;
-        };
-        let input = if self.has_shift_down() {
-            Input::QuickMove
-        } else {
-            Input::Pickup
-        };
-        if self.screen == Screen::Creative {
-            // CreativeModeInventoryScreen.slotClicked: the Survival Inventory tab clicks the
-            // player's own InventoryMenu, and its CreativeInventoryListener sends each slot that
-            // changed (SetCreativeModeSlot). No ContainerClick: a server holding the carried
-            // stack would give it back after the Destroy Item slot cleared it (#3307).
-            self.click_open_inventory(Some(internal), i32::from(right), input);
-=======
             self.stop_remote_mining();
             self.set_client_mining(None);
->>>>>>> sunrise/main:crates/sunrise-client-gameplay/src/game/network/remote/use_client.rs
             return true;
         }
         let Some(r) = self.client.remote.as_mut() else {

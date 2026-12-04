@@ -36,7 +36,16 @@ pub fn load_or_create(dir: &Path) -> String {
         return name;
     }
     let name = generate(seed());
-    if let Err(e) = fs::write(&path, format!("{KEY}{name}\n")) {
+    // Starling: the file keeps more than the name (the chosen name's mark, the player's own
+    // skin: sunrise-client-render's `offline_name`), and a new name keeps those lines.
+    let kept: String = fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .filter(|line| !line.starts_with(KEY) && !line.starts_with("chosen:"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    if let Err(e) = fs::write(&path, format!("{kept}{KEY}{name}\n")) {
         log::warn!(
             "Sunrise: could not keep the player name in {}: {e}",
             path.display()
@@ -101,6 +110,19 @@ mod tests {
         // An edited name is used as it is.
         fs::write(d.join(FILE), "name:Alex_2\r\n").unwrap();
         assert_eq!(load_or_create(&d), "Alex_2");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Starling: the player's own skin and other keys stay when a name is made.
+    #[test]
+    fn a_new_name_keeps_the_files_other_lines() {
+        let d = dir("others");
+        fs::write(d.join(FILE), "skin:steve.png\r\nchosen:true\nname:has space\n").unwrap();
+        let name = load_or_create(&d);
+        assert_eq!(
+            fs::read_to_string(d.join(FILE)).unwrap(),
+            format!("skin:steve.png\nname:{name}\n")
+        );
         let _ = fs::remove_dir_all(&d);
     }
 

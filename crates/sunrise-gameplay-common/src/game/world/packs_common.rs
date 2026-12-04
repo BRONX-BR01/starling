@@ -3,11 +3,9 @@ use mod_api::{__private::reload::ReloadFiles, FileToIdConverter, Identifier};
 use std::path::PathBuf;
 use sunrise_level::datapack::DataPack;
 
-/// Where overlay roots are built (beside options.txt).
+/// Where overlay roots are built (beside options.txt, or in the private folder: `logging::cache_dir`).
 pub fn cache_dir() -> PathBuf {
-    std::env::current_dir()
-        .unwrap_or_default()
-        .join(".sunrise-cache/resourcepacks")
+    sunrise_level::logging::cache_dir().join("resourcepacks")
 }
 
 /// Reads one converter's directory from `packs`, later packs winning, and

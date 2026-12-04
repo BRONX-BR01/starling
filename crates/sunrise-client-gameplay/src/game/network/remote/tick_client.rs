@@ -222,8 +222,10 @@ impl crate::game::ClientGame<'_> {
             .as_ref()
             .is_some_and(|r| r.level_load.is_active());
         let playing = self.client.screen == Screen::Playing && !loading && !self.dialog_open();
+        // Starling: the touch controls' stick (game/starling/touch), as a pad's left stick was.
+        let stick = self.touch_move_stick();
         let mut keys = if playing {
-            self.sample_movement_keys(None)
+            self.sample_movement_keys(stick)
         } else {
             Keys::default()
         };
