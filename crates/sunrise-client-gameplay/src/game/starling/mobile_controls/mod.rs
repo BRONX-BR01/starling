@@ -343,21 +343,27 @@ impl crate::game::ClientGame<'_> {
         );
         tc.viewport(width, height);
         tc.safe_insets(width, height, crate::android::safe_insets());
-        let flying = self.player.as_ref().is_some_and(|p| p.flying);
+        // `common` by name: `tc` holds the client side, and the Deref would borrow all of `self`.
+        let flying = self.common.player.as_ref().is_some_and(|p| p.flying);
         if shown && flying && !tc.vertical_movement {
             *self.client.vanilla_mappings.toggle_state_mut(0) =
                 sunrise_client::keymapping::KeyState::toggle(true, true);
             self.client.keys.remove(&KeyCode::ShiftLeft);
         }
         tc.set_vertical_movement(flying);
-        tc.swimming = self.player.as_ref().is_some_and(|p| p.swimming);
-        tc.mounted = self.riding.is_some();
+        tc.swimming = self.common.player.as_ref().is_some_and(|p| p.swimming);
+        tc.mounted = self.common.riding.is_some();
         // Starling: the buttons show what the player is doing, not only a finger on them: a
         // toggled crouch or a sprint stays lit.
         let sneak_key = self.client.keys.raw(&KeyCode::ShiftLeft);
-        tc.sneaking =
-            sneak_key || (!flying && self.player.as_ref().is_some_and(|p| p.local_crouching));
-        tc.sprinting = self.player.as_ref().is_some_and(|p| p.sprinting);
+        tc.sneaking = sneak_key
+            || (!flying
+                && self
+                    .common
+                    .player
+                    .as_ref()
+                    .is_some_and(|p| p.local_crouching));
+        tc.sprinting = self.common.player.as_ref().is_some_and(|p| p.sprinting);
         tc.toggle_crouch = self.client.settings.toggle_crouch;
         tc.update_visibility(shown, dt);
         let editing = tc.editor.is_some() || self.client.mobile.ui.floating_menu;
