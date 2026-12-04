@@ -1303,6 +1303,14 @@ impl Game<'_> {
     }
 
     fn android_custom_mouse(&mut self, button: MouseButton, down: bool) -> Result<()> {
+        // A press an inventory held (below) lets go wherever its release comes: the inventory
+        // may have closed under the held button, and in play the button stayed held for good.
+        if !down {
+            self.physical_buttons.remove(&button);
+            if self.drag_button == Some(button) {
+                self.drag_button = None;
+            }
+        }
         if self.screen == Screen::Options && self.options_waiting_for_key() {
             if down {
                 return self.options_bind_mouse(button);
@@ -1386,11 +1394,6 @@ impl Game<'_> {
         if down {
             self.physical_buttons.insert(button);
             self.drag_button = Some(button);
-        } else {
-            self.physical_buttons.remove(&button);
-            if self.drag_button == Some(button) {
-                self.drag_button = None;
-            }
         }
         if down {
             if self.screen == Screen::Creative {
@@ -2593,6 +2596,12 @@ mod menu_button_drag_tests {
                 assert!(game.physical_buttons.contains(&MouseButton::Left));
                 assert_eq!(game.drag_button, Some(MouseButton::Left));
                 game.android_custom_mouse(MouseButton::Left, false).unwrap();
+                assert!(!game.physical_buttons.contains(&MouseButton::Left));
+                assert_eq!(game.drag_button, None);
+                // The inventory closed under the held button: its release in play lets go too.
+                game.android_custom_mouse(MouseButton::Left, true).unwrap();
+                game.screen = Screen::Playing;
+                let _ = game.android_custom_mouse(MouseButton::Left, false);
                 assert!(!game.physical_buttons.contains(&MouseButton::Left));
                 assert_eq!(game.drag_button, None);
             });
