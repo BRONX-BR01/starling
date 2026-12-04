@@ -674,7 +674,7 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
             crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
             crate::diagnostics::request_flush();
         }
-        if let Some(r) = &mut self.client.renderer {
+        if let Some(r) = &mut self.client.renderer.0 {
             // Pipelines made since the start (a world's, a shader pack's) are kept too: Android
             // may end the process in the background without another word.
             r.save_pipeline_cache();

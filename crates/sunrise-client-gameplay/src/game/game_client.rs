@@ -5038,6 +5038,7 @@ impl crate::game::ClientGame<'_> {
                 || !self
                     .client
                     .renderer
+                    .0
                     .as_ref()
                     .is_some_and(|r| r.wants_water_plane())
             {

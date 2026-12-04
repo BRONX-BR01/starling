@@ -280,6 +280,7 @@ impl crate::game::ClientGame<'_> {
             && self
                 .client
                 .title
+                .0
                 .as_ref()
                 .is_some_and(|t| matches!(t.mode, sunrise_client::title::Mode::Main))
         {

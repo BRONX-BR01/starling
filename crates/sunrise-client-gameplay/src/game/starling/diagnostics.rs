@@ -18,6 +18,7 @@ impl crate::game::ClientGame<'_> {
         context["resolution"] = self
             .client
             .renderer
+            .0
             .as_ref()
             .map(|r| json!([r.config.width, r.config.height]))
             .unwrap_or(Value::Null);

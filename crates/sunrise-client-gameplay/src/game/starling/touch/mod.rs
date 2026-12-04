@@ -1402,6 +1402,7 @@ impl crate::game::ClientGame<'_> {
         let size = self
             .client
             .renderer
+            .0
             .as_ref()
             .map_or([1280, 720], |r| [r.config.width, r.config.height]);
         let batch = self.interface_batch(size);
@@ -1422,6 +1423,7 @@ impl crate::game::ClientGame<'_> {
         let size = self
             .client
             .renderer
+            .0
             .as_ref()
             .map_or([1280, 720], |r| [r.config.width, r.config.height]);
         let batch = self.interface_batch(size);
@@ -2007,6 +2009,7 @@ impl crate::game::ClientGame<'_> {
         let id = self
             .client
             .window
+            .0
             .as_ref()
             .map(|w| w.id())
             .ok_or("no window yet")?;

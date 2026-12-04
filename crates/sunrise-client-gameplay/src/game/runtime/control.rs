@@ -618,7 +618,7 @@ impl crate::game::ClientGame<'_> {
                 Ok(Some(json!({ "ok": true, "compact": compact })))
             }
             "flat-quad-cache" => {
-                let renderer = self.client.renderer.as_mut().ok_or("no renderer")?;
+                let renderer = self.client.renderer.0.as_mut().ok_or("no renderer")?;
                 match words.get(1).copied() {
                     None => {}
                     Some("on") => renderer.flat_quad_cache_on = true,
@@ -628,7 +628,7 @@ impl crate::game::ClientGame<'_> {
                 Ok(Some(json!({ "enabled": renderer.flat_quad_cache_on })))
             }
             "cutout-sdr" => {
-                let renderer = self.client.renderer.as_mut().ok_or("no renderer")?;
+                let renderer = self.client.renderer.0.as_mut().ok_or("no renderer")?;
                 match words.get(1).copied() {
                     None => {}
                     Some("on") => renderer.cutout_sdr_on = true,

@@ -83,11 +83,13 @@ impl crate::game::ClientGame<'_> {
             backend: self
                 .client
                 .renderer
+                .0
                 .as_ref()
                 .map_or_else(String::new, |r| format!("{:?}", r.info.backend)),
             gpu: self
                 .client
                 .renderer
+                .0
                 .as_ref()
                 .map_or_else(String::new, |r| r.info.name.clone()),
         }

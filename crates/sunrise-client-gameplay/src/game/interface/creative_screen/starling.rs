@@ -59,6 +59,7 @@ impl crate::game::ClientGame<'_> {
         let Some(size) = self
             .client
             .renderer
+            .0
             .as_ref()
             .map(|r| [r.config.width, r.config.height])
         else {

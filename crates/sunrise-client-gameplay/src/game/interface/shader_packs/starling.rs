@@ -135,6 +135,7 @@ impl crate::game::ClientGame<'_> {
         let gl = self
             .client
             .renderer
+            .0
             .as_ref()
             .is_some_and(|r| r.info.backend == wgpu::Backend::Gl);
         let Some(program) = gl.then(|| unfit_on_gl(notes)).flatten() else {
