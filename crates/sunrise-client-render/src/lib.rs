@@ -183,12 +183,15 @@ pub mod widgets;
 pub use sunrise_assets::zip;
 pub use sunrise_client_input::clipboard;
 pub use sunrise_client_input::focus_nav;
+// Starling: controllers on Android (keypad.rs, touch.rs, android_gamepad.rs).
+pub use sunrise_client_input::gamepad;
 pub use sunrise_client_input::input;
 pub use sunrise_client_input::interaction_input;
 pub use sunrise_client_input::key_names;
 pub use sunrise_client_input::keybinds;
 pub use sunrise_client_input::keymapping;
 pub use sunrise_client_input::mouse;
+pub use sunrise_client_input::radial;
 pub use sunrise_client_input::window;
 pub use sunrise_command as command;
 pub use sunrise_game_data::Result;

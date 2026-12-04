@@ -14,34 +14,34 @@
 //! skips the launcher until the player turns that off there.
 #![allow(dead_code, clippy::all)]
 
-pub(crate) mod catalog;
-pub(crate) mod device_preferences;
-pub(crate) mod display;
-pub(crate) mod document_bridge;
-pub(crate) mod document_store;
-pub(crate) mod documents;
-pub(crate) mod gallery;
-pub(crate) mod launcher;
-pub(crate) mod native_ime;
-pub(crate) mod platform;
-pub(crate) mod search_queue;
-pub(crate) mod shader_catalog;
+pub mod catalog;
+pub mod device_preferences;
+pub mod display;
+pub mod document_bridge;
+pub mod document_store;
+pub mod documents;
+pub mod gallery;
+pub mod launcher;
+pub mod native_ime;
+pub mod platform;
+pub mod search_queue;
+pub mod shader_catalog;
 // Sunrise's desktop launcher's catalog search, downloads and skins, as Horizon Android shared them
 // (launcher/src at v0.7.8).
-pub(crate) mod browser;
-pub(crate) mod port_net;
-pub(crate) mod proxy;
-pub(crate) mod skins;
+pub mod browser;
+pub mod port_net;
+pub mod proxy;
+pub mod skins;
 // Starling's accounts under the names Sunrise's launcher gave them (account.rs).
-pub(crate) mod account;
-pub(crate) mod content_files;
+pub mod account;
+pub mod content_files;
 // The wardrobe's choice for Starling's game (own_skin).
-pub(crate) mod appearance;
+pub mod appearance;
 // The account's head on the header and the account pages (Horizon Android's game had it).
-pub(crate) mod skin_head;
+pub mod skin_head;
 /// Horizon Android's documents provider told the launcher when the Files app changed a file;
 /// Starling's (GameFolderProvider) is the system's, which tells it nothing.
-pub(crate) mod document_provider {
+pub mod document_provider {
     pub fn take_changes() -> bool {
         false
     }
@@ -51,7 +51,7 @@ pub(crate) mod document_provider {
 /// Starling's diagnostics, the ZIP players attach to their reports (`crate::diagnostics`, as the
 /// game's Diagnostics exports it): kept in the app's private files, where Horizon Android named
 /// the launcher's folder.
-pub(crate) mod diagnostics {
+pub mod diagnostics {
     pub use crate::diagnostics::{heartbeat, record_error, redact};
     use std::path::{Path, PathBuf};
     fn private() -> PathBuf {
@@ -70,21 +70,21 @@ pub(crate) mod diagnostics {
     }
 }
 /// The game's performance recording, which the game starts (Play turns it on for its run).
-pub(crate) mod performance {
+pub mod performance {
     pub use crate::performance::stop;
     pub fn export(_home: &std::path::Path) -> Result<(), String> {
         crate::performance::export(&sunrise_client::logging::private_home())
     }
 }
 // What its launcher drew with from Horizon Android's game, over Starling's boot renderer.
-pub(crate) mod game;
+pub mod game;
 
 /// The game's library as Horizon Android 0.7.8 named it. Starling has the same code under other
 /// names: Horizon Android's touch controls, their editor, its theme and its keyboard came over as
 /// `android_controls`, `android_control_ui`, `android_control_theme` and
 /// `android_control_keyboard`.
-pub(crate) mod client {
-    pub(crate) use super::{content_files, skin_head};
+pub mod client {
+    pub use super::{content_files, skin_head};
     pub use sunrise_client::android_control_keyboard as osk;
     pub use sunrise_client::android_control_theme as ui_theme;
     pub use sunrise_client::android_control_ui as touch_ui;
@@ -214,7 +214,7 @@ pub(crate) mod client {
 }
 
 /// Sunrise's launcher's account and catalog code asks the launcher for its version and folders.
-pub(crate) mod backend {
+pub mod backend {
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
     static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     pub fn initialize(home: std::path::PathBuf) {
@@ -238,12 +238,12 @@ use std::path::{Path, PathBuf};
 use winit::platform::android::activity::AndroidApp;
 
 thread_local! {
-    pub(crate) static APP: RefCell<Option<AndroidApp>> = const { RefCell::new(None) };
+    pub static APP: RefCell<Option<AndroidApp>> = const { RefCell::new(None) };
 }
 
-pub(crate) const PUBLIC_BUILD: bool = true;
+pub const PUBLIC_BUILD: bool = true;
 
-pub(crate) fn configure_input_mode(mode: catalog::InputHost) {
+pub fn configure_input_mode(mode: catalog::InputHost) {
     client::android_runtime::configure_input(mode);
 }
 

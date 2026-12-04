@@ -4,6 +4,10 @@
 //! alternatives overlay, ghost recipes, and placing a recipe in the grid
 //! (`ServerPlaceRecipe`). Which recipes are known comes from the advancement
 //! rewards; the open and filter settings are saved with the player.
+#[path = "recipe_book/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 #[path = "recipe_book/mod_screen.rs"]
 pub(in crate::game) mod mod_screen;
 
@@ -876,13 +880,10 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game) fn batch_for_size(&self) -> Option<HudBatch> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(size) = self.client.recipe_ui.0.test_viewport {
-            return Some(HudBatch::new(size, self.client.settings.gui_scale_inputs()));
+            return Some(self.interface_batch(size));
         }
         let r = self.client.renderer.0.as_ref()?;
-        Some(HudBatch::new(
-            [r.config.width, r.config.height],
-            self.client.settings.gui_scale_inputs(),
-        ))
+        Some(self.interface_batch([r.config.width, r.config.height]))
     }
 
     // ---- clicks ----

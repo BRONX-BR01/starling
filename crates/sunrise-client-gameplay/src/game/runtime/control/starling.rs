@@ -51,21 +51,21 @@ pub(super) fn account_control(words: &[&str]) -> Result<Option<Value>> {
     Ok(Some(out))
 }
 
-impl Game<'_> {
+impl crate::game::ClientGame<'_> {
     /// A key the phone presses (the back key, the touch controls' keys, the close button), as the
     /// control socket's `key KEY down` goes (`touch_keys_flush`): every screen, prompt and editor
     /// takes it as a typed key, then the mods' mappings hear it.
     pub(in crate::game) fn control_key_down(&mut self, key: KeyCode) -> Result<()> {
-        self.touch.pending_keys.push((key, "down"));
+        self.client.touch.pending_keys.push((key, "down"));
         Ok(())
     }
     /// The release of a key `control_key_down` pressed.
     pub(in crate::game) fn control_key_up(&mut self, key: KeyCode) {
-        self.touch.pending_keys.push((key, "up"));
+        self.client.touch.pending_keys.push((key, "up"));
     }
     /// A press and its release (the back key, the close button, an on-screen keyboard's key).
     pub(in crate::game) fn control_key_tap(&mut self, key: KeyCode) {
-        self.touch.pending_keys.push((key, "tap"));
+        self.client.touch.pending_keys.push((key, "tap"));
     }
     /// The keys the touch controls pressed since the last frame, through the control socket's
     /// `key` command: the screen's key handling, the debug keys, the screenshot shortcut and the
@@ -74,11 +74,11 @@ impl Game<'_> {
     /// to the mods (`socket_key_input`, as the second Sunrise sync left it) reached no screen: the
     /// chat bar's keys, the close button's Escape and the key buttons did nothing (29/11).
     pub(in crate::game) fn touch_keys_flush(&mut self, event_loop: &dyn EventLoopCtl) {
-        if self.touch.pending_keys.is_empty() {
+        if self.client.touch.pending_keys.is_empty() {
             return;
         }
         let (reply, _answers) = std::sync::mpsc::channel();
-        for (key, action) in std::mem::take(&mut self.touch.pending_keys) {
+        for (key, action) in std::mem::take(&mut self.client.touch.pending_keys) {
             let Some(name) = sunrise_client::keybinds::key_name(key) else {
                 continue;
             };

@@ -1,12 +1,18 @@
-//! Shader packs: the one picked on Options > Sunrise Settings > Shaders, or
-//! `SUNRISE_SHADER_PACK=<name>` (development; it wins over the pick), runs `shaderpacks/<name>`
-//! (a folder or a zip beside `options.txt`) over the world. The programs of the current
-//! dimension's folder are loaded when the dimension changes (spec 1.2). A pick in the removed
-//! WGSL format is turned off with a note (`shader_pack_unsupported`).
+//! Shader packs: the one picked on the Shader Packs page (Sunrise Settings > Shaders), with its
+//! profile (`Graphics::shader_choice`; `SUNRISE_SHADER_PACK=<name>` for development, winning over
+//! the pick), runs `shaderpacks/<name>` (a folder or a zip beside `options.txt`) over the world;
+//! Sunrise's own packs, which Starling still runs, go to `game/modding/native_shaders/starling.rs`.
+//! The programs of the current dimension's folder are loaded when the dimension or the choice
+//! changes (spec 1.2).
 
+#[path = "shader_packs/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 use super::remote_camera::CameraFogEffects;
 use sunrise_client::camera::CameraFluid;
 use sunrise_client::gfx::pack_uniforms::{PackInputs, PlayerStatus, ViewEntity};
+use sunrise_client::graphics::{AUTO_PROFILE, light_shader_pack};
 use sunrise_client::shader_options::ShaderOptions;
 use sunrise_game_data::text::Text;
 use sunrise_items::items::{BlockTagFlags, EntityTypeTags, Items};
@@ -229,10 +235,15 @@ fn pick_identity(name: &str, mode: IrisCompat, wait: bool) -> Option<bool> {
 /// its load will be: `ShaderOptions::iris_compat` says which.
 pub(in crate::game::client_side) fn read_shader_options(
     name: &str,
+    profile: &str,
     language: &str,
     macros: &Macros,
     mode: IrisCompat,
 ) -> Option<ShaderOptions> {
+    // Starling: native options come from the manifest; the shared screen opens either kind.
+    if name.starts_with("sunrise:") {
+        return None;
+    }
     let path = crate::game::ClientGame::shader_packs_dir().join(name);
     let pack = match Pack::open(&path) {
         Ok(pack) => pack,
@@ -241,7 +252,7 @@ pub(in crate::game::client_side) fn read_shader_options(
             return None;
         }
     };
-    let options = sunrise_shaders::options(&pack);
+    let mut options = sunrise_shaders::options(&pack);
     let lang = sunrise_shaders::Lang::load(&pack, language);
     let chosen = chosen_shader_options(name);
     let pack = pack.with_chosen(chosen.clone());
@@ -252,6 +263,13 @@ pub(in crate::game::client_side) fn read_shader_options(
     macros.set_identity(compat);
     let (properties, _) = sunrise_shaders::read_properties(&pack, &mut macros);
     let screens = sunrise_shaders::Screens::parse(&properties, &options);
+    // Starling: an option's default is what `profile` runs it at, so the page shows what runs.
+    let running = picked_values(&properties, &options, name, profile, &BTreeMap::new());
+    for option in options.values_mut() {
+        if let Some(value) = running.declared(&option.name, &option.default) {
+            option.default = value;
+        }
+    }
     let mut options = ShaderOptions::new(name.to_owned(), options, screens, lang, chosen);
     options.iris_compat = compat;
     Some(options)
@@ -542,9 +560,12 @@ pub(crate) struct PickedPack {
     pub draws_flat: bool,
     /// Its passes read the solid quads' vertices: they start wide.
     pub starts_wide: bool,
-    /// Under `SUNRISE_HDR_FRAME=float`, with no pack available or one that asks for Sunrise's
-    /// HDR (`hdr`): the frame is the layered float one where HDR output is on (the renderer
-    /// decides, `FrameRequest::hdr_float`).
+    /// Starling: it is a shader API 0.2 pack under `SUNRISE_HDR_FRAME=float`, with its `[frame]
+    /// blend`: the frame is float.
+    pub linear: Option<sunrise_shader_api::Blend>,
+    /// Under `SUNRISE_HDR_FRAME=float`, with no pack available, a 0.2 one or one that asks
+    /// for Sunrise's HDR (`hdr`): the frame is the layered float one where HDR output is on
+    /// (the renderer decides, `FrameRequest::hdr_float`).
     pub hdr_float: bool,
     /// Under the switch, the running pack's `sunrise.hdr` request (`PickHdr`); the renderer
     /// made for this pick keeps it (`Renderer::pack_hdr`).
@@ -556,7 +577,10 @@ pub(crate) struct PickedPack {
 impl PickedPack {
     /// What it asks of the renderer's frame.
     pub(crate) fn frame(&self) -> sunrise_client::gfx::FrameRequest {
-        sunrise_client::gfx::FrameRequest::new().with_hdr_float(self.hdr_float)
+        sunrise_client::gfx::FrameRequest::new()
+            .with_linear_pack(self.linear.is_some())
+            .with_linear_blend(self.linear == Some(sunrise_shader_api::Blend::Linear))
+            .with_hdr_float(self.hdr_float)
     }
 }
 
@@ -569,34 +593,61 @@ fn pack_shape(
 ) -> PickedPack {
     let picked = picked_pack(settings);
     let dir = crate::game::ClientGame::shader_packs_dir();
-    let path = dir.join(picked);
+    // Starling: a `sunrise:<id>` pick is found by its manifest's id.
+    let path = if dev_pack().is_some() {
+        dir.join(picked)
+    } else {
+        sunrise_client::shader_pack_list::resolve(&dir, picked).1
+    };
     let active = !picked.is_empty()
-        && !sunrise_client::shader_pack_list::unsupported(&dir, picked)
         && (!switch
             || (path.exists()
                 && outcome(&path, settings.sunrise.iris_compat_of(picked)) != Some(false)))
         && path
             .file_name()
             .is_none_or(|f| !active_pack(&f.to_string_lossy(), &settings.mods).is_empty());
-    // Sunrise's HDR is asked for only where it can be had: under the switch, by a pack that runs.
+    // Sunrise's HDR is asked for only where it can be had: under the switch, by a `shaders/`
+    // pack that runs (a Sunrise pack's frame comes with its shader API, `linear`).
     let hdr = if !switch {
         None
-    } else if active {
+    } else if active && !sunrise_shader_api::package::is_pack(&path) {
         pick_hdr.answer(picked, &path, settings.sunrise.iris_compat_of(picked))
     } else {
-        // Not running: whatever runs it again reads its files as they are then.
+        // Not running, or not one that asks: whatever runs it again reads its files as they
+        // are then.
         pick_hdr.forget();
         None
     };
+    let linear = (active && switch)
+        .then(|| sunrise_shader_api::Pack::read_manifest(&path).ok())
+        .flatten()
+        .filter(|m| m.api == sunrise_shader_api::Api::V0_2)
+        .map(|m| m.blend);
     // A pack draws the terrain flat where the device can, and its passes read the solid quads'
     // vertices: the sections are laid out so.
     PickedPack {
-        draws_flat: active,
-        starts_wide: active,
-        hdr_float: switch && (!active || hdr.is_some()),
+        draws_flat: active && pack_draws_flat(&path),
+        starts_wide: active && pack_reads_vertices(&path),
+        linear,
+        hdr_float: switch && (!active || linear.is_some() || hdr.is_some()),
         hdr,
         pick: picked.to_owned(),
     }
+}
+
+/// Starling: whether the pack at `path` has passes that draw the terrain flat where the device
+/// can, reading translucent quads beside their section's solid ones: a `shaders/` pack, taken to
+/// draw terrain, or one of Sunrise's own with a `[shadow]` pass.
+fn pack_draws_flat(path: &std::path::Path) -> bool {
+    !sunrise_shader_api::package::is_pack(path)
+        || sunrise_shader_api::Pack::read_manifest(path).is_ok_and(|m| m.shadow.is_some())
+}
+
+/// Starling: whether the pack at `path` reads the solid quads as vertices, not their compact
+/// records: a `shaders/` pack, taken to draw terrain. Sunrise's own read the records,
+/// `[displacement]` too (gfx/displace.rs).
+fn pack_reads_vertices(path: &std::path::Path) -> bool {
+    !sunrise_shader_api::package::is_pack(path)
 }
 
 /// The pick's `sunrise.hdr` request under the switch. The frame follows the pick every frame
@@ -704,8 +755,7 @@ pub(in crate::game::client_side) fn active_pack<'a>(picked: &'a str, mods: &ModL
         picked
     }
 }
-
-/// A selected pack may read resource-pack material maps.
+/// A selected pack may read resource-pack material maps, whether native or GLSL.
 pub fn picks_material_pack(settings: &sunrise_client::settings::Settings) -> bool {
     let dev = std::env::var("SUNRISE_SHADER_PACK").ok();
     let picked = active_pack(
@@ -716,10 +766,11 @@ pub fn picks_material_pack(settings: &sunrise_client::settings::Settings) -> boo
         return false;
     }
     let dir = crate::game::ClientGame::shader_packs_dir();
-    if sunrise_client::shader_pack_list::unsupported(&dir, picked) {
-        return false;
-    }
-    let path = dir.join(picked);
+    let path = if dev.is_some() {
+        dir.join(picked)
+    } else {
+        sunrise_client::shader_pack_list::resolve(&dir, picked).1
+    };
     path.file_name()
         .is_none_or(|f| !active_pack(&f.to_string_lossy(), &settings.mods).is_empty())
 }
@@ -1101,17 +1152,34 @@ fn pack_tags<'a>(
 }
 
 impl crate::game::ClientGame<'_> {
-    /// Drops the running or building pack when the pick changed to `picked`.
+    /// Drops the running or building pack when the pick changed to `picked`. Starling: or its
+    /// profile (`shader_choice`), once the options close (each load takes seconds), of either
+    /// kind of pack.
     fn apply_shader_pack_pick(&mut self, picked: &str) {
-        if self.client.native_shaders.picked != picked {
-            picked.clone_into(&mut self.client.native_shaders.picked);
+        let choice = self
+            .client
+            .settings
+            .sunrise
+            .shader_choice()
+            .filter(|(name, _)| !active_pack(name, &self.client.settings.mods).is_empty());
+        if (self.client.native_shaders.picked != picked || choice != self.client.shader_choice)
+            && self.client.screen != Screen::Options
+        {
+            self.client.shader_choice = choice;
+            self.client.native_shaders.select(picked);
             self.client.native_shaders.identity_build = None;
             self.client.native_shaders.identity_seen = None;
             self.client.native_shaders.identity_recheck = false;
             self.set_translucent_layers(Vec::new());
             self.client.pack_ids = None;
+            self.client.pack_making = None;
+            let scale = self.world_scale();
+            let sunrise = &self.client.settings.sunrise;
+            let (antialias, taa, upscale) = (sunrise.fxaa, sunrise.taa, sunrise.upscaling.ratio());
+            let sharpness = sunrise.upscaling_sharpness as f32 / 100.0;
             if let Some(renderer) = &mut self.client.renderer.0 {
                 renderer.drop_shader_packs();
+                renderer.set_world_post(scale, antialias, taa, upscale, sharpness);
             }
         }
     }
@@ -1200,15 +1268,14 @@ impl crate::game::ClientGame<'_> {
         // Its ids, before this frame's held items and entities read them.
         self.sync_pack_ids();
         let selected = picked_pack(&self.client.settings).to_owned();
-        let dir = Self::shader_packs_dir();
-        let path = dir.join(&selected);
-        let unsupported = sunrise_client::shader_pack_list::unsupported(&dir, &selected);
-        if unsupported {
-            self.shader_pack_unsupported(&selected);
-        }
+        // Starling: a `sunrise:<id>` pick is found by its manifest's id (native_shaders/starling.rs).
+        let path = self.client.native_shaders.resolve_path(
+            &Self::shader_packs_dir(),
+            &selected,
+            dev_pack().is_some(),
+        );
         let file = path.file_name().unwrap_or_default().to_string_lossy();
         let picked = if selected.is_empty()
-            || unsupported
             || active_pack(&file, &self.client.settings.mods).is_empty()
         {
             String::new()
@@ -1257,6 +1324,7 @@ impl crate::game::ClientGame<'_> {
         let stale = self.client.native_shaders.stale_identity(mode);
         if stale {
             self.client.pack_ids = None;
+            self.client.pack_making = None;
         }
         // A pack whose pipelines were building runs once they are built, or is turned off.
         if let Some((dimension, name, started, report)) = self
@@ -1269,7 +1337,7 @@ impl crate::game::ClientGame<'_> {
             match report {
                 Ok(Some((programs, notes))) => {
                     remember(&path, fingerprint(&path), mode, true);
-                    for note in notes {
+                    for note in &notes {
                         log::warn!("shader pack {name}: {note}");
                     }
                     let running =
@@ -1278,6 +1346,22 @@ impl crate::game::ClientGame<'_> {
                         "{}",
                         pack_load_line(&name, &programs, started.elapsed().as_millis(), running)
                     );
+                    // Starling: its ids from now on. None of its programs made (the notes above
+                    // say why): the world would stay as it is with the pack still "on".
+                    if let Some(making) = self.client.pack_making.take() {
+                        if programs.is_empty() {
+                            self.shader_pack_failed(
+                                &name,
+                                dimension,
+                                "none of its programs loaded",
+                            );
+                        } else if self.shader_pack_unfit(&name, dimension, &notes) {
+                            // On OpenGL ES without its terrain or final passes it doesn't run
+                            // (`starling::unfit_on_gl`), and stays picked.
+                        } else {
+                            self.client.pack_ids = Some(making.ids);
+                        }
+                    }
                 }
                 Ok(None) => remember(&path, fingerprint(&path), mode, false),
                 // Stopped because it isn't wanted any more: not the pack's failure.
@@ -1298,8 +1382,16 @@ impl crate::game::ClientGame<'_> {
             self.reload_packs();
             return PackInputs::default();
         }
-        let name = selected.clone();
-        if let Some(renderer) = &mut self.client.renderer.0
+        // Starling: the pack and profile the renderer's pack is loaded for (`apply_shader_pack_pick`).
+        let Some((name, profile)) = self.client.shader_choice.clone() else {
+            return PackInputs::default();
+        };
+        if (dev_pack().is_none() && selected.starts_with("sunrise:"))
+            || sunrise_shader_api::package::is_pack(&path)
+        {
+            // Starling: one of Sunrise's own packs (native_shaders/starling.rs).
+            self.tick_native_shader_pack(&path, mode);
+        } else if let Some(renderer) = &mut self.client.renderer.0
             && renderer.shader_pack_loaded_for() != Some((dimension, served))
             && !(super::native_shaders::linear_frame_switch()
                 && refused(&path, fingerprint(&path), mode))
@@ -1310,12 +1402,14 @@ impl crate::game::ClientGame<'_> {
         {
             let name = name.as_str();
             let started = std::time::Instant::now();
+            self.client.pack_ids = None;
+            self.client.pack_making = None;
             // A pack is not the game's own code: one that makes the shader compiler (or our
             // translation of it) panic is turned off instead of crashing every world load (#3525).
             let loaded = sunrise_level::crash::contain(|| {
                 let chosen = chosen_shader_options(name);
                 match Pack::open(&path).map(|p| p.with_chosen(chosen.clone())) {
-                    Ok(pack) => {
+                    Ok(mut pack) => {
                         let mut macros = Macros::standard();
                         renderer.define_pack_macros(&mut macros);
                         if let Some(why) = &compat {
@@ -1330,7 +1424,7 @@ impl crate::game::ClientGame<'_> {
                         self.client.native_shaders.identity_seen = Some(compat.is_some());
                         self.client.native_shaders.identity_recheck = false;
                         // Its conditionals test the pack's options too.
-                        let (properties, log) = loaded_properties(
+                        let (mut properties, log) = loaded_properties(
                             &pack,
                             &mut macros,
                             super::native_shaders::linear_frame_switch(),
@@ -1344,8 +1438,32 @@ impl crate::game::ClientGame<'_> {
                         for line in log {
                             log::warn!("shader pack {name}: {line}");
                         }
+                        // Starling: the profile's values (`picked_values`) under the player's.
+                        let values = picked_values(
+                            &properties,
+                            &sunrise_shaders::options(&pack),
+                            name,
+                            &profile,
+                            &chosen,
+                        );
+                        if !values.is_empty() {
+                            pack.set_values(values);
+                            // A profile can switch on what shaders.properties tests (`image.*`,
+                            // `program.*.enabled`, features): read it again with the values in,
+                            // or the stage files and the properties disagree about the options.
+                            macros = Macros::standard();
+                            renderer.define_pack_macros(&mut macros);
+                            macros.set_identity(compat.is_some());
+                            properties = sunrise_shaders::read_properties(&pack, &mut macros).0;
+                        }
                         let separate_ao = properties.separate_ao();
                         renderer.set_separate_ao(separate_ao);
+                        // Starling: on a phone whatever the profile: it pays for itself even on a
+                        // pack's highest settings, and the player picks a profile for how it looks.
+                        renderer.set_pack_prepass(
+                            (cfg!(target_os = "android") || profile == AUTO_PROFILE)
+                                && !light_shader_pack(name),
+                        );
                         // Lava's faces draw with the solid terrain's program.
                         renderer.set_pack_lava_layers(
                             ["lava_still", "lava_flow"]
@@ -1369,20 +1487,12 @@ impl crate::game::ClientGame<'_> {
                         );
                         let mut inputs = renderer.pack_inputs();
                         serve_hdr(served, &mut macros, &mut inputs);
-                        let mut post = load_post(&pack, &folder, &properties, &macros, &inputs);
-                        // Textures that name one of the game's: from the resource packs over
-                        // the game's own resources.
+                        let biomes: Vec<String> = world_biomes!(self.common)
+                            .list
+                            .iter()
+                            .map(|b| b.name.clone())
+                            .collect();
                         let resources = self.common.pack.source.clone();
-                        let read = |namespace: &str, path: &str| {
-                            resources.read(&format!("assets/{namespace}/{path}")).ok()
-                        };
-                        for note in sunrise_shaders::resolve_resources(&mut post.textures, &read) {
-                            log::warn!("shader pack {name}: {note}");
-                        }
-                        let biomes = world_biomes!(self.common);
-                        let names: Vec<&str> =
-                            biomes.list.iter().map(|b| b.name.as_str()).collect();
-                        post.custom.set_biomes(&names);
                         let IdFiles {
                             blocks: ids,
                             layers,
@@ -1434,7 +1544,6 @@ impl crate::game::ClientGame<'_> {
                         );
                         drop(tags);
                         let table = pack_ids.terrain_states.clone();
-                        self.client.pack_ids = Some(pack_ids);
                         log::info!(
                             "shader pack {name}: mc_Entity for {} of {} block states in {} ms",
                             table.chunks(2).filter(|p| p[0] != -1).count(),
@@ -1442,9 +1551,51 @@ impl crate::game::ClientGame<'_> {
                             started_ids.elapsed().as_millis()
                         );
                         log::info!("shader pack {name}: folder `{folder}`, building its pipelines");
-                        // The driver compiles the programs on a thread of their own; the game
-                        // draws without a pack meanwhile, and the next frames pick it up.
-                        renderer.load_shader_pack(dimension, post, table, name.to_owned(), started);
+                        // Starling: the programs are translated and built on the renderer's thread
+                        // (a phone takes seconds a frame can't give); the world draws without the
+                        // pack until they are, and its ids wait for it (`pack_making`).
+                        let pack_name = name.to_owned();
+                        renderer.load_shader_pack_with(
+                            dimension,
+                            served,
+                            move || {
+                                let mut post = load_post(&pack, &folder, &properties, &macros, &inputs);
+                                if !post.skipped.is_empty() {
+                                    let fell: Vec<&str> =
+                                        post.skipped.iter().map(|s| s.name.as_str()).collect();
+                                    let uses = |p: &Option<sunrise_shaders::PostProgram>| {
+                                        p.as_ref().map_or("none", |p| p.name.as_str()).to_owned()
+                                    };
+                                    log::warn!(
+                                        "shader pack {pack_name}: {} programs did not load ({}); \
+                                         terrain draws with {}, water with {}, entities with {}, \
+                                         a composite pass that fell is skipped",
+                                        fell.len(),
+                                        fell.join(" "),
+                                        uses(&post.terrain),
+                                        uses(&post.water),
+                                        uses(&post.entities),
+                                    );
+                                }
+                                // Textures that name one of the game's: from the resource packs
+                                // over the game's own resources.
+                                let read = |namespace: &str, path: &str| {
+                                    resources.read(&format!("assets/{namespace}/{path}")).ok()
+                                };
+                                for note in
+                                    sunrise_shaders::resolve_resources(&mut post.textures, &read)
+                                {
+                                    log::warn!("shader pack {pack_name}: {note}");
+                                }
+                                let names: Vec<&str> = biomes.iter().map(String::as_str).collect();
+                                post.custom.set_biomes(&names);
+                                post
+                            },
+                            table,
+                            name.to_owned(),
+                            started,
+                        );
+                        self.client.pack_making = Some(Making { ids: pack_ids });
                     }
                     Err(e) => {
                         remember(&path, fingerprint(&path), mode, false);
@@ -1530,6 +1681,7 @@ impl crate::game::ClientGame<'_> {
                 self.client.client_pack.clouds.0,
             ) as f32
                 * 0.030_000_001,
+            mod_params: self.native_shader_params_now(partial),
             status,
             end_flash,
             end_flash_direction,
@@ -1661,11 +1813,19 @@ impl crate::game::ClientGame<'_> {
 
     /// The Shader Options page opened: the picked pack's options, screens and names.
     pub(in crate::game::client_side) fn open_shader_options(&mut self) {
+        // Starling: the pick with its profile, whose values are the options' defaults.
+        let Some((name, profile)) = self.client.settings.sunrise.shader_choice() else {
+            return;
+        };
         let macros = shader_options_macros(self.client.renderer.0.as_deref());
-        let name = &self.client.settings.sunrise.shader_pack;
-        let mode = self.client.settings.sunrise.iris_compat_of(name);
-        self.client.settings.shader_options =
-            read_shader_options(name, &self.client.settings.language, &macros, mode);
+        let mode = self.client.settings.sunrise.iris_compat_of(&name);
+        self.client.settings.shader_options = read_shader_options(
+            &name,
+            &profile,
+            &self.client.settings.language,
+            &macros,
+            mode,
+        );
         // What was read is the pick's answer now: a pack replaced under its name that answers
         // otherwise loads again (`NativeShaders::stale_identity`).
         if let Some(o) = &self.client.settings.shader_options
@@ -1701,6 +1861,7 @@ impl crate::game::ClientGame<'_> {
             self.client.native_shaders.pick_hdr.get_mut().forget();
         }
         self.client.pack_ids = None;
+        self.client.pack_making = None;
         if let Some(renderer) = &mut self.client.renderer.0 {
             renderer.drop_shader_packs();
         }
@@ -1730,6 +1891,7 @@ impl crate::game::ClientGame<'_> {
         remember(&path, fingerprint(&path), mode, false);
         log::error!("shader pack {name}: turned off: {error}");
         self.client.pack_ids = None;
+        self.client.pack_making = None;
         if let Some(renderer) = &mut self.client.renderer.0 {
             // Marks this dimension as loaded, without a pack, so it is not tried again (without
             // a pack this can't fail).
@@ -1747,25 +1909,6 @@ impl crate::game::ClientGame<'_> {
         ));
     }
 
-    /// Turns off the pick `name` in the removed WGSL format: no pack runs in its place, and the
-    /// chat says so once. A saved pick falls back to no pack and is saved so; the developer
-    /// override (`SUNRISE_SHADER_PACK`) stays as it is.
-    fn shader_pack_unsupported(&mut self, name: &str) {
-        if dev_pack().is_none() {
-            self.client.settings.set_shader_pick("");
-            self.client
-                .settings
-                .save(&sunrise_gameplay_common::game::options_path());
-        }
-        if self.client.native_shaders.noted != name {
-            self.client.native_shaders.noted = name.to_owned();
-            log::warn!("shader pack {name}: no longer supported (the WGSL format)");
-            self.client_system_message(Text::tr(
-                sunrise_client::shader_pack_list::UNSUPPORTED_NOTE,
-                &[&name],
-            ));
-        }
-    }
 
     /// Whether the game's vignette draws: the option, unless the loaded pack turns it off.
     pub(in crate::game::client_side) fn vignette_shown(&self) -> bool {
@@ -2373,6 +2516,7 @@ pub(in crate::game) mod terrain_source_tests {
     }
 }
 
+
 #[cfg(test)]
 pub(in crate::game) mod rendered_item_tests {
     use super::rendered_item_id;
@@ -2397,8 +2541,8 @@ pub(in crate::game) mod rendered_item_tests {
 #[cfg(test)]
 pub(in crate::game) mod native_pack_tests {
     use super::{
-        PickHdr, active_pack, loaded_properties, pack_shape, read_id_files, reconcile_pack_hdr,
-        startup_pack_shape,
+        PickHdr, active_pack, loaded_properties, pack_draws_flat, pack_reads_vertices, pack_shape,
+        read_id_files, reconcile_pack_hdr, startup_pack_shape,
     };
     use sunrise_client_render::graphics::IrisCompat;
     use sunrise_mod_package::mod_list::{Installed, ModList, NativePage};
@@ -2406,8 +2550,9 @@ pub(in crate::game) mod native_pack_tests {
 
     #[test]
     fn unknown_pack_is_optimistic_but_refusal_owner_and_presence_override_it() {
-        use crate::game::native_shaders::{fingerprint, linear_frame_switch, remember};
+        use crate::game::native_shaders::{fingerprint, remember};
         use sunrise_client::settings::Settings;
+        use sunrise_shader_api::{Api, Blend};
         let mut settings = Settings::default();
         settings.sunrise.hdr = sunrise_client_render::graphics::HdrMode::On;
         settings.mods.installed.push(Installed {
@@ -2421,32 +2566,65 @@ pub(in crate::game) mod native_pack_tests {
         let root =
             std::env::temp_dir().join(format!("sunrise-frame-policy-{}", std::process::id()));
         let path = root.join("native-frame_owner");
-        std::fs::create_dir_all(path.join("shaders")).unwrap();
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join(sunrise_shader_api::MANIFEST),
+            "schema = 1\nid = \"fixture\"\nname = \"Fixture\"\nversion = \"1\"\napi = \"0.2\"\n[[post]]\nfile = \"p.wgsl\"\n").unwrap();
         settings.sunrise.shader_pack = path.to_string_lossy().into_owned();
-        let switch = linear_frame_switch();
-        // A pack nobody answered for draws; it asks no float frame.
+        let switch = crate::game::native_shaders::linear_frame_switch();
+        // A 0.2 pack with HDR on asks for the layered frame, as no pack does.
         let shape = startup_pack_shape(&settings, &mut PickHdr::default());
-        assert!(shape.draws_flat && shape.starts_wide);
-        assert!(!shape.hdr_float);
-        remember(&path, fingerprint(&path), IrisCompat::Auto, true);
-        assert!(!startup_pack_shape(&settings, &mut PickHdr::default()).hdr_float);
-        // Refused, the frame is the one no pack asks for.
-        remember(&path, fingerprint(&path), IrisCompat::Auto, false);
-        let shape = startup_pack_shape(&settings, &mut PickHdr::default());
-        assert_eq!(shape.draws_flat, !switch);
+        assert_eq!(shape.linear, switch.then_some(Blend::Gamma));
         assert_eq!(shape.hdr_float, switch);
+        for api in [Api::V0_1, Api::V0_2] {
+            let manifest = path.join(sunrise_shader_api::MANIFEST);
+            let text = std::fs::read_to_string(&manifest).unwrap();
+            std::fs::write(
+                &manifest,
+                text.replace("api = \"0.2\"", &format!("api = \"{api}\""))
+                    .replace("api = \"0.1\"", &format!("api = \"{api}\"")),
+            )
+            .unwrap();
+            remember(&path, fingerprint(&path), IrisCompat::Auto, true);
+            let shape = startup_pack_shape(&settings, &mut PickHdr::default());
+            assert_eq!(shape.linear.is_some(), switch && api == Api::V0_2);
+            assert_eq!(shape.hdr_float, switch && api == Api::V0_2);
+        }
+        // The frame's blend comes with it: the frame a pack that changes it asks for is
+        // another, so the game makes the renderer again (`follow_frame`).
+        let manifest = path.join(sunrise_shader_api::MANIFEST);
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, text.clone() + "[frame]\nblend = \"linear\"\n").unwrap();
         remember(&path, fingerprint(&path), IrisCompat::Auto, true);
-        // Its mod off, it does not run.
+        let shape = startup_pack_shape(&settings, &mut PickHdr::default());
+        assert_eq!(shape.linear, switch.then_some(Blend::Linear));
+        assert_eq!(shape.frame().linear_blend(), switch);
+        std::fs::write(&manifest, text).unwrap();
+        remember(&path, fingerprint(&path), IrisCompat::Auto, true);
+        assert!(
+            !startup_pack_shape(&settings, &mut PickHdr::default())
+                .frame()
+                .linear_blend()
+        );
         settings.mods.disabled.insert("frame_owner".into());
         let shape = startup_pack_shape(&settings, &mut PickHdr::default());
-        assert!(!shape.draws_flat && !shape.starts_wide);
+        assert_eq!(shape.linear, None);
         assert_eq!(shape.hdr_float, switch);
         settings.mods.disabled.clear();
-        assert!(startup_pack_shape(&settings, &mut PickHdr::default()).draws_flat);
-        // Gone, it does not run under the switch.
+        assert_eq!(
+            startup_pack_shape(&settings, &mut PickHdr::default())
+                .linear
+                .is_some(),
+            switch
+        );
+        remember(&path, fingerprint(&path), IrisCompat::Auto, false);
+        assert_eq!(
+            startup_pack_shape(&settings, &mut PickHdr::default()).hdr_float,
+            switch
+        );
+        remember(&path, fingerprint(&path), IrisCompat::Auto, true);
         std::fs::remove_dir_all(root).unwrap();
         let missing = startup_pack_shape(&settings, &mut PickHdr::default());
-        assert_eq!(missing.draws_flat, !switch);
+        assert_eq!(missing.linear, None);
         assert_eq!(missing.hdr_float, switch);
     }
 
@@ -3208,6 +3386,38 @@ pub(in crate::game) mod native_pack_tests {
     }
 
     #[test]
+    fn shaders_packs_and_packs_with_a_shadow_pass_draw_flat() {
+        let root = std::env::temp_dir().join(format!("sunrise-flat-packs-{}", std::process::id()));
+        // A folder without a manifest is a `shaders/` pack; with one, a pack of Sunrise's own.
+        let pack = |name: &str, manifest: Option<&str>| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            if let Some(extra) = manifest {
+                std::fs::write(dir.join("material.wgsl"), "").unwrap();
+                let text = format!(
+                    "schema = 1\nid = \"{name}\"\nname = \"{name}\"\nversion = \"1\"\napi = \"{}\"\n\
+                     [material]\nfile = \"material.wgsl\"\n{extra}",
+                    sunrise_shader_api::API
+                );
+                std::fs::write(dir.join(sunrise_shader_api::MANIFEST), text).unwrap();
+            }
+            dir
+        };
+        assert!(pack_draws_flat(&pack("shaders_pack", None)));
+        assert!(!pack_draws_flat(&pack("unshadowed", Some(""))));
+        assert!(pack_draws_flat(&pack("shadowed", Some("[shadow]\n"))));
+        // Only a `shaders/` pack reads the solid quads' vertices: a material, a shadow pass
+        // and `[displacement]` start in the compact layout.
+        assert!(pack_reads_vertices(&root.join("shaders_pack")));
+        assert!(!pack_reads_vertices(&root.join("shadowed")));
+        assert!(!pack_reads_vertices(&pack(
+            "displaced",
+            Some("[displacement]\n")
+        )));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
     fn native_shader_follows_its_mod_without_affecting_other_packs() {
         let mut mods = ModList::default();
         mods.installed.push(Installed {
@@ -3222,6 +3432,20 @@ pub(in crate::game) mod native_pack_tests {
         assert_eq!(active_pack(owned, &mods), owned);
         mods.disabled.insert("sunrise_better_visuals".into());
         assert_eq!(active_pack(owned, &mods), "");
+        let root =
+            std::env::temp_dir().join(format!("sunrise-bundled-shader-{}", std::process::id()));
+        let pack = root.join(owned);
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join(sunrise_shader_api::MANIFEST),
+            "schema = 1\nid = \"bundled\"\nname = \"Bundled\"\nversion = \"1\"\napi = \"0.1\"\n[[post]]\nfile = \"p.wgsl\"\n").unwrap();
+        let (key, path) = sunrise_client::shader_pack_list::resolve(&root, owned);
+        assert_eq!(key, "sunrise:bundled");
+        assert_eq!(path, pack);
+        assert_eq!(
+            active_pack(&path.file_name().unwrap().to_string_lossy(), &mods),
+            ""
+        );
+        std::fs::remove_dir_all(root).unwrap();
         assert_eq!(active_pack("golden_hour", &mods), "golden_hour");
         mods.installed[0].native = None;
         assert_eq!(active_pack(owned, &mods), owned);

@@ -11,6 +11,10 @@ use sunrise_gameplay_common::game::{
 
 #[path = "package_files_client.rs"]
 pub(in crate::game) mod package_files;
+#[path = "starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub(in crate::game) use self::starling::*;
 
 #[cfg(feature = "client")]
 impl ClientGame<'_> {
@@ -72,8 +76,12 @@ impl ClientGame<'_> {
     /// install from Browse Mods): those with only assets and data apply now,
     /// through the resource reload and then the
     /// server's data reload (`mods_reloaded`); those that add blocks, items or
-    /// worldgen wait for a restart.
-    pub(in crate::game::client_side) fn switch_mods(&mut self) {
+    /// worldgen wait for a restart, and the Mods page says so.
+    ///
+    /// Starling: with `apply` false only the Mods page's note follows the switches. Options apply
+    /// them as they close, in one reload: a reload for every switch put the loading screen up
+    /// between two taps, and the switches made under it were lost.
+    pub(super) fn switch_mods(&mut self, apply: bool) {
         let Some(applied) = self.common.mods.applied.clone() else {
             return;
         };
@@ -102,6 +110,9 @@ impl ClientGame<'_> {
             .reconcile_code_switches(&self.client.settings.mods.disabled);
         for id in host_waiting {
             log::info!("Sunrise: serving host mod {id} needs a restart to switch");
+        }
+        if !apply {
+            return;
         }
         let changed = applied
             .symmetric_difference(&next)
@@ -185,7 +196,12 @@ pub fn register_layer_definitions(
         &RegistrationContext::new(),
         &mut suppliers,
     );
-    sunrise_client::mobs::model_layers::register(suppliers, vanilla_root)?;
+    // Starling: with no mod layer there is nothing to check against vanilla's models, so a start
+    // before any game files are prepared (Android's setup runs in the game) doesn't read
+    // entity-models.json, and doesn't crash on it.
+    if !suppliers.is_empty() {
+        sunrise_client::mobs::model_layers::register(suppliers, vanilla_root)?;
+    }
     let mut models = Vec::new();
     sunrise_gameplay_common::game::native_hooks::native_create_skull_models(
         &RegistrationContext::new(),
@@ -602,7 +618,12 @@ pub(in crate::game) fn content_root(
         } else {
             sunrise_client::mod_content_client::set_fluid_looks
         };
-    sunrise_gameplay_common::game::mods::content_root_with(root, sources, set_fluid_looks)
+    // Starling: what the build loaded, for the worlds' mod sets (`starling::content_built`).
+    let note = sources.note.clone();
+    sunrise_gameplay_common::game::mods::content_root_with(root, sources, move |mods| {
+        set_fluid_looks(mods);
+        starling::content_built(mods, note.as_deref());
+    })
 }
 
 #[cfg(test)]

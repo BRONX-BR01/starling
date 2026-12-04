@@ -106,7 +106,7 @@ impl crate::game::ClientGame<'_> {
 
     /// MultiPlayerGameMode.destroyBlock: the predicted break.
     pub fn predict_break(&mut self, pos: [i32; 3], state: BlockStateId, sequence: i32) {
-        self.touch_vibrate(crate::game::touch::BREAK_BUZZ);
+        self.touch_vibrate(crate::game::client_side::touch::BREAK_BUZZ);
         self.tutorial_destroy(state, 1.0);
         // Block.playerWillDestroy's destroy event (particles and the break
         // sound), which BaseFireBlock skips: the server's extinguish sound

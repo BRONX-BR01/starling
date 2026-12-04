@@ -5,7 +5,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl Game<'_> {
+impl crate::game::ClientGame<'_> {
     // Android's alone; the desktop build doesn't reach it.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     /// Starling: a key from the touch controls, the on-screen keyboard or a custom binding. These
@@ -25,7 +25,7 @@ impl Game<'_> {
             && let Some(slot) = sunrise_client::keybinds::VanillaMappingSlot::by_default_key(key)
             && Self::tick_mapping(slot.definition().0)
         {
-            self.vanilla_mappings.click(slot);
+            self.client.vanilla_mappings.click(slot);
         }
         Ok(())
     }

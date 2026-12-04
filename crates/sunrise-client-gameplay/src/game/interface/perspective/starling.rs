@@ -5,7 +5,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl Game<'_> {
+impl crate::game::ClientGame<'_> {
     pub(super) fn player_preview(
         &self,
         batch: &mut HudBatch,
@@ -15,7 +15,7 @@ impl Game<'_> {
         cursor: (f32, f32),
         spin: f32,
     ) {
-        if let Some(m) = self.player_model.as_ref() {
+        if let Some(m) = self.client.player_model.as_ref() {
             let data = self.res.mob_data();
             self.mob_preview(m, data, batch, rect, size, offset_y, cursor, spin, true);
         }
@@ -36,7 +36,7 @@ impl Game<'_> {
         if name != "deadmau5" {
             return;
         }
-        let sprites = &self.gui.atlas.sprites;
+        let sprites = &self.client.gui.atlas.sprites;
         // The body's own fallback: a skin with no sprite draws the default.
         let Some(rect) = m
             .skin

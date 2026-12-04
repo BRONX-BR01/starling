@@ -37,7 +37,7 @@ pub(super) fn menu_frame_cap(limit: i32, has_screen: bool) -> i32 {
     }
 }
 
-impl Game<'_> {
+impl crate::game::ClientGame<'_> {
     /// One of the game's folders (packs, shader packs, mods) in the file manager. On a phone the
     /// Files app shows it through Starling's own provider, wherever the game keeps it. A folder it
     /// can't show from the app's private files gets the offer of the Starling folder instead.

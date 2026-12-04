@@ -71,6 +71,9 @@ pub enum OwnerRequest {
     MarkServerCapture(String),
     /// What agent control asks of the world.
     Control(ControlRequest),
+    /// Starling: the game left the screen on a phone: the world saved where it stands, nothing
+    /// waiting for the files (`ServerGame::save_for_background_here`).
+    SaveForBackground,
     /// Tests reach into the server thread's `Game` (`Integrated::call`, `Integrated::post`).
     #[cfg(any())]
     InTest(Box<dyn FnOnce(&mut crate::game::ServerGame<'_>) + Send>),

@@ -828,6 +828,18 @@ pub(crate) mod placement_prediction_tests;
 pub(crate) mod player_tick_tests;
 #[cfg(test)]
 pub(crate) mod smoke_source_tests;
+
+impl Game<'_> {
+    /// Starling: how far the block being mined is, for the touch controls' ring.
+    #[cfg(target_os = "android")]
+    pub(super) fn touch_mining_progress(&self) -> f32 {
+        self.remote
+            .as_ref()
+            .and_then(|r| r.destroying.map(|d| d.2))
+            .or_else(|| self.mining.as_ref().map(|m| m.progress))
+            .unwrap_or(0.)
+    }
+}
 #[cfg(test)]
 pub(crate) mod swim_start_tests;
 

@@ -5,12 +5,12 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl Game<'_> {
+impl crate::game::ClientGame<'_> {
     /// Starling: on a server, the visible custom names of the other objects, styled as the server
     /// sent them. Armor stands (the holograms) and mobs name themselves above, from the same
     /// entity data; text displays draw their own text.
     pub(super) fn remote_name_tags(&self, camera: glam::DVec3, tags: &mut Vec<NameTag>) {
-        let Some(r) = &self.remote else {
+        let Some(r) = &self.client.remote else {
             return;
         };
         for (id, (name, visible)) in &r.names {

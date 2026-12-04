@@ -674,6 +674,8 @@ fn publish_world_rest(
         (None, Some(_)) => return Err("unexpected client resources for server load"),
     }
     let _ = resources.rest.set(rest);
+    // Starling: the item tables of the world being played, for item NBT read with no game at hand.
+    sunrise_items::item_nbt::set_current_items(resources.shared_items());
     if let (Some(slot), Some(client_rest)) = (client_slot, client_rest) {
         let _ = slot.set(client_rest);
     }

@@ -11,7 +11,7 @@ use super::*;
 #[cfg(target_os = "android")]
 pub(super) fn start_marker(previous: Option<&Renderer>) -> Option<std::path::PathBuf> {
     previous.is_none().then(|| {
-        let marker = Game::options_path().with_file_name(sunrise_client::graphics::RENDERER_MARKER);
+        let marker = ClientGame::options_path().with_file_name(sunrise_client::graphics::RENDERER_MARKER);
         let _ = std::fs::write(&marker, "the renderer was starting\n");
         sunrise_client::graphics::note_start_marker(&marker);
         marker
@@ -22,7 +22,7 @@ pub(super) fn start_marker(previous: Option<&Renderer>) -> Option<std::path::Pat
 /// or owned (`into_owned`) so that it is built on a thread of its own while the loading screen
 /// goes on drawing (`Loading::begin_world_renderer`). The GUI's font stays on the main thread,
 /// where `finish_renderer` does the rest.
-pub(in super::super) struct RendererParts<'a> {
+pub(in crate::game) struct RendererParts<'a> {
     pub(super) window: Arc<Window>,
     pub(super) offscreen: bool,
     pub(super) pack: Cow<'a, ClientPackResources>,
@@ -48,7 +48,7 @@ pub(super) fn owned(image: (Cow<'_, [u8]>, u32, u32)) -> (Cow<'static, [u8]>, u3
 }
 
 impl<'a> RendererParts<'a> {
-    pub(in super::super) fn new(
+    pub(in crate::game) fn new(
         window: Arc<Window>,
         offscreen: bool,
         pack: &'a ClientPackResources,
@@ -83,7 +83,7 @@ impl<'a> RendererParts<'a> {
     /// The same parts, owning what they borrowed: the pack is shared (`ClientPackResources` clones its
     /// handles), the glint textures and the settings copied, and atlas pixels given owned stay
     /// as they are.
-    pub(in super::super) fn into_owned(self) -> RendererParts<'static> {
+    pub(in crate::game) fn into_owned(self) -> RendererParts<'static> {
         RendererParts {
             window: self.window,
             offscreen: self.offscreen,
@@ -106,7 +106,7 @@ impl<'a> RendererParts<'a> {
     /// `hud_pages`: the GUI atlas, for its registered atlases' pages (`Renderer::new`), which only
     /// the thread that holds the GUI has; `begin_world_renderer` builds on a thread of its own
     /// only an atlas without them. The atlas pixels come back with it.
-    pub(in super::super) fn build(
+    pub(in crate::game) fn build(
         self,
         device: RendererDevice<'_>,
         hud_pages: Option<&sunrise_client::hud::HudAtlas>,
@@ -168,7 +168,7 @@ impl<'a> RendererParts<'a> {
 
 /// The loading screen's own renderer, in place of `loading_renderer` wherever there is a window
 /// to draw on: the same atlas and panorama, and none of the world's pipelines.
-pub(in super::super) fn boot_renderer(
+pub(in crate::game) fn boot_renderer(
     window: Arc<Window>,
     atlas: Option<&sunrise_client::hud::HudAtlas>,
     panorama: Option<&Arc<sunrise_client::gfx::panorama::Faces>>,
@@ -213,7 +213,7 @@ pub(in super::super) fn boot_renderer(
 
 /// The menu bundle's atlas and title panorama replacing the boot screen's, on the device the
 /// boot renderer already opened.
-pub(in super::super) fn boot_set_ui(
+pub(in crate::game) fn boot_set_ui(
     boot: &mut sunrise_client::gfx::boot::BootRenderer,
     atlas: &sunrise_client::hud::HudAtlas,
     panorama: &Arc<sunrise_client::gfx::panorama::Faces>,

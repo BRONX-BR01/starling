@@ -440,7 +440,7 @@ pub fn safe_name(name: &str) -> Option<&str> {
 }
 
 /// Starling: whether the file at `path` is the catalog's file `file`, by its checksum.
-pub(crate) fn file_matches(path: &std::path::Path, file: &FileRef) -> bool {
+pub fn file_matches(path: &std::path::Path, file: &FileRef) -> bool {
     use sha2::{Digest, Sha256, Sha512};
     let Some((algo, hash)) = file.checksum() else {
         return false;

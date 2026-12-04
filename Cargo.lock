@@ -4772,6 +4772,7 @@ dependencies = [
  "libc",
  "log",
  "png",
+ "regex",
  "rustix 1.1.5",
  "serde",
  "serde_json",
@@ -4789,6 +4790,7 @@ dependencies = [
  "sunrise-client-render",
  "sunrise-command",
  "sunrise-core",
+ "sunrise-friends",
  "sunrise-game-data",
  "sunrise-game-discovery",
  "sunrise-gameplay",
@@ -4809,6 +4811,7 @@ dependencies = [
  "sunrise-protocol",
  "sunrise-server-files",
  "sunrise-server-profiles-http",
+ "sunrise-shader-api",
  "sunrise-shaders",
  "sunrise-sim",
  "sunrise-system",
@@ -4818,6 +4821,7 @@ dependencies = [
  "tempfile",
  "toml",
  "ureq",
+ "url",
  "winit",
  "zip",
 ]
@@ -4837,6 +4841,9 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "starling-account",
+ "starling-catalog",
  "sunrise-assets",
  "sunrise-bench",
  "sunrise-client-input",
@@ -4872,6 +4879,7 @@ dependencies = [
  "sunrise-threads",
  "sunrise-world",
  "tempfile",
+ "ureq",
  "wgpu",
  "winit",
  "zip",
@@ -4885,6 +4893,7 @@ dependencies = [
  "log",
  "png",
  "sunrise-core",
+ "sunrise-dualsense",
  "sunrise-game-data",
  "sunrise-mod-api-macros",
  "sunrise-theme",
@@ -4904,6 +4913,8 @@ dependencies = [
  "fs4",
  "getrandom 0.3.4",
  "glam",
+ "image",
+ "jni 0.21.1",
  "log",
  "mio",
  "naga",
@@ -4940,6 +4951,7 @@ dependencies = [
  "sunrise-optifine",
  "sunrise-perf",
  "sunrise-perf-format",
+ "sunrise-port-pack",
  "sunrise-prepare",
  "sunrise-protocol",
  "sunrise-server-files",
@@ -4952,6 +4964,7 @@ dependencies = [
  "sunrise-world",
  "tempfile",
  "ureq",
+ "url",
  "wgpu",
  "winit",
  "xxhash-rust",
@@ -5017,6 +5030,7 @@ dependencies = [
  "sunrise-render-core",
  "sunrise-render-shaderpack",
  "sunrise-server-profiles-http",
+ "sunrise-shader-api",
  "sunrise-shaders",
  "sunrise-system",
  "sunrise-theme",
@@ -5937,6 +5951,20 @@ dependencies = [
  "sunrise-level",
  "sunrise-server-files",
  "ureq",
+]
+
+[[package]]
+name = "sunrise-shader-api"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "naga",
+ "png",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "toml",
+ "zip",
 ]
 
 [[package]]

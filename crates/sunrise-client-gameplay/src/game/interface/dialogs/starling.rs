@@ -7,25 +7,25 @@ use super::*;
 
 /// The focused text input, as the keyboard's editor on Android mirrors it
 /// (touch/text_mirror.rs).
-pub(in super::super) struct TypedInput {
+pub(in crate::game) struct TypedInput {
     /// Which of the dialog's inputs.
-    pub(in super::super) index: usize,
-    pub(in super::super) value: String,
+    pub(in crate::game) index: usize,
+    pub(in crate::game) value: String,
     /// The cursor and the selection's other end, in characters; None for a
     /// multiline box, which the editor types into at its end.
-    pub(in super::super) selection: Option<(usize, usize)>,
+    pub(in crate::game) selection: Option<(usize, usize)>,
     /// The most characters it takes.
-    pub(in super::super) max: usize,
-    pub(in super::super) multiline: bool,
+    pub(in crate::game) max: usize,
+    pub(in crate::game) multiline: bool,
 }
 
-impl Game<'_> {
+impl crate::game::ClientGame<'_> {
     /// The text input that has the focus, for the keyboard's editor.
-    pub(in super::super) fn dialog_input(&self) -> Option<TypedInput> {
+    pub(in crate::game) fn dialog_input(&self) -> Option<TypedInput> {
         if !self.dialog_typing() {
             return None;
         }
-        let open = self.dialogs.open.as_ref()?;
+        let open = self.client.dialogs.0.open.as_ref()?;
         let index = open.focus?;
         Some(match open.fields.get(index)?.as_ref()? {
             Field::Line(edit) => TypedInput {
@@ -52,8 +52,8 @@ impl Game<'_> {
     }
 
     /// The focused text input's box when it takes one line.
-    pub(in super::super) fn dialog_input_box(&mut self) -> Option<&mut ui::EditBox> {
-        let open = self.dialogs.open.as_mut()?;
+    pub(in crate::game) fn dialog_input_box(&mut self) -> Option<&mut ui::EditBox> {
+        let open = self.client.dialogs.0.open.as_mut()?;
         match open.fields.get_mut(open.focus?)? {
             Some(Field::Line(edit)) => Some(edit),
             _ => None,
@@ -63,9 +63,9 @@ impl Game<'_> {
     /// The keyboard's editor's text on the focused multiline input, which it
     /// types into at its end: back to where the two texts part, then the
     /// rest typed, through the box's own filter and limits.
-    pub(in super::super) fn dialog_multiline_set(&mut self, text: &str) {
-        let font = &self.gui.atlas.font;
-        let Some(open) = self.dialogs.open.as_mut() else {
+    pub(in crate::game) fn dialog_multiline_set(&mut self, text: &str) {
+        let font = &self.client.gui.atlas.font;
+        let Some(open) = self.client.dialogs.0.open.as_mut() else {
             return;
         };
         let Some(Some(Field::Multi(edit))) = open.focus.and_then(|f| open.fields.get_mut(f)) else {
@@ -88,18 +88,18 @@ impl Game<'_> {
     }
 
     /// A dialog the game itself shows, in the server dialogs' look.
-    pub(in super::super) fn show_local_dialog(&mut self, tag: &Tag) {
+    pub(in crate::game) fn show_local_dialog(&mut self, tag: &Tag) {
         self.show_dialog(tag);
-        if let Some(open) = self.dialogs.open.as_mut() {
+        if let Some(open) = self.client.dialogs.0.open.as_mut() {
             open.local = true;
         }
     }
 
     /// The platform's browser on `url`; without one (the desktop opens no links) it is copied.
-    pub(in super::super) fn open_link(&mut self, url: &str) {
+    pub(in crate::game) fn open_link(&mut self, url: &str) {
         if sunrise_client::platform::open_link(url) != Some(true) {
             use sunrise_client::clipboard::Clipboard;
-            self.clipboard.set(url);
+            self.client.clipboard.0.set(url);
             log::info!("Sunrise: no browser here; {url} copied");
         }
     }

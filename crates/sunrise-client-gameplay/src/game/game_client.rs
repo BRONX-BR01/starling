@@ -1,5 +1,6 @@
 use crate::game::client_side::key_codes::{glfw_button, glfw_modifiers};
 use crate::game::client_side::{context_menu, input_trace};
+use crate::game::client_side::{creative_shift::CREATIVE_SHIFT, hud_room, starling::MOBILE_PLATFORM};
 use crate::game::event_loop::EventLoopCtl;
 use crate::game::loading_window::{build_renderer, loading_frame};
 use crate::game::motion_ids::motion_block_entity;
@@ -906,14 +907,13 @@ impl crate::game::ClientGame<'_> {
         self.client.see_through_collector = st_collector;
         self.client.see_through_vertices = see_through;
         laps.lap("eg_name_tags");
-        // Entity shadows (EntityRenderer.extractShadow); a native pack's sun shadows replace them.
+        // Entity shadows (EntityRenderer.extractShadow), unless the Entity Shadows option is off; a
+        // shader pack's sun shadows replace them, or a native pack's.
         self.mark_translucent_entity(out.len(), "minecraft:entity_shadow");
-        let pack_shadows = self
-            .client
-            .renderer
-            .0
-            .as_ref()
-            .is_some_and(|r| r.pack_entity_shadows());
+        let overworld_skybox = self.overworld_skybox();
+        let pack_shadows = self.client.renderer.0.as_ref().is_some_and(|r| {
+            r.pack_entity_shadows() || (overworld_skybox && r.native_shadow())
+        });
         let shadows = self.client.settings.entity_shadows
             && self.client.client_pack.polytone_colors.entity_shadows();
         let shadow_sprite = (shadows && !pack_shadows)
@@ -1411,11 +1411,16 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game::client_side) fn handle_window_event_inner_as(
         &mut self,
         event_loop: &dyn EventLoopCtl,
-        event: WindowEvent,
+        mut event: WindowEvent,
         cursor_sample: Option<sunrise_client::window::PointerSample>,
         mouse_press_millis: Option<u64>,
         origin: input_trace::InputOrigin,
     ) -> bool {
+        // Starling: the phone's keypad and the held modifiers (starling.rs).
+        if self.platform_keypad_event(event_loop, &mut event) {
+            return false;
+        }
+        self.platform_held_modifiers(&event);
         let before_screen =
             |game: &mut Self| game.prepare_window_event(event_loop, &event, cursor_sample);
         let handled = match &event {
@@ -1560,6 +1565,8 @@ impl crate::game::ClientGame<'_> {
                                         size,
                                         (w, h),
                                     )?);
+                            // Starling: the title screen's player turns under the pointer.
+                            self.drag_title_player();
                             if let Some(post) = mouse_post.as_mut() {
                                 post.handled = handled;
                             }
@@ -1571,8 +1578,11 @@ impl crate::game::ClientGame<'_> {
                         MouseScrollDelta::LineDelta(x, y) => (f64::from(x), f64::from(y)),
                         MouseScrollDelta::PixelDelta(p) => (p.x / 30.0, p.y / 30.0),
                     };
-                    // MouseHandler.onScroll: discrete scrolling and the wheel sensitivity.
-                    let discrete = self.client.settings.discrete_scroll;
+                    // MouseHandler.onScroll: discrete scrolling and the wheel sensitivity. A
+                    // phone's pixel scrolls are a finger's (touch.rs), which follow it instead.
+                    let finger =
+                        MOBILE_PLATFORM && matches!(delta, MouseScrollDelta::PixelDelta(_));
+                    let discrete = self.client.settings.discrete_scroll && !finger;
                     let wheel_sensitivity = self.client.settings.mouse_wheel_sensitivity;
                     let scaled = |v: f64| {
                         (if discrete {
@@ -1660,22 +1670,18 @@ impl crate::game::ClientGame<'_> {
                         return Ok(());
                     }
                     let mut screen_scrolled = false;
+                    // Starling: the interface's size (its safe area on a phone), as the title
+                    // drew in.
+                    let gui = self.gui_size();
                     if self.client.screen == Screen::Playing
-                        && let Some(title) = &mut self.client.title.0
+                        && let Some(title) = self.client.title.0.as_mut()
                     {
-                        let size = self
-                            .client
-                            .window
-                            .0
-                            .as_ref()
-                            .map(|w| w.inner_size())
-                            .unwrap_or_default();
-                        let batch = HudBatch::new(
-                            [size.width, size.height],
-                            self.client.settings.gui_scale_inputs(),
-                        );
-                        let gui = (batch.width, batch.height);
-                        screen_scrolled = title.scroll_worlds(d, self.client.cursor, gui);
+                        if finger {
+                            // Starling: a finger's drag scrolls and never cycles a button.
+                            title.finger_scroll(d, self.client.cursor, gui);
+                        } else {
+                            screen_scrolled = title.scroll_worlds(d, self.client.cursor, gui);
+                        }
                     }
                     // MouseHandler.onScroll: the hotbar (or the spectator
                     // menu) takes the wheel only when no screen is open; a
@@ -1706,7 +1712,7 @@ impl crate::game::ClientGame<'_> {
                         }
                         Screen::Social => screen_scrolled |= self.social_scroll(d),
                         Screen::CommandBlock => screen_scrolled |= self.command_block_scroll(d),
-                        Screen::Options => screen_scrolled |= self.options_scroll(d)?,
+                        Screen::Options => screen_scrolled |= self.options_scroll(d, finger)?,
                         _ => {}
                     }
                     // AbstractContainerScreen.mouseScrolled: a bundle under the
@@ -2071,6 +2077,9 @@ impl crate::game::ClientGame<'_> {
                     );
                     drop(flight_spans);
                     let mut own_work = None;
+                    let mut diagnostic_sample = None;
+                    // Starling: the frame for the performance test's averages (perf_lab.rs).
+                    let mut lab_sample = None;
                     if let Some(r) = self.client.renderer.0.as_mut() {
                         let cpu = now.elapsed().saturating_sub(r.last_wait);
                         sunrise_threads::work::tick_end(cpu.as_nanos() as u64);
@@ -2082,6 +2091,7 @@ impl crate::game::ClientGame<'_> {
                         };
                         own_work = Some(gpu);
                         if rendered {
+                            lab_sample = Some((ms(elapsed), ms(cpu), gpu));
                             let g = &self.client.settings.sunrise;
                             // The scale while Dynamic Resolution moves it on its own.
                             let dynamic_scale = g
@@ -2094,6 +2104,38 @@ impl crate::game::ClientGame<'_> {
                                 dynamic_scale,
                             );
                             sunrise_hooks::engine::frame_timed(&times);
+                            // Starling: whether the GPU timer times frames at all here (the
+                            // overlay read 0 ms of GPU on a phone): once at the first timed
+                            // frame, once if 600 frames went by untimed.
+                            {
+                                use std::sync::atomic::{AtomicU32, Ordering};
+                                static UNTIMED: AtomicU32 = AtomicU32::new(0);
+                                match r.gpu_times.last() {
+                                    Some(gpu)
+                                        if UNTIMED.swap(u32::MAX, Ordering::Relaxed)
+                                            != u32::MAX =>
+                                    {
+                                        log::info!(
+                                            "Starling: GPU timer: first timed frame {gpu:.2} ms ({} gpu times)",
+                                            r.gpu_times.len()
+                                        );
+                                    }
+                                    None if {
+                                        let n = UNTIMED.load(Ordering::Relaxed);
+                                        if n != u32::MAX {
+                                            UNTIMED.store(n + 1, Ordering::Relaxed);
+                                        }
+                                        n == 600
+                                    } =>
+                                    {
+                                        log::warn!(
+                                            "Starling: GPU timer: 600 frames and none timed (timer {})",
+                                            if r.gpu_timer_on() { "on" } else { "off" }
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            }
                             if let Some(&gpu) = r.gpu_times.last() {
                                 self.client.gpu_utilization =
                                     f64::from(gpu) * 100.0 / f64::from(ms(cpu).max(0.001));
@@ -2130,8 +2172,38 @@ impl crate::game::ClientGame<'_> {
                             );
                         }
                         self.client.frame_stats.record_gpu(&r.gpu_times);
+                        if rendered && crate::performance::active() {
+                            let ms = |d: Duration| d.as_secs_f32() * 1000.0;
+                            crate::performance::slow_frame(ms(cpu), &frame_spans);
+                            diagnostic_sample = crate::performance::record(
+                                ms(elapsed),
+                                ms(cpu),
+                                &r.gpu_times,
+                                [
+                                    ms(updated - now),
+                                    ms(ticked - updated),
+                                    ms(ticked
+                                        .elapsed()
+                                        .saturating_sub(r.last_wait + r.last_encode)),
+                                    ms(r.last_encode),
+                                ],
+                            );
+                            if let Some(row) = diagnostic_sample.as_mut() {
+                                row["gpu_passes"] = r.diagnostic_pass_times();
+                            }
+                        }
                         r.gpu_times.clear();
+                        self.platform_frame_hint(rendered, cpu);
                     }
+                    if let Some(sample) = diagnostic_sample {
+                        let context = self.diagnostic_context();
+                        crate::performance::submit(sample, context);
+                    }
+                    self.platform_diagnostic_heartbeat();
+                    if let Some((frame, cpu, gpu)) = lab_sample {
+                        self.stats_frame(frame, cpu, gpu);
+                    }
+                    self.perf_lab_frame(lab_sample);
                     self.limit_frame(limit);
                     let paused = self.pauses_game();
                     if paused != self.common.pause {
@@ -2170,12 +2242,26 @@ impl crate::game::ClientGame<'_> {
                     if let Some(result) = &finished
                         && let Some(reply) = self.client.pending_screenshot.0.take()
                     {
+                        let inline = self.client.inline_screenshot.take().map(|path| {
+                            let png = std::fs::read(&path);
+                            let _ = std::fs::remove_file(&path);
+                            png
+                        });
                         let _ = reply.send(
-                            match result {
-                                Ok([w, h]) => {
+                            match (result, inline) {
+                                (Ok([w, h]), None) => {
                                     serde_json::json!({ "ok": true, "width": w, "height": h })
                                 }
-                                Err(e) => serde_json::json!({ "error": e }),
+                                (Ok([w, h]), Some(Ok(png))) => serde_json::json!({
+                                    "ok": true,
+                                    "width": w,
+                                    "height": h,
+                                    "png_base64": sunrise_client::control::base64(&png),
+                                }),
+                                (Ok(_), Some(Err(e))) => {
+                                    serde_json::json!({ "error": e.to_string() })
+                                }
+                                (Err(e), _) => serde_json::json!({ "error": e }),
                             }
                             .to_string(),
                         );
@@ -2224,6 +2310,8 @@ impl crate::game::ClientGame<'_> {
                                 "Sunrise: first frame after {} ms",
                                 self.client.started.elapsed().as_millis()
                             );
+                            // Runs that skip the loading screen show the window here.
+                            self.platform_first_frame();
                         }
                         if self.client.title.0.is_some() {
                             self.client.perf.title_shown();
@@ -2315,6 +2403,7 @@ impl crate::game::ClientGame<'_> {
         batch.game_time = ((self.common.world.game_time.rem_euclid(24000)) as f32
             + self.common.clock.fraction() as f32)
             / 24000.0;
+        let menus = self.interface_area(&mut batch);
         let (w, h) = (batch.width, batch.height);
         // HDR calibration ends when its page does, whatever moved the screen
         // off Options (a death screen opened by a server, say).
@@ -2333,6 +2422,7 @@ impl crate::game::ClientGame<'_> {
             // screen, after its own drawing.
             self.publish_screen_regions(&batch, None);
             self.draw_screen_with_post_hook(&mut batch);
+            menus.finish(&mut batch);
             return batch;
         }
         if self.client.screen == Screen::Options && self.client.title.0.is_some() {
@@ -2343,6 +2433,7 @@ impl crate::game::ClientGame<'_> {
             }
             self.publish_screen_regions(&batch, None);
             self.draw_screen_with_post_hook(&mut batch);
+            menus.finish(&mut batch);
             return batch;
         }
         if let Some(title) = &mut self.client.title.0
@@ -2375,6 +2466,7 @@ impl crate::game::ClientGame<'_> {
             }
             self.publish_screen_regions(&batch, None);
             self.draw_screen_with_post_hook(&mut batch);
+            menus.finish(&mut batch);
             return batch;
         }
         if self.client.title.0.is_some() {
@@ -2411,25 +2503,29 @@ impl crate::game::ClientGame<'_> {
                 );
                 self.draw_preset_editor(&mut batch);
             }
+            self.draw_title_player(&mut batch);
             // ScreenEvent.Render.Post over the title's own screens: a mod draws
             // over them here (a banner over Create New World, say), and the
             // toasts still come after, as over any screen.
             self.publish_screen_regions(&batch, None);
             self.draw_title_screen_with_post_hook(&mut batch);
+            menus.finish(&mut batch);
             return batch;
         }
         // The ToastManager draws over every screen: a server's packs
         // download while the connection screen shows.
         if self.remote_overlay(&mut batch) {
             self.publish_screen_regions(&batch, None);
+            menus.finish(&mut batch);
             return batch;
         }
+        menus.finish(&mut batch);
         // Hud.extractRenderState: F1 (keyToggleGui) hides camera overlays, the
         // crosshair, hotbar, effects, bars, sidebar, action bar, titles and chat;
         // the sleep overlay, debug screen and open screens still draw.
         let spectator = self.common.spectator();
         let camera = self.camera_player();
-        let (wi, hi) = (w as i32, h as i32);
+        let (full_w, full_h) = (batch.width, batch.height);
         let mut gui_canceled = false;
         self.native_render_gui_pre(&mut gui_canceled);
         // F1 hides vanilla drawing; RenderGuiEvent.Pre instead cancels the layer walk.
@@ -2450,13 +2546,22 @@ impl crate::game::ClientGame<'_> {
         );
         let dispatch_hud = !gui_canceled;
         self.client.hud_layer_next = dispatch_hud.then_some(0);
+        let (w, h) = (full_w, full_h);
+        let (wi, hi) = (w as i32, h as i32);
         self.client.chat_ui.room = self.hud_room(w, h, show_hud);
+        // Starling: the HUD keeps to the screen's safe area (`hud_safe_insets`), from the hotbar on;
+        // what covers the view (the spyglass, the crosshair, the sleep overlay) takes all of it.
+        let margins = self.hud_safe_insets(&batch);
+        let mut area = None;
         if dispatch_hud {
             if show_hud {
                 self.draw_spyglass(&mut batch);
             }
             let indicator = if show_hud {
-                self.client.settings.attack_indicator
+                sunrise_client::android_controls::attack_indicator(
+                    self.client.settings.attack_indicator,
+                    !self.touch_hides_crosshair(),
+                )
             } else {
                 0
             };
@@ -2475,6 +2580,8 @@ impl crate::game::ClientGame<'_> {
                     && (!spectator || g.spectator_crosshair())
                     && !g.debug_crosshair()
                     && !g.overlay_holds_view()
+                    && !g.touch_hides_crosshair()
+                    && (g.client.screen != Screen::Creative || CREATIVE_SHIFT.get() == 0.0)
                 {
                     let full = crosshair_attack.is_some_and(|(strength, delay)| {
                         hud_layout::full_attack_indicator(strength, delay, g.crosshair_living())
@@ -2488,6 +2595,11 @@ impl crate::game::ClientGame<'_> {
                     hud_layout::paint(batch, &g.client.gui.atlas, &draws);
                 }
             });
+            area = Some(hud_room::HudArea::begin(&mut batch, margins));
+            let (full_wi, full_hi) = (wi, hi);
+            let (w, h) = (batch.width, batch.height);
+            let (wi, hi) = (w as i32, h as i32);
+            self.client.chat_ui.room = self.hud_room(w, h, show_hud);
             self.gui_layer(VanillaGuiLayer::Hotbar, &mut batch, &mut |g, batch| {
                 if !show_hud {
                     return;
@@ -2508,10 +2620,13 @@ impl crate::game::ClientGame<'_> {
                             },
                         );
                         let mut draws = Vec::new();
-                        hud_layout::hotbar_attack_indicator(
+                        // Starling: on a phone the indicator goes to the side the player chose.
+                        hud_layout::hotbar_attack_indicator_on(
                             wi,
                             hi,
                             inputs.right_handed,
+                            inputs.offhand,
+                            MOBILE_PLATFORM.then_some(g.client.settings.touch.attack_indicator_left),
                             progress,
                             &mut draws,
                         );
@@ -2708,7 +2823,17 @@ impl crate::game::ClientGame<'_> {
                 VanillaGuiLayer::SleepOverlay,
                 &mut batch,
                 &mut |g, batch| {
-                    let draws = hud_overlays::sleep_overlay(wi, hi, g.sleep_timer);
+                    let mut draws = hud_overlays::sleep_overlay(full_wi, full_hi, g.sleep_timer);
+                    if !draws.is_empty() && margins != [0.0; 4] {
+                        draws.insert(
+                            0,
+                            hud_layout::GuiDraw::Push(vec![hud_layout::PoseOp::Translate(
+                                -margins[0],
+                                -margins[1],
+                            )]),
+                        );
+                        draws.push(hud_layout::GuiDraw::Pop);
+                    }
                     hud_layout::paint(batch, &g.client.gui.atlas, &draws);
                 },
             );
@@ -2770,6 +2895,16 @@ impl crate::game::ClientGame<'_> {
             self.native_render_gui_post(&mut batch);
             self.client.hud_layer_bounds.clear();
         }
+        if let Some(area) = area {
+            area.finish(&mut batch);
+        }
+        if dispatch_hud && margins != [0.0; 4] {
+            let mut room = sunrise_client::hud_kit::room::Room::new(full_w, full_h);
+            for (keep, [x, y, w, h]) in self.client.chat_ui.room.keeps() {
+                room.add(keep, [x + margins[0], y + margins[1], w, h]);
+            }
+            self.client.chat_ui.room = room;
+        }
         // Screen.extractBlurredBackground blurs the world and HUD, while the
         // screen's background, widgets, toasts and debug overlay stay sharp.
         batch.blur_at = batch.vertices.len() as u32;
@@ -2780,6 +2915,7 @@ impl crate::game::ClientGame<'_> {
         } else {
             self.client.screen
         };
+        let menus = self.interface_area(&mut batch);
         if screen == Screen::Options {
             self.flush_skin_slots();
             self.update_remote_skins();
@@ -2862,6 +2998,7 @@ impl crate::game::ClientGame<'_> {
             self.draw_sign_editor(&mut batch);
             self.draw_book(&mut batch);
         }
+        menus.finish(&mut batch);
         batch
     }
     pub(in crate::game) fn hud_with_reload(
@@ -2873,10 +3010,11 @@ impl crate::game::ClientGame<'_> {
         // the projected fractions for input, but draw and hit-test hover at the frame's pixel.
         let pointer = self.project_window_cursor(size);
         if let Some(pointer) = pointer {
-            self.client.cursor = pointer.pixel();
+            self.client.cursor = self.in_interface(pointer.pixel());
         }
         // Off a world (title, options, Win, a prompt before joining) the HUD shows nothing to
         // keep clear of; `hud_layers` fills it in once the world's HUD draws.
+        self.sync_interface_cursor(size);
         let gui = HudBatch::new(size, self.client.settings.gui_scale_inputs());
         self.client.chat_ui.room = sunrise_client::hud_kit::room::Room::new(gui.width, gui.height);
         // The pack prompt replaces the connecting screen (setScreen), but
@@ -2892,14 +3030,9 @@ impl crate::game::ClientGame<'_> {
             } else {
                 this.hud_layers(size)
             };
-            // Vanilla's confirmation replaces the dialog as the screen.
-            if this.client.command_prompt.0.is_none() {
-                this.draw_dialog(&mut batch);
-            }
-            this.draw_pack_prompt(&mut batch);
-            this.draw_code_of_conduct(&mut batch);
-            this.draw_link_prompt(&mut batch);
-            this.draw_command_prompt(&mut batch);
+            // Starling: the dialogs and prompts in the menus' safe area, the touch controls
+            // between them and the chat bar (hud_room/starling.rs).
+            this.draw_interface_overlays(&mut batch);
             batch
         });
         self.draw_pending_widget_tooltip(&mut batch);
@@ -2920,15 +3053,22 @@ impl crate::game::ClientGame<'_> {
             sunrise_hooks::hud::engine::all(),
             &mut batch,
             &self.client.gui.atlas,
+            self.client.title.0.is_some() || self.client.screen != Screen::Playing,
         );
+        self.draw_performance_overlays(&mut batch);
         self.draw_menu_focus(&mut batch);
+        self.lift_over_keyboard(&mut batch);
+        self.preview_display_safe_zone(&mut batch);
+        self.draw_phone_offers(&mut batch);
+        // Over the keyboard's lift: the note stays at the top.
+        self.draw_imports(&mut batch);
         if let Some(pointer) = pointer {
             debug_assert_eq!(
                 self.client.cursor,
-                pointer.pixel(),
+                self.in_interface(pointer.pixel()),
                 "drawing changed the input cursor"
             );
-            self.client.cursor = pointer.subpixel();
+            self.client.cursor = self.in_interface(pointer.subpixel());
         }
         self.client.client_pack.item_renderer.end_gui_frame();
         batch
@@ -3870,6 +4010,7 @@ impl crate::game::ClientGame<'_> {
             .clone()
             .ok_or("no window for graphics recovery")?;
         log::warn!("Sunrise: rebuilding the renderer after graphics device loss");
+        self.shader_pack_lost_device();
         // Drop the old surface and device before opening another on this window.
         let mut old = self
             .client
@@ -3890,6 +4031,9 @@ impl crate::game::ClientGame<'_> {
         // `set_renderer` finds no renderer to continue the count from: the new one takes it here.
         let pack_generation = old.pack_generation();
         self.client.mod_gpu = None;
+        // Starling: a frame on the submit thread holds its surface texture, and the surface goes
+        // first.
+        old.queue.wait();
         drop(old);
         let device = pollster::block_on(sunrise_client::gfx::Opened::for_window(
             &window,
@@ -3942,7 +4086,7 @@ impl crate::game::ClientGame<'_> {
         if let Some(position) = self.client.window_cursor
             && let Some(projection) = self.renderer_pointer_projection()
         {
-            self.client.cursor = projection.project_pointer(position).subpixel();
+            self.client.cursor = self.in_interface(projection.project_pointer(position).subpixel());
         }
     }
     pub(in crate::game::client_side) fn render(&mut self) -> Result<bool> {
@@ -4131,7 +4275,7 @@ impl crate::game::ClientGame<'_> {
                 sunrise_client::level_loading::draw_progress(
                     &mut hud,
                     &self.client.gui.atlas,
-                    loader.progress.line(),
+                    &loader.progress.line(),
                     loader.progress.fraction(),
                 );
                 pr.lap("pr_loading");
@@ -4231,11 +4375,13 @@ impl crate::game::ClientGame<'_> {
                     .facts()
                     .get(self.common.world.block(block[0], block[1], block[2]))
                     .solid_render);
+        let (menu_blur_cache, kept_menu) = self.menu_blur_cache();
         // The bounded section graph runs on its worker while the frame is prepared, even when
         // smart culling is off (`SectionOcclusionGraph.runUpdates`).
         let effective_render_distance = self.effective_render_distance();
         let effective_detail_distance = (effective_render_distance * 16) as f32;
         if self.client.title.0.is_none()
+            && !kept_menu
             && let Some(renderer) = self.client.renderer.0.as_mut()
         {
             renderer.sync_loaded_columns(&self.common.world.chunks);
@@ -4402,7 +4548,7 @@ impl crate::game::ClientGame<'_> {
         let on_top = g.on_top;
         pr.lap("pr_debug");
         let visuals = if self.client.title.0.is_none() {
-            self.native_frame_visuals(&mut lines)
+            self.native_frame_visuals(alpha, &mut lines)
         } else {
             native_visuals::FrameVisuals::default()
         };
@@ -4438,6 +4584,8 @@ impl crate::game::ClientGame<'_> {
         // screen does not hide it: vanilla checks the HUD and the game mode, not the screen.
         let outline: Vec<_> = self
             .block_outline_hit()
+            // Starling: a touch that hides it.
+            .filter(|_| !self.touch_hides_outline())
             .filter(|h| {
                 let state = self.common.world.block(h.pos[0], h.pos[1], h.pos[2]);
                 let mut canceled = false;
@@ -4669,7 +4817,7 @@ impl crate::game::ClientGame<'_> {
         // Retain the existing additive particle stream; the ordered dragon emitter appends
         // the eyes and rays to it without changing their material routing.
         let mut additive = self.client.particles.0.take_additive();
-        if !title {
+        if !title && !kept_menu {
             self.client
                 .frame_batch_reserved_quads
                 .set(additive.len() / 4);
@@ -4830,7 +4978,7 @@ impl crate::game::ClientGame<'_> {
         // After the mods' world geometry, whose labels add see-through copies.
         let see_through = std::mem::take(&mut self.client.see_through_vertices);
         let colored_lights = if self.client.title.0.is_none() {
-            visuals.finish(camera)
+            visuals.finish(self, camera)
         } else {
             Vec::new()
         };
@@ -4881,6 +5029,17 @@ impl crate::game::ClientGame<'_> {
             shadow_distance: Some(effective_detail_distance),
             depth_far,
             underwater,
+            water_plane: if title
+                || underwater
+                || !self
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|r| r.wants_water_plane())
+            {
+                None
+            } else {
+                self.water_plane(camera)
+            },
             title,
             sky_pass: !title
                 && sunrise_client::fog::sky_pass_present(camera_fog, sky_effect_blocked, skybox),
@@ -4990,6 +5149,7 @@ impl crate::game::ClientGame<'_> {
                 .boss_overlay
                 .darken_amount(self.common.clock.fraction() as f32),
             menu_blur: self.menu_blur(),
+            menu_blur_cache,
             post_effects: sunrise_client::post_chain::Request {
                 effects: &requested_post_effects,
                 root: &self.common.pack.source,
@@ -5028,7 +5188,12 @@ impl crate::game::ClientGame<'_> {
                 use sunrise_client::client_perf::request::GpuSwitch;
                 let capture_gpu = self.client.profile.gpu();
                 let recording = capture_gpu != GpuSwitch::Off;
-                renderer.set_pass_timing(debug_passes || self.client.gpu_passes || recording);
+                renderer.set_pass_timing(
+                    debug_passes
+                        || self.client.gpu_passes
+                        || recording
+                        || crate::performance::gpu_profile(),
+                );
                 renderer.set_lightmap_readback(lightmap_chart);
                 renderer.set_keep_timed_frames(recording);
                 renderer.set_pass_detail(
@@ -5174,11 +5339,18 @@ impl crate::game::ClientGame<'_> {
         }
         if self.title_input_active() {
             if !pressed {
+                if left && self.client.screen != Screen::Options {
+                    self.release_title_player();
+                }
                 return Ok(left
                     && self.client.title.0.as_mut().is_some_and(|title| {
                         let released = title.release();
                         title.release_field() || released
                     }));
+            }
+            if left && self.title_player_at(self.client.cursor) {
+                self.press_title_player();
+                return Ok(true);
             }
             if !matches!(button, MouseButton::Left | MouseButton::Middle) {
                 return Ok(self.preset_editor_mouse_clicked(code, double_click));
@@ -5189,7 +5361,7 @@ impl crate::game::ClientGame<'_> {
                 .0
                 .as_ref()
                 .map_or([1, 1], |r| [r.config.width, r.config.height]);
-            let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
+            let b = self.interface_batch(size);
             if button == MouseButton::Middle {
                 // The world list takes any button; middle selects without joining.
                 return Ok(self.preset_editor_mouse_clicked(code, double_click)
@@ -5298,8 +5470,11 @@ impl crate::game::ClientGame<'_> {
                 self.click_creative(!left) || !self.is_redirecting_engine_click()
             }
             Screen::Creative => {
-                self.inventory_mouse_release(!left)
-                    || (left && self.client.creative_screen.0.release())
+                let taken = self.inventory_mouse_release(!left)
+                    || (left && self.client.creative_screen.0.release());
+                // Starling: Bedrock Inventory's window follows the pointer again.
+                self.client.bedrock_held = false;
+                taken
             }
             Screen::Paused if left_press && self.client.pause_menu => self.pause_click()?,
             Screen::WorldOptions if left_press => self.world_options_click(),
@@ -5543,7 +5718,14 @@ impl crate::game::ClientGame<'_> {
         projection: sunrise_client::window::PointerProjection,
     ) {
         self.client.window_cursor = Some(sample);
-        self.client.cursor = projection.project_pointer(sample).subpixel();
+        self.client.cursor = self.in_interface(projection.project_pointer(sample).subpixel());
+    }
+
+    /// Starling: a pointer in the interface's own space (`interface_origin`: the menus' safe area
+    /// on a phone, nothing elsewhere).
+    pub(in crate::game) fn in_interface(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        let [ox, oy] = self.interface_origin();
+        (x - ox, y - oy)
     }
     /// The title remains the no-level sentinel while debug options or a mod's
     /// screen covers it. Only UI dispatch ignores it; world loading and

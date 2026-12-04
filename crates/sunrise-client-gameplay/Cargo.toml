@@ -86,6 +86,14 @@ test-support = ["sunrise-gameplay-common/test-support", "sunrise-level/test-supp
 client = ["dep:sunrise-theme", "dep:sunrise-optifine", "dep:wgpu", "dep:pollster", "dep:bytemuck", "dep:naga", "dep:ab_glyph", "dep:sunrise-mod-api-macros"]
 default = ["client"]
 
+[target.'cfg(target_os = "android")'.dependencies]
+# Starling: the mods, resource packs and shader packs catalog (game/starling/mod_catalog.rs), the
+# wardrobe's capes (own_skin/wardrobe.rs), and the native builds' and updates' downloads and checks.
+starling-catalog = { path = "../starling-catalog" }
+starling-account = { path = "../starling-account" }
+sha2 = "0.10.9"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+
 [target."cfg(windows)".dependencies]
 wgpu = { version = "30.0.1", default-features = false, features = ["dx12"], optional = true }
 

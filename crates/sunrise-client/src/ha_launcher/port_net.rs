@@ -61,7 +61,7 @@ pub fn agent(url: &str) -> ureq::Agent {
 }
 
 /// GET from allowed HTTPS hosts, validating every redirect before contacting it.
-pub(crate) fn get_from_hosts(url: &str, hosts: &[&str]) -> Result<Option<ureq::Response>, String> {
+pub fn get_from_hosts(url: &str, hosts: &[&str]) -> Result<Option<ureq::Response>, String> {
     follow(url, hosts, |address| {
         let agent = keep(
             "port-pack-no-redirect",

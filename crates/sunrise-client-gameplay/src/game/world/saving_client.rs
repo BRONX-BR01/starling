@@ -1,3 +1,7 @@
+#[path = "saving_client/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 use super::loading_frame;
 use std::time::{Duration, Instant};
 use sunrise_client::hud::HudBatch;

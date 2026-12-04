@@ -12,13 +12,13 @@ extern crate self as sunrise_client;
 pub use sunrise_client_lib::carrier_store;
 #[cfg(feature = "client")]
 pub use sunrise_client_lib::*;
+// Starling: the Android hooks are sunrise-client-lib's (android.rs, below the game); the start of
+// the process, which starts the game, is here (android_start.rs).
 #[cfg(target_os = "android")]
+#[path = "android_start.rs"]
 pub mod android;
-// Horizon Android 0.7.8's launcher, before the game (ha_launcher/mod.rs).
 #[doc(hidden)]
 pub mod entry;
-#[cfg(target_os = "android")]
-pub mod ha_launcher;
 
 // The game's allocator lives in the library, not the executable: the prebuilt game (#589) is this crate as a
 // dylib, and the allocator must be the one its code and the mods' executable share. The Windows and macOS archives
@@ -48,9 +48,6 @@ pub(crate) use sunrise_sim::{datapack_net, entities, motion, raw_payloads};
 pub use sunrise_sim::{lan, orb_limits, save};
 #[cfg(all(test, feature = "client"))]
 mod fresh_process;
-// Starling: the diagnostics ZIP and the performance lab.
-pub mod diagnostics;
-pub mod performance;
 #[cfg(any(test, feature = "parity-fixtures"))]
 mod test_game_dir;
 

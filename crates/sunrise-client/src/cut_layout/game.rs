@@ -568,6 +568,13 @@ pub(crate) fn run_with(
     sunrise_world::datafix::set_resources(
         &std::path::absolute(&vanilla_root).unwrap_or_else(|_| vanilla_root.clone()),
     );
+    // Starling (#474): resources from an older preparer are prepared again, not half loaded.
+    #[cfg(target_os = "android")]
+    if options.execution_role.is_client() {
+        sunrise_client_lib::preparer::set_aside_stale(&vanilla_root);
+    }
+    // Android has no launcher to start from: the setup screen asks for the game files instead.
+    #[cfg(not(target_os = "android"))]
     let preparation = match preflight_resources(
         &vanilla_root,
         sunrise_hooks::engine::get_the_game(),
@@ -593,17 +600,82 @@ pub(crate) fn run_with(
             return Err(error.into());
         }
     };
+    // Starling: what Android's setup screen prepares is the full client's.
+    #[cfg(target_os = "android")]
+    let preparation = sunrise_core::prepared_profile::Profile::Full;
+    // Bedrock's touch buttons, fetched from Mojang once (bedrock_touch.rs) where the resources
+    // came without them (prepared on a computer, or no network then): drawn from the next start,
+    // or this one's if they come before its GUI atlas.
+    #[cfg(target_os = "android")]
+    if options.execution_role.is_client()
+        && vanilla_root.join("sunrise-resources.json").is_file()
+        && let Err(e) =
+            sunrise_client_lib::android_control_assets::fetch(&vanilla_root, |_, _| {})
+    {
+        log::warn!("Original Android control textures: {e}");
+    }
     #[cfg(feature = "client")]
-    let mut early_settings = Settings::load(&sunrise_gameplay_common::game::options_path());
+    if options.execution_role.is_client()
+        && !sunrise_client_lib::bedrock_touch::present(&vanilla_root)
+    {
+        let root = vanilla_root.clone();
+        let _ = std::thread::Builder::new()
+            .name("bedrock touch".into())
+            .spawn(move || sunrise_client_lib::bedrock_touch::fetch_logged(&root));
+    }
+    let options_txt = sunrise_gameplay_common::game::options_path();
+    #[cfg(target_os = "android")]
+    let first_start = !options_txt.exists();
+    #[cfg(feature = "client")]
+    #[allow(unused_mut)]
+    let mut early_settings = Settings::load(&options_txt);
     #[cfg(not(feature = "client"))]
-    let (early_settings, workers) =
-        server_startup_settings::load(&sunrise_gameplay_common::game::options_path());
+    let (early_settings, workers) = server_startup_settings::load(&options_txt);
+    // A phone's first start: settings for what it can take, saved before anything reads them.
+    #[cfg(target_os = "android")]
+    if first_start && let Some(tier) = sunrise_client_lib::system_stats::Tier::here() {
+        sunrise_client_lib::graphics::apply_mobile_defaults(tier, &mut early_settings);
+        early_settings.save(&options_txt);
+        log::info!(
+            "Sunrise: first start on a {} tier device: render distance {}, resolution {}%",
+            tier.name(),
+            early_settings.render_distance,
+            early_settings.sunrise.resolution_scale
+        );
+    }
+    // A phone that started before every tier began at the window's own size (graphics.rs
+    // `apply_mobile_defaults`): the 70% or 85% its first start saved goes to 100, once. The marker
+    // in the app's own files is written on a first start too, so a scale picked later stays.
+    #[cfg(target_os = "android")]
+    if let Some(private) = std::env::var_os("SUNRISE_PRIVATE") {
+        let marker = std::path::Path::new(&private).join("resolution-scale-lifted");
+        if !marker.exists() {
+            if !first_start
+                && sunrise_client_lib::graphics::lift_old_mobile_resolution(&mut early_settings)
+            {
+                early_settings.save(&options_txt);
+                log::info!("Sunrise: resolution scale from an old phone default to 100%");
+            }
+            if let Err(e) = std::fs::write(&marker, b"") {
+                log::warn!("Sunrise: {}: {e}", marker.display());
+            }
+        }
+    }
     options
         .mods
         .capture_code_switches(&early_settings.mods.disabled);
-    options
-        .mods
-        .select(&std::env::current_dir()?, &early_settings.mods.enabled);
+    // Starling: the mods adding blocks or items are those of the world a restart was made for, or
+    // the last world's (world_content.rs), so a world plays with the set it was made with.
+    let game_dir = std::env::current_dir()?;
+    #[cfg(feature = "client")]
+    let content_set = sunrise_client_gameplay::game::client_side::world_content::start_set(
+        &game_dir,
+        &early_settings.mods.enabled,
+        &options.mods.dev,
+    );
+    #[cfg(not(feature = "client"))]
+    let content_set = early_settings.mods.enabled.clone();
+    options.mods.select(&game_dir, &content_set);
     // Reconcile again once selected content packages are known so content dependents also keep
     // their required built-ins enabled during startup admission.
     options
@@ -736,7 +808,7 @@ pub(crate) fn run_with(
             "startedCleanly",
             sunrise_client::options_file::V::Bool(false),
         );
-        early_settings.save(&sunrise_gameplay_common::game::options_path());
+        early_settings.save(&options_txt);
     }
     // Minecraft's constructor opens the narrator; a server has none.
     #[cfg(feature = "client")]
@@ -755,9 +827,16 @@ pub(crate) fn run_with(
     // A game window's hooks (Discord's presence): never for a server.
     #[cfg(feature = "client")]
     activity::client_started(&options);
-    // Snapshots of derived tables live in the game folder, never beside the
-    // shared resources.
-    Behaviours::set_cache_dir(std::env::current_dir()?.join(".sunrise-cache"));
+    // Snapshots of derived tables live in the game folder (or its private
+    // half), never beside the shared resources.
+    Behaviours::set_cache_dir(sunrise_level::logging::cache_dir());
+    // Android's windowed harnesses need the same early adapter discovery as a
+    // normal launch: packing before the window opens cannot know the GPU limit.
+    #[cfg(feature = "client")]
+    let android_windowed = cfg!(target_os = "android")
+        && options.execution_role.is_client()
+        && !options.headless
+        && !options.offscreen;
     let ticket_activation = crate::entry::ticket_activation();
     #[cfg(feature = "client")]
     let serve_integrated: sunrise_gameplay_common::game::integrated_link::Serve =
@@ -776,7 +855,7 @@ pub(crate) fn run_with(
             )
         };
     #[cfg(feature = "client")]
-    if !synchronous_startup(&options) {
+    if !synchronous_startup(&options) || android_windowed {
         return run_loading(
             options,
             early_settings,
@@ -811,6 +890,10 @@ pub(crate) fn run_with(
             &options.mods,
         )?;
         options.resources = loaded.root.clone();
+        // Starling: a phone's setup before 0.1.6 left the sounds out.
+        sunrise_client_lib::preparer::complete_sounds(&vanilla_root);
+        // Starling: the prepared resources loaded, the files they came from can go.
+        sunrise_client_lib::preparer::drop_downloads(&vanilla_root);
         let resources = loaded.resources;
         let audio = if !options.execution_role.is_client() || options.headless {
             Audio::silent(&loaded.pack.source)

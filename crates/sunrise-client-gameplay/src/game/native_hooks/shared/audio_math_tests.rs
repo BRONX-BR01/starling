@@ -28,7 +28,7 @@ fn hand_pose_rejects_invalid_components() {
 fn shader_params_that_arent_finite_read_as_zero() {
     let mut params = [[1.0; 4]; 8];
     params[0] = [f32::NAN, 2.0, f32::INFINITY, -3.0];
-    let out = super::finite_params(params);
+    let out = sunrise_gameplay_common::game::native_hooks::finite_params(params);
     assert_eq!(out[0], [0.0, 2.0, 0.0, -3.0]);
     assert_eq!(out[7], [1.0; 4]);
 }

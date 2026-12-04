@@ -629,7 +629,7 @@ fn install_from(
 /// API `level` runs (any, when the level isn't known). Starling: of those, the newest whose file
 /// is among `built` (the `.smod`s the store built for this game, `starling_store::built_here`)
 /// when one is; else the newest, as before.
-pub(crate) fn newest<'a>(
+pub fn newest<'a>(
     index: &Index,
     p: &'a index::Project,
     level: Option<u32>,

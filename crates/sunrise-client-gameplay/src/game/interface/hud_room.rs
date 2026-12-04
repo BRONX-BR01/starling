@@ -1,6 +1,10 @@
 //! The HUD's `Room` this frame (`docs/ui-kit.md`): what vanilla's HUD shows that overlays keep
 //! clear of. `hud` empties it each frame and `hud_layers` fills it in before the world's HUD
 //! draws, into `ui.room`.
+#[path = "hud_room/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 use crate::game::ClientGame;
 use sunrise_client::hud_kit::room::{Keep, Room};
 use sunrise_client::{boss_overlay, hud_layout, hud_overlays};

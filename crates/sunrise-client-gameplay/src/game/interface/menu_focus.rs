@@ -246,12 +246,8 @@ impl crate::game::ClientGame<'_> {
     }
 
     pub fn gui_batch(&self) -> Option<HudBatch> {
-        self.client.renderer.0.as_ref().map(|r| {
-            HudBatch::new(
-                [r.config.width, r.config.height],
-                self.client.settings.gui_scale_inputs(),
-            )
-        })
+        (self.client.renderer.0.as_ref())
+            .map(|r| self.interface_batch([r.config.width, r.config.height]))
     }
 
     /// The targets the keyboard reaches: no slots, no inventory tabs, paired with
@@ -429,9 +425,12 @@ impl crate::game::ClientGame<'_> {
             return;
         };
         let id = window.id();
+        // Starling: `at` is in the interface's own space (the menus' safe area on a phone); the
+        // window's pointer is not.
+        let [ox, oy] = self.interface_origin();
         let at = (
-            at.0.clamp(0.0, projection.gui.size[0] as f32 - 1.0),
-            at.1.clamp(0.0, projection.gui.size[1] as f32 - 1.0),
+            at.0.clamp(-ox, projection.gui.size[0] as f32 - ox - 1.0) + ox,
+            at.1.clamp(-oy, projection.gui.size[1] as f32 - oy - 1.0) + oy,
         );
         let position = projection.window_pointer(at);
         self.menu_synthetic_event(
@@ -475,7 +474,7 @@ impl crate::game::ClientGame<'_> {
 
     /// A pointer event keyboard focus sends, as the window would send it
     /// (marked, so it isn't taken for the real mouse).
-    fn menu_synthetic_event(
+    pub(in crate::game) fn menu_synthetic_event(
         &mut self,
         event_loop: &dyn EventLoopCtl,
         id: WindowId,

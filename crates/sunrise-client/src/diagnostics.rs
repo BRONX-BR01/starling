@@ -11,7 +11,7 @@ pub fn collect_exits(home: &Path) {
     exit_reports::collect(home);
 }
 #[cfg(target_os = "android")]
-pub(crate) fn recovery_exits(
+pub fn recovery_exits(
     home: &Path,
     env: &mut jni::JNIEnv<'_>,
     activity: &jni::objects::JObject<'_>,
@@ -270,7 +270,7 @@ pub fn redact(text: &str) -> String {
 pub fn export(home: &Path) -> Result<PathBuf, String> {
     export_from(home, &crate::logging::player_dir())
 }
-pub(crate) fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
+pub fn export_from(home: &Path, player: &Path) -> Result<PathBuf, String> {
     flush();
     let dir = home.join("performance");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

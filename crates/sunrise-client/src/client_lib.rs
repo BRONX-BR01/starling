@@ -1,8 +1,18 @@
 //! Sunrise native client: resources, world streaming, rendering and the
 //! bindings between the validated simulation pieces and the game loop.
-#![forbid(unsafe_code)]
+// Starling: the Android hooks (android.rs) call into the activity through JNI and the C library.
+#![cfg_attr(not(target_os = "android"), forbid(unsafe_code))]
 extern crate self as sunrise_client;
 pub mod accounts;
+// Starling: the Android hooks, Horizon Android 0.7.8's launcher, the diagnostics ZIP and the
+// performance lab, here below the game (sunrise-client-gameplay), which calls them. The start of
+// the process (`android_main`) stays in sunrise-client, above the game.
+#[cfg(target_os = "android")]
+pub mod android;
+pub mod diagnostics;
+#[cfg(target_os = "android")]
+pub mod ha_launcher;
+pub mod performance;
 #[cfg(test)]
 #[global_allocator]
 static TEST_ALLOCATOR: sunrise_threads::allocation_probe::Allocator =
@@ -234,9 +244,12 @@ pub mod world_primitives;
 pub use sunrise_client_input::actions;
 pub use sunrise_client_input::clipboard;
 pub use sunrise_client_input::focus_nav;
+// Starling: controllers on Android (the touch layer, the launcher).
+pub use sunrise_client_input::gamepad;
 pub use sunrise_client_input::held;
 pub use sunrise_client_input::input;
 pub use sunrise_client_input::input_mode;
+pub use sunrise_client_input::input_source;
 pub use sunrise_client_input::interaction_input;
 pub use sunrise_client_input::key_names;
 pub use sunrise_client_input::keybinds;

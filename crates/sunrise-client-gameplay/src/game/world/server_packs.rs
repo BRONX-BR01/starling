@@ -25,6 +25,10 @@ use sunrise_game_data::{
     text::{Text, named_color},
 };
 use sunrise_protocol::{packets::configuration::ResourcePackPush, servers};
+#[path = "server_packs/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 
 /// `ClientCommonPacketListenerImpl.PackConfirmScreen`: the packs it asks
 /// about, whether the last one is required, and the server's message.

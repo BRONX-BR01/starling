@@ -9,6 +9,11 @@ use std::{
 };
 
 use sunrise_client_render::graphics::IrisCompat;
+// Starling: Sunrise's own WGSL packs still run (native_shaders/starling.rs).
+#[path = "native_shaders/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub(in crate::game) use self::starling::*;
 
 /// What the loader was given of a pack and said of it: the pack's files when it was read
 /// (`fingerprint`), its Iris compatibility switch, and whether it was accepted.
@@ -70,6 +75,8 @@ pub(in crate::game) struct NativeShaders {
     /// The pack list asked for the pick's answer again while its scan was running: a later frame
     /// takes it (`identity_seen`) once the scan has landed.
     pub identity_recheck: bool,
+    /// Starling: where the pick of one of Sunrise's own packs was found (native_shaders/starling.rs).
+    pub(in crate::game) look: starling::Look,
 }
 
 impl NativeShaders {
@@ -119,6 +126,8 @@ pub(in crate::game) fn fingerprint(path: &Path) -> Option<u64> {
     }
     let mut hasher = std::hash::DefaultHasher::new();
     walk(path, &mut hasher)?;
+    // Starling: the player's option values of one of Sunrise's own packs.
+    starling::hash_values(path, &mut hasher);
     Some(hasher.finish())
 }
 

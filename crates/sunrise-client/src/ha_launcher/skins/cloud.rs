@@ -99,7 +99,7 @@ fn microsoft_snapshot(profile: &str, secrets: &Secrets) -> Result<Snapshot, Stri
     Ok(official_snapshot(&value))
 }
 
-pub(crate) fn fetch_account_capes(
+pub fn fetch_account_capes(
     secrets: &Secrets,
     root: &Path,
 ) -> Result<(Vec<Texture>, Option<PathBuf>), String> {

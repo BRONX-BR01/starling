@@ -7,7 +7,7 @@ use super::*;
 
 /// A pack the renderer is making on its own thread (`Renderer::load_shader_pack`): its ids,
 /// which entity spans use once it draws.
-pub(in super::super) struct Making {
+pub(in crate::game) struct Making {
     pub(super) ids: PackIds,
 }
 
@@ -120,13 +120,13 @@ pub(super) fn unfit_on_gl(notes: &[String]) -> Option<&'static str> {
 /// The packs already said, this run, not to run on OpenGL ES: each is said once.
 static SAID_UNFIT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-impl Game<'_> {
+impl crate::game::ClientGame<'_> {
     /// A pack built on OpenGL ES without a program it can't do without (`unfit_on_gl`) doesn't
     /// run: the world stays as it is without a pack, in this dimension, and the chat says why once.
     /// It stays the picked pack, so it runs again once the game is back on Vulkan (the launcher's
     /// graphics API, or a start the game moved to OpenGL ES on its own). Returns whether it was
     /// held back.
-    pub(in super::super) fn shader_pack_unfit(
+    pub(in crate::game) fn shader_pack_unfit(
         &mut self,
         name: &str,
         dimension: i32,
@@ -142,8 +142,8 @@ impl Game<'_> {
         log::warn!(
             "shader pack {name}: not run on OpenGL ES ({program} could not be made); it stays picked"
         );
-        self.pack_ids = None;
-        if let Some(renderer) = &mut self.renderer {
+        self.client.pack_ids = None;
+        if let Some(renderer) = &mut self.client.renderer.0 {
             // This dimension is marked loaded without a pack, so it is not built again.
             let _ = renderer.set_shader_pack(dimension, None, &[]);
         }
@@ -158,7 +158,7 @@ impl Game<'_> {
             first
         };
         if first {
-            self.system_message(Text::colored(
+            self.client_system_message(Text::colored(
                 format!(
                     "Shader pack {name} can't draw the world on OpenGL ES, so it is off for now. \
                      It runs on Vulkan (Graphics API, in Diagnostics) and stays picked."
@@ -171,14 +171,14 @@ impl Game<'_> {
 
     /// The world's resolution, of the screen's: the player's, and no more than Auto's while it
     /// runs a pack that isn't a light one.
-    pub(in super::super) fn world_scale(&self) -> f32 {
+    pub(in crate::game) fn world_scale(&self) -> f32 {
         // Dynamic Resolution's scale where it is on, else the setting's.
         let chosen = super::super::frame_autotune::world_scale(
-            &self.settings.sunrise,
-            &self.dynamic_resolution,
+            &self.client.settings.sunrise,
+            &self.client.dynamic_resolution,
         ) as f32
             / 100.0;
-        match &self.shader_choice {
+        match &self.client.shader_choice {
             Some((name, profile))
                 if profile == AUTO_PROFILE
                     && !light_shader_pack(name)
@@ -197,19 +197,19 @@ impl Game<'_> {
     /// unless the player turned the safeguard off (Turn Off Heavy Packs, the Shaders page):
     /// then the pack stays picked and the rebuilt renderer loads it again. The message names the
     /// switch, so a player whose pack keeps turning itself off finds why.
-    pub(in super::super) fn shader_pack_lost_device(&mut self) {
-        if self.settings.sunrise.shader_pack.is_empty() {
+    pub(in crate::game) fn shader_pack_lost_device(&mut self) {
+        if self.client.settings.sunrise.shader_pack.is_empty() {
             return;
         }
-        self.pack_ids = None;
-        self.pack_making = None;
-        if !self.settings.sunrise.shader_pack_guard {
-            let name = self.settings.sunrise.shader_pack.clone();
+        self.client.pack_ids = None;
+        self.client.pack_making = None;
+        if !self.client.settings.sunrise.shader_pack_guard {
+            let name = self.client.settings.sunrise.shader_pack.clone();
             log::warn!(
                 "shader pack {name}: the graphics device was lost; it stays on (Turn Off Heavy \
                  Packs is off)"
             );
-            self.system_message(Text::colored(
+            self.client_system_message(Text::colored(
                 format!(
                     "The GPU gave up with shader pack {name}; it stays on (Turn Off Heavy Packs \
                      is off)"
@@ -218,10 +218,10 @@ impl Game<'_> {
             ));
             return;
         }
-        let name = std::mem::take(&mut self.settings.sunrise.shader_pack);
+        let name = std::mem::take(&mut self.client.settings.sunrise.shader_pack);
         log::error!("shader pack {name}: turned off after the graphics device was lost");
-        self.settings.save(&Self::options_path());
-        self.system_message(Text::colored(
+        self.client.settings.save(&Self::options_path());
+        self.client_system_message(Text::colored(
             format!(
                 "Shader pack {name} was too heavy for this device and was turned off. To keep it \
                  on, turn off Turn Off Heavy Packs in Settings > Shaders."
@@ -262,5 +262,182 @@ mod tests {
             None
         );
         assert_eq!(unfit_on_gl(&[]), None);
+    }
+}
+
+/// Votes from distinct blocks, so adding states cannot change a shared sprite's material.
+#[derive(Default)]
+struct BlockIdVotes<'a>(BTreeMap<(u32, i32), (bool, std::collections::BTreeSet<&'a str>)>);
+
+impl<'a> BlockIdVotes<'a> {
+    fn add(&mut self, layer: u32, id: i32, name: &'a str, sprite: Option<&str>) {
+        // Containers share the still sprite. Its fluid owns it just as a block
+        // named exactly like its sprite does; a lower container id must not win.
+        let owner = sprite
+            .and_then(|s| s.strip_prefix("block/"))
+            .map(|s| match s {
+                "lava_still" | "lava_flow" => "lava",
+                "water_still" | "water_flow" => "water",
+                _ => s,
+            });
+        let named = owner == Some(name.strip_prefix("minecraft:").unwrap_or(name));
+        let v = self.0.entry((layer, id)).or_default();
+        v.0 |= named;
+        v.1.insert(name);
+    }
+
+    fn write(self, table: &mut [i32]) {
+        let mut best = BTreeMap::new();
+        for ((layer, id), (named, blocks)) in self.0 {
+            let candidate = (named, blocks.len(), -id);
+            let b = best.entry(layer).or_insert(candidate);
+            if candidate > *b {
+                *b = candidate;
+            }
+        }
+        for (layer, (_, _, id)) in best {
+            if let Some(slot) = table.get_mut(layer as usize * 2) {
+                *slot = -id;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod block_id_tests {
+    use super::BlockIdVotes;
+
+    #[test]
+    fn fluid_sprites_keep_their_fluid_material_when_a_container_uses_them() {
+        let mut votes = BlockIdVotes::default();
+        // Our runtime probe: cauldron 17, lava 29. The lower container id used to
+        // win the still sprite's tie, while the flow sprite already read 29.
+        for (layer, sprite) in [(0, "lava_still"), (1, "lava_flow")] {
+            votes.add(
+                layer,
+                29,
+                "minecraft:lava",
+                Some(&format!("block/{sprite}")),
+            );
+        }
+        votes.add(0, 17, "minecraft:lava_cauldron", Some("block/lava_still"));
+        // Water's still sprite is also shared by containers and waterlogged models.
+        votes.add(2, 31, "minecraft:water", Some("block/water_still"));
+        votes.add(2, 17, "minecraft:water_cauldron", Some("block/water_still"));
+        votes.add(
+            2,
+            17,
+            "minecraft:other_container",
+            Some("block/water_still"),
+        );
+        let mut table = [-1; 8];
+        votes.write(&mut table);
+        assert_eq!(table, [29, -1, 29, -1, 31, -1, -1, -1]);
+    }
+
+    #[test]
+    fn shared_model_sprites_still_use_distinct_blocks_and_the_named_owner() {
+        let mut votes = BlockIdVotes::default();
+        for _ in 0..20 {
+            votes.add(0, 3, "minecraft:many_states", Some("block/shared"));
+        }
+        votes.add(0, 9, "minecraft:one", Some("block/shared"));
+        votes.add(0, 9, "minecraft:two", Some("block/shared"));
+        votes.add(1, 20, "minecraft:oak_leaves", Some("block/oak_leaves"));
+        votes.add(1, 3, "minecraft:one", Some("block/oak_leaves"));
+        votes.add(1, 3, "minecraft:two", Some("block/oak_leaves"));
+        let mut table = [-1; 4];
+        votes.write(&mut table);
+        assert_eq!(table, [9, -1, 20, -1]);
+    }
+}
+
+/// `mc_Entity` (x, y) of each block sprite layer, as (id, fluid) pairs: terrain vertices carry
+/// their sprite layer, not their block. A layer takes the id of the block named like its sprite
+/// (`block/oak_leaves` for `oak_leaves`, and still/flow sprites for their fluid), else the id
+/// most blocks drawing it share (ties: the lowest); -1 when no block drawing it has one.
+/// y is 1 for the fluid sprites, 0 otherwise (`fluid_pairs`).
+pub(in crate::game) fn block_id_table(pack: &super::super::PackResources, ids: &BlockIds) -> Vec<i32> {
+    let layers = pack
+        .render
+        .sprite_layers
+        .values()
+        .max()
+        .map_or(0, |l| l + 1) as usize;
+    let sprite = |name: &str| pack.render.sprite_layers.get(name).copied();
+    let fluids = ["water_still", "water_flow", "lava_still", "lava_flow"]
+        .map(|f| sprite(&format!("minecraft:block/{f}")));
+    let mut table = fluid_pairs(layers, fluids.into_iter().flatten());
+    if ids.is_empty() {
+        return table;
+    }
+    let registry = pack.assets.registry;
+    let catalog = &pack.render.model_catalog;
+    // (layer, id) -> (a block named like the sprite, the blocks).
+    let mut votes = BlockIdVotes::default();
+    for i in 0..registry.len() {
+        let state_id = sunrise_world::registry::BlockStateId(i as u32);
+        let Some(state) = registry.state(state_id) else {
+            continue;
+        };
+        let Some(id) = ids.id(&state.name, |k| state.properties.get(k).map(String::as_str)) else {
+            continue;
+        };
+        let block = state.name.strip_prefix("minecraft:").unwrap_or(&state.name);
+        let mut vote = |layer: u32| {
+            votes.add(
+                layer,
+                id,
+                &state.name,
+                pack.layer_names.get(&layer).map(String::as_str),
+            );
+        };
+        // Fluids draw from their own sprites.
+        let fluid = match block {
+            "water" => ["water_still", "water_flow"],
+            "lava" => ["lava_still", "lava_flow"],
+            _ => ["", ""],
+        };
+        for f in fluid.iter().filter(|f| !f.is_empty()) {
+            if let Some(l) = sprite(&format!("minecraft:block/{f}")) {
+                vote(l);
+            }
+        }
+        let origin = sunrise_core::position::BlockPos::new(0, 0, 0);
+        for (_, model) in catalog.collect(state_id, origin).unwrap_or_default() {
+            for face in &model.faces {
+                vote(face.layer);
+            }
+        }
+    }
+    votes.write(&mut table);
+    table
+}
+
+/// `layers` (id, fluid) pairs before the ids are known: id -1, and `mc_Entity.y` 1 for the
+/// `fluids` layers, 0 for the others. Iris 1.11.7, with probe packs of ours (#10452), gave
+/// terrain y 1 on water and lava, and 0 on every other block, whether `block.properties`
+/// maps it or not.
+fn fluid_pairs(layers: usize, fluids: impl IntoIterator<Item = u32>) -> Vec<i32> {
+    let mut table: Vec<i32> = std::iter::repeat_n([-1, 0], layers).flatten().collect();
+    for l in fluids {
+        if let Some(slot) = table.get_mut(l as usize * 2 + 1) {
+            *slot = 1;
+        }
+    }
+    table
+}
+
+#[cfg(test)]
+mod fluid_pair_tests {
+    use super::fluid_pairs;
+
+    /// Iris 1.11.7's `mc_Entity.y` in terrain (probe packs of ours, #10452): 1 on water and
+    /// lava, 0 on every other block; the ids start at -1 (no id) until `block.properties` gives
+    /// them.
+    #[test]
+    fn terrain_reads_y_1_on_fluids_and_0_elsewhere() {
+        assert_eq!(fluid_pairs(4, [1, 3]), [-1, 0, -1, 1, -1, 0, -1, 1]);
+        assert_eq!(fluid_pairs(2, []), [-1, 0, -1, 0]);
     }
 }

@@ -3030,15 +3030,30 @@ pub mod tests {
         std::fs::write(f.0.join("broken.smod"), "not a zip").unwrap();
         let mut list = wanting(&["veinminer", "zoom", "minimap", "machine_sample"]);
         let rows = not_built(&f.0, &[], &list);
+        // Starling: the file that isn't a bundle gets a row named after it, saying why, with no
+        // Compile.
+        let (broken, rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.id.is_empty());
+        assert_eq!(broken.len(), 1);
+        assert_eq!(broken[0].title, "broken.smod");
+        assert!(
+            broken[0]
+                .problem
+                .as_deref()
+                .is_some_and(|p| p.starts_with("Not a native mod Starling can read"))
+        );
         let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["machine_sample", "minimap", "veinminer", "zoom"]);
-        assert_eq!(rows[2].title, "veinminer 0.3.0");
+        assert_eq!(rows[2].title, "Veinminer 0.3.0");
         assert_eq!(rows[2].problem.as_deref(), Some(mod_list::NOT_BUILT));
         assert!(rows.iter().all(|r| r.native.is_none() && !r.dev));
-        list.installed = vec![Installed {
-            id: "minimap".into(),
-            ..rows[0].clone()
-        }];
+        // The broken file's row, listed already, isn't added again when the page reads the folder.
+        list.installed = vec![
+            Installed {
+                id: "minimap".into(),
+                ..rows[0].clone()
+            },
+            broken[0].clone(),
+        ];
         let rows = not_built(&f.0, BUILT, &list);
         let ids: Vec<_> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["veinminer", "zoom"]);

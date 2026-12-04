@@ -572,19 +572,45 @@ pub fn run_loading(
     session_verifier: SessionVerifier,
     profile_resolver: ProfileResolverFactory,
 ) -> Result<()> {
+    // Starling: a phone's setup (game/starling/setup), before the game files may exist.
+    #[cfg(target_os = "android")]
+    let setup = if options.offscreen || options.world.is_some() {
+        crate::game::client_side::setup::Setup::default()
+    } else {
+        crate::game::client_side::setup::Setup::for_launch(&vanilla_root)
+    };
+    #[cfg(not(target_os = "android"))]
+    let setup = crate::game::client_side::setup::Setup::default();
     let progress = Progress::new();
     let menu = startup_menu::StartupMenu::new(&options, pack_error.as_deref())?;
     let max_atlas_size = Arc::new(AtomicU32::new(sunrise_client::hud::MAX_ATLAS_SIZE));
-    let (receiver, loader) = startup_menu::spawn_loader(
-        &options,
-        &settings,
-        menu.pack_selection_revision,
-        mods::LoadRole::startup(options.execution_role),
-        &vanilla_root,
-        started,
-        &progress,
-        &max_atlas_size,
-    )?;
+    let waiting_for_choice = setup.onboarding_visible();
+    let (receiver, loader) = if waiting_for_choice {
+        // Setup finished on a previous run. Game starts its loader when chosen.
+        (std::sync::mpsc::channel().1, None)
+    } else {
+        let (receiver, loader) = startup_menu::spawn_loader(
+            &options,
+            &settings,
+            menu.pack_selection_revision,
+            mods::LoadRole::startup(options.execution_role),
+            &vanilla_root,
+            started,
+            &progress,
+            &max_atlas_size,
+        )?;
+        (receiver, Some(loader))
+    };
+    let sound_registry = (!waiting_for_choice && options.dedicated.is_none()).then(|| {
+        let root = vanilla_root.clone();
+        std::thread::spawn(move || {
+            // Starling: a phone's setup before 0.1.6 left the sounds out.
+            sunrise_client::preparer::complete_sounds(&root);
+            sunrise_client::sound_events::SoundRegistry::load(
+                &sunrise_assets::resource_source::ResourceSource::directory(root),
+            )
+        })
+    });
     let loading = Loading {
         serve_integrated,
         run_component_harness,
@@ -592,6 +618,9 @@ pub fn run_loading(
         profile_resolver,
         window: None,
         renderer: None,
+        boot_renderer: None,
+        world_renderer: None,
+        pick_hdr: Default::default(),
         max_atlas_size,
         boot: sunrise_client::hud::HudAtlas::boot(),
         gui: None,
@@ -608,15 +637,22 @@ pub fn run_loading(
         receiver,
         loaded: None,
         delivered: false,
-        handle: Some(loader),
+        handle: loader,
         shown: false,
         ui_at: None,
         title_drawn: false,
         menu,
         error: None,
+        failure: None,
+        setup,
+        touch_pointer: Default::default(),
+        imports: Default::default(),
+        audio: None,
+        sound_registry,
+        suspended: false,
     };
     let mut app = App::Loading(Box::new(loading));
-    let result = EventLoop::new()?.run_app(&mut app);
+    let result = event_loop()?.run_app(&mut app);
     narrator::stop();
     match &mut app {
         App::Ready(game) => leave_fullscreen_after(&result, &mut game.client.settings),

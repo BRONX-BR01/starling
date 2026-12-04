@@ -268,6 +268,10 @@ mod sync_reads;
 
 #[path = "tab_entries.rs"]
 mod tab_entries;
+
+// Starling's own state of the connection.
+#[path = "starling.rs"]
+pub(in crate::game) mod starling;
 #[cfg(test)]
 pub(in crate::game) use tab_entries::listed_player_skins;
 
@@ -1324,6 +1328,7 @@ impl crate::game::ClientGame<'_> {
         if let Some(r) = self.client.remote.as_mut() {
             r.synced = stacks;
         }
+        self.remote_creative_grid_synced();
     }
     /// The slots a server packet changed since `before` are as the server has them; the
     /// others keep what was last sent, so a creative click made since still goes out.
@@ -1403,6 +1408,10 @@ impl crate::game::ClientGame<'_> {
             {
                 self.remote_send_carried();
             }
+            // Starling: Free Direction holds a hit or a use for the next tick's view.
+            let Some(packet) = self.held_back_for_the_view(packet) else {
+                return;
+            };
             self.send_play(packet);
         }
     }
@@ -1459,9 +1468,30 @@ pub struct RemoteUseWorld<'g, 'a>(
 #[cfg(feature = "client")]
 impl sunrise_client::interaction_input::TargetUseWorld for RemoteUseWorld<'_, '_> {
     fn use_entity(&mut self) -> bool {
+        #[cfg(target_os = "android")]
+        if self.0.mobile.touch_shield {
+            return false;
+        }
         self.0.remote_use_entity(Hand::Main)
     }
     fn use_block(&mut self) -> bool {
+        // Starling: with the touch shield up, a use reaches a block only to change it (an axe
+        // on a log), and only where the shield has no button of its own.
+        #[cfg(target_os = "android")]
+        if self.0.mobile.touch_shield {
+            let transformer = self
+                .0
+                .stack_in(self.0.selected)
+                .and_then(|s| self.0.items().get(&s.item))
+                .is_some_and(|i| i.block_transformer.is_some());
+            if self.0.mobile.controls.settings.shield_button
+                || self.0.mobile.controls.shield_held()
+                || !transformer
+                || self.0.pick().is_none()
+            {
+                return false;
+            }
+        }
         self.0.remote_use_block(Hand::Main, self.1, None)
     }
     fn use_item(&mut self) {

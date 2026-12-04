@@ -1,5 +1,6 @@
 //! Client-only gameplay: what vanilla's client jar adds to the logical side.
-#![forbid(unsafe_code)]
+// Starling: Android's native mod builds end the process with the C library's `_exit`.
+#![cfg_attr(not(target_os = "android"), forbid(unsafe_code))]
 
 #[cfg(test)]
 mod_platform::__install_engine_test_platform!();
@@ -8,6 +9,10 @@ mod_platform::__install_engine_test_platform!();
 extern crate sunrise_gameplay_common;
 extern crate sunrise_client_lib as sunrise_client;
 pub(crate) use sunrise_client::world_geometry;
+// Starling: the app around the game (sunrise-client-lib), by the names Starling's game code used.
+#[cfg(target_os = "android")]
+pub(crate) use sunrise_client::{android, ha_launcher};
+pub(crate) use sunrise_client::{diagnostics, performance};
 #[cfg(feature = "client")]
 pub use sunrise_theme as theme;
 pub mod agent_navigation;

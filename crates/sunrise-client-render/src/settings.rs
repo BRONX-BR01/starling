@@ -148,6 +148,9 @@ pub struct Settings {
     pub shader_options: Option<crate::shader_options::ShaderOptions>,
     /// The touch layout's own buttons while the Custom Buttons page shows them.
     pub custom_buttons: Vec<CustomButton>,
+    /// Starling: the controller settings (`sunrise-controller.txt`), which the touch layer and
+    /// the launcher read on Android (Sunrise took its controllers out).
+    pub controller: crate::gamepad::PadSettings,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -235,6 +238,7 @@ impl Default for Settings {
             shader_packs: Vec::new(),
             shader_options: None,
             custom_buttons: Vec::new(),
+            controller: Default::default(),
         }
     }
 }
@@ -322,12 +326,17 @@ impl Settings {
             .parent()
             .map(|dir| crate::mod_list::ModList::load(&crate::logging::shared_dir(dir)))
             .unwrap_or_default();
+        let controller = path
+            .parent()
+            .map(crate::gamepad::PadSettings::load)
+            .unwrap_or_default();
         let keypad = crate::keypad::Settings::load(&path.with_file_name("sunrise-keypad.json"));
         let settings = match fs::read(path) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
                 Self {
                     sunrise,
+                    controller,
                     keypad,
                     extras,
                     mods,
@@ -336,6 +345,7 @@ impl Settings {
             }
             Err(_) => Self {
                 sunrise,
+                controller,
                 keypad,
                 extras,
                 mods,
@@ -463,6 +473,7 @@ impl Settings {
             shader_packs: Vec::new(),
             shader_options: None,
             custom_buttons: Vec::new(),
+            controller: Default::default(),
             auto_jump: f.bool("autoJump"),
             language: f.string("lang"),
             force_unicode: f.bool("forceUnicodeFont"),
@@ -631,6 +642,7 @@ impl Settings {
         file.set_text(key, value)?;
         Ok(Self {
             sunrise: self.sunrise.clone(),
+            controller: self.controller.clone(),
             keypad: self.keypad.clone(),
             extras: self.extras.clone(),
             mods: self.mods.clone(),
@@ -654,6 +666,7 @@ impl Settings {
         }
         if let Some(dir) = path.parent() {
             self.sunrise.save(dir);
+            self.controller.save(dir);
             let _ = self.keypad.save(&dir.join("sunrise-keypad.json"));
             self.extras.save(dir);
             for (file, e) in sunrise_hooks::settings::engine::save_own(

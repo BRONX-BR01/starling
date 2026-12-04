@@ -98,6 +98,17 @@ stacker = "0.1.25"
 # The server thread's CPU time per tick (`SUNRISE_SPIKES`, spans.rs).
 rustix = { version = "1", default-features = false, features = ["std", "time", "process", "fs"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# Starling: the Android hooks (android.rs) and Horizon Android's launcher (ha_launcher/), below the
+# game. The NativeActivity glue and the calls into the activity: the file manager, the file picker,
+# the clipboard (cpal's version of jni).
+winit = { version = "0.30.13", features = ["android-native-activity"] }
+jni = "0.21.1"
+# The launcher's proxy settings and the Java mods' checks, as Sunrise's launcher shares them.
+sunrise-port-pack = { path = "../sunrise-port-pack" }
+url = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+
 [target.'cfg(windows)'.dependencies]
 # Use the registered URI handler without routing links through Explorer/cmd.
 open = { version = "5.4.5", features = ["shellexecute-on-windows"] }

@@ -1,9 +1,20 @@
+#[path = "creative_screen/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 use super::*;
 use sunrise_items::creative_catalog::{item_group_key, mod_item_group_key};
 
 impl crate::game::ClientGame<'_> {
     pub(in crate::game) fn creative_origin(batch: &HudBatch) -> (f32, f32) {
-        batch.centered_origin(Creative::WIDTH, Creative::HEIGHT)
+        let (x, y) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
+        (x + CREATIVE_SHIFT.get(), y)
+    }
+    /// Where the creative screen's window, or both of Bedrock Inventory's, start and end across.
+    pub(in crate::game) fn creative_bounds(batch: &HudBatch) -> (f32, f32) {
+        let (x, _) = batch.centered_origin(Creative::WIDTH, Creative::HEIGHT);
+        let shift = CREATIVE_SHIFT.get().abs();
+        (x - shift, x + Creative::WIDTH + shift)
     }
 
     /// Directly activate a creative screen widget (page buttons or search box) by its bound
@@ -60,13 +71,17 @@ impl crate::game::ClientGame<'_> {
         else {
             return false;
         };
-        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
+        let batch = self.interface_batch(size);
+        self.bedrock_side(self.client.cursor.0, batch.width);
+        self.client.bedrock_held = true;
         let (ox, oy) = Self::creative_origin(&batch);
         let (cx, cy) = self.client.cursor;
+        let panel = self.client.bedrock_items.is_some();
         // NeoForge's page buttons, when mods add tabs.
         if !sunrise_client::widgets::is_blocking_engine_widget_click()
             && let Some(step) =
                 Self::creative_page_button(ox, oy, (cx, cy), self.client.creative_screen.0.pages())
+                    .filter(|_| !panel)
         {
             // Page buttons are outside the inventory panel; their release must
             // not throw a carried stack, including when the button is disabled.
@@ -84,7 +99,9 @@ impl crate::game::ClientGame<'_> {
         let creative = &self.client.creative_screen.0;
         let clicked = creative.tabs.iter().position(|t| {
             let (tx, ty) = Creative::tab_position(t);
-            creative.on_page(t)
+            // Starling: Bedrock Inventory's own window has no tabs.
+            !panel
+                && creative.on_page(t)
                 && cx >= ox + tx
                 && cx < ox + tx + 26.0
                 && cy >= oy + ty
@@ -146,6 +163,9 @@ impl crate::game::ClientGame<'_> {
         }
         if self.slot_at(&batch, cx, cy).is_some() || self.clicked_outside(&batch) {
             return self.inventory_press(right);
+        } else if self.carried.is_some() && self.creative_catalog_at(&batch, (cx, cy)) {
+            self.creative_empty_cell_click(right);
+            return true;
         }
         false
     }
@@ -276,6 +296,32 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game) fn draw_creative(&mut self, batch: &mut HudBatch) -> bool {
         // CreativeModeInventoryScreen: `CommonComponents.EMPTY` for a title.
         screen_info::begin_container("creative");
+        if !self.client.bedrock_held {
+            self.bedrock_side(self.client.cursor.0, batch.width);
+        }
+        if CREATIVE_SHIFT.get() == 0.0 {
+            self.render_transparent_background("creative", batch);
+            let drawn = self.draw_creative_window(batch, false);
+            if drawn {
+                self.draw_creative_tooltips(batch);
+            }
+            return drawn;
+        }
+        // Bedrock Inventory: both windows, the one worked with last, so its tooltip is on top.
+        self.render_transparent_background("creative", batch);
+        let on_panel = self.client.bedrock_items.is_some();
+        self.bedrock_show(!on_panel, batch.width);
+        let other = self.draw_creative_window(batch, !on_panel);
+        self.bedrock_show(on_panel, batch.width);
+        let drawn = self.draw_creative_window(batch, on_panel);
+        if drawn {
+            self.draw_creative_tooltips(batch);
+        }
+        drawn || other
+    }
+    /// One creative window: the item tab's or, with `panel`, Bedrock Inventory's inventory, which
+    /// has no tabs of its own.
+    fn draw_creative_window(&mut self, batch: &mut HudBatch, panel: bool) -> bool {
         let (ox, oy) = Self::creative_origin(batch);
         let selected = self.client.creative_screen.0.selected_index();
         // Only what is drawn of the tabs: their stacks stay where they are.
@@ -291,10 +337,9 @@ impl crate::game::ClientGame<'_> {
                 t.column + 1
             )
         };
-        self.render_transparent_background("creative", batch);
         // Unselected tabs behind the panel, then the panel, then the selected tab.
         for (i, t) in tabs.iter().enumerate() {
-            if i != selected && self.client.creative_screen.0.on_page(t) {
+            if !panel && i != selected && self.client.creative_screen.0.on_page(t) {
                 let (tx, ty) = Creative::tab_position(t);
                 batch.sprite(
                     &self.client.gui.atlas,
@@ -318,21 +363,52 @@ impl crate::game::ClientGame<'_> {
             "gui/container/creative_inventory/tab_items"
         };
         if let Some(mut r) = self.client.gui.atlas.sprites.get(background).copied() {
+            let whole = r;
             r.u1 = r.u0 + (r.u1 - r.u0) * Creative::WIDTH / r.w as f32;
             r.v1 = r.v0 + (r.v1 - r.v0) * Creative::HEIGHT / r.h as f32;
             batch.rect_uv(ox, oy, Creative::WIDTH, Creative::HEIGHT, r, u32::MAX);
+            // Bedrock Inventory's sixth row of items goes right under the fifth: the texture's
+            // row again, then the gap it has above the hotbar's, up to the scrollbar's track.
+            if !tab.inventory && CREATIVE_SHIFT.get() != 0.0 {
+                const ACROSS: f32 = 172.0;
+                for (from, to, height) in [(89.0, 107.0, 18.0), (107.0, 125.0, 4.0)] {
+                    let mut band = whole;
+                    let (u, v) = (whole.u1 - whole.u0, whole.v1 - whole.v0);
+                    band.u1 = whole.u0 + u * ACROSS / whole.w as f32;
+                    band.v0 = whole.v0 + v * from / whole.h as f32;
+                    band.v1 = whole.v0 + v * (from + height) / whole.h as f32;
+                    batch.rect_uv(ox, oy + to, ACROSS, height, band, u32::MAX);
+                }
+            }
         }
-        let (tx, ty) = Creative::tab_position(tab);
-        batch.sprite(
-            &self.client.gui.atlas,
-            &tab_sprite(tab, true),
-            ox + tx,
-            oy + ty,
-        );
-        self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Background);
+        if panel {
+            // The crafting grid the window lacks, and the result's slot, as the game's windows
+            // draw a slot.
+            for slot in BEDROCK_CRAFT {
+                let Some((sx, sy)) = Creative::bedrock_craft_position(slot) else {
+                    continue;
+                };
+                let (x, y) = (ox + sx, oy + sy);
+                let atlas = &self.client.gui.atlas;
+                batch.fill(atlas, x - 1.0, y - 1.0, 18.0, 18.0, rgba(55, 55, 55, 255));
+                batch.fill(atlas, x, y, 17.0, 17.0, u32::MAX);
+                batch.fill(atlas, x, y, 16.0, 16.0, rgba(139, 139, 139, 255));
+            }
+        } else {
+            let (tx, ty) = Creative::tab_position(tab);
+            batch.sprite(
+                &self.client.gui.atlas,
+                &tab_sprite(tab, true),
+                ox + tx,
+                oy + ty,
+            );
+        }
+        if !panel {
+            self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Background);
+        }
         for t in tabs
             .iter()
-            .filter(|t| self.client.creative_screen.0.on_page(t))
+            .filter(|t| !panel && self.client.creative_screen.0.on_page(t))
         {
             let (tx, ty) = Creative::tab_position(t);
             let stack = ItemStack {
@@ -367,13 +443,14 @@ impl crate::game::ClientGame<'_> {
         }
         if tab.search {
             // CreativeModeInventoryScreen: an unbordered EditBox of 50 at (82, 6).
+            let caret = self.text_caret_shown();
             if sunrise_client::widgets::is_collecting_widgets() {
                 let mut search = self.client.creative_screen.0.search.clone();
                 search.x = ox + 82.0;
                 search.y = oy + 6.0;
                 search.width = 80.0;
                 search.bordered = false;
-                search.focused = true;
+                search.focused = caret;
                 search.text_color = u32::MAX;
                 search.max_length = clipboard::CREATIVE_SEARCH_CHARS;
                 sunrise_client::widgets::with_native_action(3, || {
@@ -385,7 +462,7 @@ impl crate::game::ClientGame<'_> {
                 search.y = oy + 6.0;
                 search.width = 80.0;
                 search.bordered = false;
-                search.focused = true;
+                search.focused = caret;
                 search.text_color = u32::MAX;
                 search.max_length = clipboard::CREATIVE_SEARCH_CHARS;
                 if sunrise_client::widgets::narrating() {
@@ -428,7 +505,7 @@ impl crate::game::ClientGame<'_> {
                 .creative_screen
                 .0
                 .display_window(&self.common.pack.names);
-            for (slot, (x, y)) in Creative::display_slots() {
+            for (slot, (x, y)) in Creative::display_slots_for(self.client.creative_screen.0.shown_rows) {
                 let Some(stack) = shown.stack(slot) else {
                     continue;
                 };
@@ -444,7 +521,9 @@ impl crate::game::ClientGame<'_> {
                 }
             }
             let drag = self.drag_view();
-            for c in 0..9 {
+            // Starling: Bedrock Inventory's sixth row takes the hotbar's place.
+            let six = CREATIVE_SHIFT.get() != 0.0;
+            for c in 0..if six { 0 } else { 9 } {
                 let (x, y) = (ox + 9.0 + c as f32 * 18.0, oy + 112.0);
                 let over = hovered_slot == Some(c);
                 if over {
@@ -468,12 +547,30 @@ impl crate::game::ClientGame<'_> {
                 oy + Creative::SCROLL_Y + self.client.creative_screen.0.scroller_offset(),
             );
         }
-        let effect_tip = self.draw_inventory_effects(batch, (ox, oy), Creative::WIDTH as i32);
-        self.draw_creative_pages(batch, ox, oy);
+        if !panel {
+            // Past both windows, when there are two.
+            let width = if CREATIVE_SHIFT.get() == 0.0 {
+                Creative::WIDTH
+            } else {
+                Creative::WIDTH + 2.0 * BEDROCK_SHIFT
+            };
+            self.client.creative_effect_tip = self.draw_inventory_effects(batch, (ox, oy), width as i32);
+            self.draw_creative_pages(batch, ox, oy);
+        }
+        self.client.creative_hovered = hovered;
+        true
+    }
+    /// What the cursor is over in the window worked with, over everything else.
+    fn draw_creative_tooltips(&mut self, batch: &mut HudBatch) {
+        let (ox, oy) = Self::creative_origin(batch);
+        let tabs = self.client.creative_screen.0.tab_headers();
+        let inventory = self.client.creative_screen.0.tab().inventory;
+        let hovered = self.client.creative_hovered.take();
+        let effect_tip = self.client.creative_effect_tip.take();
         let browser_tip = self.draw_mod_browser(batch);
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Foreground);
         self.draw_carried(batch);
-        if tab.inventory {
+        if inventory {
             if Self::creative_trash_hovered(batch, self.client.cursor) {
                 // `CreativeModeInventoryScreen`: the destroy slot's tooltip is
                 // `inventory.binSlot`, not an English literal.
@@ -512,11 +609,12 @@ impl crate::game::ClientGame<'_> {
             self.draw_tooltip_lines(batch, &lines, self.client.cursor.0, self.client.cursor.1);
         }
         // CreativeModeInventoryScreen.checkTabHovering: a tab says its name.
-        if let Some(i) = self
-            .client
-            .creative_screen
-            .0
-            .hovered_tab((ox, oy), self.client.cursor)
+        if self.client.bedrock_items.is_none()
+            && let Some(i) = self
+                .client
+                .creative_screen
+                .0
+                .hovered_tab((ox, oy), self.client.cursor)
             && let Some(t) = tabs.get(i)
         {
             let title = self.creative_tab_title(t);
@@ -525,7 +623,6 @@ impl crate::game::ClientGame<'_> {
         if let Some(tooltip) = browser_tip {
             self.draw_mod_browser_tooltip(batch, tooltip);
         }
-        true
     }
     /// The page buttons and "page / pages" between them.
     pub(in crate::game::client_side) fn draw_creative_pages(

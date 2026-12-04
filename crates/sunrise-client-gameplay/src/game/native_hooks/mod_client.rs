@@ -1689,7 +1689,7 @@ impl crate::game::ClientGame<'_> {
     }
     pub(crate) fn screen_overlay_view(&self, id: &'static str) -> ScreenView<'_> {
         let rect = self.renderer_framebuffer().map_or([0.0; 4], |framebuffer| {
-            let batch = HudBatch::new(framebuffer, self.client.settings.gui_scale_inputs());
+            let batch = self.interface_batch(framebuffer);
             [0.0, 0.0, batch.width, batch.height]
         });
         self.screen_overlay_view_rect(id, rect)
@@ -1755,7 +1755,7 @@ impl crate::game::ClientGame<'_> {
             return None;
         }
         let framebuffer = self.renderer_framebuffer()?;
-        let batch = HudBatch::new(framebuffer, self.client.settings.gui_scale_inputs());
+        let batch = self.interface_batch(framebuffer);
         if self.client.screen != Screen::Playing {
             return Some(self.screen_view(&batch, self.client.screen));
         }

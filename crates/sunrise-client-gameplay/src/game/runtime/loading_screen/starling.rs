@@ -24,7 +24,7 @@ pub(super) fn loading_frame_due(_last: Option<Instant>) -> Option<Instant> {
 }
 
 /// The event loop; on Android, the activity's (sunrise-android).
-pub(in super::super) fn event_loop() -> Result<EventLoop<()>> {
+pub(in crate::game) fn event_loop() -> Result<EventLoop<()>> {
     #[cfg(target_os = "android")]
     {
         use winit::platform::android::EventLoopBuilderExtAndroid;
@@ -38,7 +38,7 @@ pub(in super::super) fn event_loop() -> Result<EventLoop<()>> {
 
 /// The world's renderer, made on a thread of its own on the boot renderer's device
 /// (`Loading::begin_world_renderer`).
-pub(in super::super) enum WorldRenderer {
+pub(in crate::game) enum WorldRenderer {
     Building {
         thread: JoinHandle<std::result::Result<(Renderer, Vec<u8>), String>>,
         /// The resources it is made from (`RenderAssets::generation`): a pack reload on the title
@@ -82,7 +82,7 @@ impl Loading {
     }
 
     /// Load the resources again (they were imported after a failure): a fresh loader, as at start.
-    pub(in super::super) fn retry(&mut self) -> Result<()> {
+    pub(in crate::game) fn retry(&mut self) -> Result<()> {
         #[cfg(target_os = "android")]
         if self.vanilla_root.join("sunrise-resources.json").is_file() && self.show_onboarding() {
             self.failure = None;

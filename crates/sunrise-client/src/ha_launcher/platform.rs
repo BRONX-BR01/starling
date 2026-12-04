@@ -198,7 +198,7 @@ fn vibrate_gamepad(pulse: crate::ha_launcher::client::gamepad::Pulse, amplitude:
     .unwrap_or(false)
 }
 
-pub(crate) fn with_context<R>(
+pub fn with_context<R>(
     f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> jni::errors::Result<R>,
 ) -> Option<R> {
     crate::ha_launcher::APP.with(|slot| {

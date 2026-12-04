@@ -447,6 +447,11 @@ pub struct Remote {
     pub chat: Vec<(String, Instant)>,
     /// Lines received since joining, for the control socket's events.
     pub chat_received: u64,
+    /// Starling's own state of the connection (remote/starling.rs).
+    pub(in crate::game) starling: super::starling::State,
+    /// Starling: Entity.DATA_CUSTOM_NAME and DATA_CUSTOM_NAME_VISIBLE as the server set them, by
+    /// entity (holograms are armor stands with a visible name).
+    pub(in crate::game) names: HashMap<i32, (Option<sunrise_client::text::Text>, bool)>,
     /// `ChatListener.delayedMessageQueue`: player chat held back by Chat
     /// Delay, with the signature a deletion names it by and what the
     /// narrator says once it shows.
@@ -599,6 +604,10 @@ pub(in crate::game) const CHUNK_PACKETS_PER_FRAME: Duration = Duration::from_mil
 /// whatever inserting their columns costs, up to a column still decoding:
 /// the packets after a slow machine's chunks don't wait on its frames.
 pub(in crate::game) const BACKLOG_LIMIT: Duration = Duration::from_millis(50);
+/// Starling: what a frame spends on an overdue backlog's chunk packets on a phone: there one frame
+/// taking the whole backlog after a teleport was a visible hitch (a 214 ms frame on the POCO
+/// F6 Pro); four times a frame's usual share still drains it in a few frames.
+const OVERDUE_CHUNK_PACKETS_PER_FRAME: Duration = Duration::from_millis(4);
 /// How long a tick about to run waits for one chunk column still decoding;
 /// past it the column, and what came after it, wait for the next frame.
 pub(in crate::game) const TICK_DECODE_WAIT: Duration = Duration::from_millis(250);

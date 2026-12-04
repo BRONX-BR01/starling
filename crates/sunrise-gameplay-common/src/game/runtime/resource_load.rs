@@ -94,6 +94,10 @@ impl CorePresentation for ServerCorePresentation {
 #[cfg(test)]
 #[path = "incoming_tests/resource_load_scope.rs"]
 pub(in crate::game) mod scope_tests;
+#[path = "resource_load/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 
 #[cfg(test)]
 #[path = "resource_load/facts_memo.rs"]
@@ -134,6 +138,9 @@ pub(in crate::game) const STAGE_LINES: [&str; 10] = [
 pub struct Progress {
     pub(in crate::game) value: Arc<AtomicU32>,
     pub(in crate::game) lines: &'static [&'static str],
+    /// Starling: a line in place of the stage's, while a step outside the stages runs (a content
+    /// mods' build).
+    note: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// Harness and dedicated runs keep the fully-synchronous startup so their
@@ -208,8 +215,11 @@ impl Progress {
     pub fn fraction(&self) -> f32 {
         self.value.load(Ordering::Relaxed) as f32 / (self.lines.len() - 1) as f32
     }
-    pub fn line(&self) -> &'static str {
-        self.lines[(self.value.load(Ordering::Relaxed) as usize).min(self.lines.len() - 1)]
+    pub fn line(&self) -> String {
+        self.noted().unwrap_or_else(|| {
+            self.lines[(self.value.load(Ordering::Relaxed) as usize).min(self.lines.len() - 1)]
+                .to_owned()
+        })
     }
     pub fn new() -> Self {
         Self::with(&STAGE_LINES)
@@ -221,6 +231,7 @@ impl Progress {
         Self {
             value: Arc::new(AtomicU32::new(0)),
             lines,
+            note: Default::default(),
         }
     }
 }

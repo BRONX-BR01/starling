@@ -6,14 +6,14 @@
 use super::*;
 
 impl Progress {
-    pub(in super::super) fn note(&self, line: Option<String>) {
+    pub fn note(&self, line: Option<String>) {
         *self
             .note
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = line;
     }
 
-    pub(in super::super) fn noted(&self) -> Option<String> {
+    pub fn noted(&self) -> Option<String> {
         self.note
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

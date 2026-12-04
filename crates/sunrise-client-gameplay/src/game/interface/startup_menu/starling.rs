@@ -27,7 +27,7 @@ impl Loading {
     }
 
     /// The canvas open before a game: no imports run yet, and what the inbox gets is its picture.
-    pub(in super::super) fn menu_button_image(&mut self) {
+    pub(in crate::game) fn menu_button_image(&mut self) {
         if !self.menu.options_open || !self.menu.options.painting() {
             return;
         }
@@ -46,7 +46,7 @@ impl Loading {
         super::super::touch::custom_button_size(w, h)
     }
 
-    pub(in super::super) fn menu_touch_editing(&self) -> bool {
+    pub(in crate::game) fn menu_touch_editing(&self) -> bool {
         self.menu.touch_editor.is_some()
     }
 
@@ -62,7 +62,7 @@ impl Loading {
     }
 
     /// While the editor shows it takes every touch; the back key is its Done.
-    pub(in super::super) fn menu_touch_editor_event(&mut self, event: &WindowEvent) -> bool {
+    pub(in crate::game) fn menu_touch_editor_event(&mut self, event: &WindowEvent) -> bool {
         if self.menu.touch_editor.is_none() {
             return false;
         }
@@ -111,7 +111,7 @@ impl Loading {
 
     /// The editor over the setup or the title: the controls as the game lays them out, named
     /// as the game names them (mods add none before a world).
-    pub(in super::super) fn draw_menu_touch_editor(&self, batch: &mut HudBatch, size: [u32; 2]) {
+    pub(in crate::game) fn draw_menu_touch_editor(&self, batch: &mut HudBatch, size: [u32; 2]) {
         let (Some(gui), Some((editor, config))) = (&self.gui, &self.menu.touch_editor) else {
             return;
         };
@@ -155,7 +155,7 @@ impl Loading {
 
     /// While the credits roll, a lifted finger closes them, as Escape does: a phone has no
     /// Escape, and the touch's mouse clicks do nothing to them.
-    pub(in super::super) fn credits_touch(&mut self, touch: &winit::event::Touch) -> bool {
+    pub(in crate::game) fn credits_touch(&mut self, touch: &winit::event::Touch) -> bool {
         if self.menu.win.is_none() {
             return false;
         }
@@ -167,7 +167,7 @@ impl Loading {
 
     /// Whether a finger landing at `touch` is on a button of the options (a cycle button, a row of
     /// Video Settings), which a drag starting sideways would press: it only scrolls.
-    pub(in super::super) fn menu_options_button_at(&mut self, touch: &winit::event::Touch) -> bool {
+    pub(in crate::game) fn menu_options_button_at(&mut self, touch: &winit::event::Touch) -> bool {
         if !self.menu.options_open || self.gui.is_none() {
             return false;
         }
@@ -189,7 +189,7 @@ impl Loading {
 
     /// Whether `touch` lands on a slider of the options' settings pages, which it takes only
     /// moving clearly sideways (`TouchPointer::prefer_slider`).
-    pub(in super::super) fn menu_options_slider_at(&mut self, touch: &winit::event::Touch) -> bool {
+    pub(in crate::game) fn menu_options_slider_at(&mut self, touch: &winit::event::Touch) -> bool {
         if !self.menu.options_open || self.gui.is_none() {
             return false;
         }
@@ -211,7 +211,7 @@ impl Loading {
 
     /// A new generation's loader (a pack reload, or the setup's prepared files): its messages are
     /// the ones read from now on, the last generation's `Done` being delivered or not.
-    pub(in super::super) fn follow_loader(
+    pub(in crate::game) fn follow_loader(
         &mut self,
         receiver: Receiver<LoaderMsg>,
         handle: JoinHandle<()>,

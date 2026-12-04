@@ -1,6 +1,10 @@
 //! Chat, the command registries and the per-world state behind commands
 //! (game rules, the world clock, difficulty), bound to the game.
 
+#[path = "chat/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 #[cfg(all(test, feature = "client"))]
 #[path = "chat/submit_order_tests.rs"]
 mod submit_order_tests;
@@ -165,6 +169,9 @@ pub struct ChatUiState {
     pub death_confirm: Option<std::time::Instant>,
     /// `LivingEntity.deathTime` of the window's player: ticks since it died.
     pub death_time: u32,
+    /// Starling: where the menus' safe area starts on a phone (`interface_insets`): the pointer
+    /// is in its space while a menu is open.
+    pub interface_origin: [f32; 2],
 }
 
 impl ChatUiState {
@@ -407,7 +414,7 @@ impl crate::game::ClientGame<'_> {
                 .0
                 .as_ref()
                 .map_or([1280, 720], |r| [r.config.width, r.config.height]);
-            let b = HudBatch::new(size, game.client.settings.gui_scale_inputs());
+            let b = game.interface_batch(size);
             let m = Measure(&game.client.gui.atlas.font);
             let c = Commands {
                 dispatcher: chat_tree(&game.client.remote),
@@ -872,7 +879,7 @@ impl crate::game::ClientGame<'_> {
         );
     }
     pub(in crate::game::client_side) fn chat_scroll(&mut self, amount: f32) {
-        let cursor = self.client.cursor;
+        let cursor = self.chat_pointer();
         let mouse = (cursor.0.floor() as i32, cursor.1.floor() as i32);
         if let Some(screen) = self.client.chat_ui.chat_screen.as_mut()
             && screen.scroll(mouse, amount as f64)
@@ -921,13 +928,10 @@ impl crate::game::ClientGame<'_> {
     }
 
     pub fn chat_click(&mut self) -> bool {
-        let cursor = self.client.cursor;
+        let cursor = self.chat_pointer();
         let height = self.client.renderer.0.as_ref().map_or(720.0, |r| {
-            HudBatch::new(
-                [r.config.width, r.config.height],
-                self.client.settings.gui_scale_inputs(),
-            )
-            .height
+            self.interface_batch([r.config.width, r.config.height])
+                .height
         });
         let m = Measure(&self.client.gui.atlas.font);
         let c = Commands {
@@ -936,16 +940,15 @@ impl crate::game::ClientGame<'_> {
         };
         if self.client.chat_ui.in_bed_chat && self.common.sleeping.is_some() {
             let width = self.client.renderer.0.as_ref().map_or(1280.0, |r| {
-                HudBatch::new(
-                    [r.config.width, r.config.height],
-                    self.client.settings.gui_scale_inputs(),
-                )
-                .width
+                self.interface_batch([r.config.width, r.config.height])
+                    .width
             });
             let (x, y, w, h) = self
                 .built_chat(width, height)
                 .map_or_else(|| Self::leave_bed_button(width, height), |l| l.leave_bed);
-            if sunrise_client::screen_draw::inside((cursor.0 as i32, cursor.1 as i32), x, y, w, h) {
+            // The button is in the middle, where the cutout's strip moves nothing.
+            let at = (self.client.cursor.0 as i32, cursor.1 as i32);
+            if sunrise_client::screen_draw::inside(at, x, y, w, h) {
                 self.remote_stop_sleeping();
                 return true;
             }
@@ -1045,7 +1048,7 @@ impl crate::game::ClientGame<'_> {
                 true
             }
             // Screen.defaultHandleGameClickEvent: the dialog opens over the
-            // screen, and closes back to it.
+            // screen, and closes back to it; a custom action goes back to the server.
             Some(ClickEvent::ShowDialog(dialog)) => {
                 self.show_dialog_ref(&dialog);
                 true
@@ -1278,7 +1281,9 @@ impl crate::game::ClientGame<'_> {
         self.client.chat_ui.chat.search_prompt = searching;
         // `ChatComponent`'s queue row: the messages Chat Delay holds back.
         self.client.chat_ui.chat.queue = self.chat_queue_len();
-        if self.client.chat_ui.hide_gui && !focused {
+        // ChatComponent.isChatHidden: Chat Visibility Hidden draws no lines (a server is told
+        // too, and leaves out other players' chat for Commands Only).
+        if (self.client.chat_ui.hide_gui || self.client.settings.chat_visibility == 2) && !focused {
             return;
         }
         let revision = self.inline_images_revision();
@@ -1367,21 +1372,28 @@ impl crate::game::ClientGame<'_> {
         });
         // The build made the box at this size (`ChatScreen.resize`).
         let m = Measure(&self.client.gui.atlas.font);
+        let c = Commands {
+            dispatcher: chat_tree(&self.remote),
+            registries: &self.ui.registries,
+        };
         // Options.getBackgroundColor(Integer.MIN_VALUE).
         let background = if self.client.settings.file.bool("backgroundForChatOnly") {
             i32::MIN
         } else {
             self.client.settings.text_background(0.0) as i32
         };
-        let mouse = (
-            self.client.cursor.0.floor() as i32,
-            self.client.cursor.1.floor() as i32,
+        // Where the chat lays out what the pointer is over (`chat_pointer`).
+        let pointer = (
+            self.client.cursor.0,
+            self.client.cursor.1 + self.chat_lift(batch.scale),
         );
+        let mouse = (pointer.0.floor() as i32, pointer.1.floor() as i32);
         let blink = self
             .client
             .chat_ui
             .chat_opened
             .map_or(0, |t| t.elapsed().as_millis() as u64);
+        screen.resize(&m, &c, batch.width as i32, batch.height as i32);
         let draws = screen.draw(&m, mouse, blink, background);
         self.client.chat_ui.chat_screen = Some(screen);
         let tooltip = sunrise_client::widgets::with_native_action(0, || {
@@ -1402,10 +1414,7 @@ impl crate::game::ClientGame<'_> {
         // The hovered message part's tooltip (`renderComponentHoverEffect`),
         // or the text of the message tag under the cursor.
         let height = batch.height as i32;
-        let (cx, cy) = (
-            f64::from(self.client.cursor.0),
-            f64::from(self.client.cursor.1),
-        );
+        let (cx, cy) = (f64::from(pointer.0), f64::from(pointer.1));
         // handleTagIcon: the chat-modified icons over the cursor or its message.
         let (tag_tooltip, tag_icons) =
             self.client
@@ -1432,11 +1441,11 @@ impl crate::game::ClientGame<'_> {
                     sunrise_client::widgets::Cursor::PointingHand,
                 );
             }
-            self.component_hover_effect(batch, &style, self.client.cursor);
+            self.component_hover_effect(batch, &style, pointer);
         } else if let Some(tag) = &tag_tooltip {
             // The message tag's text, split at 210.
             let lines = self.wrapped_rows(tag, 210);
-            self.draw_tooltip_lines(batch, &lines, self.client.cursor.0, self.client.cursor.1);
+            self.draw_tooltip_lines(batch, &lines, pointer.0, pointer.1);
         }
     }
     /// `GuiGraphicsExtractor.componentHoverEffect`: the hover of the text component under the

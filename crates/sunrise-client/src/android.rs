@@ -35,11 +35,6 @@ pub fn set_native_libs_opened(ids: Vec<&'static str>) {
     let _ = NATIVE_LIBS_OPENED.set(ids);
 }
 
-/// Before sunrise-android opens the native mod libraries (`native-libs`): they follow the native
-/// mods folder, so a mod deleted or turned off since they were made doesn't open.
-pub fn follow_native_libs() {
-    crate::game::native_libs_at_start();
-}
 
 /// The native mods this start opened from their own libraries, none before or without them.
 pub fn native_libs_opened() -> &'static [&'static str] {
@@ -103,7 +98,7 @@ pub unsafe fn on_create(
 /// launcher's), whether the first exit Android keeps after it, the process that left it, was a
 /// crash (Java 4, native 5) or an ANR (6). Later exits are the processes after it, like the
 /// launcher's own restart into the game. `None` before Android 11 or with no exit kept after it.
-pub(crate) fn exit_after(written: std::time::SystemTime) -> Option<bool> {
+pub fn exit_after(written: std::time::SystemTime) -> Option<bool> {
     use jni::objects::{JObject, JValue};
     let since = written
         .duration_since(std::time::UNIX_EPOCH)
@@ -154,7 +149,7 @@ pub(crate) fn exit_after(written: std::time::SystemTime) -> Option<bool> {
     .flatten()
 }
 
-pub(crate) fn with_activity<R>(
+pub fn with_activity<R>(
     f: impl FnOnce(&mut jni::JNIEnv, &jni::objects::JObject) -> jni::errors::Result<R>,
 ) -> Option<R> {
     let app = APP.get()?;
@@ -171,7 +166,7 @@ pub(crate) fn with_activity<R>(
     result.ok()
 }
 
-pub(crate) fn apply_display_settings(settings: &sunrise_client::settings::Settings) {
+pub fn apply_display_settings(settings: &sunrise_client::settings::Settings) {
     use sunrise_client::android_display::DisplayOption as D;
     let (width, height, _) = D::ASPECTS[D::Aspect.value(settings) as usize];
     let display = [
@@ -602,7 +597,7 @@ pub fn restart_app_saying(message: &str) {
 }
 
 /// `StarlingActivity.restart(String)`: the restart screen shows `message`.
-pub(crate) fn call_restart(message: &str) -> bool {
+pub fn call_restart(message: &str) -> bool {
     keep_restart_look();
     with_activity(|env, activity| {
         let text = env.new_string(message)?;
@@ -1636,6 +1631,21 @@ pub fn frame_hint(cpu: std::time::Duration, fps_limit: i32) {
     });
 }
 
+/// What the process's start-up ([`main`]) needs from sunrise-client, above the game, which starts
+/// it (android_start.rs).
+pub struct Start {
+    /// What the desktop's official executable registers before the game starts (Play with
+    /// Friends), once the environment is set.
+    pub register: fn(),
+    /// Installs what the engine needs from the platform before it starts (android_lib.rs).
+    pub platform: fn() -> Result<(), String>,
+    /// `entry::set_after_log`: runs once the game's log is open.
+    pub set_after_log: fn(Box<dyn FnOnce() + Send>),
+    /// Starts the game as the desktop binary does (`entry::prepare`, then android_lib.rs's start
+    /// with the code mods the phone loads).
+    pub start: fn(),
+}
+
 /// Whether `android_main` ran in this process already: a second run ends the process
 /// (see [`main`]).
 static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1645,11 +1655,7 @@ static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// the desktop binary starts it (`entry::start`), and the activity's end.
 /// `platform` installs what the engine needs from the platform before it starts, and `start` starts
 /// it with the code mods the phone loads (android_lib.rs).
-pub fn main(
-    app: AndroidApp,
-    platform: fn() -> Result<(), String>,
-    start: fn(crate::entry::Startup),
-) {
+pub fn main(app: AndroidApp, hooks: Start) {
     // winit's event loop is made once a process. Android can start a new activity in a process
     // the game is ending (a restart into a world with other mods did: "EventLoop can't be
     // recreated", reported as a crash): end it at once, and the activity's next start is fresh.
@@ -1708,16 +1714,8 @@ pub fn main(
             }
         }
     }
-    // Starling: Play with Friends' invite codes join on a phone too. The desktop's official
-    // executable registers this (sunrise-official); Android has none, and the title screen's
-    // Friends icon stayed grey.
-    #[cfg(feature = "friends")]
-    if sunrise_hooks::register(&sunrise_friends::game::HOOKS).is_err() {
-        logcat(
-            log::Level::Warn,
-            "Sunrise: Play with Friends registered too late",
-        );
-    }
+    // Starling: what the desktop's official executable registers (Play with Friends).
+    (hooks.register)();
     if let Err(e) = std::env::set_current_dir(&home) {
         logcat(
             log::Level::Error,
@@ -1772,7 +1770,7 @@ pub fn main(
     // A chosen custom GPU driver replaces the system's libvulkan before anything loads Vulkan
     // (#470). Its report waits for the log: none runs yet.
     let _ = GPU_DRIVER_NOTES.set(load_custom_driver());
-    crate::entry::set_after_log(move || {
+    (hooks.set_after_log)(Box::new(move || {
         for line in &adopted {
             log::info!("{line}");
         }
@@ -1794,13 +1792,13 @@ pub fn main(
         // The saved Microsoft sign-in renews while the game loads.
         crate::accounts::resume();
         winit::platform::android::set_input_hook(input::hook);
-    });
+    }));
     // The engine's seal, the mods' instrumentation and platform socket, before anything registers.
-    if let Err(error) = platform() {
+    if let Err(error) = (hooks.platform)() {
         panic!("Sunrise: {error}");
     }
     crate::preparer::remove_wasm_std();
-    start(crate::entry::prepare());
+    (hooks.start)();
     finish_and_exit()
 }
 

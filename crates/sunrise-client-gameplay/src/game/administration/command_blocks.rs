@@ -2,6 +2,10 @@
 //! tick (`execute`, `executeChain`), `BaseCommandBlock.performCommand`
 //! through the command system with the block's output, and
 //! `CommandBlockEditScreen` with what `handleSetCommandBlock` does with it.
+#[path = "command_blocks/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 use super::Screen;
 #[allow(unused_imports)]
 use sunrise_client::{
@@ -392,7 +396,7 @@ impl crate::game::ClientGame<'_> {
             .0
             .as_ref()
             .map_or([1, 1], |r| [r.config.width, r.config.height]);
-        let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
+        let b = self.interface_batch(size);
         let fallback;
         let buttons = match self.built_command_block(b.width, b.height) {
             Some(layout) => &layout.buttons,

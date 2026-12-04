@@ -564,6 +564,8 @@ pub mod render_arm;
 pub mod render_frame_post;
 pub mod render_frame_pre;
 pub mod render_gui_post;
+// Starling: Horizon's hook point for mixin mods (gui_layer_draw.rs).
+mod gui_layer_draw;
 pub mod render_gui_pre;
 pub mod render_hand;
 pub mod render_item_in_frame;
@@ -637,6 +639,7 @@ pub use bounce_restitution::install_block_contact_hooks;
 #[allow(unused_imports)]
 pub use living_change_target::NativeHookHost;
 pub use mod_api::ModBlockEntity;
+pub use sound_and_shader_helpers::finite_params;
 pub use sound_and_shader_helpers::sound_id;
 pub use survival_query_guard::enter_query as enter_survival_query;
 

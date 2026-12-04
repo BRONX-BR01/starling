@@ -1024,6 +1024,7 @@ pub struct GameLevel<'w> {
     pub spill: &'w mut spill_common::Spill,
     /// Where the chunk tickets let blocks tick.
     pub tickets: sunrise_sim::ticket_levels::Levels,
+    /// Which sections tick randomly, and where their randomly ticking blocks are.
     pub random_tick_sections: &'w mut sunrise_sim::random_tick_sections::RandomTickSections,
     /// Players with each chest open (a trapped chest's signal), also what a
     /// recount of the openers replaces (`ContainerOpenersCounter.recheckOpeners`).
@@ -1223,7 +1224,13 @@ pub struct FallingBlock {
     pub size_answer: Option<sunrise_sim::pose::SizeAnswer>,
 }
 
-sunrise_sim::impl_joined_core!(FallingBlock);
+// Starling: the macros in a module of their own, so the game module calls no macro at its top:
+// horizon-mixins can't tell what such a call defines, and refused a native mod's macros in every
+// function under the game module (E_UNSUPPORTED_MACRO).
+mod falling_block_joined {
+    use super::FallingBlock;
+    sunrise_sim::impl_joined_core!(FallingBlock);
+}
 
 impl sunrise_sim::entity_rules::EntityRules for FallingBlock {
     fn is_no_gravity(&self) -> bool {
@@ -1235,7 +1242,10 @@ impl sunrise_sim::entity_rules::EntityRules for FallingBlock {
     }
 }
 
-sunrise_mod_runtime::impl_attachment_lifetime!(FallingBlock);
+mod falling_block_attachments {
+    use super::FallingBlock;
+    sunrise_mod_runtime::impl_attachment_lifetime!(FallingBlock);
+}
 
 impl FallingBlock {
     /// `EntityType.FALLING_BLOCK.getDimensions()`: width, height and eye height.

@@ -735,7 +735,7 @@ impl crate::game::ClientGame<'_> {
         else {
             return false;
         };
-        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
+        let batch = self.interface_batch(size);
         let (ox, oy) = self.inventory_origin(&batch);
         let local = (self.client.cursor.0 - ox, self.client.cursor.1 - oy);
         if kind == Kind::Merchant && !right && self.merchant_click(local) {
@@ -792,7 +792,7 @@ impl crate::game::ClientGame<'_> {
             // A server's trading window: its slots are the server's.
             return false;
         }
-        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
+        let batch = self.interface_batch(size);
         let shift = self.has_shift_down();
         let Some(slot) = self.slot_at(&batch, self.client.cursor.0, self.client.cursor.1) else {
             return true;

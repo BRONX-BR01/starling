@@ -169,6 +169,9 @@ pub struct ModsState {
     /// The entries of the mods' datapack registries this world session has published, at the
     /// generation of the load or reload that built them; `None` when no mod declared one.
     pub datapack_registries: Option<Arc<mod_api::DatapackRegistrySet>>,
+    /// Starling: what the content build tells the loading screen while it works
+    /// ([`ContentNote`]'s line), and `None` once it is done. The menu's loader sets it.
+    pub note: Option<Arc<dyn Fn(Option<String>) + Send + Sync>>,
     /// Decoded vanilla codec values (`IntProvider`, `BlockStateProvider`, `BlockPredicate`,
     /// `HolderSet`) for [`Self::datapack_registries`], swapped atomically on load and `/reload`.
     pub datapack_vanilla_values: Option<Arc<super::native_datapack_values::DatapackVanillaValues>>,
@@ -472,9 +475,19 @@ pub fn install_registration_data(
     package_files: BTreeMap<String, Arc<dyn mod_api::PackageFileSource>>,
 ) -> sunrise_game_data::Result<()> {
     let packages = mod_api::__private::loaded_mods();
+    // Starling: Android starts before the game files exist (its setup screen prepares them, no
+    // launcher did): with none yet there is nothing to read, and no native mod runs in the APK's
+    // own game.
+    let names = match registration_registry_names(root) {
+        Ok(names) => names,
+        Err(_) if cfg!(target_os = "android") && !root.join("sunrise-resources.json").is_file() => {
+            BTreeMap::new()
+        }
+        Err(e) => return Err(e),
+    };
     (mod_api::__private::platform::platform()?.install_registration_data)(
         mod_api::__private::RegistrationData::new(
-            registration_registry_names(root)?,
+            names,
             sunrise_world::native_load_context::capture_settings(
                 &crate::game::mod_data_root(),
                 packages.ids(),
@@ -1154,6 +1167,9 @@ pub(in crate::game) fn content_overlay_with_refusals(
             ));
         }
     }
+    // The game's derived caches (`logging::cache_dir`): the folder the game runs in, or Android's
+    // private files. Android's game folder is in shared storage, which refuses the overlay's links:
+    // a phone with a code or content mod on fell back to its setup ("Permission denied").
     let cache = sunrise_level::logging::cache_dir();
     // Content admission and the live code-dispatch boundary jointly determine
     // what loaded. Namespaces and raw startup metadata cannot answer this.
@@ -1514,7 +1530,7 @@ pub(in crate::game) fn register_block_entity_types(
             .collect::<sunrise_game_data::Result<_>>()?
     };
     if additions.is_empty() {
-        block_entity_types::install(types)?;
+        keep_or_install(types);
         return Ok(());
     }
     // Empty registration needs no block IDs or class data; requested additions do.
@@ -1566,8 +1582,17 @@ pub(in crate::game) fn register_block_entity_types(
         }
         types.add_valid(block, kind)?;
     }
-    block_entity_types::install(types)?;
+    keep_or_install(types);
     Ok(())
+}
+
+/// Starling: the table is installed once per process. A later build that differs (a resource
+/// reload, like turning a shader pack on, with a content mod in the world) keeps the one in use,
+/// as its refusal says a restart is what changes it, instead of failing the whole reload.
+fn keep_or_install(types: sunrise_client::block_entity_types::BlockEntityTypes) {
+    if let Err(error) = sunrise_client::block_entity_types::install(types) {
+        log::warn!("Sunrise: {error}; keeping the block entity types in use until a restart");
+    }
 }
 
 /// Manifest identity for the configuration-phase mod check.
@@ -1862,24 +1887,48 @@ pub fn not_built(
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|d| d.flatten().map(|e| e.path()).collect())
         .unwrap_or_default();
-    paths.retain(|p| p.extension().is_some_and(|e| e == "smod"));
+    // Starling's `.hnmod` (the catalog's and Open with's, as in 0.8.0) and Sunrise's `.smod`.
+    paths.retain(|p| p.extension().is_some_and(|e| e == "hnmod" || e == "smod"));
     paths.sort();
     let mut out: Vec<Installed> = Vec::new();
     for path in paths {
         // The row names the mod, so the manifest is all it needs: the package's other entries,
         // its source among them, stay unread.
-        let Ok(package) = sunrise_mod_package::Package::read(&path) else {
-            continue;
+        let package = match sunrise_mod_package::Package::read(&path) {
+            Ok(package) => package,
+            // Said on its row: a file left out without a word looks like the folder isn't read.
+            Err(e) => {
+                let title = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let shown = |row: &Installed| row.id.is_empty() && row.title == title;
+                if !list.installed.iter().chain(&out).any(shown) {
+                    out.push(Installed {
+                        title,
+                        id: String::new(),
+                        description: String::new(),
+                        problem: Some(format!("Not a native mod Starling can read: {e}")),
+                        dev: false,
+                        native: None,
+                    });
+                }
+                continue;
+            }
         };
         if !package.is_native() {
             continue;
         }
         let m = package.manifest;
-        let wanted = list.enabled.contains(&m.id) && !list.disabled.contains(&m.id);
+        // Starling: a phone compiles the native mods in the folder, on until turned off, so each
+        // gets its row (with Compile, `native_builds.rs`), a switched-off one too.
+        let wanted = cfg!(target_os = "android")
+            || list.enabled.contains(&m.id) && !list.disabled.contains(&m.id);
         let listed = list.installed.iter().chain(&out).any(|row| row.id == m.id);
         if wanted && !listed && !built.iter().any(|b| b.id == m.id) {
             out.push(Installed {
-                title: format!("{} {}", m.id, m.version),
+                title: format!("{} {}", display_name(&m.id), m.version),
                 id: m.id,
                 description: String::new(),
                 problem: Some(mod_list::NOT_BUILT.to_owned()),
@@ -1896,6 +1945,17 @@ pub struct PreparedLoopContext {
     pub(in crate::game) audio: Option<sunrise_world::native_load_context::LoopContext>,
     /// A server's context for the features it generates (`alter_ground`).
     pub(in crate::game) worldgen: Option<sunrise_world::native_load_context::WorldgenContext>,
+}
+
+/// A native mod's name from its id, which is all its bundle says of it (the name is in its code):
+/// `carry_block` is "Carry block", as the game built with it names `Wrench` "Wrench".
+fn display_name(id: &str) -> String {
+    let words = id.replace(['_', '-'], " ");
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// What a live content mod switch changes on the server (`Game::apply_mods_reload`).
@@ -2056,11 +2116,12 @@ pub trait ModGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 let package = match sunrise_mod_package::Package::read(path) {
                     Ok(package) => package,
                     Err(e) => {
+                        log::warn!("Sunrise: mod {file} can't be read: {e}");
                         return Installed {
                             id: String::new(),
                             title: file.into_owned(),
                             description: String::new(),
-                            problem: Some(format!("Can't be read: {e}")),
+                            problem: Some("Made for another version: needs an update".to_owned()),
                             dev: false,
                             native: None,
                         };

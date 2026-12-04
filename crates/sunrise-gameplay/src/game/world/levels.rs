@@ -9,6 +9,10 @@
 //!
 //! Every level shares the Overworld's clocks, weather parameters, rules, scoreboard, maps and portal arrivals.
 
+#[path = "levels/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 use super::entity_residency::{define_resident_access, resident_owners};
 #[cfg(any(test, feature = "state-digest"))]
 use super::resident_walk::MembershipSources;

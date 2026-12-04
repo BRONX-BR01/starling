@@ -1,5 +1,9 @@
 //! The options screens bound to the game: drawing, input, applying settings
 //! (video, sound, chat, font, language) and the F11 fullscreen toggle.
+#[path = "options/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 #[cfg(feature = "client")]
 use super::shader_packs::{TogglePlan, active_pack, dev_pack, plan_shader_toggle};
 use super::{ResizeState, Screen};
@@ -7,9 +11,10 @@ use super::{ResizeState, Screen};
 use crate::game::client_side::pack_discovery_client;
 use serde_json::{Value, json};
 use sunrise_client::{
+    graphics::Graphics,
     hdr_calibration::WindowState,
     hud::HudBatch,
-    options_ui::{Event, Page},
+    options_ui::{Event, Page, SkinAction},
     window::{FrameContext, InactivityFpsLimit, framerate_limit},
 };
 use sunrise_game_data::{Result, lang, text::Text};
@@ -60,6 +65,8 @@ pub(in crate::game) const ACCESSIBILITY_HELP_LINK: &str =
 pub(in crate::game) const CONTROL_HELP: &[&str] = &[
     "options-get [KEY...]           options.txt values by key, with their type, range or choices",
     "options-set KEY VALUE          set an option (enums by name, keys as key.keyboard.w, lists as JSON), apply and save it",
+    "graphics-get [KEY...]          Sunrise's graphics settings (graphics.txt) by key",
+    "graphics-set KEY VALUE         set a Sunrise graphics setting (resolutionScale 25..200, presentMode, workers...), apply and save it",
 ];
 
 #[cfg(feature = "client")]
@@ -83,7 +90,7 @@ impl crate::game::ClientGame<'_> {
                 .save(&sunrise_gameplay_common::game::options_path());
         }
     }
-    /// `options-get` and `options-set`; None for other commands.
+    /// `options-get`, `options-set`, `graphics-get` and `graphics-set`; None for other commands.
     pub(in crate::game::client_side) fn options_control(
         &mut self,
         words: &[&str],
@@ -143,6 +150,54 @@ impl crate::game::ClientGame<'_> {
                 let now = self.client.settings.to_file().describe(key);
                 Ok(Some(json!({ "ok": true, "key": key, "option": now })))
             }
+            "graphics-get" => {
+                let text = self.client.settings.sunrise.serialize();
+                let all: Vec<(&str, &str)> =
+                    text.lines().filter_map(|l| l.split_once(':')).collect();
+                if let Some(key) = words[1..]
+                    .iter()
+                    .find(|k| !all.iter().any(|(a, _)| a == *k))
+                {
+                    return Err(
+                        format!("unknown graphics key {key}; graphics-get lists them all").into(),
+                    );
+                }
+                let graphics: serde_json::Map<String, Value> = all
+                    .into_iter()
+                    .filter(|(k, _)| words.len() == 1 || words[1..].contains(k))
+                    .map(|(k, v)| (k.to_owned(), v.into()))
+                    .collect();
+                Ok(Some(json!({ "graphics": graphics })))
+            }
+            "graphics-set" => {
+                let (Some(key), Some(_)) = (words.get(1), words.get(2)) else {
+                    return Err("graphics-set KEY VALUE".into());
+                };
+                let value = words[2..].join(" ");
+                // graphics.txt's own reading, with the new line last.
+                let text = self.client.settings.sunrise.serialize();
+                let line = |text: &str| {
+                    text.lines()
+                        .find(|l| l.split_once(':').is_some_and(|(k, _)| k == *key))
+                        .map(str::to_owned)
+                };
+                let before = line(&text).ok_or_else(|| {
+                    format!("unknown graphics key {key}; graphics-get lists them all")
+                })?;
+                let graphics = Graphics::parse(&format!("{text}{key}:{value}\n"));
+                let after = line(&graphics.serialize()).unwrap_or_default();
+                if after == before && after != format!("{key}:{value}") {
+                    return Err(format!("{key} does not take {value}; it stays {before}").into());
+                }
+                self.client.settings.sunrise = graphics;
+                self.handle_option_events(vec![Event::Changed])?;
+                let now = after.split_once(':').map_or("", |(_, v)| v).to_owned();
+                // The worker pool and the graphics API are made once, at start.
+                let restart = matches!(*key, "workers" | "graphicsApi");
+                Ok(Some(
+                    json!({ "ok": true, "key": key, "value": now, "restart": restart }),
+                ))
+            }
             _ => Ok(None),
         }
     }
@@ -157,7 +212,7 @@ impl crate::game::ClientGame<'_> {
             .0
             .as_ref()
             .map_or([1280, 720], |r| [r.config.width, r.config.height]);
-        let b = HudBatch::new(size, self.client.settings.gui_scale_inputs());
+        let b = self.interface_batch(size);
         (b.width, b.height)
     }
     /// Close the options screens (`OptionsScreen.onClose`) back to where they
@@ -197,12 +252,21 @@ impl crate::game::ClientGame<'_> {
         self.open_options_at(from_title, Page::Main);
     }
     pub fn open_options_at(&mut self, from_title: bool, page: Page) {
+        #[cfg(target_os = "android")]
+        self.mobile_options_open();
         // Gameplay keys must not stay held behind the options screen, where
         // bindings can also change before the physical key is released.
         self.clear_device_keys();
         self.client.options_from_title = from_title;
         let minecart_improvements = self.minecart_improvements();
         let ui = &mut self.client.chat_ui.options;
+        // The game puts the skin on (game/own_skin.rs).
+        ui.skin_page = true;
+        ui.wardrobe_enabled = cfg!(target_os = "android");
+        ui.profile_name = sunrise_client::accounts::player_name();
+        ui.profile_key = sunrise_client::accounts::player_key();
+        ui.skin_cloud = sunrise_client::accounts::skin_cloud();
+        ui.offer_catalog();
         ui.open_at(!from_title && self.client.title.0.is_none(), page);
         ui.capture_video_atlas(&self.client.settings);
         ui.minecart_improvements = minecart_improvements;
@@ -282,6 +346,12 @@ impl crate::game::ClientGame<'_> {
             self.client.chat_ui.options.discard_draw();
             return;
         }
+        self.poll_diagnostics();
+        self.perf_calibrate_page();
+        self.show_skin_cloud();
+        let mut ui = std::mem::take(&mut self.client.chat_ui.options);
+        let cursor = self.options_pointer(&mut ui);
+        self.client.chat_ui.options = ui;
         let output = self
             .client
             .renderer
@@ -299,14 +369,15 @@ impl crate::game::ClientGame<'_> {
             &self.client.settings,
             batch,
             &self.client.gui.atlas,
-            self.client.cursor,
+            cursor,
         );
+        #[cfg(target_os = "android")]
+        self.draw_wardrobe_preview(batch);
         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Foreground);
-        self.client.chat_ui.options.draw_overlays(
-            batch,
-            &self.client.gui.atlas,
-            self.client.cursor,
-        );
+        self.client
+            .chat_ui
+            .options
+            .draw_overlays(batch, &self.client.gui.atlas, cursor);
     }
     /// HDR calibration's test picture to the renderer, full screen while it runs: the
     /// window goes fullscreen for it and back after, as it was (maximized, say).
@@ -467,7 +538,14 @@ impl crate::game::ClientGame<'_> {
             &mut self.client.clipboard.0,
         )
     }
-    pub(in crate::game::client_side) fn options_scroll(&mut self, amount: f32) -> Result<bool> {
+    /// The wheel on the options. A finger's scroll (`finger`) only scrolls: a list moved by a
+    /// finger that landed on a cycle button must not cycle it at each step, as a mouse wheel over it
+    /// does (`CycleButton.mouseScrolled`).
+    pub(in crate::game::client_side) fn options_scroll(
+        &mut self,
+        amount: f32,
+        finger: bool,
+    ) -> Result<bool> {
         let framebuffer = self.client.renderer.0.as_ref().map_or([1280, 720], |r| {
             [r.config.width as i32, r.config.height as i32]
         });
@@ -480,6 +558,15 @@ impl crate::game::ClientGame<'_> {
             return Ok(true);
         }
         let size = self.gui_size();
+        if finger {
+            self.client.chat_ui.options.finger_scroll_at(
+                &self.client.settings,
+                size,
+                self.client.cursor,
+                amount,
+            );
+            return Ok(true);
+        }
         let (handled, events) = self.client.chat_ui.options.wheel_input(
             &mut self.client.settings,
             size,
@@ -509,21 +596,33 @@ impl crate::game::ClientGame<'_> {
     pub fn handle_option_events(&mut self, events: Vec<Event>) -> Result<()> {
         for e in events {
             match e {
+                Event::DiagnosticsExport => self.export_diagnostics(),
+                Event::DiagnosticsOpen => self.open_diagnostics(),
+                Event::DiagnosticsRecord => self.toggle_diagnostic_recording(),
+                Event::DiagnosticsGpu => self.toggle_diagnostic_gpu(),
+                Event::PerfLab(i) => self.perf_lab_next(i),
+                Event::Calibrate(i) => self.perf_calibrate_button(i),
                 Event::ButtonClick => self.play_audio_button_click(),
                 Event::DebugEntriesChanged => self.client.debug_entries.0.invalidate(),
                 Event::Changed => {
+                    #[cfg(target_os = "android")]
+                    self.mobile_options_apply(true);
                     self.client
                         .settings
                         .save(&sunrise_gameplay_common::game::options_path());
                     self.client.settings.keys.sync_action_bindings();
                     self.apply_settings();
-                    self.switch_mods();
+                    self.switch_mods(false);
                     self.sync_native_switches();
                     self.sync_pregen_option();
                     self.sync_agent_control();
                     self.client.chat_ui.options.agent_status = self.agent_status_lines();
                 }
+                // Every step of a drag: applied, and written once when the slider is let go
+                // (`Changed`).
                 Event::SliderDrag => {
+                    #[cfg(target_os = "android")]
+                    self.mobile_options_apply(false);
                     self.apply_settings();
                 }
                 // Options.createSoundSliderOptionInstance: the preview plays
@@ -547,9 +646,15 @@ impl crate::game::ClientGame<'_> {
                 Event::PlayMusicTrack(event, track) => self.play_music_track(&event, &track),
                 Event::Close if self.client.chat_ui.options.resource_error.is_some() => {}
                 Event::Close => {
+                    // A drag that ended without a release (`Changed`) still has its touch settings
+                    // written.
+                    #[cfg(target_os = "android")]
+                    self.mobile_options_apply(true);
                     self.client
                         .settings
                         .save(&sunrise_gameplay_common::game::options_path());
+                    // The mods switched on the Mods page, in one reload (`switch_mods`).
+                    self.switch_mods(true);
                     self.leave_options();
                 }
                 Event::Language(code) => {
@@ -574,11 +679,11 @@ impl crate::game::ClientGame<'_> {
                         super::packs::pack_configs(&self.common.vanilla_root());
                     self.reload_packs();
                 }
-                Event::OpenPackFolder => {
-                    let dir = super::packs::packs_dir();
-                    let _ = std::fs::create_dir_all(&dir);
-                    super::packs::open_folder(&dir);
-                }
+                Event::OpenPackFolder => self.open_game_folder(&super::packs::packs_dir()),
+                Event::OpenModFolder => self.open_game_folder(
+                    &sunrise_gameplay_common::game::game_dir()
+                        .join(sunrise_mod_package::mod_list::DIR),
+                ),
                 Event::ImportPacks(paths) => {
                     let additional = self
                         .discover_mod_packs(mod_api::PackType::ClientResources)
@@ -594,21 +699,27 @@ impl crate::game::ClientGame<'_> {
                         &additional,
                     );
                 }
+                #[cfg(target_os = "android")]
+                Event::OpenCatalog(shelf) => self.open_catalog_on(catalog_shelf(shelf)),
+                #[cfg(not(target_os = "android"))]
+                Event::OpenCatalog(_) => {}
                 Event::DataPacks(ids) => {
                     let resources = self.common.vanilla_root();
                     if let Some(title) = &mut self.client.title.0 {
                         title.offer_data_packs(&resources, ids);
                     }
                 }
-                Event::OpenDataPackFolder(dir) => {
-                    let _ = std::fs::create_dir_all(&dir);
-                    super::packs::open_folder(&dir);
-                }
-                Event::OpenModFolder => {
-                    let dir = sunrise_gameplay_common::game::game_dir()
-                        .join(sunrise_mod_package::mod_list::DIR);
-                    let _ = std::fs::create_dir_all(&dir);
-                    super::packs::open_folder(&dir);
+                Event::OpenDataPackFolder(dir) => self.open_game_folder(&dir),
+                // The editor works over the world, or over the title before one: the menus
+                // close for it.
+                Event::TouchLayout => {
+                    self.client
+                        .settings
+                        .save(&sunrise_gameplay_common::game::options_path());
+                    self.client.screen = Screen::Playing;
+                    // The press that opened it drags nothing in the editor.
+                    self.client.drag_button = None;
+                    self.open_touch_editor();
                 }
                 // The Mods screen's links go through ConfirmLinkScreen, back to the options.
                 Event::OpenLink(url) => self.confirm_untrusted_link(&url, Screen::Options),
@@ -617,22 +728,52 @@ impl crate::game::ClientGame<'_> {
                     self.client.clipboard.0.set(&text);
                 }
                 Event::ListShaderPacks => {
+                    let (key, _) = sunrise_client::shader_pack_list::resolve(
+                        &Self::shader_packs_dir(),
+                        &self.client.settings.sunrise.shader_pack,
+                    );
+                    if key != self.client.settings.sunrise.shader_pack {
+                        self.client.settings.sunrise.shader_pack = key;
+                        self.client
+                            .settings
+                            .save(&sunrise_gameplay_common::game::options_path());
+                    }
                     self.client.settings.shader_packs =
                         sunrise_client::shader_pack_list::scan(&Self::shader_packs_dir());
                     self.client.native_shaders.pick_hdr.get_mut().forget();
                     self.refresh_identity();
                 }
+                Event::ListMods => self.list_copied_native_mods(),
+                Event::ModToggled(i) => self.mod_toggled(i),
+                Event::NativeGame(act) => self.native_game_button(act),
                 // Saved; the next frame's `shader_pack_inputs` loads the pick.
                 Event::ShaderPack => self
                     .client
                     .settings
                     .save(&sunrise_gameplay_common::game::options_path()),
+                Event::OpenCustomButtons => self.open_custom_buttons(),
+                Event::CustomButtons => self.save_custom_buttons(),
+                Event::CustomImage(id, pixels) => {
+                    if let Err(e) = sunrise_client::own_buttons::save(id, &pixels) {
+                        log::warn!("Sunrise: the button image was not saved: {e}");
+                    }
+                    self.save_custom_buttons();
+                }
+                Event::ImportButtonImage(id) => self.pick_button_image(id),
                 Event::OpenShaderOptions => self.open_shader_options(),
                 Event::ShaderOptions => self.save_shader_options(),
-                Event::OpenShaderPackFolder => {
-                    let dir = Self::shader_packs_dir();
-                    let _ = std::fs::create_dir_all(&dir);
-                    super::packs::open_folder(&dir);
+                Event::NativePackOptions(i) => {
+                    if let Some(pack) = self.client.settings.shader_packs.get(i) {
+                        pack.save_values(&Self::shader_packs_dir());
+                    }
+                }
+                Event::OpenShaderPackFolder => self.open_game_folder(&Self::shader_packs_dir()),
+                Event::ImportGpuDriver => {
+                    sunrise_client::platform::pick_file();
+                }
+                Event::RestartGame => {
+                    #[cfg(target_os = "android")]
+                    crate::android::restart_app();
                 }
                 Event::NativeSettings(i) => self.native_settings_refresh(i),
                 Event::ModConfigScreen(i) => {
@@ -662,6 +803,48 @@ impl crate::game::ClientGame<'_> {
                     self.confirm_trusted_link(ACCESSIBILITY_HELP_LINK, Screen::Options)
                 }
                 Event::Narrator => self.narrator_status_changed(),
+            }
+        }
+        for action in self.client.chat_ui.options.take_skin_actions() {
+            match action {
+                SkinAction::Name(name) => self.keep_player_name(&name),
+                SkinAction::Choice(choice) => self.choose_own_skin(choice),
+                SkinAction::Cape(choice) => {
+                    #[cfg(target_os = "android")]
+                    self.choose_own_cape(choice);
+                    #[cfg(not(target_os = "android"))]
+                    let _ = choice;
+                }
+                SkinAction::PickCape => {
+                    #[cfg(target_os = "android")]
+                    self.pick_wardrobe_png(sunrise_client::ha_launcher::skins::library::Kind::Cape);
+                }
+                SkinAction::LoadAccountCapes =>
+                {
+                    #[cfg(target_os = "android")]
+                    if let Err(error) = self.account_capes(None) {
+                        self.client.chat_ui.options.skin_warning(error);
+                    }
+                }
+                SkinAction::SaveWardrobe { cape, skin } => {
+                    #[cfg(target_os = "android")]
+                    self.save_wardrobe(cape, skin);
+                    #[cfg(not(target_os = "android"))]
+                    let _ = (cape, skin);
+                }
+                SkinAction::OpenFolder => self.open_game_folder(&Self::skins_dir()),
+                SkinAction::OpenWardrobeFolder => {
+                    #[cfg(target_os = "android")]
+                    self.open_game_folder(&Self::wardrobe_root().join("images"));
+                }
+                SkinAction::PickFile => self.pick_skin_file(),
+                SkinAction::ElyBy(on) => self.keep_elyby(on),
+                SkinAction::Upload(choice) => {
+                    if let Err(error) = self.upload_own_skin(choice) {
+                        self.client.chat_ui.options.skin_warning(error);
+                    }
+                }
+                SkinAction::ElySite => self.open_ely_skins(),
             }
         }
         // Settle any deferred Options subscreen transition immediately so input and drawing
@@ -711,6 +894,7 @@ impl crate::game::ClientGame<'_> {
     }
     /// Settings that Sunrise applies beyond render distance, volume and GUI scale.
     pub fn apply_ui_settings(&mut self) {
+        let scale = self.world_scale();
         sunrise_sim::parallel::set_setting(self.client.settings.sunrise.parallel_tick);
         if sunrise_client_render::mipmap::set_dither_cutouts(
             self.client.settings.sunrise.dither_cutout_mips,
@@ -739,15 +923,21 @@ impl crate::game::ClientGame<'_> {
                 s.file.int("textureFiltering"),
                 s.file.int("maxAnisotropyBit"),
             );
-            // Dynamic Resolution's scale where it is on; turned off, it starts over at the floor.
+            // Dynamic Resolution turned off starts over at the floor.
             if !s.sunrise.dynamic_resolution {
                 self.client.dynamic_resolution.reset();
             }
-            let scale =
-                super::frame_autotune::world_scale(&s.sunrise, &self.client.dynamic_resolution);
-            super::frame_autotune::apply_world_post(r, &s.sunrise, scale);
+            r.set_world_post(
+                scale,
+                s.sunrise.fxaa,
+                s.sunrise.taa,
+                s.sunrise.upscaling.ratio(),
+                s.sunrise.upscaling_sharpness as f32 / 100.0,
+            );
+            // Starling: never on Android, where turning it on crashed phones (promised 23/11).
             r.set_frame_generation(
-                s.sunrise.frame_generation != sunrise_client::graphics::FrameGeneration::Off,
+                !cfg!(target_os = "android")
+                    && s.sunrise.frame_generation != sunrise_client::graphics::FrameGeneration::Off,
             );
             r.set_hdr_lighting(s.sunrise.hdr_lighting);
             // Where it is offered (`Renderer::gpu_culling_offer`); unchanged, it does nothing.
@@ -863,8 +1053,9 @@ impl crate::game::ClientGame<'_> {
     /// Toggle the persisted Shaders-page pick, leaving reload to the normal selection path.
     pub(in crate::game::client_side) fn toggle_shader_pack(&mut self) {
         let present = |key: &str| {
-            let dir = Self::shader_packs_dir();
-            !sunrise_client::shader_pack_list::unsupported(&dir, key) && dir.join(key).exists()
+            sunrise_client::shader_pack_list::resolve(&Self::shader_packs_dir(), key)
+                .1
+                .exists()
         };
         let plan = plan_shader_toggle(
             &self.client.settings.sunrise.shader_pack,
@@ -944,7 +1135,13 @@ impl crate::game::ClientGame<'_> {
                 || self.client.screen != super::Screen::Playing,
             has_overlay: false,
         };
-        let vanilla = framerate_limit(self.client.settings.max_fps as i32, context);
+        // Starling: a phone's menu over the world draws at most 60 frames a second, as vanilla's own
+        // menu limit does (`menu_frame_cap`). No `cfg` here: dynamic_fps_for_rust hooks this
+        // function, and horizon-mixins refuses a target body with one.
+        let vanilla = menu_frame_cap(
+            framerate_limit(self.client.settings.max_fps as i32, context),
+            context.has_screen,
+        );
         let limit = self.client.settings.sunrise.battery_limit(
             vanilla,
             self.client.title.0.is_none(),
@@ -952,7 +1149,7 @@ impl crate::game::ClientGame<'_> {
         );
         let mut hooked = limit;
         self.native_framerate_limit(
-            self.client.focused,
+            mod_focus(self.client.focused),
             context.iconified,
             self.client.title.0.is_none(),
             &mut hooked,
@@ -1012,5 +1209,20 @@ mod frame_cap_tests {
         assert_eq!(frame_cap(30, 30, 30), None);
         // A mod that raises the limit caps nothing.
         assert_eq!(frame_cap(30, 30, 120), None);
+    }
+}
+
+#[cfg(test)]
+mod menu_frame_cap_tests {
+    use super::menu_frame_cap;
+
+    /// A phone's menu over the world draws at most 60 FPS; the world itself, and a computer's
+    /// menu, keep the limit.
+    #[test]
+    fn a_menu_caps_the_frame_rate_on_a_phone_only() {
+        let capped = if cfg!(target_os = "android") { 60 } else { 300 };
+        assert_eq!(menu_frame_cap(300, true), capped);
+        assert_eq!(menu_frame_cap(300, false), 300);
+        assert_eq!(menu_frame_cap(30, true), 30);
     }
 }

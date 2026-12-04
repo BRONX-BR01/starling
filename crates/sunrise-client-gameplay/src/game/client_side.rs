@@ -1181,6 +1181,70 @@ pub(in crate::game) mod wind_client;
 #[cfg(feature = "client")]
 #[path = "world/world_entry_client.rs"]
 pub(in crate::game) mod world_entry_client;
+
+// Starling's part of the game (game/starling.rs and game/starling/): Sunrise names each of its
+// modules here, so these are named here too.
+#[cfg(feature = "client")]
+#[path = "starling.rs"]
+pub(in crate::game) mod starling;
+#[cfg(feature = "client")]
+#[allow(unused_imports)]
+pub(in crate::game) use starling::*;
+#[cfg(feature = "client")]
+#[path = "starling/build_mining.rs"]
+pub(in crate::game) mod build_mining;
+#[cfg(feature = "client")]
+#[path = "starling/creative_shift.rs"]
+pub(in crate::game) mod creative_shift;
+#[cfg(feature = "client")]
+#[path = "starling/diagnostics.rs"]
+pub(in crate::game) mod diagnostics;
+// Starling: Android only (its fields of `ClientState` are).
+#[cfg(all(feature = "client", target_os = "android"))]
+#[path = "starling/files_offer.rs"]
+pub(in crate::game) mod files_offer;
+#[cfg(feature = "client")]
+#[path = "starling/imports.rs"]
+pub(in crate::game) mod imports;
+#[cfg(feature = "client")]
+#[path = "starling/input_mode.rs"]
+pub(in crate::game) mod input_mode;
+#[cfg(all(feature = "client", target_os = "android"))]
+#[path = "starling/mobile_controls/mod.rs"]
+pub(in crate::game) mod mobile_controls;
+#[cfg(all(feature = "client", target_os = "android"))]
+#[path = "starling/mod_catalog.rs"]
+pub(in crate::game) mod mod_catalog;
+#[cfg(all(feature = "client", target_os = "android"))]
+#[path = "starling/native_builds.rs"]
+pub mod native_builds;
+// Starling: the libraries the start opens follow the native mods folder (sunrise-android).
+#[cfg(all(feature = "client", target_os = "android"))]
+pub use native_builds::{
+    native_libs_at_start, native_libs_refused, native_libs_set_aside, native_mods_failing,
+    turn_off_native_mods,
+};
+#[cfg(feature = "client")]
+#[path = "starling/own_skin.rs"]
+pub(in crate::game) mod own_skin;
+#[cfg(feature = "client")]
+#[path = "starling/perf.rs"]
+pub(in crate::game) mod perf;
+#[cfg(feature = "client")]
+#[path = "starling/perf_lab.rs"]
+pub(in crate::game) mod perf_lab;
+#[cfg(feature = "client")]
+#[path = "starling/setup/mod.rs"]
+pub(in crate::game) mod setup;
+#[cfg(feature = "client")]
+#[path = "starling/touch/mod.rs"]
+pub(in crate::game) mod touch;
+#[cfg(all(feature = "client", target_os = "android"))]
+#[path = "starling/update_offer.rs"]
+pub(in crate::game) mod update_offer;
+#[cfg(feature = "client")]
+#[path = "starling/world_content.rs"]
+pub mod world_content;
 #[cfg(feature = "client")]
 #[path = "world/world_ops_client.rs"]
 pub(in crate::game) mod world_ops_client;
@@ -1928,6 +1992,58 @@ pub struct ClientState {
     /// `Hud.tabList`: the player list's header, footer and heart states.
     pub(in crate::game::client_side) tab_list: ClientOnly<sunrise_client::tab_list::TabList>,
     pub adv_ui: ClientOnly<advancements_screen::AdvUi>,
+    // Starling's own state.
+    /// The pack the renderer is making on its own thread: its ids, set once it draws.
+    pub pack_making: Option<shader_packs::Making>,
+    /// The shader pack and profile the renderer's pack was loaded for (`shader_pack_inputs`).
+    pub shader_choice: Option<(String, String)>,
+    /// The touch controls (game/starling/touch).
+    pub touch: touch::Touch,
+    #[cfg(target_os = "android")]
+    pub mobile: mobile_controls::MobileControls,
+    /// What the player plays with: the touch controls show while it is the touch screen
+    /// (game/starling/input_mode.rs).
+    pub input_mode: sunrise_client::input_mode::InputMode,
+    /// The last frame's blurred menu could be kept (`ClientGame::menu_blur_cache`).
+    pub menu_blur_kept: bool,
+    /// The player's own skin from Options > Skin Customization (game/starling/own_skin.rs).
+    pub own_skin: own_skin::OwnSkin,
+    /// The pending screenshot's file, when its reply carries the image (`screenshot -`).
+    pub inline_screenshot: Option<std::path::PathBuf>,
+    /// The Stats overlay's sampler and caches (game/starling/perf.rs).
+    pub stats_overlay: perf::Perf,
+    /// Starling's performance test: draw choices and each setup's averages (perf_lab.rs).
+    pub perf_lab: perf_lab::PerfLab,
+    /// Files handed to the game from outside (game/starling/imports.rs).
+    pub imports: imports::Imports,
+    /// The offer of the Starling folder in shared storage (game/starling/files_offer.rs).
+    #[cfg(target_os = "android")]
+    pub files_offer: files_offer::FilesOffer,
+    #[cfg(target_os = "android")]
+    pub update_offer: update_offer::UpdateOffer,
+    #[cfg(target_os = "android")]
+    pub native_builds: native_builds::NativeBuilds,
+    #[cfg(target_os = "android")]
+    pub catalog: mod_catalog::Catalog,
+    /// Bedrock Inventory with the pointer on its inventory window: the item tab the other window
+    /// shows (the creative screen's selected tab is then the Survival Inventory, so every click
+    /// works as it does there).
+    pub bedrock_items: Option<usize>,
+    /// A button is down on one of its windows: the other waits for its release.
+    pub bedrock_held: bool,
+    /// What the creative window drawn last found under the cursor, for the tooltips over it all.
+    pub creative_hovered: Option<(ItemStack, bool)>,
+    pub creative_effect_tip: Option<Vec<(sunrise_client::text::Text, u32)>>,
+    /// A new world's folder, until its level.dat is there to keep its content mods beside
+    /// (world_content.rs).
+    pub content_record: Option<String>,
+    /// The last water plane `water_plane` found, kept while none is in reach.
+    pub water_plane_memo: std::cell::Cell<Option<f32>>,
+    /// The camera's block and the second `water_plane` last scanned at.
+    pub water_plane_scan: std::cell::Cell<Option<([i32; 3], i64)>>,
+    /// The world was saved as the game left the screen, and it has not come back since
+    /// (`save_for_background`).
+    pub saved_for_background: bool,
 }
 
 #[cfg(feature = "client")]
@@ -2396,6 +2512,34 @@ impl ClientState {
             pending_save: wc.pending_save,
             tab_list: wc.tab_list,
             adv_ui: wc.adv_ui,
+            pack_making: None,
+            shader_choice: None,
+            touch: Default::default(),
+            #[cfg(target_os = "android")]
+            mobile: Default::default(),
+            input_mode: sunrise_client::input_mode::InputMode::first(cfg!(target_os = "android")),
+            menu_blur_kept: false,
+            own_skin: Default::default(),
+            inline_screenshot: None,
+            stats_overlay: Default::default(),
+            perf_lab: Default::default(),
+            imports: Default::default(),
+            #[cfg(target_os = "android")]
+            files_offer: Default::default(),
+            #[cfg(target_os = "android")]
+            update_offer: Default::default(),
+            #[cfg(target_os = "android")]
+            native_builds: Default::default(),
+            #[cfg(target_os = "android")]
+            catalog: Default::default(),
+            bedrock_items: None,
+            bedrock_held: false,
+            creative_hovered: None,
+            creative_effect_tip: None,
+            content_record: None,
+            water_plane_memo: Default::default(),
+            water_plane_scan: Default::default(),
+            saved_for_background: false,
         })
     }
 }

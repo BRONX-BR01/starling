@@ -260,7 +260,17 @@ impl crate::game::ClientGame<'_> {
             return Some((eye, view_vector(e.y_rot, e.x_rot)));
         }
         let eye = self.common.eye_position()?;
-        Some((eye, view_vector(self.common.yaw, self.common.pitch)))
+        // Starling: tap to interact aims along the finger.
+        let dir = self
+            .touch_aim_dir()
+            .unwrap_or_else(|| view_vector(self.common.yaw, self.common.pitch));
+        Some((eye, dir))
+    }
+    /// Starling: the look a use acts with (BlockPlaceContext's rotation) and the server
+    /// is told: the view's, or the finger's with tap to interact.
+    pub(in crate::game) fn interaction_rotation(&self) -> (f32, f32) {
+        self.touch_aim_rotation()
+            .unwrap_or((self.common.yaw, self.common.pitch))
     }
 
     pub(in crate::game) fn client_pick_unfiltered(&self) -> Option<Hit> {

@@ -103,10 +103,11 @@ pub use super::villager_client::builtin_registries;
 
 pub mod chat_queue;
 
-/// A text component the server sent, for the HUD.
+/// A text component the server sent, for the HUD and the chat. Starling: legacy `§` codes in its
+/// strings (which plugins still send) style the text as the font's StringDecomposer does.
 pub fn remote_text(tag: &Tag) -> sunrise_game_data::text::Text {
     use sunrise_game_data::scoreboard::{comp_text, tag_to_json};
-    comp_text(&tag_to_json(tag))
+    comp_text(&tag_to_json(tag)).resolve_legacy()
 }
 
 /// `Player.getVoicePitch`: a constant 1.0

@@ -86,7 +86,7 @@ fn my3_muted() -> u32 {
 
 /// Smooth 60fps UI animation state across navigation, pages, accordions, theme previews, progress bars, and modals.
 /// Automatically respects `motion::reduced_motion()` on low-end Android hardware.
-pub(crate) struct AnimState {
+pub struct AnimState {
     pub last_tick: std::time::Instant,
     pub last_page: Page,
     pub last_category: SettingsCategory,

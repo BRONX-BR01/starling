@@ -44,6 +44,7 @@ impl crate::game::ClientGame<'_> {
         letter: Option<char>,
     ) -> Option<EditShortcut> {
         let m = self.client.modifiers;
+        // The keys the player holds: Toggle Sprint and Toggle Sneak hold Ctrl and Shift too.
         let held = |keys: [KeyCode; 2]| keys.iter().any(|k| self.client.physical_keys.contains(k));
         clipboard::edit_shortcut(
             letter,
@@ -58,6 +59,7 @@ impl crate::game::ClientGame<'_> {
     /// keys, never `keys`: a latched sprint or sneak toggle puts Control or
     /// Shift in `keys` without the key being down.
     pub(in crate::game::client_side) fn has_control_down_with_quirk(&self) -> bool {
+        // The keys the player holds: Toggle Sprint holds Ctrl too.
         let held = |keys: [KeyCode; 2]| keys.iter().any(|k| self.client.physical_keys.contains(k));
         if cfg!(target_os = "macos") {
             self.client.modifiers.super_key() || held([KeyCode::SuperLeft, KeyCode::SuperRight])

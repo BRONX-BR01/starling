@@ -1,4 +1,8 @@
 //! Server-side implementations of `side_ops::world` and server-only world/save/control helpers.
+#[path = "world_ops_server/starling.rs"]
+mod starling;
+#[allow(unused_imports)]
+pub use self::starling::*;
 use super::*;
 use crate::game::native_hooks::fire;
 use serde_json::{Value, json};
@@ -548,8 +552,19 @@ impl crate::game::ServerGame<'_> {
         if dedicated {
             dedicated::events::record_server("saving", serde_json::json!({}));
         }
-        self.save_all_levels(wait)?;
-        self.save_world_metadata(owner_saved)?;
+        if wait {
+            self.save_all_levels(true)?;
+            self.save_world_metadata(owner_saved)?;
+            sunrise_sim::save::later::flush();
+        } else {
+            // Starling, the autosave: its small files go to the background writer too, so the
+            // frame does not wait on storage.
+            sunrise_sim::save::later::deferred(|| {
+                self.save_all_levels(false)?;
+                self.save_world_metadata(owner_saved)?;
+                Result::<()>::Ok(())
+            })?;
+        }
         self.native_world_saved(wait);
         if dedicated {
             dedicated::events::record_server("saved", serde_json::json!({}));
