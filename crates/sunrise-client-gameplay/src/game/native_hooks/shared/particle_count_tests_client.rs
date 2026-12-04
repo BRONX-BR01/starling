@@ -369,6 +369,68 @@ color = [0.0, 1.0, 0.0]
     });
 }
 
+/// Sunrise's test of the same late clear, without a WGSL pack: the particles' geometry reaches
+/// the consumer and the clear puts it back (Starling keeps it beside its own light test).
+#[test]
+#[ignore = "daily"]
+fn late_clear_rolls_back_particle_geometry_at_the_frame_consumer() {
+    let name = "game::native_hooks::particle_count_tests::late_clear_rolls_back_particle_geometry_at_the_frame_consumer";
+    if super::super::native_entity_refs::tests::run_fresh_cases(
+        name,
+        "SUNRISE_PARTICLE_LIGHT_CHILD",
+        &["gui", "model"],
+    ) {
+        return;
+    }
+    let clear_at = if std::env::var("SUNRISE_PARTICLE_LIGHT_CHILD").unwrap() == "gui" {
+        ClearAt::Gui
+    } else {
+        ClearAt::Model
+    };
+    with_frame_scene(|game, at, calls| {
+        let mut baseline = None;
+        game.render_with(|_, frame| {
+            assert_eq!(frame.colored_lights.len(), 1, "the mod's light");
+            assert!(
+                frame
+                    .colored_lights
+                    .iter()
+                    .any(|l| l[1] == [0.0, 0.0, 1.0, 1.0])
+            );
+            baseline = Some((frame_geometry(frame), frame.colored_lights.to_vec()));
+            Ok(true)
+        })
+        .unwrap();
+        let baseline = baseline.unwrap();
+        add_frame_particles(game);
+        game.render_with(|_, frame| {
+            assert_ne!(
+                frame_geometry(frame),
+                baseline.0,
+                "live particles reach the consumer"
+            );
+            Ok(true)
+        })
+        .unwrap();
+        *at.lock().unwrap() = clear_at;
+        game.render_with(|_, frame| {
+            assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+            assert_eq!(
+                frame.colored_lights, baseline.1,
+                "the mod's light survives the clear"
+            );
+            assert_eq!(
+                frame_geometry(frame),
+                baseline.0,
+                "particle tail rolls back, ordinary torch stays"
+            );
+            Ok(true)
+        })
+        .unwrap();
+        assert_eq!(game.client_particle_count(), 0);
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn late_gui_clear_prevents_same_frame_particle_geometry_without_a_tick() {

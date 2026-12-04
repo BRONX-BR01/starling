@@ -1,7 +1,6 @@
 //! The pick in `shaderpacks/` as the game tracks it (`game/interface/shader_packs.rs`), and what
-//! became of each pack the loader was given. Sunrise's own WGSL packs (a folder with
-//! `sunrise-shaders.toml`, or a `.sshader`) are no longer run: the pick of one falls back to no
-//! pack with a note (`shader_pack_list::UNSUPPORTED_NOTE`).
+//! became of each pack the loader was given. Sunrise no longer runs its own WGSL packs (a folder
+//! with `sunrise-shaders.toml`, or a `.sshader`); Starling still does (native_shaders/starling.rs).
 
 use std::{
     hash::{Hash, Hasher},

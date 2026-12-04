@@ -88,14 +88,14 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         let picked = shader_packs::picked_pack(&self.client.settings);
-        let dir = Self::shader_packs_dir();
+        // Starling keeps the WGSL packs (`sunrise:<id>`, `.sshader`) Sunrise dropped, so a pick of
+        // one is not refused here as Sunrise's `shader_pack_list::unsupported` would.
         let path = self.client.native_shaders.resolve_path(
-            &dir,
+            &Self::shader_packs_dir(),
             picked,
             shader_packs::dev_pack().is_some(),
         );
         let available = path.exists()
-            && !sunrise_client::shader_pack_list::unsupported(&dir, picked)
             && path.file_name().is_none_or(|f| {
                 !shader_packs::active_pack(&f.to_string_lossy(), &self.client.settings.mods)
                     .is_empty()
