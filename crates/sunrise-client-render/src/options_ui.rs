@@ -3590,13 +3590,13 @@ impl OptionsUi {
                         ),
                         None,
                     ));
-                    // Starling: the touch stick on a server and the phone's controller's rumble,
-                    // which Sunrise's controller page had.
-                    rows.extend(pairs(&[
-                        Opt::ServerStick,
-                        Opt::StickPrompt,
-                        Opt::PadVibration,
-                    ]));
+                    // Starling: the touch stick on a server, and the phone's controller's rumble
+                    // when the game's own pad plays it: with Sunrise's controllers mod on, the
+                    // mod's Controller page has its rumble (crates/starling-pad-bridge).
+                    rows.extend(pairs(&[Opt::ServerStick, Opt::StickPrompt]));
+                    if !starling_pad_bridge::claimed() {
+                        rows.extend(pairs(&[Opt::PadVibration]));
+                    }
                 }
                 rows.push(Row::Buttons(
                     button(

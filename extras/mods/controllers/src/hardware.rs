@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 pub(crate) mod face_buttons;
 pub(crate) mod hid_layout;
 pub(crate) mod sdl_row;
+// Starling: a phone's controllers, which the game gives (gilrs has no Android backend).
+pub(crate) mod starling;
 pub(crate) mod trigger_effects;
 pub(crate) mod triggers;
 
@@ -41,6 +43,8 @@ pub(crate) struct Devices {
     pub(crate) haptics_tried: bool,
     /// What it was last told to show.
     pub(crate) shown: Option<sunrise_dualsense::device::State>,
+    /// Starling: a phone's controllers (hardware/starling.rs).
+    pub(crate) phone: starling::Phone,
 }
 
 /// Output of one hardware poll frame.
@@ -78,6 +82,10 @@ pub(crate) fn controller_status(
 impl Devices {
     /// The hardware part of `pad status`.
     pub(crate) fn status(&self) -> Value {
+        // Starling: a phone's controllers come from the game.
+        if cfg!(target_os = "android") {
+            return starling::status(self);
+        }
         let pads: Vec<Value> = match &self.gilrs {
             Some(g) => g
                 .gamepads()
@@ -117,6 +125,10 @@ impl Devices {
 
     /// Drain gilrs' events and read the active pad (opening gilrs the first time).
     pub(crate) fn read(&mut self) -> HardwarePoll {
+        // Starling: a phone's controllers come from the game.
+        if cfg!(target_os = "android") {
+            return starling::read(self);
+        }
         self.start();
         let Some(gilrs) = self.gilrs.as_mut() else {
             return HardwarePoll {
@@ -297,6 +309,11 @@ impl Devices {
 
     /// Play a vibration on the active pad (DualSense haptics/report or gilrs force feedback).
     pub(crate) fn vibrate(&mut self, rumble: Rumble, pulse: Pulse, has_window: bool) {
+        // Starling: a phone's controllers rumble through Android.
+        if cfg!(target_os = "android") {
+            starling::vibrate(self, pulse);
+            return;
+        }
         let level = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         if let Some(haptics) = self
             .haptics

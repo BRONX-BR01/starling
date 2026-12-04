@@ -38,9 +38,13 @@ sunrise-reconnect = { path = "../sunrise-reconnect" }
 starling-platform = { path = "../starling-platform" }
 # Sunrise's built-in mods the phone ships (android_lib.rs `BUILTINS`, build.rs embeds their
 # packages): the inventory's drags, wheel transfers and sorting (Starling's Sort button before
-# Sunrise made it this mod), and Just Enough Items. Not the controllers mod: its pads are gilrs'.
+# Sunrise made it this mod), Just Enough Items, and the controllers mod (its settings, radial menu,
+# gameplay guide and on-screen keyboard, which the phone had before Sunrise made them a mod), which
+# reads the phone's controllers from the game instead of gilrs (crates/starling-pad-bridge).
 sunrise-inventory = { path = "../../extras/mods/inventory" }
 jei = { path = "../../extras/mods/jei" }
+sunrise-controllers = { path = "../../extras/mods/controllers" }
+starling-pad-bridge = { path = "../starling-pad-bridge" }
 log = "0.4"
 
 [features]

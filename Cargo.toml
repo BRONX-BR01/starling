@@ -3,6 +3,7 @@ exclude = ["crates/sunrise-telemetry-server", "third_party/wgpu-hal", "third_par
 members = [
     "crates/starling-catalog",
     "crates/starling-platform",
+    "crates/starling-pad-bridge",
     "crates/sunrise-mod-vocab",
     "crates/sunrise-game-discovery",
     "crates/sunrise-telemetry",

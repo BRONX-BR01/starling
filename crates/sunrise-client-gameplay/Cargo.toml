@@ -95,6 +95,8 @@ starling-catalog = { path = "../starling-catalog" }
 starling-account = { path = "../starling-account" }
 sha2 = "0.10.9"
 ureq = { version = "2", default-features = false, features = ["tls"] }
+# Starling: whether Sunrise's controllers mod plays the phone's controllers (game/starling/pad.rs).
+starling-pad-bridge = { path = "../starling-pad-bridge" }
 
 [target."cfg(windows)".dependencies]
 wgpu = { version = "30.0.1", default-features = false, features = ["dx12"], optional = true }

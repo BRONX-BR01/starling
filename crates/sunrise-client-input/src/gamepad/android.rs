@@ -208,6 +208,18 @@ impl AndroidPads {
 mod tests {
     use super::*;
 
+    /// The phone's pads go to Sunrise's controllers mod as these bits (android_lib.rs
+    /// `provide_pads`), which the mod reads with its own copy of the buttons.
+    #[test]
+    fn the_buttons_have_the_bridges_bits() {
+        assert_eq!(Button::ALL.map(Button::name), starling_pad_bridge::BUTTONS);
+        for (i, button) in Button::ALL.into_iter().enumerate() {
+            let mut state = PadState::default();
+            state.set(button, true);
+            assert_eq!(state.buttons, 1 << i, "{button:?}");
+        }
+    }
+
     const KEYBOARD: u32 = 0x0301;
     const GAMEPAD_KEYS: u32 = 0x0501;
     const JOYSTICK: u32 = 0x0100_0010;

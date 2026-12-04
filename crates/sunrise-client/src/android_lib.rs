@@ -35,6 +35,7 @@ fn android_main(app: AndroidApp) {
 /// these the game stops at its first mod guard ("engine platform socket is not installed").
 fn install_platform() -> Result<(), String> {
     register_parts();
+    provide_pads();
     // Starling: a pack's recipe file of an unregistered serializer is left out, not the world.
     sunrise_client::crafting::LENIENT_RECIPE_FILES
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -64,6 +65,48 @@ fn register_parts() {
     }
 }
 
+/// The phone's controllers for Sunrise's controllers mod (crates/starling-pad-bridge), which
+/// reads gilrs on a computer: the active one's state from the input hook (android.rs), its name
+/// and maker from StarlingActivity, and its vibrator. With the mod off nothing claims them and the
+/// game's own pad plays them (game/starling/pad.rs).
+fn provide_pads() {
+    use starling_pad_bridge::{Controller, Reading, Source};
+    fn active() -> Option<(i32, Reading)> {
+        sunrise_client::android::pad_state().map(|(device, state)| {
+            // The same buttons' bits (sunrise-client-input's gamepad/android.rs tests them).
+            let reading = Reading {
+                buttons: state.buttons,
+                left: state.left,
+                right: state.right,
+                triggers: state.triggers,
+            };
+            (device, reading)
+        })
+    }
+    fn describe(device: i32) -> Controller {
+        Controller {
+            name: sunrise_client::android::pad_name(device)
+                .unwrap_or_else(|| "Controller".to_owned()),
+            vendor: sunrise_client::android::pad_vendor(device),
+            product: None,
+        }
+    }
+    fn vibrate(device: i32, millis: u32, strong: f32, weak: f32) {
+        let level = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as i32;
+        sunrise_client::android::vibrate_pad(
+            device,
+            i32::try_from(millis).unwrap_or(i32::MAX),
+            level(strong),
+            level(weak),
+        );
+    }
+    starling_pad_bridge::provide(Source {
+        active,
+        describe,
+        vibrate,
+    });
+}
+
 /// Where the native mod libraries for this game build are, in the app's own storage
 /// (`SUNRISE_PRIVATE`): `native-mods.json`, each mod's library, and each mod's package in
 /// `sunrise-native-mods/<id>/`, as the desktop keeps them beside its fixed executable.
@@ -75,9 +118,9 @@ const NATIVE_LIBRARIES: &str = "native-libs";
 const BUILTIN_PACKAGES_DIR: &str = "builtin-mods";
 
 /// Sunrise's built-in mods the phone ships, as sunrise-official's build lists the desktop's
-/// (`BUILTINS`); their packages are build.rs's (`BUILTIN_PACKAGES`). Each is off until the
-/// player turns it on on the Mods page, as on the desktop, or had its old switch on (the Sort
-/// button's, for the inventory).
+/// (`BUILTINS`); their packages are build.rs's (`BUILTIN_PACKAGES`). The inventory and JEI are off
+/// until the player turns them on on the Mods page, as on the desktop, or had the old switch on
+/// (the Sort button's, for the inventory); the controllers mod is on until turned off.
 const BUILTINS: &[sunrise_mod_host::BuiltInMod] = &[
     sunrise_mod_host::BuiltInMod {
         manifest_toml: sunrise_inventory::MANIFEST_TOML,
@@ -86,6 +129,11 @@ const BUILTINS: &[sunrise_mod_host::BuiltInMod] = &[
     sunrise_mod_host::BuiltInMod {
         manifest_toml: jei::MANIFEST_TOML,
         hooks: jei::mod_hooks,
+    },
+    // On by default, as on the desktop: it plays the phone's controllers ([`provide_pads`]).
+    sunrise_mod_host::BuiltInMod {
+        manifest_toml: sunrise_controllers::MANIFEST_TOML,
+        hooks: sunrise_controllers::mod_hooks,
     },
 ];
 

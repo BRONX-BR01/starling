@@ -368,6 +368,23 @@ impl PadOpt {
         let val = self.value_text(host, s);
         format!("{name}: {val}")
     }
+
+    /// Starling: whether the page shows it here. A phone has no use for a DualSense's own output
+    /// (its pads rumble through Android, hardware/starling.rs), Steam's keyboard, or playing in
+    /// the background, where Android stops the game; Starling's controller page hid them too.
+    pub(crate) fn on_this_platform(self) -> bool {
+        Self::on_a_phone(self) || !cfg!(target_os = "android")
+    }
+
+    fn on_a_phone(self) -> bool {
+        !matches!(
+            self,
+            PadOpt::PlayInBackground
+                | PadOpt::Keyboard
+                | PadOpt::AdaptiveTriggers
+                | PadOpt::Lightbar
+        )
+    }
 }
 
 const GENERAL_OPTS: &[PadOpt] = &[
@@ -1047,6 +1064,10 @@ impl SettingsUi {
                 let mut row_items: Vec<MainRow> = Vec::new();
                 if !query.is_empty() {
                     for &opt in GENERAL_OPTS.iter().chain(DEVICE_OPTS.iter()) {
+                        // Starling: not what a phone has no use for.
+                        if !opt.on_this_platform() {
+                            continue;
+                        }
                         let label = opt.label(host, settings).to_lowercase();
                         let about = canvas_kit::tr(host, opt.about_key()).to_lowercase();
                         if label.contains(&query) || about.contains(&query) {
@@ -1072,7 +1093,8 @@ impl SettingsUi {
                 } else {
                     match self.tab {
                         Tab::General => {
-                            for &opt in GENERAL_OPTS {
+                            // Starling: not what a phone has no use for.
+                            for &opt in GENERAL_OPTS.iter().filter(|o| o.on_this_platform()) {
                                 row_items.push(MainRow::Opt(opt));
                             }
                         }
@@ -1103,7 +1125,8 @@ impl SettingsUi {
                                 let line = format!("{}: {v}", canvas_kit::tr(host, k));
                                 row_items.push(MainRow::Info(line));
                             }
-                            for &opt in DEVICE_OPTS {
+                            // Starling: not what a phone has no use for.
+                            for &opt in DEVICE_OPTS.iter().filter(|o| o.on_this_platform()) {
                                 row_items.push(MainRow::Opt(opt));
                             }
                         }
@@ -2301,4 +2324,34 @@ fn glyphs_name(host: &dyn ClientHost, style: GlyphStyle) -> String {
             GlyphStyle::Nintendo => "sunrise.options.glyphs.nintendo",
         },
     )
+}
+
+#[cfg(test)]
+mod starling_tests {
+    use super::*;
+
+    /// Starling: a phone's page leaves out what the phone has no use for, and nothing else.
+    #[test]
+    fn a_phone_leaves_out_the_dualsense_steam_and_background_options() {
+        let left_out: Vec<PadOpt> = GENERAL_OPTS
+            .iter()
+            .chain(DEVICE_OPTS)
+            .copied()
+            .filter(|o| !o.on_a_phone())
+            .collect();
+        assert_eq!(
+            left_out,
+            [
+                PadOpt::PlayInBackground,
+                PadOpt::Keyboard,
+                PadOpt::AdaptiveTriggers,
+                PadOpt::Lightbar
+            ]
+        );
+        assert!(PadOpt::Vibration.on_a_phone());
+        assert_eq!(
+            PadOpt::Lightbar.on_this_platform(),
+            !cfg!(target_os = "android")
+        );
+    }
 }

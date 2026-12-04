@@ -7,6 +7,10 @@
 //! left stick moves the player (`touch_move_stick`, read by the movement tick) and the right one
 //! turns the view. In a menu the D-pad, A and the bumpers move the keyboard's focus (Sunrise's
 //! `MenuFocus`) as the arrow keys, Enter and Tab do, and B and Start are Escape.
+//!
+//! The phone's controllers themselves are Sunrise's controllers mod's while it is on (the APK
+//! carries it, reading them through crates/starling-pad-bridge): its settings, radial menu,
+//! gameplay guide, on-screen keyboard and rumble. With it off on the Mods page they play here.
 #![allow(clippy::wildcard_imports)]
 
 #[allow(unused_imports)]
@@ -126,12 +130,33 @@ impl crate::game::ClientGame<'_> {
     /// right stick's turn.
     pub(in crate::game) fn pad_frame(&mut self, event_loop: &dyn EventLoopCtl) {
         let enabled = self.client.settings.controller.enabled;
-        let hardware = if enabled {
+        // Sunrise's controllers mod plays the phone's controllers when it is on (its
+        // hardware/starling.rs, crates/starling-pad-bridge): this pad keeps the touch controls,
+        // GoyControl and the keypad, and of the controller only says that it is what plays, so the
+        // touch controls hide. It neither presses nor rumbles for it.
+        #[cfg(target_os = "android")]
+        let claimed = starling_pad_bridge::claimed();
+        #[cfg(not(target_os = "android"))]
+        let claimed = false;
+        let hardware = if enabled || claimed {
             self.client.pad.read()
         } else {
             self.client.pad.in_use = false;
             PadState::default()
         };
+        let (hardware, mods_pad) = if claimed {
+            #[cfg(target_os = "android")]
+            {
+                self.client.pad.devices.active = None;
+            }
+            (PadState::default(), hardware)
+        } else {
+            (hardware, PadState::default())
+        };
+        if claimed && mods_pad.active(&self.client.settings.controller) && self.pad_focused() {
+            self.client.last_input = Instant::now();
+            self.input_used(sunrise_client::input_mode::InputMode::Pad);
+        }
         #[cfg(target_os = "android")]
         let hardware = {
             self.client
@@ -217,8 +242,8 @@ impl crate::game::ClientGame<'_> {
     }
 
     /// Vibrate the phone's active controller, when vibration is on and the pad is what plays (a
-    /// controller lying idle while the touch screen plays stays still). Sunrise's rumble went with
-    /// its controllers mod, which the APK leaves out (crates/sunrise-android/build.rs).
+    /// controller lying idle while the touch screen plays stays still). With Sunrise's controllers
+    /// mod on, the mod plays and rumbles the controller and this pad has none (`pad_frame`).
     fn pad_rumble(&mut self, rumble: gamepad::Rumble) {
         let settings = &self.client.settings.controller;
         if !settings.enabled || !settings.vibration || !self.client.pad.in_use {

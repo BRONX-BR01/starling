@@ -19,6 +19,8 @@ sunrise-dualsense = { path = "../sunrise-dualsense", optional = true }
 [dev-dependencies]
 # The window icon test decodes Sunrise's icon.
 sunrise-theme = { path = "../sunrise-theme" }
+# Starling: the phone's pads go to Sunrise's controllers mod as its bits (gamepad/android.rs).
+starling-pad-bridge = { path = "../starling-pad-bridge" }
 
 # No Android backend: the platform's clipboard stands in there (clipboard.rs).
 [target.'cfg(not(target_os = "android"))'.dependencies]

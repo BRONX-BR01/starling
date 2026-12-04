@@ -1015,6 +1015,10 @@ impl mod_api::Hooks for Controllers {
             sh.config_dir = Some(dir);
             sh.loaded = true;
         }
+        // Starling: on a phone the mod plays its controllers, not the game's own pad.
+        if cfg!(target_os = "android") {
+            hardware::starling::claim();
+        }
     }
 
     fn register_client_commands(

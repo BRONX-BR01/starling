@@ -4640,6 +4640,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "starling-pad-bridge"
+version = "0.1.0"
+
+[[package]]
 name = "starling-platform"
 version = "0.1.0"
 dependencies = [
@@ -4675,8 +4679,10 @@ dependencies = [
  "jei",
  "jni 0.21.1",
  "log",
+ "starling-pad-bridge",
  "starling-platform",
  "sunrise-client",
+ "sunrise-controllers",
  "sunrise-hooks",
  "sunrise-inventory",
  "sunrise-mod-api",
@@ -4846,6 +4852,7 @@ dependencies = [
  "sha2 0.10.9",
  "starling-account",
  "starling-catalog",
+ "starling-pad-bridge",
  "sunrise-assets",
  "sunrise-bench",
  "sunrise-client-input",
@@ -4895,6 +4902,7 @@ dependencies = [
  "arboard",
  "log",
  "png",
+ "starling-pad-bridge",
  "sunrise-core",
  "sunrise-dualsense",
  "sunrise-game-data",
@@ -5003,6 +5011,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "smallvec",
+ "starling-pad-bridge",
  "starling-platform",
  "sunrise-assets",
  "sunrise-audio-input",
@@ -5074,6 +5083,7 @@ dependencies = [
  "gilrs",
  "log",
  "serde_json",
+ "starling-pad-bridge",
  "sunrise-dualsense",
  "sunrise-mod-api",
  "sunrise-theme",
