@@ -277,6 +277,9 @@ mod native_explosion_destroy_tests;
 #[cfg(test)]
 #[path = "game/modding/native_explosion_resistance_tests.rs"]
 mod native_explosion_resistance_tests;
+#[cfg(all(test, feature = "client"))]
+#[path = "game/modding/native_falling_tests.rs"]
+mod native_falling_tests;
 #[cfg(test)]
 #[path = "game/modding/native_fire_odds_tests.rs"]
 mod native_fire_odds_tests;
