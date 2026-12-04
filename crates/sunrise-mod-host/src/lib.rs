@@ -4,13 +4,15 @@
 
 #[allow(unsafe_code)]
 pub mod native_libraries;
-pub use native_libraries::{GAME_BUILD_ID, Opened, RUSTC_VERSION, main, open, packages_beside};
+pub use native_libraries::{
+    GAME_BUILD_ID, Opened, RUSTC_VERSION, main, open, packages_beside, packages_with_builtins,
+};
 
 mod builtins;
 pub use builtins::BuiltInMod;
 
 mod loading;
-pub use loading::{install_platform, load_code, main_with};
+pub use loading::{install_platform, load_code, main_with, select_builtins};
 
 mod mods_button;
 

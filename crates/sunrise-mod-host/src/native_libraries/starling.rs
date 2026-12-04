@@ -19,7 +19,24 @@ pub fn packages_beside(
     folder: &Path,
     built: &'static [mod_api::__private::native::BuiltMod],
 ) -> Result<sunrise_mod_package::runtime::Runtime, String> {
-    // `Runtime::load` reads the folder named `sunrise-native-mods` beside the file it is given.
-    sunrise_mod_package::runtime::Runtime::load(&folder.join("game"), built)
-        .map_err(|error| error.to_string())
+    packages_with_builtins(folder, built, folder, &[])
+}
+
+/// [`packages_beside`] with the active built-in mods' packages (`builtins`), which the APK carries
+/// in a folder of their own (`builtin_folder`'s `sunrise-native-mods/<id>/`), as `main_with` reads
+/// both beside the executable (`Runtime::load_with_builtins`).
+pub fn packages_with_builtins(
+    folder: &Path,
+    built: &'static [mod_api::__private::native::BuiltMod],
+    builtin_folder: &Path,
+    builtins: &[mod_api::__private::native::BuiltMod],
+) -> Result<sunrise_mod_package::runtime::Runtime, String> {
+    // The runtime reads the folder named `sunrise-native-mods` beside the file it is given.
+    sunrise_mod_package::runtime::Runtime::load_split(
+        &folder.join("game"),
+        built,
+        &builtin_folder.join("game"),
+        builtins,
+    )
+    .map_err(|error| error.to_string())
 }

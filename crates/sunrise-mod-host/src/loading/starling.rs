@@ -113,3 +113,37 @@ pub fn load_code(
     mod_api::__private::install_dependencies(order.effective);
     mod_api::__private::install(mods.into());
 }
+
+/// What [`main_with`] does with the built-in mods, for Starling's Android start (android_lib.rs),
+/// which opens the native libraries Compile made in the app's own storage and has no executable:
+/// an old opt-in carried over, what an enabled mod requires turned on, and the active built-ins'
+/// hook entries and build records. `native` is the folder whose `sunrise-native-mods/` holds the
+/// packages of the native libraries (`built`): their requirements count too.
+pub fn select_builtins(
+    builtins: &[BuiltInMod],
+    built: &[BuiltMod],
+    native: &Path,
+    launch: &sunrise_mod_package::selection::LaunchArguments,
+) -> Result<(Vec<mod_api::ModEntry>, Vec<BuiltMod>), String> {
+    let game_dir = &launch.context.game_dir;
+    let mut settings = mod_list::ModList::load(game_dir);
+    carry_legacy_builtin_opt_ins(game_dir, builtins, &mut settings);
+    let side = launch.installation_side();
+    let (required, auto_required) = resolve_required_builtins(
+        Some(&native.join("game")),
+        built,
+        builtins,
+        game_dir,
+        &launch.context.dev_mods,
+        &settings,
+        side,
+    )?;
+    mod_api::__private::install_required_builtins(auto_required);
+    select_active_builtins(
+        builtins,
+        &settings.enabled,
+        &settings.disabled,
+        &required,
+        side,
+    )
+}

@@ -4672,11 +4672,13 @@ version = "0.1.0"
 name = "sunrise-android"
 version = "0.1.0"
 dependencies = [
+ "jei",
  "jni 0.21.1",
  "log",
  "starling-platform",
  "sunrise-client",
  "sunrise-hooks",
+ "sunrise-inventory",
  "sunrise-mod-api",
  "sunrise-mod-host",
  "sunrise-mod-package",

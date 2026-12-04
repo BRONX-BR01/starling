@@ -36,6 +36,11 @@ sunrise-perf-overlay = { path = "../sunrise-perf-overlay" }
 sunrise-reconnect = { path = "../sunrise-reconnect" }
 # Starling's own parts (its text), registered as sunrise-official registers Sunrise's.
 starling-platform = { path = "../starling-platform" }
+# Sunrise's built-in mods the phone ships (android_lib.rs `BUILTINS`, build.rs embeds their
+# packages): the inventory's drags, wheel transfers and sorting (Starling's Sort button before
+# Sunrise made it this mod), and Just Enough Items. Not the controllers mod: its pads are gilrs'.
+sunrise-inventory = { path = "../../extras/mods/inventory" }
+jei = { path = "../../extras/mods/jei" }
 log = "0.4"
 
 [features]

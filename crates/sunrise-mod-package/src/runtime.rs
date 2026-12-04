@@ -7,6 +7,8 @@ use crate::{
 use std::path::{Path, PathBuf};
 
 use mod_vocab::__private::native::BuiltMod;
+#[path = "runtime/starling.rs"]
+mod starling;
 
 /// Validated once before installing hooks. Vanilla explicitly supplies an empty inventory.
 #[derive(Debug, Default)]

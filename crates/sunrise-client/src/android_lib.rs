@@ -69,12 +69,34 @@ fn register_parts() {
 /// `sunrise-native-mods/<id>/`, as the desktop keeps them beside its fixed executable.
 const NATIVE_LIBRARIES: &str = "native-libs";
 
+/// Where the start writes the built-in mods' packages (`sunrise-native-mods/<id>/`), in the app's
+/// own storage beside [`NATIVE_LIBRARIES`]: a folder of their own, which Compile's folder of
+/// libraries never empties.
+const BUILTIN_PACKAGES_DIR: &str = "builtin-mods";
+
+/// Sunrise's built-in mods the phone ships, as sunrise-official's build lists the desktop's
+/// (`BUILTINS`); their packages are build.rs's (`BUILTIN_PACKAGES`). Each is off until the
+/// player turns it on on the Mods page, as on the desktop, or had its old switch on (the Sort
+/// button's, for the inventory).
+const BUILTINS: &[sunrise_mod_host::BuiltInMod] = &[
+    sunrise_mod_host::BuiltInMod {
+        manifest_toml: sunrise_inventory::MANIFEST_TOML,
+        hooks: sunrise_inventory::mod_hooks,
+    },
+    sunrise_mod_host::BuiltInMod {
+        manifest_toml: jei::MANIFEST_TOML,
+        hooks: jei::mod_hooks,
+    },
+];
+
+include!(concat!(env!("OUT_DIR"), "/builtin_packages.rs"));
+
 /// The engine's start with the native mod libraries of [`NATIVE_LIBRARIES`], loaded as the
 /// desktop's fixed executable loads the ones beside it (sunrise-mod-host's `open`, then
-/// `load_code`). A build of this library with native mods compiled in
-/// (packaging/android/native_build.sh) has none in that folder.
+/// `load_code`), and the built-in mods `main_with` adds there. A build of this library with native
+/// mods compiled in (packaging/android/native_build.sh) has none in that folder.
 fn start(startup: sunrise_client::entry::Startup) {
-    let (entries, native) = native_libraries();
+    let (entries, native) = native_libraries(startup.launch());
     sunrise_client::entry::start(
         native,
         move |native, launch| sunrise_mod_host::load_code(entries, native, launch),
@@ -85,32 +107,56 @@ fn start(startup: sunrise_client::entry::Startup) {
 /// The native mod libraries of [`NATIVE_LIBRARIES`], checked and opened, with their packages. Each
 /// was built for this exact game build (its `sunrise_native_build`). A folder that does not check
 /// out is left out with a line in logcat, and the game starts without those mods.
-fn native_libraries() -> (
+fn native_libraries(
+    launch: &sunrise_mod_package::selection::LaunchArguments,
+) -> (
     Vec<mod_platform::ModEntry>,
     sunrise_mod_package::runtime::Runtime,
 ) {
     let Some(private) = std::env::var_os("SUNRISE_PRIVATE") else {
         return Default::default();
     };
+    let private = std::path::PathBuf::from(private);
     // Starling: a mod deleted or turned off since they were made stays shut.
     sunrise_client::android::follow_native_libs();
-    let folder = std::path::PathBuf::from(private).join(NATIVE_LIBRARIES);
-    if !folder.join("native-mods.json").is_file() {
-        return Default::default();
-    }
-    let opened = match sunrise_mod_host::open(&folder) {
-        Ok(opened) => opened,
-        Err(error) => {
-            sunrise_client::android::warn(&format!("native mods left out: {error}"));
-            return Default::default();
+    let folder = private.join(NATIVE_LIBRARIES);
+    let opened = if folder.join("native-mods.json").is_file() {
+        match sunrise_mod_host::open(&folder, BUILTINS) {
+            Ok(opened) => Some(opened),
+            Err(error) => {
+                sunrise_client::android::warn(&format!("native mods left out: {error}"));
+                None
+            }
         }
+    } else {
+        None
     };
-    match sunrise_mod_host::packages_beside(&folder, opened.built) {
+    let builtin_folder = private.join(BUILTIN_PACKAGES_DIR);
+    let (builtin_entries, builtin_built) =
+        match write_builtin_packages(&builtin_folder).and_then(|()| {
+            let built = opened.as_ref().map_or(&[][..], |opened| opened.built);
+            sunrise_mod_host::select_builtins(BUILTINS, built, &folder, launch)
+        }) {
+            Ok(selected) => selected,
+            Err(error) => {
+                sunrise_client::android::warn(&format!("built-in mods left out: {error}"));
+                Default::default()
+            }
+        };
+    let (mut entries, built) = match opened {
+        Some(opened) => (opened.entries, opened.built),
+        None => (Vec::new(), &[][..]),
+    };
+    match sunrise_mod_host::packages_with_builtins(&folder, built, &builtin_folder, &builtin_built)
+    {
         Ok(native) => {
-            sunrise_client::android::set_native_libs_opened(
-                opened.built.iter().map(|built| built.id).collect(),
-            );
-            (opened.entries, native)
+            if !built.is_empty() {
+                sunrise_client::android::set_native_libs_opened(
+                    built.iter().map(|built| built.id).collect(),
+                );
+            }
+            entries.extend(builtin_entries);
+            (entries, native)
         }
         Err(error) => {
             // Their patch copies are installed already; none of their hooks will be called.
@@ -118,6 +164,27 @@ fn native_libraries() -> (
             Default::default()
         }
     }
+}
+
+/// Writes [`BUILTIN_PACKAGES`] into `folder`'s `sunrise-native-mods/<id>/`, each file that is
+/// missing or differs: an update of the app brings its built-ins' new files.
+fn write_builtin_packages(folder: &std::path::Path) -> Result<(), String> {
+    let root = folder.join(sunrise_mod_package::mod_list::NATIVE_DIR);
+    for (id, files) in BUILTIN_PACKAGES {
+        let package = root.join(id);
+        for (relative, bytes) in *files {
+            let path = package.join(relative);
+            if std::fs::read(&path).is_ok_and(|old| old == *bytes) {
+                continue;
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+            std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// `StarlingActivity.onStorage`, called on the UI thread before the game's thread starts.
