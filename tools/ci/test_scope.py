@@ -69,7 +69,8 @@ READERS = {
     "sunrise-mod-host": ["tools/fixtures/mod-pipeline-bench"],
     "sunrise-client": SUNRISE_CLIENT,
     # Starling's Android library is built from sunrise-client's files, like sunrise-client-lib.
-    "sunrise-android": SUNRISE_CLIENT,
+    # Starling: its build.rs embeds the built-in mods' packages (inventory, JEI).
+    "sunrise-android": [*SUNRISE_CLIENT, "extras/mods"],
     # Shares sunrise-client's sources, so its unit tests run the same reads.
     "sunrise-client-lib": SUNRISE_CLIENT,
     "sunrise-gameplay-common": [

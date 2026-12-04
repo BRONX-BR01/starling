@@ -526,7 +526,8 @@ pub fn prepare_with<'a>(
         None => BTreeMap::new(),
     });
     if let Some(role) = sdk.runtime_role() {
-        let target_cfg = printed_cfg(rust, &[])?;
+        // Starling: the store's target (an Android build), as the lower crates' cfg above.
+        let target_cfg = printed_cfg(rust, &[], target)?;
         let cfg = extras.lower_crate_cfg.as_mut().expect("initialized above");
         for fact in role.libraries.values() {
             cfg.entry(fact.package.replace('-', "_"))

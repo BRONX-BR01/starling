@@ -359,15 +359,16 @@ mod block_id_tests {
 /// y is 1 for the fluid sprites, 0 otherwise (`fluid_pairs`).
 pub(in crate::game) fn block_id_table(
     pack: &super::super::PackResources,
+    client: &crate::game::client_side::resource_tables_client::ClientPackResources,
     ids: &BlockIds,
 ) -> Vec<i32> {
-    let layers = pack
+    let layers = client
         .render
         .sprite_layers
         .values()
         .max()
         .map_or(0, |l| l + 1) as usize;
-    let sprite = |name: &str| pack.render.sprite_layers.get(name).copied();
+    let sprite = |name: &str| client.render.sprite_layers.get(name).copied();
     let fluids = ["water_still", "water_flow", "lava_still", "lava_flow"]
         .map(|f| sprite(&format!("minecraft:block/{f}")));
     let mut table = fluid_pairs(layers, fluids.into_iter().flatten());
@@ -375,7 +376,7 @@ pub(in crate::game) fn block_id_table(
         return table;
     }
     let registry = pack.assets.registry;
-    let catalog = &pack.render.model_catalog;
+    let catalog = &client.render.model_catalog;
     // (layer, id) -> (a block named like the sprite, the blocks).
     let mut votes = BlockIdVotes::default();
     for i in 0..registry.len() {

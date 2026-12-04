@@ -1770,6 +1770,16 @@ impl Page {
             | Self::Sunrise
             | Self::Agent
             | Self::Music => "options",
+            // Starling's own pages.
+            Self::Diagnostics
+            | Self::Touch
+            | Self::NativeGame
+            | Self::CustomButtons
+            | Self::CustomButton(_)
+            | Self::CustomPick(..)
+            | Self::CustomDraw(_)
+            | Self::PerfCalibration
+            | Self::GpuDrivers => "options",
         }
     }
 }

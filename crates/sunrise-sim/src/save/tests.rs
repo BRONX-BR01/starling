@@ -1151,7 +1151,7 @@ fn saved_far_surface_reads_builds_and_water_without_gameplay_chunks() {
     );
     assert!(surfaces[15].surface.is_none(), "saved void stays empty");
     assert!(
-        reopened.regions.lock().unwrap().is_empty(),
+        reopened.regions.lock().unwrap().regions.is_empty(),
         "far reads do not grow gameplay region cache"
     );
     let mut proto = encode(&chunk, assets.registry, &biomes, &Default::default());

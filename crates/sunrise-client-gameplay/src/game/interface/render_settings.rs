@@ -10,7 +10,7 @@ pub(in crate::game) struct FrameAttempt<K = FrameKey>(Option<K>);
 type FrameKey = (
     Option<sunrise_client::gfx::FrameConfiguration>,
     PathBuf,
-    Option<Option<sunrise_shader_api::Api>>,
+    Option<bool>,
     Option<sunrise_shaders::Tonemap>,
 );
 
@@ -18,12 +18,12 @@ fn look_again<C: PartialEq>(
     attempts: &mut FrameAttempt<(
         Option<C>,
         PathBuf,
-        Option<Option<sunrise_shader_api::Api>>,
+        Option<bool>,
         Option<sunrise_shaders::Tonemap>,
     )>,
     wanted: Option<C>,
     path: PathBuf,
-    outcome: Option<Option<sunrise_shader_api::Api>>,
+    outcome: Option<bool>,
     hdr: Option<sunrise_shaders::Tonemap>,
 ) -> bool {
     attempts.changed((wanted, path, outcome, hdr))
@@ -88,12 +88,14 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         let picked = shader_packs::picked_pack(&self.client.settings);
+        let dir = Self::shader_packs_dir();
         let path = self.client.native_shaders.resolve_path(
-            &Self::shader_packs_dir(),
+            &dir,
             picked,
             shader_packs::dev_pack().is_some(),
         );
         let available = path.exists()
+            && !sunrise_client::shader_pack_list::unsupported(&dir, picked)
             && path.file_name().is_none_or(|f| {
                 !shader_packs::active_pack(&f.to_string_lossy(), &self.client.settings.mods)
                     .is_empty()
@@ -101,7 +103,7 @@ impl crate::game::ClientGame<'_> {
         let outcome = if available {
             native_shaders::outcome(&path, self.client.settings.sunrise.iris_compat_of(picked))
         } else {
-            Some(None)
+            Some(false)
         };
         // The renderer's offer can change while the game runs (Vulkan's formats follow desktop
         // HDR and the window's output), and the frame with it.
@@ -368,7 +370,6 @@ mod tests {
     use super::{FrameAttempt, look_again};
     use crate::game::shader_packs::reconcile_pack_hdr;
     use std::path::PathBuf;
-    use sunrise_shader_api::Api;
     use sunrise_shaders::Tonemap;
 
     #[test]
@@ -376,15 +377,8 @@ mod tests {
         let mut attempts = FrameAttempt::default();
         let path = PathBuf::from("pack");
         let (mut pick, mut installed) = ("pack".to_owned(), Some(Tonemap::Pack));
-        let mut look = |hdr| {
-            look_again(
-                &mut attempts,
-                Some("8-bit"),
-                path.clone(),
-                Some(Some(Api::V0_1)),
-                hdr,
-            )
-        };
+        let mut look =
+            |hdr| look_again(&mut attempts, Some("8-bit"), path.clone(), Some(true), hdr);
         assert!(look(Some(Tonemap::Pack)));
         assert!(!look(Some(Tonemap::Pack)));
         assert!(look(Some(Tonemap::Sunrise)));
@@ -408,10 +402,10 @@ mod tests {
             ("8-bit", "p", None),
             // HDR output offered later, with HDR On: the frame is looked at again.
             ("float", "p", None),
-            ("float", "p", Some(Some(Api::V0_2))),
-            ("float", "p", Some(Some(Api::V0_2))),
-            ("float", "p", Some(None)),
-            ("float", "p", Some(None)),
+            ("float", "p", Some(true)),
+            ("float", "p", Some(true)),
+            ("float", "p", Some(false)),
+            ("float", "p", Some(false)),
             ("float", "q", None),
             ("8-bit", "q", None),
         ] {

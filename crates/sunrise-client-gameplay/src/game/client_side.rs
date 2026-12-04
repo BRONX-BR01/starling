@@ -1246,6 +1246,9 @@ pub(in crate::game) mod touch;
 #[path = "starling/update_offer.rs"]
 pub(in crate::game) mod update_offer;
 #[cfg(feature = "client")]
+#[path = "starling/water_plane.rs"]
+mod water_plane;
+#[cfg(feature = "client")]
 #[path = "starling/world_content.rs"]
 pub mod world_content;
 #[cfg(feature = "client")]

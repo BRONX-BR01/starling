@@ -33,6 +33,9 @@ sunrise-protocol = { path = "../sunrise-protocol" }
 sunrise-world = { path = "../sunrise-world" }
 sunrise-sim = { path = "../sunrise-sim" }
 sunrise-level = { path = "../sunrise-level" }
+# Starling: the launch API names the shader packs it draws (launch_api.rs); sunrise-mod-package's
+# index-read builds it already.
+sunrise-shader-api = { path = "../sunrise-shader-api" }
 
 [dev-dependencies]
 sunrise-core = { path = "../sunrise-core", features = ["test-support"] }

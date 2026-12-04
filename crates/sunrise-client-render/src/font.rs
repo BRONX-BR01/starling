@@ -899,6 +899,7 @@ impl Font {
             generation: std::cell::Cell::new(next_generation()),
             uniform: self.uniform,
             japanese: self.japanese,
+            variants: self.variants.clone(),
         }
     }
     /// `FontManager`: a font's providers with references expanded.

@@ -123,6 +123,7 @@ impl crate::game::ClientGame<'_> {
             return;
         };
         let pack_resources = &self.common.pack;
+        let client_pack = &self.client.client_pack;
         let facts = self.common.res.facts();
         let result = Pack::read(path).map_err(|e| vec![e]).and_then(|pack| {
             if let Some(why) = not_drawn(&pack.manifest, linear_frame_switch()) {
@@ -137,7 +138,7 @@ impl crate::game::ClientGame<'_> {
             let values = sunrise_client::shader_pack_list::load_values(&values_pack, options);
             let constants = options.iter().map(|o| o.id.clone()).zip(values).collect();
             let sprites = || {
-                let layers = pack_resources.render.sprite_layers.iter();
+                let layers = client_pack.render.sprite_layers.iter();
                 layers.map(|(name, layer)| (name.as_str(), *layer))
             };
             let tags = pack.manifest.sprite_tags(sprites());
@@ -148,8 +149,11 @@ impl crate::game::ClientGame<'_> {
                 let macros = sunrise_shaders::Macros::standard();
                 let properties = sunrise_shaders::Properties::parse(&listed, &macros);
                 let ids = sunrise_shaders::BlockIds::parse(&properties);
-                let table =
-                    crate::game::client_side::shader_packs::block_id_table(pack_resources, &ids);
+                let table = crate::game::client_side::shader_packs::block_id_table(
+                    pack_resources,
+                    client_pack,
+                    &ids,
+                );
                 for (layer, id) in table.iter().step_by(2).enumerate() {
                     let layer = layer as u32;
                     if *id > 0 && !materials.iter().any(|m| m.0 == layer) {

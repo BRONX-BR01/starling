@@ -58,7 +58,7 @@ pub(super) fn catalog_shelf(page: Page) -> Option<CatalogShelf> {
 }
 
 /// Which long list a custom button's page opened.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CustomPick {
     Control,
     Keyboard,

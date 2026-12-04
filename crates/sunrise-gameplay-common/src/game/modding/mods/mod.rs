@@ -1589,8 +1589,8 @@ pub(in crate::game) fn register_block_entity_types(
 /// Starling: the table is installed once per process. A later build that differs (a resource
 /// reload, like turning a shader pack on, with a content mod in the world) keeps the one in use,
 /// as its refusal says a restart is what changes it, instead of failing the whole reload.
-fn keep_or_install(types: sunrise_client::block_entity_types::BlockEntityTypes) {
-    if let Err(error) = sunrise_client::block_entity_types::install(types) {
+fn keep_or_install(types: sunrise_game_data::block_entity_types::BlockEntityTypes) {
+    if let Err(error) = sunrise_game_data::block_entity_types::install(types) {
         log::warn!("Sunrise: {error}; keeping the block entity types in use until a restart");
     }
 }

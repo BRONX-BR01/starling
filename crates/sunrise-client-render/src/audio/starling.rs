@@ -61,6 +61,7 @@ impl Audio {
                 world: 0,
                 started: None,
                 unmuffled: false,
+                hrtf: super::hrtf::Voice::default(),
             },
         );
     }
