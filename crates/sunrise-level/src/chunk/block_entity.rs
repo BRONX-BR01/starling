@@ -216,12 +216,12 @@ pub struct SkullSkin {
     /// `ResolvableProfile.nameOrId` when the profile is `Dynamic` (a name or
     /// an id only): the key `skins::Resolver` resolves it by.
     pub dynamic: Option<NameOrId>,
-    /// `PlayerSkin.Patch.body`: the profile's `texture`, a resource pack
-    /// texture drawn instead of any skin.
-    pub texture: Option<String>,
+    /// `PlayerSkin.Patch.body`: the profile's decoded `texture` field, a
+    /// resource pack texture drawn instead of any skin.
+    pub texture: Option<ResourceTexture>,
     pub fallback: &'static str,
 }
-pub use crate::profile_lookup::NameOrId;
+pub use crate::profile_lookup::{NameOrId, ResourceTexture};
 /// `CrafterBlockEntity`: nine slots that can be disabled, the powered flag
 /// and the ticks left in the crafting animation.
 #[derive(Clone, Debug, Default)]

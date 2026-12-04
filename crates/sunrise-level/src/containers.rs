@@ -448,7 +448,9 @@ impl SkullSkin {
             // A `Dynamic` profile (a name or id only) resolves through the
             // services when the skull is drawn.
             dynamic: decoded.dynamic,
-            texture: crate::profile_lookup::profile_texture_nbt(profile),
+            // `ResolvableProfile.skinPatch().body()`: the decoded `texture`
+            // patch field, a pack texture drawn instead of the skin.
+            texture: decoded.patch.texture,
             // `PlayerSkinRenderCache.getOrDefault`: `DefaultPlayerSkin.get` of
             // the partial profile's id until the skin is there.
             fallback: crate::profile_lookup::default_skin(decoded.id),

@@ -4,17 +4,40 @@
 //! `getOwnerProfile()`: "null" when `Skull::new` gives the head no skin, else
 //! "static" or "dynamic" with the key its `SkullSkin` resolves the head by,
 //! the partial profile's id (the fallback skin's key, from
-//! `skull_profile_nbt`), then the first `textures` value as its UTF-16 length
-//! and first 32 units.
+//! `skull_profile_nbt`), the first `textures` value as its UTF-16 length
+//! and first 32 units, and the decoded `PlayerSkin.Patch` fields.
 //!
 //! usage: skull_profile_fixture INPUT OUTPUT
 use serde_json::Value;
 use std::fs;
 use sunrise_core::nbt::parse_snbt;
 use sunrise_level::chunk::block_entity::Skull;
-use sunrise_level::profile_lookup::{NameOrId, skull_profile_nbt};
+use sunrise_level::profile_lookup::{
+    NameOrId, PlayerModelType, ResourceTexture, SkinPatch, skull_profile_nbt,
+};
 // `UUID.toString`.
 use sunrise_protocol::crypto::uuid_string as uuid;
+
+fn texture(texture: &Option<ResourceTexture>) -> String {
+    texture.as_ref().map_or_else(
+        || "-".to_owned(),
+        |t| format!("{}|{}", t.id, t.texture_path),
+    )
+}
+
+fn patch(patch: &SkinPatch) -> String {
+    let model = match patch.model {
+        Some(PlayerModelType::Slim) => "slim",
+        Some(PlayerModelType::Wide) => "wide",
+        _ => "-",
+    };
+    format!(
+        "body:{} cape:{} elytra:{} model:{model}",
+        texture(&patch.texture),
+        texture(&patch.cape),
+        texture(&patch.elytra)
+    )
+}
 
 fn case(line: &str) -> Option<String> {
     let case: Value = serde_json::from_str(line).ok()?;
@@ -38,8 +61,9 @@ fn case(line: &str) -> Option<String> {
         None => "-".to_owned(),
     };
     Some(format!(
-        "{kind} partial={} textures={textures}",
-        uuid(kept.id)
+        "{kind} partial={} textures={textures} patch={}",
+        uuid(kept.id),
+        patch(&kept.patch)
     ))
 }
 

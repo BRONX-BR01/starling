@@ -8,9 +8,13 @@ import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.ClientAsset;
 import net.minecraft.nbt.TagParser;
+import net.minecraft.world.entity.player.PlayerModelType;
+import net.minecraft.world.entity.player.PlayerSkin;
 import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -25,10 +29,22 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;
  * "static" or "dynamic" plus Dynamic's nameOrId ("name:..." or "id:<uuid>"), then
  * partialProfile().id() (the key of the DefaultPlayerSkin.get fallback that
  * PlayerSkinRenderCache.getOrDefault draws), then the first "textures" property
- * value of partialProfile() as its UTF-16 length and first 32 characters, or "-".
+ * value of partialProfile() as its UTF-16 length and first 32 characters, or "-",
+ * then skinPatch()'s four fields: each texture as "<id>|<texturePath>" or "-", and
+ * "model:" as "slim", "wide" or "-".
  */
 public final class VanillaSkullProfileOracle {
     static final BlockPos POS = new BlockPos(0, 64, 0);
+
+    static String texture(Optional<ClientAsset.ResourceTexture> texture) {
+        return texture.map(t -> t.id() + "|" + t.texturePath()).orElse("-");
+    }
+
+    static String patch(PlayerSkin.Patch patch) {
+        String model = patch.model().map(PlayerModelType::getSerializedName).orElse("-");
+        return "body:" + texture(patch.body()) + " cape:" + texture(patch.cape())
+            + " elytra:" + texture(patch.elytra()) + " model:" + model;
+    }
 
     @SuppressWarnings("unchecked")
     static String describe(ResolvableProfile profile) throws Exception {
@@ -52,7 +68,8 @@ public final class VanillaSkullProfileOracle {
             String v = textures.value();
             value = v.length() + ":" + v.substring(0, Math.min(32, v.length()));
         }
-        return kind + " partial=" + profile.partialProfile().id() + " textures=" + value;
+        return kind + " partial=" + profile.partialProfile().id() + " textures=" + value
+            + " patch=" + patch(profile.skinPatch());
     }
 
     static String load(String profile) throws Exception {
