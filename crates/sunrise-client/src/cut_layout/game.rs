@@ -369,6 +369,9 @@ mod native_smoke_source_tests;
 #[path = "game/modding/native_sound_seed_tests.rs"]
 mod native_sound_seed_tests;
 #[cfg(test)]
+#[path = "game/modding/native_text_json_tests.rs"]
+mod native_text_json_tests;
+#[cfg(test)]
 #[path = "game/modding/native_tnt_renderers_tests.rs"]
 mod native_tnt_renderers_tests;
 #[cfg(test)]
