@@ -397,8 +397,7 @@ pub(crate) mod tests {
             "wither"
         ));
     }
-    /// A mod that answers `mob_effect_applicable` for the given effects, recording
-    /// every (entity, effect) it is asked about.
+    /// Mod recording every `(entity, effect)` asked by `mob_effect_applicable` and denying `deny`.
     struct EffectGate {
         watch: &'static [&'static str],
         deny: &'static [&'static str],
@@ -424,8 +423,7 @@ pub(crate) mod tests {
             denied.then_some(mod_api::EffectApplicable::Deny)
         }
     }
-    /// A lingering cloud on its first use tick (`age` 14, `waitTime` 10): the next
-    /// tick is 15, when `AreaEffectCloud.serverTick` sprays its effects.
+    /// Lingering cloud at age 14 (`wait_time` 10) so the next tick sprays effects.
     fn cloud_ready_to_use(at: [f64; 3], effects: Vec<EffectInstance>) -> Breath {
         Breath {
             attachment_lifetime: Default::default(),
@@ -457,8 +455,7 @@ pub(crate) mod tests {
             )),
         }
     }
-    /// One server tick of `AreaEffectCloud.serverTick` with the players the level
-    /// has, as `tick_potion_clouds` hands them over.
+    /// Runs one `AreaEffectCloud.serverTick` with the level's live non-spectator players.
     fn tick_cloud(game: &mut crate::game::ServerGame<'_>, cloud: &mut Breath) -> bool {
         let players: Vec<_> = game
             .fight_players()
@@ -467,13 +464,11 @@ pub(crate) mod tests {
             .collect();
         game.tick_potion_cloud(cloud, &players)
     }
-    /// `AreaEffectCloud.serverTick`: a player every effect in the cloud is denied
-    /// for (`isAffectedByPotions()` + `anyMatch(canBeAffected)`) is not recorded
-    /// as a victim and does not spend `radius_on_use` or `duration_on_use` (#6852).
+    /// A player denied every cloud effect is skipped without recording a victim or spending cloud use (#6852).
     #[test]
     #[ignore = "daily"]
     fn a_cloud_skips_a_player_every_effect_is_denied_for() {
-        use crate::game::server_side::native_guest_turn_tests::{place_host, with_guests};
+        use crate::game::server_side::native_guest_turn_tests::{place_host, with_guests_at};
         use std::sync::{Arc, Mutex};
         let asked = Arc::new(Mutex::new(Vec::new()));
         let mods = [mod_api::ModEntry::new(
@@ -485,7 +480,8 @@ pub(crate) mod tests {
             }),
         )];
         mod_platform::testing::with_mods(Arc::from(mods), || {
-            with_guests(|game| {
+            let root = crate::prepared_test_root::prepared_root(&[]);
+            with_guests_at(root, |game| {
                 place_host(game);
                 let mut cloud = cloud_ready_to_use(
                     [0.0, 64.0, 0.0],
@@ -501,8 +497,7 @@ pub(crate) mod tests {
                 assert_eq!((cloud.radius, cloud.duration), (3.0, 200));
                 assert!(game.common.potions.effects.get("poison").is_none());
                 assert!(game.common.potions.effects.get("speed").is_none());
-                // Both effects were asked for the host, once: a recorded victim's
-                // second ask (before the application) never happened.
+                // Only the pre-check ran; no second ask before effect application occurred.
                 assert_eq!(
                     *asked.lock().unwrap(),
                     vec![
@@ -513,13 +508,11 @@ pub(crate) mod tests {
             });
         });
     }
-    /// `AreaEffectCloud.serverTick`: one effect the player can be affected by is
-    /// enough to take them, apply what lands, and spend the cloud's radius and
-    /// duration once.
+    /// One applicable effect admits the player, applies it, and spends cloud radius and duration once.
     #[test]
     #[ignore = "daily"]
     fn a_cloud_takes_a_player_one_effect_can_reach() {
-        use crate::game::server_side::native_guest_turn_tests::{place_host, with_guests};
+        use crate::game::server_side::native_guest_turn_tests::{place_host, with_guests_at};
         use std::sync::{Arc, Mutex};
         use sunrise_gameplay_common::game::dragon_common::FightWho;
         use sunrise_gameplay_common::game::potions_common::Victim;
@@ -533,7 +526,8 @@ pub(crate) mod tests {
             }),
         )];
         mod_platform::testing::with_mods(Arc::from(mods), || {
-            with_guests(|game| {
+            let root = crate::prepared_test_root::prepared_root(&[]);
+            with_guests_at(root, |game| {
                 place_host(game);
                 let mut cloud = cloud_ready_to_use(
                     [0.0, 64.0, 0.0],
@@ -552,9 +546,7 @@ pub(crate) mod tests {
                     game.common.potions.effects.get("speed").unwrap().duration,
                     100
                 );
-                // The gate asks both effects (poison denied, speed accepted), then
-                // the application re-asks each one, exactly as vanilla's
-                // `addEffect` does.
+                // Gate asks both effects, then application re-asks each as vanilla `addEffect` does.
                 assert_eq!(
                     *asked.lock().unwrap(),
                     vec![
@@ -567,13 +559,11 @@ pub(crate) mod tests {
             });
         });
     }
-    /// `AreaEffectCloud.serverTick` asks a LAN guest's own `canBeAffected` (the
-    /// `mob_effect_applicable` hook names the guest, not the host) and applies to
-    /// the guest, so a guest no effect can reach is left alone (#6852).
+    /// LAN guests check applicability under their own entity ID rather than the host's (#6852).
     #[test]
     #[ignore = "daily"]
     fn a_cloud_asks_the_guest_own_applicability() {
-        use crate::game::server_side::native_guest_turn_tests::{place_host, with_guests};
+        use crate::game::server_side::native_guest_turn_tests::{place_host, with_guests_at};
         use std::sync::{Arc, Mutex};
         use sunrise_gameplay_common::game::dragon_common::FightWho;
         use sunrise_gameplay_common::game::potions_common::Victim;
@@ -587,10 +577,10 @@ pub(crate) mod tests {
             }),
         )];
         mod_platform::testing::with_mods(Arc::from(mods), || {
-            with_guests(|game| {
+            let root = crate::prepared_test_root::prepared_root(&[]);
+            with_guests_at(root, |game| {
                 place_host(game);
-                // Only the first guest has finished loading; the second is still on
-                // its loading screen and is not a level player yet.
+                // Only guest 12 is loaded; the second guest is still loading and not in the level.
                 game.server
                     .lan
                     .as_mut()

@@ -1002,10 +1002,7 @@ impl Renderer {
             frame.weather_time,
         );
         let live_hooks = !frame.title && hooks.is_some();
-        // The world's target this frame: the screen, or the scaled target of `post`. Chosen
-        // before the world's `Globals` so their `ScreenSize` is the size of the target the
-        // world's shaders draw into (#7199) rather than the window's; the GUI and HUD keep the
-        // window's size.
+        // Choose the world target before packing Globals so world passes get its size (#7199).
         let pack_post = !frame.title && self.pack_post.as_ref().is_some_and(|p| p.1.is_some());
         #[cfg(feature = "test-support")]
         let failed = self.test_hooks.fail_scaled_target(&mut self.world_post);

@@ -914,9 +914,7 @@ pub mod tests {
         )
     }
 
-    /// The flag and value writes land on the mob as `Mob.setNoAi`, `Entity.setInvulnerable`,
-    /// `Entity.setSilent`, `Mob.setBaby`, `LivingEntity.setHealth` and
-    /// `Entity.setRemainingFireTicks` leave it.
+    /// Writes match `Mob.setNoAi`, `Entity.setPermanentlyInvulnerable`, `setSilent`, `setBaby`, `setHealth`, `setRemainingFireTicks`.
     #[cfg(test)]
     #[test]
     fn flag_and_value_writes_land_on_the_unspawned_mob() {

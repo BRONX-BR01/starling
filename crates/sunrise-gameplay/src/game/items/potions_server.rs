@@ -1920,9 +1920,7 @@ impl crate::game::ServerGame<'_> {
             Vec3::new(c.at[0] - r, c.at[1], c.at[2] - r),
             Vec3::new(c.at[0] + r, c.at[1] + 0.5, c.at[2] + r),
         );
-        // `AreaEffectCloud.serverTick`: `getEntitiesOfClass(LivingEntity.class, bbox)`
-        // excludes spectators (`EntitySelector.NO_SPECTATORS`); dead entities fail
-        // `isAffectedByPotions()`.
+        // `AreaEffectCloud.serverTick` excludes spectators and dead entities.
         enum Candidate {
             Player(FightWho, f64, f64),
             Mob(u32, String, f64, f64),
@@ -1955,8 +1953,7 @@ impl crate::game::ServerGame<'_> {
                     if potion.victims.iter().any(|(v, _)| *v == victim) {
                         continue;
                     }
-                    // `isAffectedByPotions()` and `allEffects.stream().anyMatch(entity::canBeAffected)`:
-                    // checked before the radius test, victim recording, or cloud shrinking.
+                    // Check applicability before radius, victim recording, or cloud shrinking.
                     let ok = self.player_cloud_applicable(who, &effects);
                     (victim, x, z, ok)
                 }
@@ -2027,12 +2024,7 @@ impl crate::game::ServerGame<'_> {
         }
         true
     }
-    /// `AreaEffectCloud.serverTick`'s applicability gate for one player:
-    /// `isAffectedByPotions()` (the tick hands it only live, non-spectator players)
-    /// and `allEffects.stream().anyMatch(entity::canBeAffected)`. When no mod
-    /// listens to `mob_effect_applicable`, checks the vanilla tag table without a
-    /// guest turn swap; otherwise runs on that player's own turn so a guest's hook
-    /// names the guest.
+    /// Cloud-wide player applicability gate, swapping to a guest turn only when hooks listen.
     fn player_cloud_applicable(&mut self, who: FightWho, effects: &[EffectInstance]) -> bool {
         if !mod_api::__private::listened(mod_api::HookId::MobEffectApplicable) {
             let tags = &self.items().entity_type_tags;

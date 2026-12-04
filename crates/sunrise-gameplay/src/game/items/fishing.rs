@@ -711,8 +711,7 @@ impl crate::game::ServerGame<'_> {
             // explicit random source. LootContext uses the table's sequence,
             // or the level random if the table has no sequence.
             let luck = hook.luck as f32 + owner_luck;
-            // Checked against the tables of this catch: a reload since the mod answered may
-            // have removed or added the one it names.
+            // Check against current tables because a reload may have added or removed the table.
             let table = hook
                 .medium
                 .as_ref()

@@ -117,9 +117,7 @@ impl super::Renderer {
         self.core_text.as_ref().is_some_and(|c| c.world.is_some())
     }
 
-    /// The vanilla `Globals` block a pack's core shaders read this frame, with `size` as
-    /// `Globals.ScreenSize`: the target those shaders draw into (#7199). The world's passes use
-    /// the world target's size; the GUI and HUD use the window's.
+    /// Vanilla `Globals` block with `Globals.ScreenSize` set to the active pass target size (#7199).
     pub(super) fn pack_globals(&self, frame: &super::Frame, size: [u32; 2]) -> [u8; 48] {
         let globals = crate::post_chain::Globals {
             glint_alpha: frame.glint_alpha,

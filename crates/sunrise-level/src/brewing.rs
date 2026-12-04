@@ -457,8 +457,7 @@ pub struct BrewTick {
     pub drops: Vec<ItemStack>,
 }
 impl BrewingStand {
-    /// `new BrewingStandBlockEntity`: both totals are 0 until the stand takes
-    /// fuel or starts a brew. 400 and 20 are only what a save without them loads.
+    /// Vanilla starts both totals at 0; 400 and 20 only come from saves omitting them.
     pub fn new() -> Self {
         Self {
             speed: 1.0,

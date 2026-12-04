@@ -61,7 +61,12 @@ pub(crate) fn with_split(
         Box::new(Split(Box::new(listener))),
     )]
     .into();
-    mod_platform::testing::with_mods(mods, || with_game(run));
+    mod_platform::testing::with_mods(mods, || {
+        sunrise_gameplay::game::native_entity_refs::tests::with_game_at(
+            crate::prepared_test_root::prepared_root(&[]),
+            run,
+        )
+    });
 }
 
 pub(crate) fn with_baby(
@@ -1569,10 +1574,7 @@ fn split_listener_can_remove_the_live_parents_oozing() {
     );
 }
 
-/// Inside a `mob_split` listener the dying parent is still resolvable, so its recorded
-/// per-slot equipment drop chance reads back (not `None`, not the type's default), and a
-/// `PendingChildEditor` write of `NoAI`/`Invulnerable` is on every child that joins, saved
-/// with it.
+/// Split listener reads the dead parent's drop chance and writes child flags that survive spawn.
 #[test]
 #[ignore = "daily"]
 fn split_listener_reads_the_parents_drop_chance_and_child_flags_reach_the_spawn() {
@@ -1588,6 +1590,7 @@ fn split_listener_reads_the_parents_drop_chance_and_child_flags_reach_the_spawn(
     with_split(
         move |host, event| {
             let parent = host.living(host.entity(event.parent).unwrap()).unwrap();
+            assert_eq!(parent.health(host), Some(0.0));
             *record.lock().unwrap() = Some(parent.equipment_drop_chance(host, EquipmentSlot::Head));
             for i in 0..event.children.len() {
                 let mut child = event.children.get_mut(i).unwrap();
@@ -1599,8 +1602,8 @@ fn split_listener_reads_the_parents_drop_chance_and_child_flags_reach_the_spawn(
         |game| {
             fixture_resident_column(&mut game.common.world, (0, 1));
             let mut dying = cube(game, "minecraft:slime", 4, SEED);
-            // Slot order is mainhand, offhand, feet, legs, chest, head, body, saddle; the head
-            // slot carries a value no default ever returns.
+            // Head slot (index 5) carries a distinct non-default drop chance.
+            dying.health = 0.0;
             dying.extra.drop_chances = Some(Box::new([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]));
             let first = game.server.next_entity + 1;
             game.entities.mobs.push(dying);
@@ -1621,8 +1624,7 @@ fn split_listener_reads_the_parents_drop_chance_and_child_flags_reach_the_spawn(
                     kid.invulnerable_flag,
                     "Invulnerable on the joined child {id}"
                 );
-                // The same flags read back through the handles an ordinary mod uses, and save
-                // under vanilla's keys.
+                // Verify handle reads and saved NBT keys on each joined child.
                 let handle = game.entity(id).unwrap();
                 assert_eq!(mod_api::MobRef::new(handle).no_ai(game), Some(true));
                 assert_eq!(handle.permanently_invulnerable(game), Some(true));

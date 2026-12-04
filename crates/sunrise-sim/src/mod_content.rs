@@ -257,9 +257,7 @@ fn worldgen_entry(file: &str) -> Option<(&'static str, String)> {
     Some((bundle, format!("{ns}:{}", path.strip_suffix(".json")?)))
 }
 
-/// The namespace and the path in its `tags` folder of a tag file
-/// (`data/<namespace>/tags/<path>.json`). A `tags` folder deeper down is part of
-/// another file's id.
+/// Namespace and relative path of `data/<ns>/tags/<path>.json`.
 fn tag_file(file: &str) -> Option<(&str, &str)> {
     let (ns, rest) = file.strip_prefix("data/")?.split_once('/')?;
     Some((ns, rest.strip_prefix("tags/")?.strip_suffix(".json")?))
@@ -1361,11 +1359,13 @@ pub fn live_switch(content: &Content) -> std::result::Result<(), &'static str> {
         return Err("sunrise.mods.switch.registries");
     }
     let worldgen = |file: &&String| {
+        if tag_file(file).is_some_and(|(_, path)| path.starts_with("worldgen/")) {
+            return true;
+        }
         let mut parts = file.split('/');
         parts.next() == Some("data")
             && parts.nth(1).is_some_and(|folder| {
                 matches!(folder, "worldgen" | "dimension" | "dimension_type")
-                    || folder == "tags" && parts.next() == Some("worldgen")
                     || matches!(folder, "neoforge" | "forge")
                         && (file.contains("/biome_modifier/")
                             || file.contains("/structure_modifier/"))

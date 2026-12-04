@@ -2423,8 +2423,7 @@ fn mod_block_entity_item_slots_round_trip_as_unsigned_bytes() {
     );
 }
 
-/// `new BrewingStandBlockEntity` saves both totals as 0; a save without them
-/// loads `loadAdditional`'s 400 and 20.
+/// Vanilla starts both totals at 0 and only loads 400/20 when omitted.
 #[test]
 fn a_new_brewing_stand_saves_zero_totals() {
     use crate::containers::BlockEntity;

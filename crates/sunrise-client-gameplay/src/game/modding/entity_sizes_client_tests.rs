@@ -2,14 +2,15 @@
 use crate::game::client_side::{
     entity_sizes_client::tests::white_outline,
     native_client_session::tests::{finish_login, logged_client},
-    native_entity_refs::tests::{run_fresh_cases, with_client_game},
+    native_entity_refs::tests::{run_fresh_cases, with_game_role_client},
 };
 use mod_api::{EntitySizeEvent, Hooks, Host, Pose};
 use std::sync::{Arc, Mutex};
-use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
+use sunrise_gameplay_common::game::{
+    execution_role::ExecutionRole, native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _,
+};
 
-/// Each test boots the normal resource loader, which replaces process-wide tables (block
-/// namespaces, points of interest): run it in a fresh child process.
+/// Runs each test in a fresh child process because resource loading mutates process-wide tables.
 fn in_fresh_process(test: &str) -> bool {
     run_fresh_cases(
         &format!("{}::{test}", module_path!().split_once("::").unwrap().1),
@@ -18,8 +19,7 @@ fn in_fresh_process(test: &str) -> bool {
     )
 }
 
-/// What a client's listeners saw: each `entity_size` call as (entity, pose, old size, new
-/// size), and the order of the size and constructing calls.
+/// Recorded `(entity, pose, old_size, new_size)` calls and size/constructing event order.
 #[derive(Default)]
 struct Seen {
     sizes: Vec<(u32, Pose, [f32; 3], [f32; 3])>,
@@ -54,13 +54,13 @@ impl Hooks for Log {
     }
 }
 
-/// A client logged in to a memory server, receiving that server's packets by their wire
-/// form, with `Log` listening; its chunk at the origin is loaded and empty.
+/// Runs a loopback client with `Log` listening and an empty origin chunk loaded.
 fn with_loopback_client(test: impl FnOnce(&mut crate::game::ClientGame<'_>, &Mutex<Seen>)) {
     let seen = Arc::new(Mutex::new(Seen::default()));
     let mods = vec![mod_api::ModEntry::new("log", Box::new(Log(seen.clone())))].into();
     mod_platform::testing::with_mods(mods, || {
-        with_client_game(|game| {
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        with_game_role_client(root, ExecutionRole::Client, |game| {
             let mut server = sunrise_protocol::connection::Connection::local(logged_client(game));
             server
                 .reader
@@ -154,8 +154,7 @@ fn doubled([width, height, eye]: [f32; 3]) -> [f32; 3] {
     [width * 2.0, height * 2.0, eye]
 }
 
-/// NeoForge fires `EntityEvent.Size` from the constructor before `EntityConstructing`: a
-/// client's new copy is sized by its type, standing, before the constructing listeners run.
+/// NeoForge fires `EntityEvent.Size` before `EntityConstructing` on new client copies.
 #[test]
 #[ignore = "daily"]
 fn a_client_copy_is_sized_before_entity_constructing() {
@@ -187,9 +186,7 @@ fn a_client_copy_is_sized_before_entity_constructing() {
     });
 }
 
-/// `Entity.onSyncedDataUpdated(DATA_POSE)` → `refreshDimensions` on a client: a copy of a
-/// server villager is sized by its synched pose, whichever of the pose and the bed position
-/// arrives first, asleep and waking, and the same pose sent again asks nothing.
+/// `DATA_POSE` sizes a client villager regardless of bed packet order and deduplicates repeats.
 #[test]
 #[ignore = "daily"]
 fn a_client_copy_is_sized_by_its_synched_pose_not_its_bed() {
@@ -197,8 +194,7 @@ fn a_client_copy_is_sized_by_its_synched_pose_not_its_bed() {
     if in_fresh_process("a_client_copy_is_sized_by_its_synched_pose_not_its_bed") {
         return;
     }
-    // EntityType.VILLAGER: 0.6 by 1.95, its eyes at 1.62; LivingEntity.SLEEPING_DIMENSIONS:
-    // 0.2 by 0.2, eyes 0.2.
+    // EntityType.VILLAGER (0.6x1.95, eye 1.62) and LivingEntity.SLEEPING_DIMENSIONS (0.2 cube).
     let (standing, sleeping) = ([0.6, 1.95, 1.62], [0.2_f32; 3]);
     let pose = |id| (6, serializer::POSE, Value::Id(id));
     let bed = |at: Option<[i32; 3]>| (14, serializer::OPTIONAL_BLOCK_POS, Value::OptPos(at));
@@ -247,9 +243,7 @@ fn a_client_copy_is_sized_by_its_synched_pose_not_its_bed() {
     });
 }
 
-/// `LivingEntity.refreshDirtyAttributes` applies a new `minecraft:scale` at the entity's
-/// tick, so two scale updates before a client tick ask once, with the last scale and the
-/// size the copy had. Its box and F3+B outline then take the answer.
+/// Dirty `minecraft:scale` updates coalesce until the entity's client tick and resize box + outline.
 #[test]
 #[ignore = "daily"]
 fn a_client_copy_takes_a_new_scale_at_its_tick() {
@@ -291,8 +285,7 @@ fn a_client_copy_takes_a_new_scale_at_its_tick() {
     });
 }
 
-/// `Shulker.onPeekAmountChange` → `refreshDimensions` as a floor shulker's lid opens on a
-/// client: each lid move asks again, and the copy's box keeps the answer as the lid moves.
+/// `Shulker.onPeekAmountChange` refreshes dimensions on every lid step on the client.
 #[test]
 #[ignore = "daily"]
 fn a_floor_shulkers_client_copy_asks_as_its_lid_moves() {
@@ -329,9 +322,7 @@ fn a_floor_shulkers_client_copy_asks_as_its_lid_moves() {
     });
 }
 
-/// A client's copies of entities that aren't mobs ask too: a minecart's box, the
-/// crosshair's pick, its F3+B outline and the box mods read take the answer; an armor stand
-/// asks again when it turns small; a display asks from its constructor.
+/// Non-mob client copies (minecart, armor stand, display) apply `entity_size` to box, outline, and pick.
 #[test]
 #[ignore = "daily"]
 fn client_copies_of_other_kinds_ask_and_take_the_answer() {
@@ -344,11 +335,9 @@ fn client_copies_of_other_kinds_ask_and_take_the_answer() {
         add_entity(game, 32, "minecraft:minecart", at);
         add_entity(game, 41, "minecraft:armor_stand", [2.5, 70.0, 2.5]);
         add_entity(game, 61, "minecraft:block_display", [4.5, 70.0, 4.5]);
-        // EntityType.MINECART: 0.98 by 0.7, eyes 0.595; ARMOR_STAND: 0.5 by 1.975, eyes
-        // 1.7775; BLOCK_DISPLAY: none.
+        // MINECART (0.98x0.7, eye 0.595), ARMOR_STAND (0.5x1.975, eye 1.7775), BLOCK_DISPLAY (0).
         let (cart, stand) = ([0.98, 0.7, 0.595], [0.5, 1.975, 1.7775]);
-        // ArmorStand.DATA_CLIENT_FLAGS small: BABY_DIMENSIONS, the type's at half scale
-        // with its eyes at 0.9875.
+        // ArmorStand small flag halves dimensions to BABY_DIMENSIONS (eye 0.9875).
         entity_data(game, 41, vec![(15, serializer::BYTE, Value::Byte(1))]);
         assert_eq!(
             seen.lock().unwrap().sizes,
@@ -368,8 +357,7 @@ fn client_copies_of_other_kinds_ask_and_take_the_answer() {
         // Only the cart and the armor stand show an outline: keep the cart's.
         game.entities.armor_stands.clear();
         assert_eq!(white_outline(game), (min, max));
-        // Aimed over a vanilla cart (y 70.7) but into the answered box: the crosshair
-        // picks the cart.
+        // Aimed above vanilla cart height (70.7) into the doubled box so crosshair hits it.
         game.client.title.0 = None;
         game.player = Some(sunrise_sim::motion::PlayerMotion::new(
             game.motion,

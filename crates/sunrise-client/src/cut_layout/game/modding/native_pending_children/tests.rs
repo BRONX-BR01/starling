@@ -505,8 +505,7 @@ fn nested_pending_editors_use_independent_stack_frames() {
     });
 }
 
-/// `PendingChildEditor` and `UnspawnedMob` forward `set_no_ai` and `set_invulnerable` down to
-/// the pending mob, so the edits land on the actual `Mob` before it joins.
+/// `PendingChildEditor` and `UnspawnedMob` forward `set_no_ai` and `set_invulnerable` to the pending mob.
 #[test]
 #[ignore = "daily"]
 fn pending_editor_and_owned_mob_forward_no_ai_and_invulnerable() {

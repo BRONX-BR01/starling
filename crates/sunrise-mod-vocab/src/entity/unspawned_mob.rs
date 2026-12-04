@@ -263,9 +263,7 @@ impl<'a> UnspawnedMobEditor<'a> {
         self.inner.set_no_ai(on)
     }
 
-    /// Makes the mob permanently invulnerable or vulnerable again (`Entity.setInvulnerable`,
-    /// saved as `Invulnerable`): only damage that bypasses invulnerability (the void, `/kill`)
-    /// and a creative player's hit get past the flag.
+    /// Sets permanent invulnerability (`Entity.setPermanentlyInvulnerable`, saved as `Invulnerable`).
     pub fn set_invulnerable(&mut self, invulnerable: bool) -> Result<(), UnspawnedMobError> {
         self.inner.set_invulnerable(invulnerable)
     }

@@ -1853,10 +1853,7 @@ pub fn live_switch_of(
     }
 }
 
-/// Installed native mods not compiled into this executable get an explanatory row, when the
-/// player wants them: `list` has a `mod.<id>:true` line and no `mod.<id>:false` line (off wins).
-/// A mod the player turned off isn't told to be built, and a mod already in `list.installed`
-/// keeps its own row.
+/// Builds rows for enabled `.smod` native mods missing from this executable (off wins).
 pub fn not_built(
     dir: &std::path::Path,
     built: &[mod_api::__private::native::BuiltMod],

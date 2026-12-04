@@ -1,6 +1,8 @@
 # `Globals.ScreenSize` follows the target a mod's shader draws into
 
-Vanilla's `Globals.ScreenSize` is the pixel size of the target being drawn into. On a frame whose
+In vanilla, `Globals.ScreenSize` carries the window/main render target size for world and GUI
+rendering (resource-pack lightmap and post-effect passes keep the window-sized `Globals` block,
+with post passes reading `SamplerInfo.OutSize` for their own target). On a frame whose
 world renders into a scaled target (Resolution Scale, TAA's upscale), Sunrise told the world's
 passes the *window's* size instead, so a mod pipeline turning `gl_FragCoord` into a texture
 coordinate sampled screen-sized textures (e.g. `WorldDepth`) on the wrong texels (#7199).

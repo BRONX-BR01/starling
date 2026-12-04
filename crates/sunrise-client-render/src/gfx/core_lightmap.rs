@@ -644,8 +644,7 @@ impl super::Renderer {
                 _ => None,
             }
         });
-        // Only a pack's shader reads the globals: none are made without one. The lightmap's own
-        // pass is not the world's, so its `Globals.ScreenSize` stays the window's (#7199).
+        // Lightmap is not a world pass, so its `Globals.ScreenSize` stays window-sized (#7199).
         let globals = (palette.is_none() && self.core_lightmap.is_some())
             .then(|| self.pack_globals(frame, [self.config.width, self.config.height]));
         if let Some(globals) = globals

@@ -23,8 +23,7 @@ impl ClientGame<'_> {
         let (remote, _) = self.native_client_entity_context(entity).ok()?;
         let target = self.native_client_entity_target(entity);
         let mut tag = self.client_entity_own_nbt(remote, entity.id(), target)?;
-        // `Entity.saveWithoutId` writes `Passengers` for any vehicle. These are the kinds that
-        // ServerGame::entity_tag_in_level leaves out of its passenger write.
+        // Match ServerGame::entity_tag_in_level by omitting Passengers for these targets.
         if !matches!(
             target,
             Some(

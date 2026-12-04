@@ -14,6 +14,7 @@ use {
     crate::game::server_side::native_entity_refs::tests::with_client_game,
     sunrise_gameplay::game::native_entity_refs::tests::run_fresh_cases,
     sunrise_gameplay::game::native_entity_refs::tests::with_game,
+    sunrise_gameplay::game::native_entity_refs::tests::with_game_at,
 };
 
 const JUNK: &str = "minecraft:gameplay/fishing/junk";
@@ -153,7 +154,8 @@ fn a_mods_medium_floats_the_bobber_and_its_catch_rolls_the_checked_table() {
     // vanilla wait for the float check; a bite deliberately plunges the bobber below the surface.
     medium.lock().unwrap().lure_ticks = None;
     mod_platform::testing::with_mods(mods(&[("medium", &medium)]), || {
-        with_game(|game| {
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        with_game_at(root, |game| {
             let scratch = tempfile::tempdir().unwrap();
             game.server.world_root = scratch.path().into();
             caster(game);
@@ -263,7 +265,8 @@ fn a_reload_removes_or_adds_the_mediums_table_under_a_floating_bobber() {
     let medium = probe(Some(Some("medium:pool")));
     medium.lock().unwrap().lure_ticks = None;
     mod_platform::testing::with_mods(mods(&[("medium", &medium)]), || {
-        with_game(|game| {
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        with_game_at(root, |game| {
             let scratch = tempfile::tempdir().unwrap();
             game.server.world_root = scratch.path().into();
             caster(game);

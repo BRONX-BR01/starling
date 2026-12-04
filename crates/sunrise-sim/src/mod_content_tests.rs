@@ -6417,6 +6417,14 @@ fn only_assets_and_data_switch_live() {
             "{file}"
         );
     }
+    let non_tag = folder_mod(
+        &scratch.join("nontag"),
+        &[
+            ("sunrise-mod.toml", &manifest("nontag", "")),
+            ("data/nontag/tags/worldgen/biome/note", "plain"),
+        ],
+    );
+    assert_eq!(live_switch(&non_tag.content), Ok(()));
     fs::remove_dir_all(&scratch).unwrap();
 }
 

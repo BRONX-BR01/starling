@@ -1065,11 +1065,6 @@ version = \"0.1.0\"
     assert!(staged.slots.contains(named), "{:?}", staged.slots);
 }
 
-/// Regression for #7697: in the split gameplay layout, a method of a game domain crate
-/// (`sunrise_gameplay`, `sunrise_client_gameplay`, `sunrise_gameplay_common`) whose `impl`
-/// names its receiver without a module path in a submodule (`impl ServerGame<'_>`) is indexed
-/// by the `impl` file's module, and `FunctionIndex::found` / `patch::generate` must look it up
-/// the same way rather than rewriting it by the type-declaring module as a lower crate does.
 #[test]
 fn split_game_domain_bare_impl_method_is_found_by_file_module() {
     let root = tempfile::tempdir().unwrap();

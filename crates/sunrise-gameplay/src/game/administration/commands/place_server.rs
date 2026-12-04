@@ -24,12 +24,7 @@ impl crate::game::ServerGame<'_> {
         }
         Ok(())
     }
-    /// A saved world template, then the selected data-pack view's, as
-    /// `StructureTemplateManager.get` reads its sources: the generated
-    /// directory first, then the server's (merged and filtered) resource
-    /// manager. A pack the player disabled is not in the view, and a higher
-    /// pack's `pack.mcmeta` `filter` hides the templates below it, so a
-    /// template a filter removed no longer falls back to an unfiltered source.
+    /// Reads a saved world template first, then the selected filtered data-pack view.
     pub fn read_template_tag(&self, id: &str) -> Option<Tag> {
         use sunrise_assets::resource_source::stays_inside;
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));

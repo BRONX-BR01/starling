@@ -1,11 +1,11 @@
 //! The ominous item's target among the tracked players, in a running game (#7020).
 use crate::cut_layout::game::server_side::native_living_flags::tests::guest_server;
-use crate::game::native_entity_refs::tests::with_game;
 use std::sync::Arc;
 use sunrise_core::{
     nbt::parse_snbt,
     random::{LegacyRandom, LevelRandom},
 };
+use sunrise_gameplay::game::native_entity_refs::tests::with_game_at;
 use sunrise_gameplay_common::game::server_side::native_sound_refs::tests::guest;
 use sunrise_level::chunk::Chunk;
 use sunrise_sim::mobs::trial_spawner::{TrialSpawner, TrialSpawnerExt, TrialState};
@@ -13,7 +13,8 @@ use sunrise_sim::mobs::trial_spawner::{TrialSpawner, TrialSpawnerExt, TrialState
 #[test]
 #[ignore = "daily"]
 fn ominous_item_target_uses_the_reloaded_player_table() {
-    with_game(|game| {
+    let root = crate::prepared_test_root::prepared_root(&[]);
+    with_game_at(root, |game| {
         guest_server(game, false, false);
         game.world
             .chunks

@@ -113,9 +113,7 @@ pub(crate) mod tests {
             },
         );
     }
-    /// NoAI, invulnerable, silent, baby, health and fire set through the editor (#6043) are on
-    /// the pig that joins: a pack's first pig rolls no baby state of its own, so the listener's
-    /// stays.
+    /// Editor flag and value writes (#6043) persist on the pig that joins.
     #[test]
     #[ignore = "daily"]
     fn flags_and_values_set_through_the_editor_are_on_the_mob_that_joins() {
@@ -154,9 +152,7 @@ pub(crate) mod tests {
             },
         );
     }
-    /// A loan the game keeps no mob behind (the ender dragon's finalize, a position check)
-    /// refuses every write with `Unsupported`, exactly as `set_no_ai` and `set_silent` do,
-    /// while `kind` and `position` still answer.
+    /// Metadata-only loans refuse flag writes with `Unsupported` while still serving reads.
     #[test]
     #[ignore = "daily"]
     fn a_metadata_only_loan_refuses_set_invulnerable_like_the_other_flag_writes() {

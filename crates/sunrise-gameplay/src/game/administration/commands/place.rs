@@ -20,8 +20,7 @@ pub(in crate::game) fn num(n: impl std::fmt::Display) -> Text {
     Text::literal(n.to_string())
 }
 
-/// The first of a template's two sources that decodes to an NBT tree: the
-/// world's saved file, then the selected data-pack view's resource.
+/// Decodes a template NBT from the world's saved file first, else the selected data-pack view.
 pub fn read_template_data(
     saved: &std::path::Path,
     resource: Option<sunrise_assets::resource_source::Resource>,
@@ -39,11 +38,7 @@ pub fn read_template_data(
     None
 }
 
-/// `StructureTemplateManager`'s resource-manager template source: the winning
-/// copy of `data/<ns>/structure/<path>.nbt` in the selected, filtered view. A
-/// pack the player disabled is absent from the view and a higher pack's
-/// `pack.mcmeta` `filter` drops the copies below it (`DataPacks::new`), so
-/// neither one resolves here.
+/// Resolves `data/<ns>/structure/<path>.nbt` from the selected, filtered `DataPacks` view.
 pub fn template_resource(
     data: &sunrise_level::datapack::DataPacks,
     ns: &str,
@@ -311,8 +306,7 @@ mod tests {
         DataPack::from_source(id.to_owned(), ResourceSource::indexed(files))
     }
 
-    /// A pack that only carries a `pack.mcmeta` `filter.block` row, as a world
-    /// pack above the templates it hides.
+    /// Empty pack carrying a single `pack.mcmeta` `filter.block` rule above lower templates.
     fn blocker(namespace: &str, path: &str) -> DataPack {
         let meta = serde_json::json!({
             "filter": {"block": [{"namespace": namespace, "path": path}]}

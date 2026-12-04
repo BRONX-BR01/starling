@@ -6381,8 +6381,7 @@ void main() { values[0] = floatBitsToUint(textureLod(InputTex, vec2(0.5), 0.0).r
                 loading_renderer(window, true, None, None, None, GraphicsApi::Vulkan).unwrap();
             renderer.set_section_cull(false).unwrap();
 
-            // Live GUI/HUD text shader reading `Globals.ScreenSize` from binding 0 during
-            // `draw_overlay` on the same `draw_frame`: yellow iff ScreenSize == (64, 64).
+            // HUD text shader reading Globals.ScreenSize during draw_overlay: yellow iff (64, 64).
             let gui_program = sunrise_client_render::core_shader::validated(
                 naga::front::wgsl::parse_str(
                     "@vertex fn main(@location(0) p: vec2<f32>) -> @builtin(position) vec4<f32> {\n\
@@ -6469,8 +6468,7 @@ void main() { values[0] = floatBitsToUint(textureLod(InputTex, vec2(0.5), 0.0).r
             let vsh = "#version 330\n\
                 in vec3 Pos;\n\
                 void main() { gl_Position = vec4(Pos, 1.0); }\n";
-            // World-stage draw: marks top-left (uv < 0.25) red, bottom-right (uv >= 0.5) green,
-            // elsewhere blue using `gl_FragCoord.xy / ScreenSize`.
+            // World-stage probe: red for uv < 0.25, green for uv >= 0.5, blue otherwise.
             let world_fsh = "#version 330\n\
                 #include <minecraft:globals.glsl>\n\
                 out vec4 fragColor;\n\
@@ -6484,8 +6482,7 @@ void main() { values[0] = floatBitsToUint(textureLod(InputTex, vec2(0.5), 0.0).r
                         fragColor = vec4(0.0, 0.0, 1.0, 1.0);\n\
                     }\n\
                 }\n";
-            // Offscreen slot pass: green if ScreenSize == (4, 4), its own target's size
-            // (`execute_offscreen_pass` overrides the world target's size for the pass), else red.
+            // Offscreen pass: green iff ScreenSize == (4, 4) from execute_offscreen_pass, else red.
             let offscreen_fsh = "#version 330\n\
                 #include <minecraft:globals.glsl>\n\
                 out vec4 fragColor;\n\
@@ -6720,12 +6717,7 @@ void main() { values[0] = floatBitsToUint(textureLod(InputTex, vec2(0.5), 0.0).r
                 [0, 255, 0, 255],
                 "the offscreen pass sees its own 4x4 target on the pack route; {pack_half_info}"
             );
-            // A shader pack draws into GL-row, bottom-up targets, so the world quad's
-            // `gl_FragCoord.y` runs the other way than the plain route. What matters for
-            // `ScreenSize` is that `uv = gl_FragCoord.xy / ScreenSize` still spans [0, 1] over the
-            // world target: the world shader's three bands (red, blue, green) all show, and green
-            // (uv >= 0.5) is impossible when `ScreenSize` is the window's 64 instead of the
-            // world's 32.
+            // Pack targets are bottom-up, so check all three uv bands (green requires world size 32).
             let has = |rgba: &[u8], color: [u8; 4]| rgba.as_chunks::<4>().0.contains(&color);
             assert!(
                 has(&pack_half, [0, 255, 0, 255]),

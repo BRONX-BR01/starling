@@ -1146,7 +1146,6 @@ mod tests {
             (native.game.as_str(), native.sunrise.as_str()),
             ("26.2", newer)
         );
-        // A new build's SDK that names no game is refused before anything is written.
         let before = std::fs::read(path.join(MANIFEST)).unwrap();
         let newest = "fedcba9876543210fedcba9876543210fedcba98";
         let error = repin(&path, &offline_for_game(""), newest, newest).unwrap_err();
