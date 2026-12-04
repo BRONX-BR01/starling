@@ -1,5 +1,5 @@
 use super::{R, err};
-use crate::game::commands::place::read_template_data;
+use crate::game::commands::place::{read_template_data, template_resource};
 use sunrise_core::nbt::Tag;
 
 impl crate::game::ServerGame<'_> {
@@ -24,9 +24,14 @@ impl crate::game::ServerGame<'_> {
         }
         Ok(())
     }
-    /// A saved world template, or the winning passive/world-pack resource.
+    /// A saved world template, then the selected data-pack view's, as
+    /// `StructureTemplateManager.get` reads its sources: the generated
+    /// directory first, then the server's (merged and filtered) resource
+    /// manager. A pack the player disabled is not in the view, and a higher
+    /// pack's `pack.mcmeta` `filter` hides the templates below it, so a
+    /// template a filter removed no longer falls back to an unfiltered source.
     pub fn read_template_tag(&self, id: &str) -> Option<Tag> {
-        use sunrise_assets::resource_source::{Resource, stays_inside};
+        use sunrise_assets::resource_source::stays_inside;
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
         if !stays_inside(ns) || !stays_inside(path) {
             return None;
@@ -38,21 +43,7 @@ impl crate::game::ServerGame<'_> {
             .join(ns)
             .join("structures")
             .join(format!("{path}.nbt"));
-        let prepared = self
-            .common
-            .options
-            .resources
-            .join("worldgen/structure")
-            .join(ns)
-            .join(format!("{path}.nbt"));
-        let name = format!("data/{ns}/structure/{path}.nbt");
-        let resource = self.server.fns.0.data_resource(&name).or_else(|| {
-            self.common
-                .pack
-                .data_source
-                .contains(&name)
-                .then(|| Resource::file(self.common.pack.data_source.clone(), name))
-        });
-        read_template_data(&saved, &prepared, resource)
+        let resource = template_resource(&self.server.fns.0.data, ns, path);
+        read_template_data(&saved, resource)
     }
 }
