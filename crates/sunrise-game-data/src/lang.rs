@@ -1843,10 +1843,8 @@ mod tests {
             .map(|file| std::fs::read_to_string(file).unwrap())
             .collect();
         let sentences: Vec<&String> = en.keys().filter(|k| !k.starts_with("sunrise.")).collect();
-        // A floor that catches a file read as nearly empty, well under the 90 the game has
-        // since the extended graphics screen moved to the Video+ mod with its own keys (#7459).
         assert!(
-            sentences.len() > 50,
+            sentences.len() > 100,
             "found only {} sentence keys",
             sentences.len()
         );

@@ -602,7 +602,7 @@ mod tests {
                 in_world,
             );
             frame(
-                &mut Shell::<crate::sunrise_ui::SunriseScreen>::default(),
+                &mut Shell::<crate::graphics_ui::GraphicsScreen>::default(),
                 &s,
                 &atlas,
                 in_world,

@@ -573,22 +573,22 @@ def settings_pages(args, name):
         game.title_buttons()
         game.pad('west')
         for page in ('video', 'sound', 'controls', 'keybinds', 'mouse', 'chat', 'accessibility', 'language', 'font',
-                     'packs', 'mods', 'sunrise'):
+                     'packs', 'mods', 'graphics', 'graphics-advanced'):
             game.ctl('options', page)
             time.sleep(SETTLE)
             game.wait_targets()
             menu = game.menu()
             check(menu['undeclared'] == [], f"undeclared on {page}: {menu['undeclared']}")
             check(declared(game).get('Done') is True, f'{page} declares {declared(game)}')
-        # Sunrise Settings' Done, drawn its own way, is pressed by B.
-        game.ctl('options', 'sunrise')
+        # A Graphics page's Done, drawn its own way, is pressed by B.
+        game.ctl('options', 'graphics')
         time.sleep(SETTLE)
         game.wait_targets()
         game.pad('down')
         before = game.rects()
         game.pad('east')
         game.wait_targets()
-        check(game.rects() != before, 'B did not press Done on Sunrise Settings')
+        check(game.rects() != before, 'B did not press Done on Graphics')
     finally:
         game.quit()
     return check.failures
@@ -1642,7 +1642,8 @@ def controller_settings_keys(args, name):
 
 
 OPTIONS_PAGES = ('main', 'video', 'sound', 'controls', 'keybinds', 'controller', 'controller-binds', 'controller-radial', 'mouse', 'chat',
-                 'accessibility', 'language', 'font', 'packs', 'mods', 'shader-packs', 'extras', 'credits', 'sunrise', 'agent')
+                 'accessibility', 'language', 'font', 'packs', 'mods', 'shader-packs', 'graphics', 'graphics-advanced',
+                 'graphics-hdr', 'extras', 'credits', 'sunrise', 'agent')
 # Screens allowed to draw no target, and why. The pad falls back to the crosshair on these.
 TARGETS_WAIT = 5
 

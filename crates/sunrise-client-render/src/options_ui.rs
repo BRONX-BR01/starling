@@ -41,7 +41,7 @@ pub(crate) use wheel::slider_unsnapped;
 /// `Options.renderDistance`'s upper bound in 26.3 (`IntRange(2, 32)`; 16 below 1 GiB of JVM heap).
 /// Sunrise has no JVM heap to size it by, so the classic page takes the 32; Sunrise Settings'
 /// General page goes to `MAX_RENDER_DISTANCE`.
-pub const VANILLA_MAX_RENDER_DISTANCE: i32 = 32;
+pub(crate) const VANILLA_MAX_RENDER_DISTANCE: i32 = 32;
 
 fn tr(key: &str) -> Text {
     Text::translate(key, &[])
@@ -254,7 +254,7 @@ impl Opt {
     pub(crate) fn caption(self) -> &'static str {
         match self {
             Opt::Fov => "options.fov",
-            Opt::VanillaRenderDistance => "options.renderDistance",
+            Opt::RenderDistance | Opt::VanillaRenderDistance => "options.renderDistance",
             Opt::SimulationDistance => "options.simulationDistance",
             Opt::Sensitivity => "options.sensitivity",
             Opt::WheelSensitivity => "options.mouseWheelSensitivity",
@@ -377,8 +377,13 @@ impl Opt {
             | Opt::GlintStrength
             | Opt::PanoramaSpeed => Kind::Slider(s.file.double(self.file_key().unwrap())),
             Opt::Fov => unit(f64::from(s.fov), 30.0, 110.0),
+            Opt::RenderDistance => unit(
+                s.render_distance as f64,
+                2.0,
+                crate::options_file::MAX_RENDER_DISTANCE as f64,
+            ),
             // `IntRange(2, 32).toSliderValue`: the ends at 0 and 1, every value between them at
-            // its bin's centre. A Video+ distance past 32 shows as 32 and stays saved.
+            // its bin's centre. A Sunrise Settings distance past 32 shows as 32 and stays saved.
             Opt::VanillaRenderDistance => {
                 Kind::Slider(match s.render_distance.min(VANILLA_MAX_RENDER_DISTANCE) {
                     d if d <= 2 => 0.0,
@@ -479,6 +484,7 @@ impl Opt {
         match self {
             Opt::ChatDelay => Some(60),
             Opt::Fov => Some(80),
+            Opt::RenderDistance => Some((crate::options_file::MAX_RENDER_DISTANCE - 2) as u32),
             Opt::VanillaRenderDistance => Some((VANILLA_MAX_RENDER_DISTANCE - 2) as u32),
             Opt::SimulationDistance => Some(27),
             Opt::MaxFps => Some(25),
@@ -551,6 +557,7 @@ impl Opt {
                 110 => generic(c, tr("options.fov.max")),
                 v => generic(c, Text::literal(v.to_string())),
             },
+            Opt::RenderDistance => generic(c, Text::tr("options.chunks", &[&s.render_distance])),
             Opt::VanillaRenderDistance => generic(
                 c,
                 Text::tr(
@@ -870,6 +877,10 @@ impl Opt {
                 .file
                 .set(self.file_key().unwrap(), crate::options_file::V::Double(v)),
             Opt::Fov => s.fov = step(30.0, 110.0) as f32,
+            Opt::RenderDistance => {
+                s.render_distance =
+                    step(2.0, crate::options_file::MAX_RENDER_DISTANCE as f64) as i32
+            }
             Opt::VanillaRenderDistance => {
                 // `IntRange(2, 32).fromSliderValue`: floor into the inclusive bins, the top
                 // position read as 0.99999F. `AbstractSliderButton.setValue` applies only a
@@ -880,7 +891,7 @@ impl Opt {
                 if distance == s.render_distance.min(VANILLA_MAX_RENDER_DISTANCE) {
                     return;
                 }
-                s.set_render_distance(distance);
+                s.render_distance = distance;
             }
             Opt::SimulationDistance => s.simulation_distance = step(5.0, 32.0) as i32,
             Opt::Sensitivity => s.sensitivity = v,
@@ -930,7 +941,8 @@ impl Opt {
     fn affects_preset(self) -> bool {
         matches!(
             self,
-            Opt::VanillaRenderDistance
+            Opt::RenderDistance
+                | Opt::VanillaRenderDistance
                 | Opt::SimulationDistance
                 | Opt::SmoothLighting
                 | Opt::Clouds
@@ -1164,7 +1176,7 @@ pub fn apply_preset(s: &mut Settings) {
     match s.graphics_preset.as_str() {
         "fast" => {
             s.biome_blend = 1;
-            s.set_render_distance(8);
+            s.render_distance = 8;
             s.prioritize_chunk_updates = 0;
             s.simulation_distance = 6;
             s.smooth_lighting = false;
@@ -1182,7 +1194,7 @@ pub fn apply_preset(s: &mut Settings) {
         }
         "fancy" | "fabulous" => {
             s.biome_blend = 2;
-            s.set_render_distance(if fabulous { 32 } else { 16 });
+            s.render_distance = if fabulous { 32 } else { 16 };
             s.prioritize_chunk_updates = 1;
             s.simulation_distance = 12;
             s.smooth_lighting = true;
@@ -1407,6 +1419,11 @@ pub enum Page {
     ShaderOptions,
     /// The selected resource packs' Polytone options (`pack_options_ui`), from the pack screen.
     PackOptions,
+    /// Sunrise Settings at its General, Advanced and HDR pages (`graphics_ui`'s), as
+    /// `sunrise-ctl options graphics|graphics-advanced|graphics-hdr` opens it.
+    Graphics,
+    GraphicsAdvanced,
+    GraphicsHdr,
     /// HDR calibration, full screen (`calibration`).
     HdrCalibration,
     /// Sunrise Settings at its Gameplay page (the extras, `extras_ui`).
@@ -1432,7 +1449,8 @@ impl Page {
     ///
     /// Actual vanilla Options subscreens have distinct identities so `screen_opening`,
     /// `screen_closing`, `screen_init_pre`, and `screen_init_post` can distinguish them
-    /// (matching vanilla `Gui.setScreen`). Sunrise-internal tabs share `"options"`.
+    /// (matching vanilla `Gui.setScreen`). Sunrise-internal tabs, the graphics screen's
+    /// included, share `"options"`.
     pub const fn screen_id(self) -> &'static str {
         match self {
             Self::Main => "options",
@@ -1456,6 +1474,9 @@ impl Page {
             | Self::ShaderPacks
             | Self::ShaderOptions
             | Self::PackOptions
+            | Self::Graphics
+            | Self::GraphicsAdvanced
+            | Self::GraphicsHdr
             | Self::Extras
             | Self::Sunrise
             | Self::Agent
@@ -2450,10 +2471,13 @@ impl OptionsUi {
     /// Where Sunrise Settings opens for `page`, if it is one of its pages: its own, or a page
     /// `sunrise-ctl options` names (the graphics screen's and the extras' before they were one).
     fn sunrise_tab(page: Page) -> Option<crate::sunrise_ui::Tab> {
-        use crate::sunrise_ui::Tab;
+        use crate::{graphics_ui::Page as G, sunrise_ui::Tab};
         match page {
-            Page::Sunrise | Page::ShaderPacks => Some(Tab::Shaders),
+            Page::Sunrise | Page::Graphics => Some(Tab::Graphics(G::General)),
+            Page::GraphicsAdvanced => Some(Tab::Graphics(G::Advanced)),
+            Page::GraphicsHdr => Some(Tab::Graphics(G::Hdr)),
             Page::Extras => Some(Tab::Gameplay),
+            Page::ShaderPacks => Some(Tab::Graphics(G::Shaders)),
             _ => None,
         }
     }
@@ -2485,7 +2509,12 @@ impl OptionsUi {
             Page::HdrCalibration => "options.videoTitle",
             Page::Credits => "credits_and_attribution.screen.title",
             // `sunrise-ctl options` names some of its pages by what they were before.
-            Page::Sunrise | Page::Extras | Page::ShaderPacks => "sunrise.pages.settings",
+            Page::Sunrise
+            | Page::Graphics
+            | Page::GraphicsAdvanced
+            | Page::GraphicsHdr
+            | Page::Extras
+            | Page::ShaderPacks => "sunrise.pages.settings",
             Page::Agent => "sunrise.pages.agent",
             Page::Music => "sunrise.pages.music",
         }
@@ -2668,7 +2697,7 @@ impl OptionsUi {
             }
             Page::Video => {
                 // Vanilla's VideoSettingsScreen as vanilla lays it out: what Video Settings...
-                // opens. Extended graphics settings live in the built-in Video+ mod.
+                // opens. Sunrise's graphics settings are Sunrise Settings' first pages.
                 let mut rows = vec![Row::Header("options.video.display.header")];
                 rows.push(Row::Big(Opt::ExclusiveMode));
                 rows.extend(pairs(&[
@@ -3050,13 +3079,16 @@ impl OptionsUi {
             return (handled, Vec::new());
         }
         self.framebuffer = framebuffer;
-        if let Some(shell) = self.shell_mut() {
-            let (handled, outputs) = shell.drag(s, (x, y), size);
-            let events = self.shell_events(s, outputs);
-            if !events.is_empty() {
-                self.relayout();
+        if self.shell().is_some() {
+            self.shell_framebuffers();
+            if let Some(shell) = self.shell_mut() {
+                let (handled, outputs) = shell.drag(s, (x, y), size);
+                let events = self.shell_events(s, outputs);
+                if !events.is_empty() {
+                    self.relayout();
+                }
+                return (handled, events);
             }
-            return (handled, events);
         }
         match self.page() {
             Page::Mods => {
@@ -3147,6 +3179,7 @@ impl OptionsUi {
             }
             let shift = self.shift;
             self.framebuffer = framebuffer;
+            self.shell_framebuffers();
             let (outputs, handled) = self.shell_mut().map_or((Vec::new(), false), |shell| {
                 shell.click_with_outcome(s, (x, y), size, false, right, shift)
             });
@@ -3615,6 +3648,7 @@ impl OptionsUi {
         if self.resource_error.is_some() {
             return (false, Vec::new());
         }
+        self.shell_framebuffers();
         if let Some(shell) = self.shell_mut() {
             let (handled, outputs) = shell.wheel(s, size, cursor, amount);
             return (handled, self.shell_events(s, outputs));
@@ -4208,6 +4242,7 @@ impl OptionsUi {
         } else {
             MIN_KEY_GUI
         };
+        self.shell_framebuffers();
         if let Some(shell) = self.shell_mut() {
             let outputs = shell.key(s, key, text, shift, gui);
             let events = self.shell_events(s, outputs);
@@ -4630,7 +4665,7 @@ mod tests {
     use super::*;
     use crate::extras_ui::ExtraRow;
     use crate::gfx::EffectiveOutput;
-    use crate::sunrise_ui::SunriseScreen;
+    use crate::graphics_ui::GraphicsScreen;
     use crate::sunrise_ui::{SunriseRow, Tab};
 
     /// A renderer whose destination offers nothing and whose display reports nothing.
@@ -5170,16 +5205,17 @@ mod tests {
 
     #[test]
     fn video_settings_render_distance_stops_at_vanilla_range_and_keeps_saved_value() {
+        let mut s = Settings::default();
+        // Sunrise Settings' slider still reaches the extended range.
+        set_slider(Opt::RenderDistance, &mut s, 1.0);
+        assert_eq!(s.render_distance, crate::options_file::MAX_RENDER_DISTANCE);
         // The classic page's slider stops at 32, reached from inside its range.
-        let mut s = Settings {
-            render_distance: 10,
-            ..Settings::default()
-        };
+        s.render_distance = 10;
         set_slider(Opt::VanillaRenderDistance, &mut s, 1.0);
         assert_eq!(s.render_distance, 32);
         set_slider(Opt::VanillaRenderDistance, &mut s, 0.0);
         assert_eq!(s.render_distance, 2);
-        // Page rows use the classic slider.
+        // Page rows use the classic slider, never the extended one.
         let mut ui = OptionsUi::default();
         ui.show(Page::Video);
         let rows = ui.list_rows(&s);
@@ -5190,7 +5226,7 @@ mod tests {
                 _ => false,
             })
         };
-        assert!(has(Opt::VanillaRenderDistance));
+        assert!(has(Opt::VanillaRenderDistance) && !has(Opt::RenderDistance));
         // Vanilla's integer bins: 5.2% of the track is 3 chunks, shown at its bin's centre.
         set_slider(Opt::VanillaRenderDistance, &mut s, 0.052);
         assert_eq!(s.render_distance, 3);
@@ -5225,12 +5261,24 @@ mod tests {
         );
         let _ = ui.list_rows(&s);
         assert_eq!(s.render_distance, 64);
+        assert!(Opt::RenderDistance.slider_position(&s).unwrap() > 0.4);
         set_slider(Opt::VanillaRenderDistance, &mut s, 0.5);
         assert_eq!(s.render_distance, 17);
     }
 
     #[test]
-    fn render_distance_file_accepts_extended_range_up_to_128() {
+    fn render_distance_slider_round_trips_through_extended_options_range() {
+        let mut s = Settings::default();
+        for (position, distance) in [(0.0, 2), (0.5, 65), (1.0, 128)] {
+            set_slider(Opt::RenderDistance, &mut s, position);
+            assert_eq!(s.render_distance, distance);
+            let reloaded = Settings::parse(&s.serialize());
+            assert_eq!(reloaded.render_distance, distance);
+            assert_eq!(
+                Opt::RenderDistance.slider_position(&reloaded),
+                Some(position)
+            );
+        }
         let mut file = crate::options_file::OptionsFile::default();
         file.set_text("renderDistance", "128").unwrap();
         assert!(file.set_text("renderDistance", "129").is_err());
@@ -5335,13 +5383,16 @@ mod tests {
         // Wheel input on Sunrise Settings is blocked too while the error is shown.
         ui.show(Page::Sunrise);
         ui.resource_error = Some("broken pack".into());
-        let short = (427.0, 120.0);
-        let over_sidebar = (32.0, 70.0);
+        let short = (427.0, 240.0);
+        let over_sidebar = (32.0, 80.0);
         assert!(
             !ui.wheel_input(&mut settings, short, over_sidebar, [1280, 720], -1.0)
                 .0
         );
-        assert_eq!(ui.sunrise.open_page(), Some(Tab::Shaders));
+        assert_eq!(
+            ui.sunrise.open_page(),
+            Some(Tab::Graphics(crate::graphics_ui::Page::General))
+        );
         ui.resource_error = None;
         assert!(
             ui.wheel_input(&mut settings, short, over_sidebar, [1280, 720], -1.0)
@@ -5423,10 +5474,11 @@ mod tests {
         // Every key these pages ask for is in the table; vanilla's own keys (`options.*`,
         // `key.*`: dotted ids without spaces) come from the prepared resources, which this
         // language does not have.
-        // Sunrise Settings hosts shader-pack rows whose names/descriptions come from the pack
-        // or the shell; its `sunrise.*` keys are checked here.
+        // Sunrise Settings holds the graphics screen too, whose values go through the table
+        // as words ("64 Chunks") and whose descriptions are English texts as keys: its own test
+        // covers those (`graphics_ui`). Its `sunrise.*` keys are checked here.
         let s = Settings::default();
-        let graphics = || crate::settings_shell::Screen::sheets(&SunriseScreen::default(), &s);
+        let graphics = || crate::settings_shell::Screen::sheets(&GraphicsScreen::default(), &s);
         let de = || lang::Language::load(&[], "de_de");
         let (_, graphics) = lang::scoped(de(), graphics);
         let missed: Vec<_> = missed
@@ -6436,7 +6488,7 @@ mod tests {
             Page::Main,
             Page::Video,
             Page::Language,
-            Page::Sunrise,
+            Page::Graphics,
             Page::Extras,
             Page::ShaderOptions,
             Page::PackOptions,
@@ -6892,24 +6944,24 @@ mod tests {
             panic!("no Video Settings button");
         };
         assert!(matches!(act, Act::Push(Page::Video)), "{act:?}");
-        // Nothing of Sunrise Settings sits on vanilla's Video Settings.
+        // Nothing of Sunrise's graphics screen sits on vanilla's.
         ui.show(Page::Video);
         let (widgets, _, _, _) = ui.layout(&s, 427.0, 4000.0);
         assert!(!widgets.iter().any(|w| matches!(
             &w.kind,
             WKind::Button {
-                act: Act::Push(Page::Sunrise | Page::ShaderPacks),
+                act: Act::Push(Page::Graphics | Page::ShaderPacks),
                 ..
             }
         )));
-        // Sunrise Settings opens on its Shaders tab.
+        // Sunrise Settings opens straight on the graphics screen's first page.
         ui.show(Page::Sunrise);
         let size = (480.0, 480.0);
-        assert!(
-            ui.sunrise
-                .listed(&s, size)
-                .contains(&(Tab::Shaders, SunriseRow::ShadowCache))
-        );
+        let distance = SunriseRow::Graphics(crate::graphics_ui::Item::Vanilla(Opt::RenderDistance));
+        let general = Tab::Graphics(crate::graphics_ui::Page::General);
+        assert!(ui.sunrise.listed(&s, size).contains(&(general, distance)));
+        // All of it is the video screen, as the graphics screen was: Ctrl with the wheel steps
+        // the GUI scale on any of its pages.
         ui.sunrise.show(Tab::Tools);
         assert!(ui.video_open());
     }
@@ -7388,7 +7440,9 @@ mod tests {
             vec![Event::ButtonClick, Event::Changed]
         );
         assert!(s.extras.pregen);
-        ui.sunrise.show(Tab::Shaders);
+        ui.sunrise.show(crate::sunrise_ui::Tab::Graphics(
+            crate::graphics_ui::Page::Shaders,
+        ));
         assert_eq!(
             press(&mut ui, &mut s, crate::extras::Item::ShaderPackKey),
             vec![Event::ButtonClick]
@@ -7700,14 +7754,14 @@ mod tests {
         assert_eq!(ui.slider_shown(Opt::Volume(0), 0.25), 0.25);
         // Render distance applies late (applyValueImmediately = false) and
         // keeps its position until then, even once released.
-        ui.slider_value = Some((Opt::VanillaRenderDistance, 0.51, Instant::now()));
-        assert_eq!(ui.slider_shown(Opt::VanillaRenderDistance, 0.5), 0.51);
+        ui.slider_value = Some((Opt::RenderDistance, 0.51, Instant::now()));
+        assert_eq!(ui.slider_shown(Opt::RenderDistance, 0.5), 0.51);
         ui.slider_value = Some((
-            Opt::VanillaRenderDistance,
+            Opt::RenderDistance,
             0.51,
             Instant::now() - std::time::Duration::from_millis(600),
         ));
-        assert_eq!(ui.slider_shown(Opt::VanillaRenderDistance, 0.5), 0.5);
+        assert_eq!(ui.slider_shown(Opt::RenderDistance, 0.5), 0.5);
     }
 
     #[test]
@@ -8333,16 +8387,25 @@ mod tests {
         let mut put = |id: String, page: &str| {
             places.entry(id).or_default().insert(page.to_owned());
         };
-        // Sunrise Settings, on the settings shell: shaders, extras, and rows that open other pages.
+        // Sunrise Settings, on the settings shell: the graphics screen's rows, the extras', and
+        // its rows that open other pages.
+        let mut graphics_rows = BTreeSet::new();
         let mut todo = vec![Page::Main];
         {
+            use crate::graphics_ui::{H, Item};
             use crate::settings_shell::Screen;
             for sheet in crate::sunrise_ui::SunriseScreen::default().sheets(&s) {
                 let tab = sheet.id;
                 for row in sheet.groups.into_iter().flat_map(|g| g.rows) {
                     let id = match row.id {
-                        SunriseRow::ShadowCache => "graphics:ShadowCache".to_owned(),
-                        SunriseRow::Extra(ExtraRow::Item(e)) => format!("extra:{e:?}"),
+                        // Vanilla's Graphics API button sets the same setting.
+                        SunriseRow::Graphics(Item::Sunrise(H::GraphicsApi)) => {
+                            "graphics-api".to_owned()
+                        }
+                        SunriseRow::Graphics(Item::Vanilla(o)) => format!("{o:?}"),
+                        SunriseRow::Graphics(Item::Sunrise(h)) => format!("graphics:{h:?}"),
+                        SunriseRow::Graphics(Item::Extra(e))
+                        | SunriseRow::Extra(ExtraRow::Item(e)) => format!("extra:{e:?}"),
                         SunriseRow::Pack(item) => format!("shader:{item:?}"),
                         SunriseRow::ShaderOptions => {
                             let way = format!("Sunrise/{tab:?}");
@@ -8362,6 +8425,9 @@ mod tests {
                         }
                         _ => continue,
                     };
+                    if matches!(row.id, SunriseRow::Graphics(_)) {
+                        graphics_rows.insert(id.clone());
+                    }
                     put(id, "Sunrise");
                 }
             }
@@ -8386,6 +8452,8 @@ mod tests {
             ui.stack = vec![page];
             let (widgets, _, _, _) = ui.layout(&s, 427.0, 4000.0);
             let name = format!("{page:?}");
+            // Vanilla's Video Settings: the graphics screen has all its rows, listed above.
+            let counted = page != Page::Video;
             for w in &widgets {
                 let id = match &w.kind {
                     WKind::Slider { opt, .. } => format!("{opt:?}"),
@@ -8408,17 +8476,19 @@ mod tests {
                     },
                     _ => continue,
                 };
-                put(id, &name);
+                if counted {
+                    put(id, &name);
+                }
             }
         }
         // Vanilla's own: the same option on two of its screens.
         let vanilla_repeats: BTreeMap<&str, &[&str]> = [
+            ("MenuBlur", &["Accessibility", "Sunrise"][..]),
             ("ShowSubtitles", &["Accessibility", "Sound"][..]),
             ("Narrator", &["Accessibility", "Chat"][..]),
             ("ChatOpacity", &["Accessibility", "Chat"][..]),
             ("TextBackgroundOpacity", &["Accessibility", "Chat"][..]),
             ("ChatLineSpacing", &["Accessibility", "Chat"][..]),
-            ("MenuBlur", &["Accessibility", "Video"][..]),
         ]
         .into();
         for (id, pages) in &places {
@@ -8449,6 +8519,33 @@ mod tests {
             Some(1),
             "{ways_in:?}"
         );
+        // Every row of vanilla's Video Settings is on the graphics screen.
+        ui.stack = vec![Page::Video];
+        for row in ui.list_rows(&s) {
+            let opts = match row {
+                Row::Big(o) => vec![o],
+                Row::Pair(a, b) => std::iter::once(a).chain(b).collect(),
+                _ => Vec::new(),
+            };
+            for o in opts {
+                let id = match o {
+                    Opt::GraphicsBackend => "graphics-api".to_owned(),
+                    // The classic page's Render Distance row is the graphics screen's
+                    // RenderDistance row: the same saved setting.
+                    Opt::VanillaRenderDistance => "RenderDistance".to_owned(),
+                    o => format!("{o:?}"),
+                };
+                // macOS has one graphics API: the graphics screen leaves the row out. Sunrise
+                // Settings has no preset row: vanilla's stays on its own Video Settings.
+                if (id == "graphics-api" && cfg!(target_os = "macos")) || id == "Preset" {
+                    continue;
+                }
+                assert!(
+                    graphics_rows.contains(&id),
+                    "{id} is not on the graphics screen"
+                );
+            }
+        }
     }
 
     #[test]
@@ -8478,7 +8575,7 @@ mod tests {
         );
         // Video Settings... is vanilla's VideoSettingsScreen; the graphics settings are Sunrise
         // Settings'.
-        assert!(main.contains(&Page::Video) && !main.contains(&Page::ShaderPacks));
+        assert!(main.contains(&Page::Video) && !main.contains(&Page::Graphics));
         // Without registered pages, only Tools opens another Sunrise page.
         let opens = |s: &Settings| -> Vec<(Tab, Page)> {
             use crate::settings_shell::Screen;
@@ -8704,6 +8801,8 @@ mod tests {
 
     #[test]
     fn sunrise_pages_slider_and_wheel_parity() {
+        use winit::keyboard::KeyCode as K;
+        let atlas = atlas();
         let mut s = Settings::default();
         let mut ui = OptionsUi::default();
 
@@ -8718,6 +8817,41 @@ mod tests {
         assert!(s.extras.own_name_tag);
         ui.wheel(&mut s, size, cursor, [854, 480], 1.0);
         assert!(!s.extras.own_name_tag);
+
+        // 2. Sunrise Settings' Performance page through OptionsUi:
+        // Tab onto ChunkUpdates slider, ArrowRight adjusts value, Space toggles can_change_value
+        ui.show(Page::Graphics);
+        ui.sunrise
+            .show(Tab::Graphics(crate::graphics_ui::Page::Performance));
+        s.sunrise.chunk_updates = 10;
+        let chunk_updates = SunriseRow::Graphics(crate::graphics_ui::Item::Sunrise(
+            crate::graphics_ui::H::ChunkUpdates,
+        ));
+        ui.size = size;
+        ui.framebuffer = [854, 480];
+
+        // Tab into controls
+        for _ in 0..80 {
+            ui.key(&mut s, &atlas, K::Tab, None);
+            if ui.sunrise.focused_row() == Some(chunk_updates) {
+                break;
+            }
+        }
+        assert_eq!(ui.sunrise.focused_row(), Some(chunk_updates));
+        assert!(ui.sunrise.changes_value());
+
+        // Right arrow steps ChunkUpdates to 11
+        let events = ui.key(&mut s, &atlas, K::ArrowRight, None);
+        assert_eq!(s.sunrise.chunk_updates, 11);
+        assert!(events.contains(&Event::SliderDrag));
+
+        // Space toggles can_change_value to false
+        ui.key(&mut s, &atlas, K::Space, None);
+        assert!(!ui.sunrise.changes_value());
+
+        // ArrowRight does not change ChunkUpdates when can_change_value is false
+        ui.key(&mut s, &atlas, K::ArrowRight, None);
+        assert_eq!(s.sunrise.chunk_updates, 11);
     }
 
     /// Vanilla's wheel scrolls the list (`AbstractScrollArea.mouseScrolled`); with the
@@ -8850,6 +8984,7 @@ mod tests {
     fn options_step_slider_matches_set_slider_for_all_stepped_options() {
         let stepped_opts = [
             Opt::Fov,
+            Opt::RenderDistance,
             Opt::VanillaRenderDistance,
             Opt::SimulationDistance,
             Opt::MaxFps,
@@ -9183,7 +9318,7 @@ mod tests {
         assert!(events.contains(&Event::ReloadTextures));
 
         // Changing maxAnisotropyBit on Sunrise Settings triggers ReloadTextures.
-        ui.open_at(true, Page::Sunrise);
+        ui.open_at(true, Page::Graphics);
         ui.capture_video_atlas(&s);
         s.file
             .set("maxAnisotropyBit", crate::options_file::V::Int(3));
@@ -9218,8 +9353,10 @@ mod tests {
         // 1. Settings shell page: discovery must not reset frame_draw, consume reveal_page or
         // focus_next, or write drawn.
         let mut ui = OptionsUi::default();
-        ui.open_at(true, Page::Sunrise);
-        ui.sunrise.show(crate::sunrise_ui::Tab::Shaders);
+        ui.open_at(true, Page::Graphics);
+        ui.sunrise.show(crate::sunrise_ui::Tab::Graphics(
+            crate::graphics_ui::Page::General,
+        ));
         ui.sunrise
             .focus_soon(crate::sunrise_ui::SunriseRow::ShaderOptions);
         let before = ui.sunrise.test_state_flags();
@@ -9444,7 +9581,7 @@ mod tests {
         let mut ui = OptionsUi::default();
         ui.open(true);
         ui.size = size;
-        ui.push(Page::Sunrise);
+        ui.push(Page::Graphics);
         let collected = ui.collect_page_widgets(&s, &atlas, size);
         let done_rect = ui
             .sunrise
@@ -9485,7 +9622,7 @@ mod tests {
             "hidden Done on newly switched Graphics page must be blocked"
         );
         assert!(events.is_empty());
-        assert_eq!(ui.page(), Page::Sunrise);
+        assert_eq!(ui.page(), Page::Graphics);
 
         // 2. Overlapping moved widgets: move Done over Search; clicking overlap fires Done
         // (pops back to Main) and does NOT focus Search.
@@ -9520,7 +9657,7 @@ mod tests {
 
         // 3. Hidden focused Done takes no Enter/Space; Tab follows tab_order_group in both
         // directions; focused Search consumes Space without activating any button.
-        ui.push(Page::Sunrise);
+        ui.push(Page::Graphics);
         ui.sunrise.set_focus(Some(shell::Target::Done));
         for key in [
             winit::keyboard::KeyCode::Enter,
@@ -9531,7 +9668,7 @@ mod tests {
             });
             assert!(!handled, "hidden focused Done must ignore {key:?}");
             assert!(events.is_empty());
-            assert_eq!(ui.page(), Page::Sunrise);
+            assert_eq!(ui.page(), Page::Graphics);
         }
 
         ui.sunrise.set_focus(None);
@@ -9569,15 +9706,15 @@ mod tests {
         });
         assert!(!handled);
         assert!(events.is_empty());
-        assert_eq!(ui.page(), Page::Sunrise);
+        assert_eq!(ui.page(), Page::Graphics);
 
         // 4. Hosted row identity: a click dispatched with a different selected widget identity
         // must not activate or start dragging the hosted row under the pointer.
         let graphics_widgets = ui.collect_page_widgets(&s, &atlas, size);
         let hosted_slider = graphics_widgets
             .iter()
-            .find(|w| w.key != done.key && w.key.bucket == crate::widgets::WidgetBucket::Button)
-            .expect("Sunrise Settings exposes at least one hosted row");
+            .find(|w| w.key.bucket == crate::widgets::WidgetBucket::Slider)
+            .expect("Graphics exposes at least one hosted slider row");
         let other_key = done.key.clone();
         let (row_events, row_handled) =
             crate::widgets::with_selected_engine_widget(&other_key, || {
@@ -9858,127 +9995,14 @@ mod tests {
             "Escape must remain a page cancel action"
         );
     }
-
-    fn delay_pos(seconds: f64) -> f64 {
-        match values::kind(seconds) {
-            Kind::Slider(p) => p,
-            _ => panic!("the chat delay is a slider"),
-        }
-    }
-
-    /// `Options.chatDelay`: `IntRange(0, 60)` xmap(v / 10) — a slider in tenths of
-    /// a second from 0 to 6, not a button with no value behind it.
-    #[test]
-    fn the_chat_delay_slider_steps_in_tenths() {
-        assert_eq!(delay_pos(0.0), 0.0);
-        assert!((delay_pos(3.0) - 0.5).abs() < 1e-6);
-        assert_eq!(delay_pos(6.0), 1.0);
-        assert_eq!(delay_pos(6.5), 1.0);
-        assert_eq!(Opt::ChatDelay.slider_steps(), Some(60));
-        let mut s = Settings::default();
-        set_slider(Opt::ChatDelay, &mut s, 0.0);
-        assert_eq!(s.chat_delay, 0.0);
-        set_slider(Opt::ChatDelay, &mut s, 0.5);
-        assert_eq!(s.chat_delay, 3.0);
-        set_slider(Opt::ChatDelay, &mut s, 1.0);
-        assert_eq!(s.chat_delay, 6.0);
-        set_slider(Opt::ChatDelay, &mut s, 0.53);
-        assert_eq!(s.chat_delay, 3.2);
-        assert_eq!(Settings::parse(&s.serialize()).chat_delay, 3.2);
-    }
-
-    /// `Options.chatDelay`'s message: None at zero, else the delay to one decimal.
-    #[test]
-    fn the_chat_delay_slider_says_its_delay() {
-        let mut s = Settings::default();
-        assert_eq!(chat_delay_label(&s).plain(), "options.chat.delay_none");
-        s.chat_delay = 2.0;
-        assert_eq!(chat_delay_label(&s).plain(), "Chat Delay: 2.0 second(s)");
-        s.chat_delay = 6.0;
-        assert_eq!(chat_delay_label(&s).plain(), "Chat Delay: 6.0 second(s)");
-        s.chat_delay = 0.0;
-        assert_eq!(chat_delay_label(&s).plain(), "options.chat.delay_none");
-    }
-
-    #[test]
-    fn the_graphics_preset_slider_uses_floor_stops() {
-        assert_eq!(preset_from_slider(0.0), 0);
-        assert_eq!(preset_from_slider(0.24), 0);
-        assert_eq!(preset_from_slider(0.25), 1);
-        assert_eq!(preset_from_slider(0.49), 1);
-        assert_eq!(preset_from_slider(0.5), 2);
-        assert_eq!(preset_from_slider(0.74), 2);
-        assert_eq!(preset_from_slider(0.75), 3);
-        assert_eq!(preset_from_slider(1.0), 3);
-        let mut s = Settings::default();
-        set_slider(Opt::Preset, &mut s, 0.2);
-        assert_eq!(s.graphics_preset, "fast");
-        set_slider(Opt::Preset, &mut s, 0.8);
-        assert_eq!(s.graphics_preset, "custom");
-    }
-
-    /// Sunrise Settings' Resource Pack Options page opens a selected pack's Polytone options, as
-    /// the pack screen's button does, with that pack's entries; Done comes back to the page.
-    #[test]
-    fn resource_pack_options_open_a_selected_packs_options() {
-        let atlas = atlas();
-        let mut s = Settings {
-            resource_packs: vec!["file/Birds".into()],
-            ..Settings::default()
-        };
-        let mut ui = OptionsUi {
-            size: (427.0, 240.0),
-            ..Default::default()
-        };
-        let mut configs = sunrise_polytone::pack::Configs::default();
-        configs.add_entry(
-            "p:birds".into(),
-            &serde_json::json!({"default_value": true}),
-        );
-        ui.pack_configs.insert("file/Birds".into(), configs);
-        ui.pack_configs.insert("file/Other".into(), {
-            let mut c = sunrise_polytone::pack::Configs::default();
-            c.add_entry("p:fish".into(), &serde_json::json!({"default_value": true}));
-            c
-        });
-        ui.show(Page::Sunrise);
-        ui.sunrise.show(crate::sunrise_ui::Tab::PackOptions);
-        let _ = ui.shell_mut();
-        let rows = ui.sunrise.row_names(&s);
-        assert_eq!(rows, ["file/Birds"], "untitled packs go by their id");
-        let at = ui
-            .sunrise
-            .point_at(&s, ui.size, crate::sunrise_ui::SunriseRow::PackOptions(0));
-        ui.click(
-            &mut s,
-            &atlas,
-            at.0,
-            at.1,
-            ui.size,
-            [854, 480],
-            false,
-            false,
-        );
-        assert_eq!(ui.page(), Page::PackOptions);
-        let entries = ui.pack_options.row_names(&s);
-        assert!(
-            entries
-                .iter()
-                .any(|name| name.to_lowercase().contains("birds")),
-            "the pack's own entry: {entries:?}"
-        );
-        ui.back(&mut s);
-        assert_eq!(ui.page(), Page::Sunrise);
-        assert_eq!(
-            ui.sunrise.open_page(),
-            Some(crate::sunrise_ui::Tab::PackOptions)
-        );
-    }
 }
 
 fn preset_from_slider(v: f64) -> usize {
     let v = if v >= 1.0 { 0.99999 } else { v };
     ((v * 4.0).floor() as usize).min(3)
 }
+#[cfg(test)]
+#[path = "options_ui_graphics_tests.rs"]
+mod graphics_tests;
 #[path = "options_ui_pages.rs"]
 mod pages;

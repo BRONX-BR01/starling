@@ -260,9 +260,13 @@ const PAGES: Ty = Ty::Enum(&[
     "packs",
     "mods",
     "shader-packs",
+    "graphics",
+    "graphics-advanced",
+    "graphics-hdr",
     "extras",
     "sunrise",
     "agent",
+    "video-vanilla",
 ]);
 
 /// `--confirm`, required by destructive commands: the player agreed.

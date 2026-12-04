@@ -535,9 +535,6 @@ impl crate::game::ClientGame<'_> {
             self.client.settings.extras.hide_block_particles = v;
         }
 
-        if self.client.settings.render_overrides_active {
-            self.client.settings.sunrise_saved = self.client.settings.sunrise.clone();
-        }
         if dither_changed {
             sunrise_client::mipmap::set_dither_cutouts(
                 self.client.settings.sunrise.dither_cutout_mips,
@@ -564,11 +561,8 @@ impl crate::game::ClientGame<'_> {
         &mut self,
         change: &mod_api::VanillaVideoOptionsChange,
     ) {
-        let max_rd = if self.client.settings.render_overrides_active {
-            128
-        } else {
-            sunrise_client::options_ui::VANILLA_MAX_RENDER_DISTANCE
-        };
+        // The graphics screen's own range: Starling keeps it built in.
+        let max_rd = sunrise_client::options_file::MAX_RENDER_DISTANCE;
         if let Some(rd) = change.render_distance {
             self.client
                 .settings

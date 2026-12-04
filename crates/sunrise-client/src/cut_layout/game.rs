@@ -586,9 +586,7 @@ pub(crate) fn run_with(
                 log::error!("Sunrise: {error}");
                 #[cfg(feature = "client")]
                 {
-                    let mut settings =
-                        Settings::load(&sunrise_gameplay_common::game::options_path());
-                    settings.apply_render_override_gate(false);
+                    let settings = Settings::load(&sunrise_gameplay_common::game::options_path());
                     return no_resources::show(&vanilla_root, &settings);
                 }
             }
@@ -719,10 +717,11 @@ pub(crate) fn run_with(
         mods_client::register_particles(options.execution_role)?;
         mods::freeze_declarations();
     }
+    // Starling keeps the graphics screen built in, so the saved graphics settings always apply:
+    // a mod's render-controls registration is still collected, but gates nothing.
     #[cfg(feature = "client")]
     if options.execution_role.is_client() {
-        let render_overrides = mods_client::register_render_controls(options.execution_role);
-        early_settings.apply_render_override_gate(render_overrides);
+        let _ = mods_client::register_render_controls(options.execution_role);
     }
     // Minecraft.<init>: read the last start's flag, then mark this one as not
     // finished until onGameLoadFinished. A dedicated server has no options.txt.
