@@ -675,15 +675,20 @@ impl PooledTransientTarget {
 pub struct TransientTargetPool {
     idle: Vec<PooledTransientTarget>,
     next_view_id: u64,
-    scene: Option<SceneCopy>,
 }
+
+/// The scene copy, kept beside the pool (a static: the pool's layout stays the official build's,
+/// which mod libraries from the store were built against).
+static SCENE_COPY: std::sync::Mutex<Option<SceneCopy>> = std::sync::Mutex::new(None);
+/// The world's colour for [`FrameTarget::MainColor`] passes while a slot after the world pass
+/// runs (a static for the same reason).
+static MAIN_COLOR: std::sync::Mutex<Option<MainColorFrame>> = std::sync::Mutex::new(None);
 
 impl Default for TransientTargetPool {
     fn default() -> Self {
         Self {
             idle: Vec::new(),
             next_view_id: FIRST_TRANSIENT_VIEW_ID,
-            scene: None,
         }
     }
 }
@@ -704,8 +709,8 @@ impl TransientTargetPool {
         let ext = texture.size();
         let size = [ext.width, ext.height];
         let format = texture.format();
-        let fits = self
-            .scene
+        let mut scene_slot = SCENE_COPY.lock().unwrap_or_else(|e| e.into_inner());
+        let fits = scene_slot
             .as_ref()
             .is_some_and(|s| s.size == size && s.format == format && s.view_format == main.format);
         if !fits {
@@ -730,7 +735,7 @@ impl TransientTargetPool {
                 ..Default::default()
             });
             let view_id = self.alloc_view_id();
-            self.scene = Some(SceneCopy {
+            *scene_slot = Some(SceneCopy {
                 texture: copy,
                 view,
                 view_id,
@@ -739,7 +744,7 @@ impl TransientTargetPool {
                 view_format: main.format,
             });
         }
-        let scene = self.scene.as_ref()?;
+        let scene = scene_slot.as_ref()?;
         encoder.copy_texture_to_texture(
             texture.as_image_copy(),
             scene.texture.as_image_copy(),
@@ -856,7 +861,7 @@ impl TransientTargetPool {
     /// Drop all pooled transient targets (world close, resource reload).
     pub fn clear(&mut self) {
         self.idle.clear();
-        self.scene = None;
+        *SCENE_COPY.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
@@ -870,9 +875,6 @@ pub struct FrameGraphRunner {
     dispatch_scratch: Vec<super::mod_compute::RecordedDispatch>,
     /// Each planned dispatch with its index among the node's recorded dispatches.
     dispatch_plan: Vec<(usize, DispatchPick)>,
-    /// The world's colour for [`FrameTarget::MainColor`] passes, while a slot after the world
-    /// pass runs.
-    main_color: Option<MainColorFrame>,
 }
 
 /// Where a compute node's dispatch to record comes from.
@@ -906,7 +908,6 @@ impl FrameGraphRunner {
                     active_transients: HashMap::new(),
                     dispatch_scratch: Vec::new(),
                     dispatch_plan: Vec::new(),
-                    main_color: None,
                 })
             }
             Err(FrameGraphError::Cycle { passes }) => {
@@ -928,7 +929,7 @@ impl FrameGraphRunner {
     /// The world's colour target the next slots' [`FrameTarget::MainColor`] passes draw into
     /// (`None`: those passes are skipped).
     pub fn set_main_color(&mut self, main: Option<MainColorFrame>) {
-        self.main_color = main;
+        *MAIN_COLOR.lock().unwrap_or_else(|e| e.into_inner()) = main;
     }
 
     /// Whether any kept pass is scheduled to run at `slot`.
@@ -954,6 +955,7 @@ impl FrameGraphRunner {
         let Some(positions) = self.compiled.by_slot.get(&slot) else {
             return;
         };
+        let main_color = MAIN_COLOR.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for &order_pos in positions {
             for &id in &self.compiled.acquire_before[order_pos] {
                 if let Some(desc) = self.recorded.transient_desc(id) {
@@ -1010,7 +1012,7 @@ impl FrameGraphRunner {
                 Some(FrameTarget::Transient(id)) => {
                     self.active_transients.get(&id).map(|t| t.as_resolved())
                 }
-                Some(FrameTarget::MainColor) => self.main_color.as_ref().map(|m| {
+                Some(FrameTarget::MainColor) => main_color.as_ref().map(|m| {
                     let ext = m.texture.size();
                     ResolvedOffscreenTarget {
                         handle: mod_api::__private::built::render_target_ref(1, 0),
@@ -1032,7 +1034,7 @@ impl FrameGraphRunner {
                     })
                 })
             });
-            let scene = match (&self.main_color, binds_scene, resolved_target.is_some()) {
+            let scene = match (&main_color, binds_scene, resolved_target.is_some()) {
                 (Some(main), true, true) => transient_pool.copy_scene(device, encoder, main),
                 _ => None,
             };
