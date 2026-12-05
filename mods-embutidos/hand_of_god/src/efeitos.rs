@@ -1038,7 +1038,8 @@ pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Len
     let pipe = efeitos().pipes.tela;
     let lenta = crate::lenta::forca_tela();
     let clarao = crate::sombra_cli::clarao_tela(cam);
-    let (Some(pipe), true) = (pipe, onda.is_some() || lente.is_some() || lenta > 0.01 || clarao > 0.001) else {
+    let sepia = crate::volta::sepia();
+    let (Some(pipe), true) = (pipe, onda.is_some() || lente.is_some() || lenta > 0.01 || clarao > 0.001 || sepia > 0.001) else {
         TELA_OK.store(false, Ordering::Relaxed);
         return;
     };
@@ -1060,7 +1061,7 @@ pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Len
         }
         None => u.extend_from_slice(&[0.0; 8]),
     }
-    u.extend_from_slice(&[tempo() as f32, lenta, clarao, 0.0]);
+    u.extend_from_slice(&[tempo() as f32, lenta, clarao, sepia]);
     u.extend(inv.iter().map(|v| *v as f32));
     let bytes: Vec<u8> = u.iter().flat_map(|v| v.to_le_bytes()).collect();
     // O triângulo que cobre a tela (posição, uv, cor: o formato `position_tex_color`).

@@ -85,6 +85,9 @@ fn motivo_recusa(host: &dyn ServerHost, p: PlayerRef) -> Option<&'static str> {
     if crate::lenta::algum_ativo() {
         return Some("supervelocidade_ativa");
     }
+    if crate::volta::rebobinando_algum() {
+        return Some("tempo_voltando");
+    }
     None
 }
 
@@ -114,13 +117,7 @@ pub fn tecla(host: &mut dyn ServerHost, p: PlayerRef, acao: u8) {
         1 => {
             servidor().segurando.remove(&p.uuid());
         }
-        _ => {
-            let texto = Text::translate(
-                "hand_of_god.recusa",
-                vec![Text::translate("poder.hand_of_god.temporal", vec![]), Text::literal("voltar no tempo ainda não foi portado")],
-            );
-            let _ = p.action_bar(host, texto);
-        }
+        _ => crate::volta::tecla(host, p),
     }
 }
 
@@ -138,7 +135,7 @@ pub fn tick(host: &mut dyn ServerHost) {
         }
     }
     let mut segura = !servidor().segurando.is_empty();
-    if segura && crate::servidor::sol_fora_em(ow) {
+    if segura && (crate::servidor::sol_fora_em(ow) || crate::volta::rebobinando_algum()) {
         servidor().segurando.clear();
         segura = false;
     }

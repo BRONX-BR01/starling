@@ -48,6 +48,7 @@ mod tempo;
 mod tk;
 mod tkv;
 mod visual;
+mod volta;
 
 #[derive(Default)]
 struct Mod;
@@ -122,6 +123,7 @@ impl Hooks for Mod {
             lenta::limpar();
             sombra_cli::limpar(host);
             tempo::limpar(host);
+            volta::limpar(host);
             po::limpar();
             painel::sair_do_mundo();
             return;
@@ -133,6 +135,24 @@ impl Hooks for Mod {
     fn prepare_render_buffers(&self, host: &dyn ClientHost, _event: &mut PrepareRenderBuffersEvent<'_>) {
         visual::quadro(cliente::pulso());
         tempo::quadro(host);
+    }
+
+    fn block_changed(&self, _level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockChangedEvent) {
+        if matches!(event.dimension, mod_api::LevelDimension::Overworld) {
+            volta::bloco([event.pos.x, event.pos.y, event.pos.z], event.old);
+        }
+    }
+
+    fn living_death(&self, host: &mut dyn ServerHost, event: &mut mod_api::LivingDeathEvent<'_>) -> Flow {
+        if volta::ao_morrer(host, event.entity, event.kind) {
+            event.cancelled = true;
+        }
+        Flow::Continue
+    }
+
+    fn entity_join_level(&self, host: &mut dyn ServerHost, event: &mut mod_api::EntityJoinLevelEvent<'_>) -> Flow {
+        volta::nasceu(host, event.subject, event.pos, event.loaded_from_disk);
+        Flow::Continue
     }
 
     fn compute_fov(&self, _host: &dyn ClientHost, event: &mut mod_api::ComputeFovEvent) {
@@ -213,6 +233,7 @@ impl Hooks for Mod {
             lenta::tick(host);
             sombra::tick(host);
             tempo::tick(host);
+            volta::tick(host);
         }
     }
 
@@ -228,6 +249,7 @@ impl Hooks for Mod {
         if let Some(p) = host.player(event.player) {
             servidor::soltar_tudo(host, p);
             telecinese::soltar_tudo(host, p);
+            volta::soltar(host, p);
         }
     }
 
@@ -258,6 +280,7 @@ impl Hooks for Mod {
         laser::parar();
         lenta::parar();
         sombra::parar();
+        volta::parar();
     }
 
     // O painel de habilidades é uma tela do próprio mod.

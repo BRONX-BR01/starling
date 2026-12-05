@@ -169,6 +169,14 @@ void main() {
         vec2 d = (texCoord - 0.5) * vec2(tela.x / tela.y, 1.0);
         cor *= 1.0 - 0.45 * lenta * smoothstep(0.35, 0.85, length(d));
     }
+    // O rebobinar da Manipulação Temporal: dessaturado e sépia.
+    if (Info.w > 0.0) {
+        float l = dot(cor, vec3(0.299, 0.587, 0.114));
+        vec3 sep = vec3(l * 1.07, l * 0.93, l * 0.72);
+        cor = mix(cor, sep, Info.w);
+        vec2 d = (texCoord - 0.5) * vec2(tela.x / tela.y, 1.0);
+        cor *= 1.0 - 0.35 * Info.w * smoothstep(0.4, 0.9, length(d));
+    }
     // O clarão branco do Void (`QuadrosTela.claraoCurto`).
     cor = mix(cor, vec3(1.0), clamp(Info.z, 0.0, 1.0));
     fragColor = vec4(cor, 1.0);

@@ -261,6 +261,15 @@ pub struct TempoCeu {
     pub jogador: i32,
 }
 
+/// `Rede.VoltaEstado`: 0 nada, 1 gravando, 2 voltando, 3 terminou; `dia` é o horário mostrado.
+#[derive(Wire, Clone, Debug)]
+pub struct VoltaEstado {
+    pub estado: u8,
+    pub gravados: i32,
+    pub limite: i32,
+    pub dia: f64,
+}
+
 pub struct Canais {
     pub gesto_inicio: ToServer<GestoInicio>,
     pub gesto_fim: ToServer<GestoFim>,
@@ -291,6 +300,7 @@ pub struct Canais {
     pub sombra_remover: ToClient<SombraRemover>,
     pub tempo_tecla: ToServer<TempoTecla>,
     pub tempo_ceu: ToClient<TempoCeu>,
+    pub volta_estado: ToClient<VoltaEstado>,
 }
 
 static CANAIS: OnceLock<Canais> = OnceLock::new();
@@ -399,6 +409,9 @@ pub fn registrar(r: &mut dyn Registrar) {
     let tempo_ceu = v.droppable().play_to_client_typed::<TempoCeu>(id("tempo_ceu"), |m, cx| {
         cliente(cx, |_| crate::tempo::ceu(m))
     });
+    let volta_estado = v.play_to_client_typed::<VoltaEstado>(id("volta_estado"), |m, cx| {
+        cliente(cx, |host| crate::volta::estado(host, m))
+    });
     let _ = CANAIS.set(Canais {
         gesto_inicio,
         gesto_fim,
@@ -429,6 +442,7 @@ pub fn registrar(r: &mut dyn Registrar) {
         sombra_remover,
         tempo_tecla,
         tempo_ceu,
+        volta_estado,
     });
 }
 
