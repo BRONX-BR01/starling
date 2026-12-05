@@ -106,7 +106,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: android-${{ matrix.abi }}
-          save-if: ${{ github.ref == 'refs/heads/android' || github.ref == 'refs/heads/starling' }}
+          save-if: ${{ github.ref == 'refs/heads/android' || github.ref == 'refs/heads/starling' || github.ref == 'refs/heads/hog-tela' }}
       - name: Unpack the release key
         if: env.RELEASE_BUILD == 'true'
         env:
@@ -204,9 +204,10 @@ jobs:
         run: |
           set -euo pipefail
           ls -d mods-embutidos/*/
-          CARGO_TARGET_DIR=target/host-tools cargo build -q --release -p sunrise-native-build --bin sunrise-android-patch
+          # A ferramenta roda aqui (host), sem o -C prefer-dynamic do jogo.
+          env -u RUSTFLAGS CARGO_TARGET_DIR=target/host-tools cargo build -q --release -p sunrise-native-build --bin sunrise-android-patch
           export SUNRISE_ANDROID_PATCH_HOME="$PWD/.android-patch-home"
-          target/host-tools/release/sunrise-android-patch --tool
+          env -u RUSTFLAGS target/host-tools/release/sunrise-android-patch --tool
           export SUNRISE_ANDROID_PATCH="$PWD/target/host-tools/release/sunrise-android-patch"
           export SUNRISE_UNSTAGED_SOURCE="$RUNNER_TEMP/staging/stage-in"
           ls "$SUNRISE_UNSTAGED_SOURCE" > /dev/null
