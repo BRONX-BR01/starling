@@ -654,8 +654,9 @@ impl crate::game::ClientGame<'_> {
     }
 
     /// The unit ray from the eyes through the finger on the screen (the camera's own projection:
-    /// its vertical field of view and the window's shape), for [`ClientGame::aim`].
-    pub(super) fn touch_aim_dir(&self) -> Option<[f64; 3]> {
+    /// its vertical field of view and the window's shape), for [`ClientGame::aim`] and the stored
+    /// pick (`refresh_client_pick`).
+    pub(in crate::game) fn touch_aim_dir(&self) -> Option<[f64; 3]> {
         let p = self.touch_aim_point()?;
         let fov = self.client.locator_camera?.3;
         let [w, h] = self.touch_size().map(f64::from);

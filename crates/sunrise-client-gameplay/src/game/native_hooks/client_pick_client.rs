@@ -798,10 +798,19 @@ impl crate::game::ClientGame<'_> {
                     0.0
                 }
         });
-        let direction = view_vector(
-            camera.view_y_rot(partial_tick),
-            camera.view_x_rot(partial_tick),
-        );
+        // Starling: tap to interact picks along the finger, not through the crosshair (Preview 7
+        // hit and placed at the screen's center: issue 1216).
+        let finger = if self.spectated_camera_snapshot().is_none() {
+            self.touch_aim_dir()
+        } else {
+            None
+        };
+        let direction = finger.unwrap_or_else(|| {
+            view_vector(
+                camera.view_y_rot(partial_tick),
+                camera.view_x_rot(partial_tick),
+            )
+        });
         self.client.client_pick.ray = Some((origin, direction));
         self.client.client_pick.origin = origin;
         self.client.client_pick.epoch = self.common.native_lifecycle.epoch();
