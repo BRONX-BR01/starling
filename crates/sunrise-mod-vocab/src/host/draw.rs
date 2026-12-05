@@ -546,6 +546,22 @@ pub trait BlockEntityDrawContext {
     fn model_part(&mut self, part: &ModelPart, sprite: &str, tint: u32) -> bool {
         unimplemented!("BlockEntityDrawContext::draw_model_part")
     }
+    /// Starling Mão de Deus (fork): draws `part` and its children as vanilla's
+    /// `RenderTypes.energySwirl` draws an `EnergySwirlLayer` (a charged creeper's shell): additive,
+    /// unlit, no depth write, the atlas sprite `sprite` repeating over the model's UVs times
+    /// `uv_scale` plus `offset` (scroll `offset` with time). Works in the hand (`render_hand`'s
+    /// draw) as well as in the world. The colour is the sprite's own at half strength, as vanilla's:
+    /// draw it twice for full strength. False for a sprite the atlas doesn't have.
+    fn energy_model_part(&mut self, part: &ModelPart, sprite: &str, offset: [f32; 2], uv_scale: f32) -> bool {
+        let _ = (part, sprite, offset, uv_scale);
+        false
+    }
+    /// Starling Mão de Deus (fork): one `energySwirl` quad of `sprite` (see
+    /// [`Self::energy_model_part`]), `uv` local to the sprite and repeating beyond 0..1.
+    fn energy_quad(&mut self, sprite: &str, corners: [[f32; 3]; 4], uv: [[f32; 2]; 4]) -> bool {
+        let _ = (sprite, corners, uv);
+        false
+    }
     /// Draws a retained [`InstanceGroupRef`] under `draw`'s current pose: each live copy in the
     /// group is transformed by the group transform and then by `draw`'s pose stack. Works in
     /// entity renderers, entity layers, block entities, and screen scenes. Stale, destroyed, or

@@ -293,6 +293,8 @@ impl Renderer {
         let hand_kind = |layer: u32| match layer & 0xffff {
             BANNER_PATTERN_OVERLAY => 1u8,
             GLINT_ONLY_OVERLAY => 2u8,
+            // Starling Mão de Deus: o brilho somado de um mod na mão (`energy_model_part`).
+            ENERGY_SWIRL_OVERLAY => 3u8,
             _ => 0u8,
         };
         let mut at = 0;
@@ -303,6 +305,7 @@ impl Renderer {
             pass.set_pipeline(match hand_kind(run[0][0].layer) {
                 1 => &self.banner_pattern_pipeline,
                 2 => &self.glint_only_pipeline,
+                3 => &self.energy_swirl_pipeline,
                 _ => &self.entity_pipeline,
             });
             pass.draw_indexed(at * 6..end * 6, (first * 4) as i32, 0..1);

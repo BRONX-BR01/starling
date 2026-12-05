@@ -115,7 +115,6 @@ impl Hooks for Mod {
             painel::sair_do_mundo();
             return;
         }
-        tkv::garantir_texturas(host);
         cliente::tick(host);
         visual::tick(host);
     }

@@ -19,8 +19,6 @@ const TEX_ENERGIA: &str = "hand_of_god:textures/entity/telecinese_energia.png";
 const TEX_BRILHO: &str = "hand_of_god:textures/entity/telecinese_brilho.png";
 const TEX_GLOW: &str = "minecraft:textures/particle/glow.png";
 
-/// `MaoTelecinese.VERMELHO`.
-const VERMELHO_MAO: [f32; 3] = [1.0, 0.26, 0.46];
 /// `PeleEnergia.COR_VANILLA`.
 const COR_PELE: [f32; 3] = [1.0, 0.36, 0.56];
 /// `TelecineseParticula.VERMELHO`.
@@ -31,7 +29,6 @@ const POSE_1P: [f32; 4] = [-0.06, 0.16, 9.0, 0.0];
 const LADO_PALMA: f32 = -1.0;
 /// Os brilhos da mão que viram texturas (o mais perto é usado).
 const NIVEIS: [f32; 8] = [0.1, 0.2, 0.35, 0.5, 0.7, 0.9, 1.15, 1.4];
-static ENERGIA_RGBA: &[u8] = include_bytes!("tk_energia.rgba");
 const PELE_PADRAO: &str = "entity/player/wide/steve";
 const PELE_PADRAO_FINA: &str = "entity/player/slim/alex";
 
@@ -39,7 +36,6 @@ const PELE_PADRAO_FINA: &str = "entity/player/slim/alex";
 struct Estado {
     energia: Option<RenderPipelineRef>,
     particula: Option<RenderPipelineRef>,
-    texturas: bool,
     dedos: HashMap<(bool, bool), ModelPart>,
     bracos: HashMap<(bool, bool), ModelPart>,
 }
@@ -119,43 +115,25 @@ pub fn tex_brilho() -> Identifier {
     id(TEX_BRILHO)
 }
 
-fn nome_nivel(i: usize) -> Identifier {
-    id(&format!("hand_of_god:tk_energia_{i}"))
-}
-
-/// As texturas do brilho da mão (uma por nível), feitas uma vez.
-pub fn garantir_texturas(host: &mut dyn ClientHost) {
-    if estado().texturas {
-        return;
-    }
-    let mut ok = true;
-    for (i, b) in NIVEIS.iter().enumerate() {
-        let mut px = Vec::with_capacity(ENERGIA_RGBA.len());
-        for t in ENERGIA_RGBA.chunks_exact(4) {
-            let e = [
-                t[0] as f32 / 255.0 * VERMELHO_MAO[0] * b,
-                t[1] as f32 / 255.0 * VERMELHO_MAO[1] * b,
-                t[2] as f32 / 255.0 * VERMELHO_MAO[2] * b,
-            ];
-            let a = e[0].max(e[1]).max(e[2]).clamp(0.0, 1.0);
-            let c = |v: f32| if a > 0.0 { ((v / a).clamp(0.0, 1.0) * 255.0).round() as u8 } else { 0 };
-            px.extend_from_slice(&[c(e[0]), c(e[1]), c(e[2]), (a * 255.0).round() as u8]);
-        }
-        match host.create_dynamic_texture(&nome_nivel(i), 128, 128, 1, &px) {
-            Ok(_) | Err(mod_api::DynamicTextureError::NameTaken) => {}
-            Err(_) => ok = false,
-        }
-    }
-    estado().texturas = ok;
-}
-
-fn tipo_energia(host: &dyn ClientHost, brilho: f32) -> Option<mod_api::RenderTypeRef> {
+/// O sprite do brilho da mão para o brilho `b` (as texturas `tk_mao_N`: a energia vezes o
+/// vermelho da mão, em 8 níveis).
+fn sprite_nivel(b: f32) -> String {
     let i = NIVEIS
         .iter()
         .enumerate()
-        .min_by(|a, b| (a.1 - brilho).abs().total_cmp(&(b.1 - brilho).abs()))
+        .min_by(|a, c| (a.1 - b).abs().total_cmp(&(c.1 - b).abs()))
         .map_or(0, |(i, _)| i);
-    host.render_assets().entity_translucent(&nome_nivel(i)).ok()
+    format!("hand_of_god:entity/tk_mao_{i}")
+}
+
+/// `RenderType.energySwirl` sobre a parte (somado): o motor do fork (`energy_model_part`) desenha
+/// a meia força, como o vanilla; duas vezes dão a força do jar.
+fn energia(d: &mut dyn BlockEntityDrawContext, m: &ModelPart, b: f32, seg: f32) {
+    let s = sprite_nivel(b);
+    let off = [(seg * 0.35) % 1.0, (seg * 0.22) % 1.0];
+    for _ in 0..2 {
+        d.energy_model_part(m, &s, off, 1.0);
+    }
 }
 
 // ---- Os modelos (`MaoTelecinese.criar` e o braço) ------------------------------------------
@@ -257,39 +235,6 @@ fn brilho(k: f32, dobra: f32, segundos: f32) -> f32 {
     k * (0.75 + 0.25 * (segundos * 6.3).sin()) * if dobra > 0.9 { 1.35 } else { 1.0 }
 }
 
-/// A parte (e as filhas) com a textura de energia, como `ModelPart.render` a põe no lugar.
-fn quads_energia(d: &mut dyn BlockEntityDrawContext, parte: &ModelPart, tipo: mod_api::RenderTypeRef, du: f32, dv: f32) {
-    if !parte.visible {
-        return;
-    }
-    d.push();
-    d.translate([parte.x / 16.0, parte.y / 16.0, parte.z / 16.0]);
-    if parte.z_rot != 0.0 {
-        d.rotate_about([0.0, 0.0, 1.0], parte.z_rot.to_degrees(), [0.0; 3]);
-    }
-    if parte.y_rot != 0.0 {
-        d.rotate_about([0.0, 1.0, 0.0], parte.y_rot.to_degrees(), [0.0; 3]);
-    }
-    if parte.x_rot != 0.0 {
-        d.rotate_about([1.0, 0.0, 0.0], parte.x_rot.to_degrees(), [0.0; 3]);
-    }
-    if parte.x_scale != 1.0 || parte.y_scale != 1.0 || parte.z_scale != 1.0 {
-        d.scale([parte.x_scale, parte.y_scale, parte.z_scale]);
-    }
-    if !parte.skip_draw {
-        for poli in &parte.polygons {
-            let v = poli.vertices;
-            let cantos = std::array::from_fn(|k| [v[k].pos[0] / 16.0, v[k].pos[1] / 16.0, v[k].pos[2] / 16.0]);
-            let uv = std::array::from_fn(|k| [v[k].u + du, v[k].v + dv]);
-            d.textured_quad(tipo, cantos, uv, 0xFF_FFFF);
-        }
-    }
-    for (_, filha) in parte.children() {
-        quads_energia(d, filha, tipo, du, dv);
-    }
-    d.pop();
-}
-
 /// A pele do jogador (o caminho no atlas, e se é o modelo fino): pela lista do Tab.
 fn pele(host: &dyn ClientHost, uuid: Option<u128>, nome: Option<&str>) -> (String, bool) {
     let sessao = host.client_session();
@@ -319,7 +264,7 @@ fn pele(host: &dyn ClientHost, uuid: Option<u128>, nome: Option<&str>) -> (Strin
 /// `MaoTelecinese.desenharDedos` (o desenho já está no lugar do braço).
 #[allow(clippy::too_many_arguments)]
 fn desenhar_dedos(
-    host: &dyn ClientHost,
+    _host: &dyn ClientHost,
     d: &mut dyn BlockEntityDrawContext,
     pele: &str,
     fino: bool,
@@ -337,25 +282,19 @@ fn desenhar_dedos(
     if b <= 0.0 {
         return;
     }
-    let Some(tipo) = tipo_energia(host, b) else { return };
     escalar(&mut m, 1.35);
-    d.unlit(true);
-    quads_energia(d, &m, tipo, (seg * 0.35) % 1.0, (seg * 0.22) % 1.0);
-    d.unlit(false);
+    energia(d, &m, b, seg);
 }
 
 /// `MaoTelecinese.brilhoBraco` (o desenho já está no lugar do braço, sem a escala dele).
-fn brilho_braco(host: &dyn ClientHost, d: &mut dyn BlockEntityDrawContext, direito: bool, fino: bool, b: f32, seg: f32) {
+fn brilho_braco(_host: &dyn ClientHost, d: &mut dyn BlockEntityDrawContext, direito: bool, fino: bool, b: f32, seg: f32) {
     if b <= 0.0 {
         return;
     }
-    let Some(tipo) = tipo_energia(host, b) else { return };
     let m = braco(direito, fino);
     d.push();
     d.scale([1.09, 1.04, 1.09]);
-    d.unlit(true);
-    quads_energia(d, &m, tipo, (seg * 0.35) % 1.0, (seg * 0.22) % 1.0);
-    d.unlit(false);
+    energia(d, &m, b, seg);
     d.pop();
 }
 

@@ -1255,6 +1255,31 @@ impl<'v> BlockEntityDraw<'v> {
         let _ = self.quad_scope().submit_quad(quad);
     }
 
+    /// Starling Mão de Deus: um quad de `RenderTypes.energySwirl` (somado, sem luz, sem escrever
+    /// profundidade) do sprite `sprite` do atlas, com `uv` locais ao sprite que se repetem
+    /// (`EnergySwirlLayer`): a cor do vértice leva o tamanho do sprite e a luz a origem dele
+    /// (entity.wgsl `energy_swirl_base`), como o creeper carregado.
+    pub(super) fn energy_quad(&mut self, corners: [[f32; 3]; 4], uv: [[f32; 2]; 4], sprite: Rect) -> bool {
+        if !corners.iter().flatten().chain(uv.iter().flatten()).all(|c| c.is_finite()) {
+            return false;
+        }
+        let pose = self.pose();
+        let at = corners.map(|c| pose.transform_point3(Vec3::from_array(c)));
+        let color = sunrise_client::breaking::stage_light([sprite.u1 - sprite.u0, sprite.v1 - sprite.v0]);
+        let light = sunrise_client::breaking::stage_light([sprite.u0, sprite.v0]);
+        let quad = std::array::from_fn(|i| Vertex {
+            pos: at[i].to_array(),
+            uv: uv[i],
+            layer: sunrise_client::gfx::ENERGY_SWIRL_OVERLAY,
+            color,
+            light,
+            normal: [0; 4],
+            glint_uv: [0.0, 0.0],
+        });
+        self.quad_scope().submit_quad(quad);
+        true
+    }
+
     fn model(&mut self, faces: &[super::minecarts::PreparedModelFace], tint: u32) {
         let ambient = self.element_ambient();
         let start = self.vertices.len();
@@ -2466,6 +2491,38 @@ impl Game<'_> {
         true
     }
 
+    /// Starling Mão de Deus: a parte `part` e as filhas como `RenderTypes.energySwirl` do sprite
+    /// `sprite`, as uv do modelo vezes `uv_scale` mais `offset` (`EnergySwirlLayer`). False para um
+    /// sprite que o atlas não tem.
+    pub(super) fn native_draw_energy_model_part(
+        &self,
+        draw: &mut BlockEntityDraw,
+        part: &ModelPart,
+        sprite: &str,
+        offset: [f32; 2],
+        uv_scale: f32,
+    ) -> bool {
+        let Some(rect) = self.gui.atlas.sprites.get(sprite).copied() else {
+            return false;
+        };
+        draw_energy_part(draw, part, rect, offset, uv_scale);
+        true
+    }
+
+    /// Starling Mão de Deus: um quad de `RenderTypes.energySwirl` do sprite `sprite`.
+    pub(super) fn native_draw_energy_quad(
+        &self,
+        draw: &mut BlockEntityDraw,
+        sprite: &str,
+        corners: [[f32; 3]; 4],
+        uv: [[f32; 2]; 4],
+    ) -> bool {
+        let Some(rect) = self.gui.atlas.sprites.get(sprite).copied() else {
+            return false;
+        };
+        draw.energy_quad(corners, uv, rect)
+    }
+
     /// Entity model layer `layer` baked into its `ModelPart` tree, each part
     /// at its pose, as `EntityModelSet.bakeLayer` bakes it: one a native mod
     /// registered (`native_register_layer_definitions`), or a vanilla layer by
@@ -2556,6 +2613,26 @@ fn draw_model_part(draw: &mut BlockEntityDraw, part: &ModelPart, sprite: Rect, t
     }
     for (_, child) in part.children() {
         draw_model_part(draw, child, sprite, tint);
+    }
+    draw.pop();
+}
+
+/// Starling Mão de Deus: `draw_model_part` com o `energySwirl`.
+fn draw_energy_part(draw: &mut BlockEntityDraw, part: &ModelPart, sprite: Rect, offset: [f32; 2], uv_scale: f32) {
+    if !part.visible || (part.is_empty() && part.children().next().is_none()) {
+        return;
+    }
+    draw.push();
+    draw.apply(part_transform(part));
+    if !part.skip_draw {
+        for polygon in &part.polygons {
+            let corners = polygon.vertices.map(|v| v.pos.map(|c| c / 16.0));
+            let uv = polygon.vertices.map(|v| [v.u * uv_scale + offset[0], v.v * uv_scale + offset[1]]);
+            draw.energy_quad(corners, uv, sprite);
+        }
+    }
+    for (_, child) in part.children() {
+        draw_energy_part(draw, child, sprite, offset, uv_scale);
     }
     draw.pop();
 }

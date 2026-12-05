@@ -1,6 +1,6 @@
 id = "hand_of_god"
 name = "Hand of God"
-version = "0.1.0-starling.13"
+version = "0.1.0-starling.14"
 description = "Mão de Deus de @onikoox, portado para o Starling. Menu, progressão, Manipulação Celeste, Manipulação da Matéria, Telecinese e Visão Térmica (B: dois feixes de calor que derretem blocos e cortam mobs ao meio)."
 authors = ["onikoox (mod original)", "port Starling"]
 side = "both"
