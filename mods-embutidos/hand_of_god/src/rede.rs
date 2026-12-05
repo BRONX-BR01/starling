@@ -178,6 +178,23 @@ pub struct LaserCorte {
     pub jogador: i32,
 }
 
+/// `Rede.LentaTecla`: liga ou desliga a Supervelocidade.
+#[derive(Wire, Clone, Debug)]
+pub struct LentaPedido {
+    pub acao: u8,
+}
+
+/// `Rede.LentaEstado`: a velocidade do mundo, os jogadores no centro das bolhas e o tempo de quem recebe.
+#[derive(Wire, Clone, Debug)]
+pub struct LentaEstado {
+    pub velocidade: f32,
+    pub tick: bool,
+    pub centros: Vec<i32>,
+    pub raio: f32,
+    pub meu: u8,
+    pub fracao: f32,
+}
+
 pub struct Canais {
     pub gesto_inicio: ToServer<GestoInicio>,
     pub gesto_fim: ToServer<GestoFim>,
@@ -198,6 +215,8 @@ pub struct Canais {
     pub laser_pedido: ToServer<LaserPedido>,
     pub laser_estado: ToClient<LaserEstado>,
     pub laser_corte: ToClient<LaserCorte>,
+    pub lenta_pedido: ToServer<LentaPedido>,
+    pub lenta_estado: ToClient<LentaEstado>,
 }
 
 static CANAIS: OnceLock<Canais> = OnceLock::new();
@@ -276,6 +295,12 @@ pub fn registrar(r: &mut dyn Registrar) {
     let laser_corte = v.play_to_client_typed::<LaserCorte>(id("laser_corte"), |m, cx| {
         cliente(cx, |host| crate::laser_cli::corte(host, m))
     });
+    let lenta_pedido = v.play_to_server_typed::<LentaPedido>(id("lenta_pedido"), |_, cx| {
+        servidor(cx, |host, p| crate::lenta::pedido(host, p))
+    });
+    let lenta_estado = v.droppable().play_to_client_typed::<LentaEstado>(id("lenta_estado"), |m, cx| {
+        cliente(cx, |_| crate::lenta::estado_pacote(m))
+    });
     let _ = CANAIS.set(Canais {
         gesto_inicio,
         gesto_fim,
@@ -296,6 +321,8 @@ pub fn registrar(r: &mut dyn Registrar) {
         laser_pedido,
         laser_estado,
         laser_corte,
+        lenta_pedido,
+        lenta_estado,
     });
 }
 

@@ -161,5 +161,13 @@ void main() {
     vec3 cor = lerCor(uv);
     cor = mix(cor, poeira.rgb, poeira.a) + brilho;
     cor = cor + anel;
+    // Supervelocidade (`CameraLentaCliente`): o mundo dessaturado e azulado, com vinheta.
+    float lenta = Info.y;
+    if (lenta > 0.0) {
+        float l = dot(cor, vec3(0.299, 0.587, 0.114));
+        cor = mix(cor, vec3(l) * vec3(0.80, 0.92, 1.10), 0.6 * lenta);
+        vec2 d = (texCoord - 0.5) * vec2(tela.x / tela.y, 1.0);
+        cor *= 1.0 - 0.45 * lenta * smoothstep(0.35, 0.85, length(d));
+    }
     fragColor = vec4(cor, 1.0);
 }

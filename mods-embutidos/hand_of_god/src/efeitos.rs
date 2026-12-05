@@ -22,6 +22,11 @@ pub const PIPE_TELA: &str = "hand_of_god:tela";
 /// Se a passada de tela entrou no quadro: com ela, a onda e o anel não se desenham como malha.
 static TELA_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Se a passada de tela do fork entrou neste quadro.
+pub fn tela_ativa() -> bool {
+    tela_ok()
+}
+
 fn tela_ok() -> bool {
     TELA_OK.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -1031,7 +1036,8 @@ pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Len
         }
     }
     let pipe = efeitos().pipes.tela;
-    let (Some(pipe), true) = (pipe, onda.is_some() || lente.is_some()) else {
+    let lenta = crate::lenta::forca_tela();
+    let (Some(pipe), true) = (pipe, onda.is_some() || lente.is_some() || lenta > 0.01) else {
         TELA_OK.store(false, Ordering::Relaxed);
         return;
     };
@@ -1053,7 +1059,7 @@ pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Len
         }
         None => u.extend_from_slice(&[0.0; 8]),
     }
-    u.extend_from_slice(&[tempo() as f32, 0.0, 0.0, 0.0]);
+    u.extend_from_slice(&[tempo() as f32, lenta, 0.0, 0.0]);
     u.extend(inv.iter().map(|v| *v as f32));
     let bytes: Vec<u8> = u.iter().flat_map(|v| v.to_le_bytes()).collect();
     // O triângulo que cobre a tela (posição, uv, cor: o formato `position_tex_color`).

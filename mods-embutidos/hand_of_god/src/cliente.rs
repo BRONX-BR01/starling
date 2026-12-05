@@ -20,6 +20,7 @@ struct Teclas {
     telecinese: Option<ModKeyMappingRef>,
     materia: Option<ModKeyMappingRef>,
     laser: Option<ModKeyMappingRef>,
+    lenta: Option<ModKeyMappingRef>,
     agachar: Option<VanillaKeyMappingRef>,
 }
 
@@ -74,6 +75,11 @@ pub fn registrar_teclas(r: &mut dyn Registrar) {
             .category("key.categories.hand_of_god"),
     );
     r.register_key_mapping(
+        KeyRegistration::new("camera_lenta", "key.keyboard.x")
+            .label("key.hand_of_god.camera_lenta")
+            .category("key.categories.hand_of_god"),
+    );
+    r.register_key_mapping(
         KeyRegistration::new("telecinese", "key.keyboard.z")
             .label("key.hand_of_god.telecinese")
             .category("key.categories.hand_of_god"),
@@ -87,6 +93,7 @@ pub fn resolver_teclas(host: &mut dyn ClientSetupContext) {
     c.teclas.telecinese = host.mod_key_mapping(MOD_ID, "telecinese").ok();
     c.teclas.materia = host.mod_key_mapping(MOD_ID, "materia").ok();
     c.teclas.laser = host.mod_key_mapping(MOD_ID, "visao_termica").ok();
+    c.teclas.lenta = host.mod_key_mapping(MOD_ID, "camera_lenta").ok();
     c.teclas.agachar = host.vanilla_key_mapping("key.sneak").ok();
 }
 
@@ -268,6 +275,12 @@ pub fn tick(host: &mut dyn ClientHost) {
     // `LaserCliente.aoTick`: a tecla B da Visão Térmica.
     let b = crate::painel::escolhido(host, Poder::VisaoTermica) && livre_tela && (um || tecla_laser(host));
     crate::laser_cli::tick(host, b);
+    // `CameraLentaCliente`: a tecla X da Supervelocidade (liga e desliga).
+    let t_lenta = cliente().teclas.lenta;
+    let x = crate::painel::escolhido(host, Poder::Supervelocidade)
+        && livre_tela
+        && (um || t_lenta.is_some_and(|k| k.is_down(host).unwrap_or(false)));
+    crate::lenta::tick_cliente(host, x);
     // `DesintegracaoCliente.aoTick`: a tecla V da Matéria (com Shift, em área).
     let materia = crate::painel::escolhido(host, Poder::Materia);
     crate::po::definir_gravando(materia || crate::tk::tem_presas() || crate::laser_cli::ativo());
@@ -340,6 +353,7 @@ pub fn hud(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext) {
     drop(c);
     let (na_mao, noite) = visual::na_mao_e_noite();
     crate::efeitos::hud(draw, na_mao, noite);
+    crate::lenta::hud(host, draw);
 }
 
 /// A tecla da Telecinese está apertada (para o fim local quando o servidor solta).

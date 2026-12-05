@@ -538,6 +538,12 @@ fn voos(host: &mut dyn ServerHost) {
     }
 }
 
+/// `Telecinese.presa`: o mob está na mão de alguém ou voando arremessado.
+pub fn presa_servidor(e: EntityRef) -> bool {
+    let s = estado();
+    s.voos.contains_key(&e.id()) || s.pegadas.values().any(|p| p.alvo == Some(e))
+}
+
 /// `Telecinese.segurando`: o jogador está com um mob (ou pedaços) na mão.
 pub fn segurando(p: PlayerRef) -> bool {
     estado().pegadas.contains_key(&p.uuid())

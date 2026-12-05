@@ -30,6 +30,7 @@ mod config;
 mod efeitos;
 mod laser;
 mod laser_cli;
+mod lenta;
 mod materia;
 mod metades;
 mod po;
@@ -111,6 +112,7 @@ impl Hooks for Mod {
             visual::resetar();
             tk::limpar();
             laser_cli::limpar(host);
+            lenta::limpar();
             po::limpar();
             painel::sair_do_mundo();
             return;
@@ -157,6 +159,14 @@ impl Hooks for Mod {
         cliente::mao_primeira_pessoa(host, event)
     }
 
+    fn entity_tick_pre(&self, host: mod_api::HostSide, event: &mut mod_api::EntityTickPreEvent<'_>) -> mod_api::Flow {
+        let pular = match host {
+            mod_api::HostSide::Server(h) => lenta::pular_servidor(&*h, event.entity),
+            mod_api::HostSide::Client(h) => lenta::pular_cliente(&*h, event.entity),
+        };
+        if pular { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
+    }
+
     fn render_player_post(&self, host: &dyn ClientHost, event: &mut mod_api::RenderPlayerPostEvent<'_>) {
         tkv::mao_3p(host, event);
     }
@@ -183,6 +193,7 @@ impl Hooks for Mod {
             telecinese::tick(host);
             materia::tick(host);
             laser::tick(host);
+            lenta::tick(host);
         }
     }
 
@@ -223,6 +234,7 @@ impl Hooks for Mod {
         telecinese::parar();
         materia::parar();
         laser::parar();
+        lenta::parar();
     }
 
     // O painel de habilidades é uma tela do próprio mod.

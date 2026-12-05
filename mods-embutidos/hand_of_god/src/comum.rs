@@ -219,7 +219,7 @@ impl Poder {
     }
     /// Os poderes que já funcionam neste port (os outros aparecem na roda como "em breve").
     pub fn portado(self) -> bool {
-        matches!(self, Poder::Nenhum | Poder::Celeste | Poder::Telecinese | Poder::Materia | Poder::VisaoTermica)
+        matches!(self, Poder::Nenhum | Poder::Celeste | Poder::Telecinese | Poder::Materia | Poder::VisaoTermica | Poder::Supervelocidade)
     }
 }
 
