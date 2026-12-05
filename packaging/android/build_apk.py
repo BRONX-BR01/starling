@@ -42,7 +42,13 @@ LABEL = "Starling"
 # StarlingPreview) and its own sign-in and game files. Preview is what starling-client/starling's
 # CI builds, signed with that repository's test key: the release key stays out of it.
 DEV_SUFFIX = ".dev"
-VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview")}
+# --maodedeus: the Preview with the Hand of God's engine change (branch hog-tela), an app of its own
+# beside the Preview, with its own folder (StarlingMaoDeDeus).
+VARIANTS = {
+    "dev": (DEV_SUFFIX, " Dev"),
+    "preview": (".preview", " Preview"),
+    "maodedeus": (".maodedeus", " Mão de Deus"),
+}
 VERSION_NAME = "0.9.0"
 VERSION_CODE = 14
 MIN_SDK = 26  # AAudio (cpal)
@@ -400,7 +406,7 @@ def link_resources(aapt2, android_jar, out, assets, variant, abi=ABI):
     shutil.copytree(HERE / "res", res, dirs_exist_ok=True)
     # The Preview's own icon (res-preview/: tools/android_adaptive_icon.py over
     # packaging/icons/starling-murmuration-preview.svg), so it reads apart from Starling beside it.
-    if variant == "preview":
+    if variant in ("preview", "maodedeus"):
         shutil.copytree(HERE / "res-preview", res, dirs_exist_ok=True)
     shortcuts = res / "xml" / "shortcuts.xml"
     shortcuts.write_text(shortcuts.read_text(encoding="utf-8").replace("@APPLICATION_ID@", application_id), encoding="utf-8")
@@ -541,6 +547,10 @@ def main():
         help=f"Starling Preview ({APPLICATION_ID}{VARIANTS['preview'][0]}), the organisation's CI build",
     )
     parser.add_argument(
+        "--maodedeus", action="store_true",
+        help=f"Starling Mão de Deus ({APPLICATION_ID}{VARIANTS['maodedeus'][0]}), the Preview beside it",
+    )
+    parser.add_argument(
         "--online", action="store_true",
         help="the online-only Starling (the release under Sunrise): no offline profiles or Ely.by accounts, "
              "its APK named starling[-preview]-online-...; Starling's own release plays offline too",
@@ -596,7 +606,9 @@ def main():
         # builds (--library-only) don't need one.
         shutil.copyfile(built, out / f"lib{LIBRARY}-symbols.so")
 
-    variant = "dev" if args.dev else "preview" if args.preview else None
+    variant = (
+        "dev" if args.dev else "maodedeus" if args.maodedeus else "preview" if args.preview else None
+    )
     link_resources(
         tool(build_tools, "aapt2"), android_jar, out, assets(out, args.abi), variant, args.abi
     )

@@ -823,6 +823,22 @@ impl Game<'_> {
                         }
                         staged.push(StagedEntry::TransientDepth { target: *target });
                     }
+                    // The copy of the world's colour, in a pass that draws over it
+                    // (`FrameTarget::MainColor`); resolved when that pass runs.
+                    mod_api::TextureSource::DynamicTexture(id)
+                        if sunrise_client::gfx::mod_frame_graph::is_scene_color(
+                            id.namespace(),
+                            id.path(),
+                        ) =>
+                    {
+                        if !matches!(active_target, Some((mod_api::FrameTarget::MainColor, _))) {
+                            return Err(PipelineDrawError::InvalidBinding);
+                        }
+                        staged.push(StagedEntry::TransientColor {
+                            target: sunrise_client::gfx::mod_frame_graph::SCENE_COLOR_TARGET,
+                            attachment: 0,
+                        });
+                    }
                     other => {
                         let mut mips = None;
                         let (view_id, view) = match other {

@@ -181,7 +181,9 @@ impl RecordedFrameGraph {
             return Err(FrameGraphError::EmptyLabel);
         }
         match desc.target {
-            None | Some(FrameTarget::Mod(_)) => {}
+            // The world's own colour, drawn over once the world is done (`AfterLevel`); the pass
+            // reads what was there through the scene copy (`sunrise:scene_color`).
+            None | Some(FrameTarget::Mod(_)) | Some(FrameTarget::MainColor) => {}
             Some(FrameTarget::Transient(id)) => {
                 if self.transient_desc(id).is_none() {
                     return Err(FrameGraphError::UnknownTransientTarget(id));
@@ -605,6 +607,35 @@ struct PooledDepthAttachment {
     has_stencil: bool,
 }
 
+/// The transient handle a draw binds for the scene copy: `TextureSource::DynamicTexture` of
+/// `sunrise:scene_color` in a pass that draws over the world's colour ([`FrameTarget::MainColor`]).
+pub const SCENE_COLOR_TARGET: TransientTargetId = TransientTargetId::from_raw(u32::MAX);
+
+/// Whether `id` names the scene copy (`sunrise:scene_color`).
+pub fn is_scene_color(namespace: &str, path: &str) -> bool {
+    namespace == "sunrise" && path == "scene_color"
+}
+
+/// The world's colour target a [`FrameTarget::MainColor`] pass draws into, set by the frame for
+/// the slots that run after the world pass closed.
+#[derive(Clone)]
+pub struct MainColorFrame {
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    /// The format of `view` (a view may drop the texture's sRGB suffix).
+    pub format: wgpu::TextureFormat,
+}
+
+/// The copy of the world's colour a [`FrameTarget::MainColor`] pass samples.
+struct SceneCopy {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    view_id: u64,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+    view_format: wgpu::TextureFormat,
+}
+
 /// One GPU-backed transient target managed by [`TransientTargetPool`].
 pub struct PooledTransientTarget {
     desc: RenderTargetDescriptor,
@@ -644,6 +675,7 @@ impl PooledTransientTarget {
 pub struct TransientTargetPool {
     idle: Vec<PooledTransientTarget>,
     next_view_id: u64,
+    scene: Option<SceneCopy>,
 }
 
 impl Default for TransientTargetPool {
@@ -651,11 +683,75 @@ impl Default for TransientTargetPool {
         Self {
             idle: Vec::new(),
             next_view_id: FIRST_TRANSIENT_VIEW_ID,
+            scene: None,
         }
     }
 }
 
 impl TransientTargetPool {
+    /// Copy the world's colour into the scene copy (made or remade to its size and format) and
+    /// return the copy's sampled view; `None` when the colour target can't be copied from.
+    fn copy_scene(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        main: &MainColorFrame,
+    ) -> Option<(u64, wgpu::TextureView)> {
+        let texture = &main.texture;
+        if !texture.usage().contains(wgpu::TextureUsages::COPY_SRC) || texture.mip_level_count() != 1 {
+            return None;
+        }
+        let ext = texture.size();
+        let size = [ext.width, ext.height];
+        let format = texture.format();
+        let fits = self
+            .scene
+            .as_ref()
+            .is_some_and(|s| s.size == size && s.format == format && s.view_format == main.format);
+        if !fits {
+            let view_formats: Vec<wgpu::TextureFormat> =
+                if main.format != format { vec![main.format] } else { Vec::new() };
+            let copy = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Mod scene colour copy"),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &view_formats,
+            });
+            let view = copy.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(main.format),
+                ..Default::default()
+            });
+            let view_id = self.alloc_view_id();
+            self.scene = Some(SceneCopy {
+                texture: copy,
+                view,
+                view_id,
+                size,
+                format,
+                view_format: main.format,
+            });
+        }
+        let scene = self.scene.as_ref()?;
+        encoder.copy_texture_to_texture(
+            texture.as_image_copy(),
+            scene.texture.as_image_copy(),
+            wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+        );
+        Some((scene.view_id, scene.view.clone()))
+    }
+
     fn alloc_view_id(&mut self) -> u64 {
         let id = self.next_view_id;
         self.next_view_id = self
@@ -760,6 +856,7 @@ impl TransientTargetPool {
     /// Drop all pooled transient targets (world close, resource reload).
     pub fn clear(&mut self) {
         self.idle.clear();
+        self.scene = None;
     }
 }
 
@@ -773,6 +870,9 @@ pub struct FrameGraphRunner {
     dispatch_scratch: Vec<super::mod_compute::RecordedDispatch>,
     /// Each planned dispatch with its index among the node's recorded dispatches.
     dispatch_plan: Vec<(usize, DispatchPick)>,
+    /// The world's colour for [`FrameTarget::MainColor`] passes, while a slot after the world
+    /// pass runs.
+    main_color: Option<MainColorFrame>,
 }
 
 /// Where a compute node's dispatch to record comes from.
@@ -806,6 +906,7 @@ impl FrameGraphRunner {
                     active_transients: HashMap::new(),
                     dispatch_scratch: Vec::new(),
                     dispatch_plan: Vec::new(),
+                    main_color: None,
                 })
             }
             Err(FrameGraphError::Cycle { passes }) => {
@@ -822,6 +923,12 @@ impl FrameGraphRunner {
                 None
             }
         }
+    }
+
+    /// The world's colour target the next slots' [`FrameTarget::MainColor`] passes draw into
+    /// (`None`: those passes are skipped).
+    pub fn set_main_color(&mut self, main: Option<MainColorFrame>) {
+        self.main_color = main;
     }
 
     /// Whether any kept pass is scheduled to run at `slot`.
@@ -903,12 +1010,36 @@ impl FrameGraphRunner {
                 Some(FrameTarget::Transient(id)) => {
                     self.active_transients.get(&id).map(|t| t.as_resolved())
                 }
+                Some(FrameTarget::MainColor) => self.main_color.as_ref().map(|m| {
+                    let ext = m.texture.size();
+                    ResolvedOffscreenTarget {
+                        handle: mod_api::__private::built::render_target_ref(1, 0),
+                        size: [ext.width, ext.height],
+                        color_views: vec![m.view.clone()],
+                        color_formats: vec![m.format],
+                        depth_view: None,
+                        depth_format: None,
+                        has_stencil: false,
+                    }
+                }),
+                _ => None,
+            };
+            // A pass over the world's colour samples a copy of it taken right before the pass.
+            let binds_scene = pass.draws.iter().any(|d| {
+                d.bindings.as_ref().is_some_and(|b| {
+                    b.entries.iter().any(|e| {
+                        matches!(e, ResolvedSet1Entry::TransientColor { target, .. } if *target == SCENE_COLOR_TARGET)
+                    })
+                })
+            });
+            let scene = match (&self.main_color, binds_scene, resolved_target.is_some()) {
+                (Some(main), true, true) => transient_pool.copy_scene(device, encoder, main),
                 _ => None,
             };
 
             if let Some(target) = resolved_target {
                 let resolved_draws =
-                    resolve_pass_transient_bindings(&pass.draws, &self.active_transients);
+                    resolve_pass_transient_bindings(&pass.draws, &self.active_transients, scene);
                 let mut offscreen = OffscreenPass::new(target.handle);
                 offscreen.clear_color = pass.clear_color.clone();
                 offscreen.clear_depth = pass.clear_depth;
@@ -953,6 +1084,7 @@ impl FrameGraphRunner {
 fn resolve_pass_transient_bindings(
     draws: &[PipelineDraw],
     active_transients: &HashMap<TransientTargetId, PooledTransientTarget>,
+    scene: Option<(u64, wgpu::TextureView)>,
 ) -> Vec<PipelineDraw> {
     let mut out = Vec::with_capacity(draws.len());
     for draw in draws {
@@ -962,9 +1094,14 @@ fn resolve_pass_transient_bindings(
             for entry in &mut bindings.entries {
                 match *entry {
                     ResolvedSet1Entry::TransientColor { target, attachment } => {
-                        if let Some((view_id, view)) = active_transients
-                            .get(&target)
-                            .and_then(|t| t.color_view(attachment))
+                        let found = if target == SCENE_COLOR_TARGET {
+                            scene.clone()
+                        } else {
+                            active_transients
+                                .get(&target)
+                                .and_then(|t| t.color_view(attachment))
+                        };
+                        if let Some((view_id, view)) = found
                         {
                             *entry = ResolvedSet1Entry::Texture {
                                 view_id,
@@ -1226,11 +1363,13 @@ mod tests {
             Err(FrameGraphError::SelfDependency)
         );
 
-        let builtin_write = FramePassDescriptor::new("write_main", FrameTarget::MainColor);
+        let builtin_write = FramePassDescriptor::new("write_depth", FrameTarget::MainDepth);
         assert_eq!(
             graph.validate_new_pass(&builtin_write, false),
-            Err(FrameGraphError::UnsupportedTarget(FrameTarget::MainColor))
+            Err(FrameGraphError::UnsupportedTarget(FrameTarget::MainDepth))
         );
+        let main_write = FramePassDescriptor::new("write_main", FrameTarget::MainColor);
+        assert_eq!(graph.validate_new_pass(&main_write, false), Ok(()));
     }
 
     /// The first texel of mip `level` of `texture`, read back after `enc`'s commands.

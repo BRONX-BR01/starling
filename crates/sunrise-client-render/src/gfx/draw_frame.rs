@@ -4568,6 +4568,19 @@ impl Renderer {
             if live_hooks && let Some(hooks) = hooks.as_deref_mut() {
                 hooks.on_after_level(&self.visible_renderable_sections, oit_on);
             }
+            // A mod pass may draw over the world's colour here (`FrameTarget::MainColor`),
+            // sampling a copy of it: the world pass is closed.
+            if let Some(runner) = frame_graph.as_mut() {
+                runner.set_main_color(Some(mod_frame_graph::MainColorFrame {
+                    texture: world_view.texture().clone(),
+                    view: world_view.clone(),
+                    format: if scaled.is_some() {
+                        world_view.texture().format()
+                    } else {
+                        self.output.frame.format
+                    },
+                }));
+            }
             post::execute_pack_fg_slot(
                 &mut frame_graph,
                 mod_frame_graph::FrameGraphSlot::AfterStage(mod_api::RenderLevelStage::AfterLevel),
@@ -4578,6 +4591,9 @@ impl Renderer {
                 &self.mod_gpu.render_targets,
                 &self.transient_targets,
             );
+            if let Some(runner) = frame_graph.as_mut() {
+                runner.set_main_color(None);
+            }
         }
         let lifts_world = output::lifts_world(
             frame.title,
