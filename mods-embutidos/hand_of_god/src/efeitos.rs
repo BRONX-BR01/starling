@@ -1007,7 +1007,7 @@ fn mat_inv(m: &[f64; 16]) -> Option<[f64; 16]> {
 /// Põe no quadro a passada que redesenha a cor do mundo entortada (só com o motor que deixa um
 /// mod desenhar por cima da cor do mundo lendo uma cópia dela). Sem ela, a onda e o anel saem
 /// como malha no mundo.
-pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Lente], diretas: &[([f64; 3], f32, f32)]) {
+pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Lente], diretas: &[([f64; 3], f32, f32, [f32; 4])]) {
     use std::sync::atomic::Ordering;
     let cam = event.view.camera_position();
     let cm = event.view.camera;
@@ -1015,7 +1015,7 @@ pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Len
     let mut lente: Option<([f32; 4], [f32; 4])> =
         escolher_lente(cm, cam, corpos).map(|(f, r_tela, [nx, ny], l)| ([nx * 0.5 + 0.5, ny * 0.5 + 0.5, r_tela, f], l.cor));
     // `TelecineseCliente.aplicarLente`: o mob preso e os estouros, quando mais fortes.
-    for (pos, raio, f) in diretas {
+    for (pos, raio, f, cor) in diretas {
         let rel = sub(*pos, cam);
         let v = mat_vec(&cm.view, [rel[0] as f32, rel[1] as f32, rel[2] as f32, 1.0]);
         let c = mat_vec(&cm.projection, v);
@@ -1032,12 +1032,13 @@ pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Len
             continue;
         }
         if *f > lente.map_or(0.0, |l| l.0[3]) {
-            lente = Some(([nx * 0.5 + 0.5, ny * 0.5 + 0.5, r_tela, *f], [1.0, 0.13, 0.42, 0.85]));
+            lente = Some(([nx * 0.5 + 0.5, ny * 0.5 + 0.5, r_tela, *f], *cor));
         }
     }
     let pipe = efeitos().pipes.tela;
     let lenta = crate::lenta::forca_tela();
-    let (Some(pipe), true) = (pipe, onda.is_some() || lente.is_some() || lenta > 0.01) else {
+    let clarao = crate::sombra_cli::clarao_tela(cam);
+    let (Some(pipe), true) = (pipe, onda.is_some() || lente.is_some() || lenta > 0.01 || clarao > 0.001) else {
         TELA_OK.store(false, Ordering::Relaxed);
         return;
     };
@@ -1059,7 +1060,7 @@ pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Len
         }
         None => u.extend_from_slice(&[0.0; 8]),
     }
-    u.extend_from_slice(&[tempo() as f32, lenta, 0.0, 0.0]);
+    u.extend_from_slice(&[tempo() as f32, lenta, clarao, 0.0]);
     u.extend(inv.iter().map(|v| *v as f32));
     let bytes: Vec<u8> = u.iter().flat_map(|v| v.to_le_bytes()).collect();
     // O triângulo que cobre a tela (posição, uv, cor: o formato `position_tex_color`).

@@ -169,5 +169,7 @@ void main() {
         vec2 d = (texCoord - 0.5) * vec2(tela.x / tela.y, 1.0);
         cor *= 1.0 - 0.45 * lenta * smoothstep(0.35, 0.85, length(d));
     }
+    // O clarão branco do Void (`QuadrosTela.claraoCurto`).
+    cor = mix(cor, vec3(1.0), clamp(Info.z, 0.0, 1.0));
     fragColor = vec4(cor, 1.0);
 }

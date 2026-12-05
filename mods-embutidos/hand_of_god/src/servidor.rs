@@ -1320,6 +1320,19 @@ pub fn comandos(event: &mut mod_api::RegisterCommandsEvent<'_>) {
                 })
                 .into(),
         );
+        // `/hog limpar_sombras`: tira todas as sombras do Void.
+        event.commands.push(
+            Command::op(&format!("{raiz} limpar_sombras"), 2)
+                .executes(|host, _source, _command| {
+                    let n = crate::sombra::limpar(host);
+                    let _ = host.commands().feedback(
+                        Text::translate("comando.hand_of_god.limpar_sombras_todas", vec![Text::literal(n.to_string())]),
+                        true,
+                    );
+                    Ok(1)
+                })
+                .into(),
+        );
         event.commands.push(
             Command::op(&format!("{raiz} teste_desbloqueios limpar"), 2)
                 .executes(|host, _source, command| {

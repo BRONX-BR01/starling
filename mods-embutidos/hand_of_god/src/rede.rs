@@ -195,6 +195,55 @@ pub struct LentaEstado {
     pub fracao: f32,
 }
 
+/// `Rede.SombraPedido`: 0 o mob na mira, 1 o cone; `sol` é o sol que o cliente desenhou.
+#[derive(Wire, Clone, Debug)]
+pub struct SombraPedido {
+    pub acao: u8,
+    pub alvo: i32,
+    pub sol: [f32; 3],
+}
+
+/// `Rede.SombraGesto`: o braço do jogador aponta os alvos, um a cada `passo` ticks.
+#[derive(Wire, Clone, Debug)]
+pub struct SombraGesto {
+    pub jogador: i32,
+    pub alvos: Vec<i32>,
+    pub passo: i32,
+    pub atraso: i32,
+}
+
+/// `Rede.SombraClarao`: o mob some num clarão e a sombra vai para `dir`.
+#[derive(Wire, Clone, Debug)]
+pub struct SombraClarao {
+    pub entidade: i32,
+    pub sombra: i64,
+    pub modo: u8,
+    pub centro: [f64; 3],
+    pub dir: [f64; 3],
+    pub jogador: i32,
+    pub indice: i32,
+    pub total: i32,
+}
+
+/// `Rede.SombraEnvio`: a sombra montada pelo cliente.
+#[derive(Wire, Clone, Debug)]
+pub struct SombraEnvio {
+    pub dados: Vec<u8>,
+}
+
+/// `Rede.SombraDadosPk`: uma sombra guardada (`fim` < 0: permanente).
+#[derive(Wire, Clone, Debug)]
+pub struct SombraDadosPk {
+    pub dados: Vec<u8>,
+    pub fim: i64,
+}
+
+/// `Rede.SombraRemover`.
+#[derive(Wire, Clone, Debug)]
+pub struct SombraRemover {
+    pub ids: Vec<i64>,
+}
+
 pub struct Canais {
     pub gesto_inicio: ToServer<GestoInicio>,
     pub gesto_fim: ToServer<GestoFim>,
@@ -217,6 +266,12 @@ pub struct Canais {
     pub laser_corte: ToClient<LaserCorte>,
     pub lenta_pedido: ToServer<LentaPedido>,
     pub lenta_estado: ToClient<LentaEstado>,
+    pub sombra_pedido: ToServer<SombraPedido>,
+    pub sombra_gesto: ToClient<SombraGesto>,
+    pub sombra_clarao: ToClient<SombraClarao>,
+    pub sombra_envio: ToServer<SombraEnvio>,
+    pub sombra_dados: ToClient<SombraDadosPk>,
+    pub sombra_remover: ToClient<SombraRemover>,
 }
 
 static CANAIS: OnceLock<Canais> = OnceLock::new();
@@ -301,6 +356,24 @@ pub fn registrar(r: &mut dyn Registrar) {
     let lenta_estado = v.droppable().play_to_client_typed::<LentaEstado>(id("lenta_estado"), |m, cx| {
         cliente(cx, |_| crate::lenta::estado_pacote(m))
     });
+    let sombra_pedido = v.play_to_server_typed::<SombraPedido>(id("sombra_pedido"), |m, cx| {
+        servidor(cx, |host, p| crate::sombra::pedido(host, p, m.acao, m.alvo, m.sol))
+    });
+    let sombra_gesto = v.play_to_client_typed::<SombraGesto>(id("sombra_gesto"), |m, cx| {
+        cliente(cx, |_| crate::sombra_cli::gesto(m))
+    });
+    let sombra_clarao = v.play_to_client_typed::<SombraClarao>(id("sombra_clarao"), |m, cx| {
+        cliente(cx, |host| crate::sombra_cli::clarao(host, m))
+    });
+    let sombra_envio = v.play_to_server_typed::<SombraEnvio>(id("sombra_envio"), |m, cx| {
+        servidor(cx, |host, p| crate::sombra::recebida(host, p, m.dados))
+    });
+    let sombra_dados = v.play_to_client_typed::<SombraDadosPk>(id("sombra_dados"), |m, cx| {
+        cliente(cx, |host| crate::sombra_cli::dados(host, m))
+    });
+    let sombra_remover = v.play_to_client_typed::<SombraRemover>(id("sombra_remover"), |m, cx| {
+        cliente(cx, |host| crate::sombra_cli::remover(host, m))
+    });
     let _ = CANAIS.set(Canais {
         gesto_inicio,
         gesto_fim,
@@ -323,6 +396,12 @@ pub fn registrar(r: &mut dyn Registrar) {
         laser_corte,
         lenta_pedido,
         lenta_estado,
+        sombra_pedido,
+        sombra_gesto,
+        sombra_clarao,
+        sombra_envio,
+        sombra_dados,
+        sombra_remover,
     });
 }
 

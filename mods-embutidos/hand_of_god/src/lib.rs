@@ -40,6 +40,9 @@ mod pedacos;
 mod progressao;
 mod rede;
 mod servidor;
+mod sombra;
+mod sombra_cli;
+mod sombra_dados;
 mod telecinese;
 mod tk;
 mod tkv;
@@ -84,6 +87,7 @@ impl Hooks for Mod {
         efeitos::registrar_pipelines(event);
         po::registrar_pipelines(event);
         tkv::registrar_pipelines(event);
+        sombra_cli::registrar_pipelines(event);
     }
 
     fn client_setup(&self, context: &mut dyn ClientSetupContext, _event: &mut ClientSetupEvent) {
@@ -93,6 +97,7 @@ impl Hooks for Mod {
         efeitos::definir_pipelines(|i| assets.render_pipeline(i).ok());
         po::definir_pipelines(|i| assets.render_pipeline(i).ok());
         tkv::definir_pipelines(|i| assets.render_pipeline(i).ok());
+        sombra_cli::definir_pipelines(|i| assets.render_pipeline(i).ok());
     }
 
     fn client_resources_reloaded(
@@ -105,6 +110,7 @@ impl Hooks for Mod {
         efeitos::definir_pipelines(|i| assets.render_pipeline(i).ok());
         po::definir_pipelines(|i| assets.render_pipeline(i).ok());
         tkv::definir_pipelines(|i| assets.render_pipeline(i).ok());
+        sombra_cli::definir_pipelines(|i| assets.render_pipeline(i).ok());
     }
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
@@ -113,6 +119,7 @@ impl Hooks for Mod {
             tk::limpar();
             laser_cli::limpar(host);
             lenta::limpar();
+            sombra_cli::limpar(host);
             po::limpar();
             painel::sair_do_mundo();
             return;
@@ -127,7 +134,9 @@ impl Hooks for Mod {
 
     fn frame_graph_setup(&self, _host: &dyn ClientHost, event: &mut mod_api::FrameGraphSetupEvent<'_>) {
         let lentes = visual::lentes(event.view.camera.partial_tick);
-        efeitos::passada_tela(event, &lentes, &tk::lentes());
+        let mut diretas: Vec<_> = tk::lentes().into_iter().map(|(p, r, f)| (p, r, f, [1.0, 0.13, 0.42, 0.85])).collect();
+        diretas.extend(sombra_cli::lentes());
+        efeitos::passada_tela(event, &lentes, &diretas);
     }
 
     fn submit_custom_geometry(&self, host: &dyn ClientHost, event: &mut SubmitCustomGeometryEvent<'_>) {
@@ -137,6 +146,7 @@ impl Hooks for Mod {
         tkv::desenhar(host, event.view, &mut *event.draw);
         pedacos::desenhar(event.view, &mut *event.draw);
         laser_cli::desenhar(host, event.view, &mut *event.draw);
+        sombra_cli::desenhar(event.view, &mut *event.draw);
     }
 
     fn visuals(&self, _host: &dyn ClientHost, event: &mut VisualsEvent<'_>) {
@@ -194,6 +204,7 @@ impl Hooks for Mod {
             materia::tick(host);
             laser::tick(host);
             lenta::tick(host);
+            sombra::tick(host);
         }
     }
 
@@ -201,6 +212,7 @@ impl Hooks for Mod {
         if let Some(p) = host.player(event.player) {
             servidor::ao_entrar(host, p);
             progressao::sincronizar(host, p);
+            sombra::ao_entrar(host, p);
         }
     }
 
@@ -226,6 +238,7 @@ impl Hooks for Mod {
         if let Some(p) = host.player(event.player) {
             servidor::ao_entrar(host, p);
             progressao::sincronizar(host, p);
+            sombra::ao_entrar(host, p);
         }
     }
 
@@ -235,6 +248,7 @@ impl Hooks for Mod {
         materia::parar();
         laser::parar();
         lenta::parar();
+        sombra::parar();
     }
 
     // O painel de habilidades é uma tela do próprio mod.

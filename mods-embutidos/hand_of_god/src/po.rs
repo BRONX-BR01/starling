@@ -29,11 +29,36 @@ const VOZES: usize = 8;
 const ALCANCE: f64 = 64.0;
 /// `Poeira.DESINTEGRACAO`.
 const COR_PO: [f32; 3] = [0.6, 0.57, 0.52];
-const BRILHO: f32 = 0.6;
-const VENTO_Y: f32 = 0.0;
-const SUBIDA: f32 = 0.5;
-const GRAVIDADE: f32 = 0.32;
-const EMPURRAO: f32 = 0.35;
+
+/// `Poeira.Estilo`: o jeito do pó (a Matéria, ou a fumaça da silhueta do Void).
+#[derive(Clone, Copy)]
+pub struct Estilo {
+    pub cor_po: [f32; 3],
+    pub brilho: f32,
+    pub crescer: f32,
+    pub vento_y: f32,
+    pub vida_min: f32,
+    pub vida_max: f32,
+    pub subida: f32,
+    pub gravidade: f32,
+    pub empurrao: f32,
+    /// O corpo vira uma silhueta preta antes de se soltar.
+    pub preto: bool,
+}
+
+/// `Poeira.DESINTEGRACAO`.
+const DESINTEGRACAO: Estilo = Estilo {
+    cor_po: COR_PO,
+    brilho: 0.6,
+    crescer: 0.0,
+    vento_y: 0.0,
+    vida_min: -1.0,
+    vida_max: -1.0,
+    subida: 0.5,
+    gravidade: 0.32,
+    empurrao: 0.35,
+    preto: false,
+};
 const DT: f32 = 0.05;
 const ARRASTO: f32 = 1.4;
 
@@ -49,6 +74,7 @@ struct Pose {
 }
 
 struct Poeira {
+    estilo: Estilo,
     origem: [f64; 3],
     textura: Option<Identifier>,
     n: usize,
@@ -447,7 +473,7 @@ fn ruido(x: f32, y: f32, z: f32, sal: i32) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn criar(quads: &[Quad], origem: [f64; 3], textura: Option<Identifier>, orcamento: usize, m: &Desintegrar) -> Option<Poeira> {
+fn criar(quads: &[Quad], origem: [f64; 3], textura: Option<Identifier>, orcamento: usize, m: &Desintegrar, estilo: Estilo) -> Option<Poeira> {
     let mut tam = TAMANHO_FRAGMENTO;
     let mut fr = None;
     for _ in 0..8 {
@@ -494,7 +520,7 @@ fn criar(quads: &[Quad], origem: [f64; 3], textura: Option<Identifier>, orcament
         uvc[i] = [(u[0] + u[2] + u[4] + u[6]) * 0.25, (u[1] + u[3] + u[5] + u[7]) * 0.25];
     }
     let chao = 0.02f32.min(min_y);
-    let vento = [m.vento_x, VENTO_Y, m.vento_z];
+    let vento = [m.vento_x, estilo.vento_y, m.vento_z];
     let mut r = m.semente | 1;
     let (mut mn, mut mx) = (f32::MAX, f32::MIN);
     for i in 0..n {
@@ -503,7 +529,10 @@ fn criar(quads: &[Quad], origem: [f64; 3], textura: Option<Identifier>, orcament
         mx = mx.max(p);
     }
     let faixa = (mx - mn).max(0.05);
-    let (v_min, v_max) = (VIDA_MIN.min(VIDA_MAX), VIDA_MIN.max(VIDA_MAX));
+    let (v_min, v_max) = (
+        if estilo.vida_min > 0.0 { estilo.vida_min } else { VIDA_MIN.min(VIDA_MAX) },
+        if estilo.vida_max > 0.0 { estilo.vida_max } else { VIDA_MIN.max(VIDA_MAX) },
+    );
     let sal = (r >> 32) as i32;
     let mut t_solta = vec![0.0; n];
     let mut vida = vec![0.0; n];
@@ -526,6 +555,7 @@ fn criar(quads: &[Quad], origem: [f64; 3], textura: Option<Identifier>, orcament
     let fim = ultimo + 0.05;
     let p: Vec<[f32; 3]> = (0..n).map(|i| [cx[i], cy[i], cz[i]]).collect();
     Some(Poeira {
+        estilo,
         origem,
         textura,
         n,
@@ -547,7 +577,7 @@ fn criar(quads: &[Quad], origem: [f64; 3], textura: Option<Identifier>, orcament
         passos: 0,
         max_passos: (fim / DT).ceil() as usize + 2,
         chao,
-        vento: [m.vento_x * m.vento_forca, VENTO_Y * m.vento_forca, m.vento_z * m.vento_forca],
+        vento: [m.vento_x * m.vento_forca, estilo.vento_y * m.vento_forca, m.vento_z * m.vento_forca],
         fim,
         rnd: r,
         meia_altura: 0.3f32.max((max_y - 0.0f32.min(min_y)) * 0.5),
@@ -585,11 +615,12 @@ impl Poeira {
                     continue;
                 }
                 self.solto[i] = true;
-                let em = EMPURRAO;
+                let em = self.estilo.empurrao;
+                let ev = if self.estilo.preto { 1.0 - em } else { 0.0 };
                 self.v[i] = [
-                    self.nrm[i * 3] * em + (rnd(&mut self.rnd) - 0.5) * 0.3,
-                    self.nrm[i * 3 + 1] * em + 0.15 + (rnd(&mut self.rnd) - 0.5) * 0.3,
-                    self.nrm[i * 3 + 2] * em + (rnd(&mut self.rnd) - 0.5) * 0.3,
+                    self.nrm[i * 3] * em + (rnd(&mut self.rnd) - 0.5) * 0.3 + w[0] * ev,
+                    self.nrm[i * 3 + 1] * em + 0.15 + (rnd(&mut self.rnd) - 0.5) * 0.3 + w[1] * ev,
+                    self.nrm[i * 3 + 2] * em + (rnd(&mut self.rnd) - 0.5) * 0.3 + w[2] * ev,
                 ];
             }
             if t1 - self.t_solta[i] > self.vida[i] {
@@ -598,7 +629,7 @@ impl Poeira {
             let [x, y, z] = self.p[i];
             let mut a = [
                 ARRASTO * (w[0] - self.v[i][0]),
-                ARRASTO * (w[1] - self.v[i][1]) + SUBIDA - GRAVIDADE,
+                ARRASTO * (w[1] - self.v[i][1]) + self.estilo.subida - self.estilo.gravidade,
                 ARRASTO * (w[2] - self.v[i][2]),
             ];
             if tb > 0.0 {
@@ -767,7 +798,7 @@ pub fn desintegrar(host: &mut dyn ClientHost, m: Desintegrar) {
         return;
     }
     let orcamento = FRAGMENTOS_MOB.min(60usize.max(FRAGMENTOS_TOTAL / m.grupo.max(1) as usize));
-    let Some(po) = criar(&quads, pose.pos, textura_de(&pose.camada), orcamento, &m) else { return };
+    let Some(po) = criar(&quads, pose.pos, textura_de(&pose.camada), orcamento, &m, DESINTEGRACAO) else { return };
     let centro = add(po.origem, [0.0, po.meia_altura as f64, 0.0]);
     estado().ativas.push(po);
     // `somPoeira`: até `VOZES` ao mesmo tempo; o mais longe cede o lugar.
@@ -796,6 +827,47 @@ pub fn desintegrar(host: &mut dyn ClientHost, m: Desintegrar) {
     if let Some(r) = host.play_local_sound(&s, 0) {
         estado().sons.push((r, centro, Instant::now()));
     }
+}
+
+/// `SombraCliente.criarFumaca`: a silhueta preta do mob apagado pelo Void, que vira fumaça
+/// cinza indo para `dir` (e um pouco para cima).
+pub fn fumaca(host: &dyn ClientHost, id: u32, dir: [f64; 3], semente: u64) -> bool {
+    estado().escondidas.insert(id as i32, Instant::now());
+    let Some(pose) = estado().poses.remove(&id) else { return false };
+    let quads = capturar(host, &pose);
+    if quads.is_empty() {
+        return false;
+    }
+    let d = norm([dir[0], dir[1] + 1.1, dir[2]]);
+    let estilo = Estilo {
+        cor_po: [0.36, 0.35, 0.34],
+        brilho: 0.0,
+        crescer: 1.8,
+        vento_y: d[1] as f32,
+        vida_min: 1.3,
+        vida_max: 2.6,
+        subida: 0.1,
+        gravidade: 0.04,
+        empurrao: 0.12,
+        preto: true,
+    };
+    let m = Desintegrar {
+        entidade: id as i32,
+        semente,
+        vento_x: d[0] as f32,
+        vento_z: d[2] as f32,
+        vento_forca: 1.8,
+        duracao_frente: 0.28,
+        grupo: 1,
+    };
+    let Some(po) = criar(&quads, pose.pos, textura_de(&pose.camada), 900, &m, estilo) else { return false };
+    estado().ativas.push(po);
+    true
+}
+
+/// Esconde o mob `id` por uns segundos (ele sumiu num efeito).
+pub fn esconder(id: i32) {
+    estado().escondidas.insert(id, Instant::now());
 }
 
 /// `DesintegracaoCliente.escondida`: o mob capturado não se desenha mais.
@@ -855,26 +927,32 @@ pub fn desenhar(view: &mod_api::WorldRenderView<'_>, draw: &mut dyn mod_api::Wor
             if age > p.vida[i] {
                 continue;
             }
+            let est = &p.estilo;
             let (x, y, z, escala, cinza, alfa, mut brilho, ang) = if age <= 0.0 {
-                let b = if -age < 0.3 { 1.0 - (-age) / 0.3 } else { 0.0 };
+                let b = if est.brilho > 0.0 && -age < 0.3 { 1.0 - (-age) / 0.3 } else { 0.0 };
                 (p.cx[i], p.cy[i], p.cz[i], 1.0, 0.0, 1.0, b, 0.0)
             } else {
                 let a = p.antes[i];
                 let b = p.p[i];
                 let s = age / p.vida[i];
+                let (escala, cinza, alfa) = if est.crescer > 0.0 {
+                    (1.0 + est.crescer * (1.0 - (1.0 - s) * (1.0 - s)), suave(0.0, 0.75, s), (1.0 - suave(0.35, 1.0, s)) * 0.9)
+                } else {
+                    (1.0 - suave(0.25, 1.0, s), suave(0.05, 0.6, s), 1.0 - suave(0.72, 1.0, s))
+                };
                 (
                     lerp(f, a[0], b[0]),
                     lerp(f, a[1], b[1]),
                     lerp(f, a[2], b[2]),
-                    1.0 - suave(0.25, 1.0, s),
-                    suave(0.05, 0.6, s),
-                    1.0 - suave(0.72, 1.0, s),
-                    if age < 0.35 { 1.0 - age / 0.35 } else { 0.0 },
+                    escala,
+                    cinza,
+                    alfa,
+                    if est.brilho > 0.0 && age < 0.35 { 1.0 - age / 0.35 } else { 0.0 },
                     p.giro[i] * age,
                 )
             };
             brilho *= brilho;
-            let gb = BRILHO * brilho;
+            let gb = est.brilho * brilho;
             let (ex, ey, ez) = (p.eixo[i * 3], p.eixo[i * 3 + 1], p.eixo[i * 3 + 2]);
             let r: [f32; 9] = if ang != 0.0 {
                 let (si, co) = ang.sin_cos();
@@ -907,8 +985,8 @@ pub fn desenhar(view: &mod_api::WorldRenderView<'_>, draw: &mut dyn mod_api::Wor
                 }
                 out.extend_from_slice(&uv[0].to_le_bytes());
                 out.extend_from_slice(&uv[1].to_le_bytes());
-                out.extend_from_slice(&[byte(COR_PO[0]), byte(COR_PO[1]), byte(COR_PO[2]), byte(alfa)]);
-                out.extend_from_slice(&[byte(cinza), byte(gb), byte(luz), 255]);
+                out.extend_from_slice(&[byte(est.cor_po[0]), byte(est.cor_po[1]), byte(est.cor_po[2]), byte(alfa)]);
+                out.extend_from_slice(&[byte(cinza), byte(gb), byte(luz), if est.preto { 0 } else { 255 }]);
             }
         }
         let tex = p.textura.clone();

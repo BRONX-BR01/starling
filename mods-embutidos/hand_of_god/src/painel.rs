@@ -422,6 +422,7 @@ fn linhas_teclas(host: &dyn ClientHost, p: Poder) -> Vec<String> {
         Poder::Materia => "U/V",
         Poder::VisaoTermica => "U/B",
         Poder::Supervelocidade => "U/X",
+        Poder::Void => "U/N",
         Poder::Nenhum => return Vec::new(),
         _ => "?",
     };

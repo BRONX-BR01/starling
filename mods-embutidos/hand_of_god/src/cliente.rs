@@ -21,6 +21,7 @@ struct Teclas {
     materia: Option<ModKeyMappingRef>,
     laser: Option<ModKeyMappingRef>,
     lenta: Option<ModKeyMappingRef>,
+    sombra: Option<ModKeyMappingRef>,
     agachar: Option<VanillaKeyMappingRef>,
 }
 
@@ -75,6 +76,11 @@ pub fn registrar_teclas(r: &mut dyn Registrar) {
             .category("key.categories.hand_of_god"),
     );
     r.register_key_mapping(
+        KeyRegistration::new("sombra", "key.keyboard.n")
+            .label("key.hand_of_god.sombra")
+            .category("key.categories.hand_of_god"),
+    );
+    r.register_key_mapping(
         KeyRegistration::new("camera_lenta", "key.keyboard.x")
             .label("key.hand_of_god.camera_lenta")
             .category("key.categories.hand_of_god"),
@@ -94,6 +100,7 @@ pub fn resolver_teclas(host: &mut dyn ClientSetupContext) {
     c.teclas.materia = host.mod_key_mapping(MOD_ID, "materia").ok();
     c.teclas.laser = host.mod_key_mapping(MOD_ID, "visao_termica").ok();
     c.teclas.lenta = host.mod_key_mapping(MOD_ID, "camera_lenta").ok();
+    c.teclas.sombra = host.mod_key_mapping(MOD_ID, "sombra").ok();
     c.teclas.agachar = host.vanilla_key_mapping("key.sneak").ok();
 }
 
@@ -283,7 +290,8 @@ pub fn tick(host: &mut dyn ClientHost) {
     crate::lenta::tick_cliente(host, x);
     // `DesintegracaoCliente.aoTick`: a tecla V da Matéria (com Shift, em área).
     let materia = crate::painel::escolhido(host, Poder::Materia);
-    crate::po::definir_gravando(materia || crate::tk::tem_presas() || crate::laser_cli::ativo());
+    let void = crate::painel::escolhido(host, Poder::Void);
+    crate::po::definir_gravando(materia || void || crate::tk::tem_presas() || crate::laser_cli::ativo());
     let (t_v, t_shift) = {
         let c = cliente();
         (c.teclas.materia, c.teclas.agachar)
@@ -292,6 +300,10 @@ pub fn tick(host: &mut dyn ClientHost) {
     let shift = t_shift.is_some_and(|k| k.is_down(host).unwrap_or(false));
     let livre = mao_vazia(host) && !visual::ceu_ocupado() && !cliente().ativo && !crate::tk::ocupado();
     crate::po::tick(host, v, shift, livre);
+    // `SombraCliente.aoTick`: a tecla N do Void (com Shift, o cone).
+    let t_n = cliente().teclas.sombra;
+    let n = void && livre_tela && (um || t_n.is_some_and(|k| k.is_down(host).unwrap_or(false)));
+    crate::sombra_cli::tick(host, n, shift, livre);
     let botao = crate::painel::escolhido(host, Poder::Celeste)
         && host.mod_screen().is_none()
         && !crate::tk::ocupado()
@@ -392,7 +404,8 @@ pub fn braco(host: &dyn ClientHost, event: &mut mod_api::HumanoidSetupAnimEvent<
         event.parts.set_rotation(HumanoidPart::RightArm, novo);
         return;
     }
-    let k = visual::extensao_braco(event.entity_id as i32, eu, ativo);
+    let k_sombra = crate::sombra_cli::extensao(event.entity_id as i32);
+    let k = visual::extensao_braco(event.entity_id as i32, eu, ativo).max(k_sombra);
     if k <= 0.0 {
         // `DesintegracaoCliente.pose`: o braço sobe na frente do rosto e estala.
         if let Some((l, tr)) = crate::po::pose(event.entity_id as i32)
@@ -409,7 +422,10 @@ pub fn braco(host: &dyn ClientHost, event: &mut mod_api::HumanoidSetupAnimEvent<
     }
     let Some([_, braco]) = event.parts.get(HumanoidPart::RightArm) else { return };
     // `BracoCliente.anguloParaSol`: o braço aponta para o sol na mão; sem ele, para onde olha.
-    let alvo = visual::sol_na_mao(event.entity_id as i32, event.partial_tick)
+    // `SombraCliente.alvoBraco`: no Void, o braço aponta o mob da vez.
+    let alvo_sombra = if k_sombra > 0.0 { crate::sombra_cli::alvo_braco(host, event.entity_id as i32) } else { None };
+    let alvo = alvo_sombra
+        .or_else(|| visual::sol_na_mao(event.entity_id as i32, event.partial_tick))
         .and_then(|sol| angulo_para(host, event.entity_id, sol))
         .map_or([-std::f32::consts::FRAC_PI_2 + cabeca[0], cabeca[1] - 0.1, 0.0], |[x, y]| [x, y, 0.0]);
     let novo = [
@@ -460,7 +476,7 @@ pub fn mao_primeira_pessoa(host: &dyn ClientHost, event: &mut mod_api::RenderHan
         return Flow::Continue;
     }
     let eu = event.render.player_entity_id;
-    let k = visual::extensao_braco(eu, eu, cliente().ativo);
+    let k = visual::extensao_braco(eu, eu, cliente().ativo).max(crate::sombra_cli::extensao(eu));
     let estalo = if k <= 0.0 { crate::po::pose(eu) } else { None };
     if k <= 0.0 && estalo.is_none() {
         return Flow::Continue;

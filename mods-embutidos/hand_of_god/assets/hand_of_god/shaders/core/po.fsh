@@ -14,7 +14,9 @@ void main() {
     if (t.a < 0.1) {
         discard;
     }
-    vec3 c = mix(t.rgb, vertexColor.rgb, mistura.x);
+    // mistura.w: 0 no corpo preto da silhueta do Void (`Estilo.corpoPreto`).
+    vec3 base = mistura.w > 0.5 ? t.rgb : vec3(0.0);
+    vec3 c = mix(base, vertexColor.rgb, mistura.x);
     c = mix(c, vec3(0.93, 0.89, 0.82), mistura.y);
     c *= mistura.z;
     fragColor = vec4(c, vertexColor.a);
