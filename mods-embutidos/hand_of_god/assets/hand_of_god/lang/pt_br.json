@@ -241,7 +241,7 @@
   "subtitles.hand_of_god.eletro_mergulho": "Mergulho elétrico",
   "hud.hand_of_god.eletrocinese": "⚡ eletrocinese  ·  restam %s s  ·  raios %s/%s",
   "painel.hand_of_god.controles": "Controles:",
-  "key.hand_of_god.celeste": "Manipulação Celeste (segurar)",
+  "key.hand_of_god.celeste": "Usar poder (segurar) — o poder escolhido no painel",
   "key.hand_of_god.realidade": "Manipulação da Realidade (segurar)",
   "poder.hand_of_god.celeste.tecla.1": "%1$s (segurar, olhando o sol ou a lua): puxa; soltar arremessa",
   "poder.hand_of_god.celeste.tecla.2": "%2$s ao soltar %1$s: devolve ao céu",

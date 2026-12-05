@@ -56,10 +56,6 @@ struct Estado {
     /// `TelecineseParticula`: as partículas de energia, desenhadas pelo mod.
     particulas: Vec<Particula>,
     sorte: u64,
-    /// O diagnóstico (versão de teste): a tecla no tick anterior e o pedido sem resposta já avisado.
-    diag_antes: bool,
-    diag_sem_resposta: bool,
-    diag_registro: bool,
 }
 
 static ESTADO: LazyLock<Mutex<Estado>> = LazyLock::new(|| {
@@ -74,9 +70,6 @@ static ESTADO: LazyLock<Mutex<Estado>> = LazyLock::new(|| {
         estouros: Vec::new(),
         particulas: Vec::new(),
         sorte: 0x2545_F491_4F6C_DD1D,
-        diag_antes: false,
-        diag_sem_resposta: false,
-        diag_registro: false,
     })
 });
 
@@ -203,55 +196,6 @@ fn tocar(host: &dyn ClientHost, nome: &str, pos: V3, vol: f32, tom: f32) -> Opti
 
 fn centro(host: &dyn ClientHost, e: EntityRef) -> Option<V3> {
     e.bounding_box(host).map(|b| mul(add(b[0], b[1]), 0.5))
-}
-
-/// Versão de teste: um aviso só uma vez.
-pub fn diagnostico_texto(host: &mut dyn ClientHost, texto: &str) {
-    let ja = std::mem::replace(&mut estado().diag_registro, true);
-    if !ja {
-        let _ = host.set_overlay_message(mod_api::Text::literal(texto), false);
-    }
-}
-
-/// Versão de teste: ao apertar a tecla da Telecinese, diz na tela onde ela parou.
-pub fn diagnostico(host: &mut dyn ClientHost, tecla: bool) {
-    let (antes, meu, esperar) = {
-        let mut e = estado();
-        let a = std::mem::replace(&mut e.diag_antes, tecla);
-        (a, e.meu, e.esperar_soltar)
-    };
-    if !tecla || antes {
-        return;
-    }
-    let (escolhido, liberado, recebido) = crate::painel::diagnostico(host, crate::comum::Poder::Telecinese);
-    let texto = if !recebido {
-        "TK: o progresso ainda não chegou do servidor".to_string()
-    } else if !escolhido {
-        let (a, b) = crate::painel::escolha(host);
-        format!("TK: a Telecinese não está escolhida no painel (agora: {a:?} / {b:?})")
-    } else if !liberado {
-        "TK: a Telecinese não está liberada (compre no painel ou use o criativo)".to_string()
-    } else if host.mod_screen().is_some() {
-        "TK: feche a tela aberta".to_string()
-    } else if meu != Meu::Nada {
-        format!("TK: já está em {meu:?}")
-    } else if esperar {
-        "TK: solte o Z e aperte de novo".to_string()
-    } else if !mao_vazia(host) {
-        "TK: a mão precisa estar vazia".to_string()
-    } else if crate::visual::ceu_ocupado() {
-        "TK: o sol ou a lua está na mão".to_string()
-    } else if crate::cliente::gesto_ativo() {
-        "TK: o gesto da Celeste está ativo".to_string()
-    } else if let (None, vistas, vivas, caixas, perto) = mira_com_contas(host) {
-        format!("TK: nenhum mob na mira (vistas {vistas}, vivas {vivas}, caixas {caixas}, raio a {perto:.1})")
-    } else if rede::canais().is_none() {
-        "TK: os canais de rede não existem".to_string()
-    } else {
-        estado().diag_sem_resposta = false;
-        return;
-    };
-    let _ = host.set_overlay_message(mod_api::Text::literal(&texto), false);
 }
 
 pub fn ocupado() -> bool {
@@ -389,17 +333,10 @@ pub fn tick(host: &mut dyn ClientHost, z: bool) {
             }
         }
         Meu::Pedindo => {
-            let sem_resposta = {
-                let mut e = estado();
-                let s = agora.duration_since(e.pedido_em) > Duration::from_millis(1500);
-                if s {
-                    e.meu = Meu::Nada;
-                    e.esperar_soltar = true;
-                }
-                s && !std::mem::replace(&mut e.diag_sem_resposta, true)
-            };
-            if sem_resposta {
-                let _ = host.set_overlay_message(mod_api::Text::literal("TK: o servidor não respondeu ao pedido"), false);
+            let mut e = estado();
+            if agora.duration_since(e.pedido_em) > Duration::from_millis(1500) {
+                e.meu = Meu::Nada;
+                e.esperar_soltar = true;
             }
         }
         _ => {

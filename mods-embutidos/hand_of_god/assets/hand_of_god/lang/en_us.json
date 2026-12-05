@@ -241,7 +241,7 @@
   "subtitles.hand_of_god.eletro_mergulho": "Electric dive",
   "hud.hand_of_god.eletrocinese": "⚡ electrokinesis  ·  %s s left  ·  bolts %s/%s",
   "painel.hand_of_god.controles": "Controls:",
-  "key.hand_of_god.celeste": "Celestial Manipulation (hold)",
+  "key.hand_of_god.celeste": "Use power (hold) — the power chosen in the panel",
   "key.hand_of_god.realidade": "Reality Manipulation (hold)",
   "poder.hand_of_god.celeste.tecla.1": "%1$s (hold, looking at the sun or moon): pulls it; release to throw",
   "poder.hand_of_god.celeste.tecla.2": "%2$s while releasing %1$s: sends it back to the sky",

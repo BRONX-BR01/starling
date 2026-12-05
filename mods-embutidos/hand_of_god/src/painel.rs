@@ -236,17 +236,6 @@ pub fn escolhido(host: &dyn ClientHost, p: Poder) -> bool {
 }
 
 /// A escolha para mandar ao servidor (`Selecao.avisarServidor`).
-/// Para o diagnóstico: (escolhido no painel, liberado, o painel já recebeu o progresso do servidor).
-pub fn diagnostico(host: &dyn ClientHost, p: Poder) -> (bool, bool, bool) {
-    let mut e = estado();
-    carregar(host, &mut e);
-    let sim = match e.combinacao {
-        Some(c) => c.a == p || c.b == p,
-        None => e.poder == p,
-    };
-    (sim, liberado_em(host, &e, p), e.recebido)
-}
-
 pub fn escolha(host: &dyn ClientHost) -> (Poder, Poder) {
     let mut e = estado();
     carregar(host, &mut e);
@@ -429,9 +418,9 @@ fn linhas_teclas(host: &dyn ClientHost, p: Poder) -> Vec<String> {
     let base = format!("poder.hand_of_god.{}.tecla.", p.chave());
     let tecla = match p {
         Poder::Celeste => "U",
-        Poder::Telecinese => "Z",
-        Poder::Materia => "V",
-        Poder::VisaoTermica => "B",
+        Poder::Telecinese => "U/Z",
+        Poder::Materia => "U/V",
+        Poder::VisaoTermica => "U/B",
         Poder::Nenhum => return Vec::new(),
         _ => "?",
     };

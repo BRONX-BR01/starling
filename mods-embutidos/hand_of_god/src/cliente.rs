@@ -256,18 +256,17 @@ pub fn tick(host: &mut dyn ClientHost) {
     };
     let painel = t_painel.is_some_and(|k| k.is_down(host).unwrap_or(false));
     crate::painel::tick(host, painel);
+    // Um botão só: a tecla U (Usar poder) aciona o poder escolhido no painel; a tecla própria de
+    // cada poder (Z, V, B) continua valendo.
+    let um = host.mod_screen().is_none() && t_celeste.is_some_and(|k| k.is_down(host).unwrap_or(false));
+    let livre_tela = host.mod_screen().is_none();
     let t_tk = cliente().teclas.telecinese;
-    let z_cru = t_tk.is_some_and(|k| k.is_down(host).unwrap_or(false));
     let z = crate::painel::escolhido(host, Poder::Telecinese)
-        && host.mod_screen().is_none()
-        && z_cru;
-    if t_tk.is_none() {
-        crate::tk::diagnostico_texto(host, "TK: a tecla da Telecinese não foi registrada");
-    }
-    crate::tk::diagnostico(host, z_cru);
+        && livre_tela
+        && (um || t_tk.is_some_and(|k| k.is_down(host).unwrap_or(false)));
     crate::tk::tick(host, z);
     // `LaserCliente.aoTick`: a tecla B da Visão Térmica.
-    let b = crate::painel::escolhido(host, Poder::VisaoTermica) && host.mod_screen().is_none() && tecla_laser(host);
+    let b = crate::painel::escolhido(host, Poder::VisaoTermica) && livre_tela && (um || tecla_laser(host));
     crate::laser_cli::tick(host, b);
     // `DesintegracaoCliente.aoTick`: a tecla V da Matéria (com Shift, em área).
     let materia = crate::painel::escolhido(host, Poder::Materia);
@@ -276,7 +275,7 @@ pub fn tick(host: &mut dyn ClientHost) {
         let c = cliente();
         (c.teclas.materia, c.teclas.agachar)
     };
-    let v = materia && host.mod_screen().is_none() && t_v.is_some_and(|k| k.is_down(host).unwrap_or(false));
+    let v = materia && livre_tela && (um || t_v.is_some_and(|k| k.is_down(host).unwrap_or(false)));
     let shift = t_shift.is_some_and(|k| k.is_down(host).unwrap_or(false));
     let livre = mao_vazia(host) && !visual::ceu_ocupado() && !cliente().ativo && !crate::tk::ocupado();
     crate::po::tick(host, v, shift, livre);
