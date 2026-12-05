@@ -338,6 +338,11 @@ def assets(out, abi=None):
         manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
         for name in ["manifest.json", *sorted(manifest["classes"])]:
             kit.write(bundle / name, "exporters/" + name)
+    # Starling Mão de Deus: os mods compilados com este jogo (android_native_sdk.py `mods`), que o
+    # app instala na pasta native-libs ao começar (native_builds.rs `instalar_embutidos`).
+    embutidos = os.environ.get("STARLING_EMBUTIDOS")
+    if embutidos and (Path(embutidos) / "native-mods.json").is_file():
+        zip_folder(Path(embutidos), folder / "embutidos.zip")
     zip_folder(HERE.parent / "lowbudget" / "pack", folder / "lowbudget.zip")
     zip_folder(HERE.parent / "shaderpacks" / "starling-visuals", folder / "StarlingVisuals.zip")
     shutil.copyfile(folder / "StarlingVisuals.zip", out / "StarlingVisuals.zip")

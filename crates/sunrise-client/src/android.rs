@@ -248,6 +248,11 @@ fn library_dir() -> Option<PathBuf> {
     })
 }
 
+/// Um arquivo do assets/ do APK, inteiro (Starling Mão de Deus: os mods embutidos).
+pub fn asset_bytes(name: &str) -> Option<Vec<u8>> {
+    asset(name)
+}
+
 /// A file of the APK's assets/, whole.
 fn asset(name: &str) -> Option<Vec<u8>> {
     let name = std::ffi::CString::new(name).ok()?;

@@ -1269,11 +1269,71 @@ fn folder_ids_on(off: &BTreeSet<String>) -> BTreeSet<String> {
         .collect()
 }
 
+/// O arquivo do APK com os mods embutidos: `native-mods.json`, cada `lib<id>.so` e
+/// `sunrise-native-mods/<id>/`, como `tools/android_native_sdk.py mods` os deixa.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const EMBUTIDOS_ZIP: &str = "embutidos.zip";
+/// Em [`NATIVE_LIBS`]: o SHA-256 do `embutidos.zip` que está lá.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const EMBUTIDOS_MARCA: &str = ".embutidos";
+
+/// Starling Mão de Deus: troca [`NATIVE_LIBS`] pelos mods embutidos no APK quando o arquivo
+/// deles mudou (um APK novo). Sem `build.json`, a pasta não é refeita pelo Compile da loja
+/// (`native_libs_mods`), e cada start abre os mods embutidos.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn instalar_embutidos(zip: &[u8]) -> Result<(), String> {
+    let hash: String = Sha256::digest(zip).iter().map(|b| format!("{b:02x}")).collect();
+    let pasta = native_libs();
+    if std::fs::read_to_string(pasta.join(EMBUTIDOS_MARCA)).is_ok_and(|h| h.trim() == hash) {
+        return Ok(());
+    }
+    let nova = pasta.with_extension("embutidos-novos");
+    let _ = std::fs::remove_dir_all(&nova);
+    std::fs::create_dir_all(&nova).map_err(|e| e.to_string())?;
+    let mut arquivo = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| e.to_string())?;
+    for i in 0..arquivo.len() {
+        let mut entrada = arquivo.by_index(i).map_err(|e| e.to_string())?;
+        let Some(nome) = entrada.enclosed_name() else { continue };
+        let destino = nova.join(nome);
+        if entrada.is_dir() {
+            std::fs::create_dir_all(&destino).map_err(|e| e.to_string())?;
+            continue;
+        }
+        if let Some(pai) = destino.parent() {
+            std::fs::create_dir_all(pai).map_err(|e| e.to_string())?;
+        }
+        let mut f = std::fs::File::create(&destino).map_err(|e| e.to_string())?;
+        std::io::copy(&mut entrada, &mut f).map_err(|e| e.to_string())?;
+    }
+    if !nova.join(store::RECORD).is_file() {
+        let _ = std::fs::remove_dir_all(&nova);
+        return Err(format!("{EMBUTIDOS_ZIP} sem {}", store::RECORD));
+    }
+    std::fs::write(nova.join(EMBUTIDOS_MARCA), &hash).map_err(|e| e.to_string())?;
+    let velha = pasta.with_extension("embutidos-velhos");
+    let _ = std::fs::remove_dir_all(&velha);
+    if pasta.exists() {
+        std::fs::rename(&pasta, &velha).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&nova, &pasta).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(&velha);
+    log::info!("Starling Mão de Deus: mods embutidos instalados em {}", pasta.display());
+    Ok(())
+}
+
 /// At the start, before the game opens [`NATIVE_LIBS`] (sunrise-android's `native_libraries`):
 /// made again when it holds a mod that is no longer in the folder or is off there. Only the Mods
 /// page's switch made it again before, so a player who deleted a native mod (the launcher's
 /// Installed page, a file manager) went on playing it until they cleared the app's data.
 pub(crate) fn native_libs_at_start() {
+    // Starling Mão de Deus: os mods que vêm dentro do APK (assets/embutidos.zip), compilados com o
+    // jogo deste build, vão para [`NATIVE_LIBS`] quando mudam.
+    #[cfg(target_os = "android")]
+    if let Some(zip) = crate::android::asset_bytes(EMBUTIDOS_ZIP) {
+        if let Err(e) = instalar_embutidos(&zip) {
+            log::warn!("Starling Mão de Deus: os mods embutidos não foram instalados: {e}");
+        }
+    }
     let Some(opens) = native_libs_mods() else {
         return;
     };

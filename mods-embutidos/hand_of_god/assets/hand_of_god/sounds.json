@@ -1,0 +1,802 @@
+{
+  "carga": {
+    "subtitle": "subtitles.hand_of_god.carga",
+    "sounds": [
+      {
+        "name": "hand_of_god:carga",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "soltar": {
+    "subtitle": "subtitles.hand_of_god.soltar",
+    "sounds": [
+      {
+        "name": "hand_of_god:soltar",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "descida": {
+    "subtitle": "subtitles.hand_of_god.descida",
+    "sounds": [
+      {
+        "name": "hand_of_god:descida",
+        "attenuation_distance": 64
+      }
+    ]
+  },
+  "chegada": {
+    "subtitle": "subtitles.hand_of_god.chegada",
+    "sounds": [
+      {
+        "name": "hand_of_god:chegada",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "zumbido": {
+    "subtitle": "subtitles.hand_of_god.zumbido",
+    "sounds": [
+      {
+        "name": "hand_of_god:zumbido",
+        "attenuation_distance": 32
+      }
+    ]
+  },
+  "arremesso": {
+    "subtitle": "subtitles.hand_of_god.arremesso",
+    "sounds": [
+      {
+        "name": "hand_of_god:arremesso",
+        "attenuation_distance": 64
+      }
+    ]
+  },
+  "voo": {
+    "subtitle": "subtitles.hand_of_god.voo",
+    "sounds": [
+      {
+        "name": "hand_of_god:voo",
+        "attenuation_distance": 96
+      }
+    ]
+  },
+  "impacto_estalo": {
+    "subtitle": "subtitles.hand_of_god.impacto_estalo",
+    "sounds": [
+      {
+        "name": "hand_of_god:impacto_estalo",
+        "attenuation_distance": 512
+      }
+    ]
+  },
+  "brasas": {
+    "subtitle": "subtitles.hand_of_god.brasas",
+    "sounds": [
+      {
+        "name": "hand_of_god:brasas",
+        "attenuation_distance": 64,
+        "stream": true
+      }
+    ]
+  },
+  "volta_dia": {
+    "subtitle": "subtitles.hand_of_god.volta_dia",
+    "sounds": [
+      {
+        "name": "hand_of_god:volta_dia",
+        "attenuation_distance": 512,
+        "stream": true
+      }
+    ]
+  },
+  "impacto_sugar": {
+    "subtitle": "subtitles.hand_of_god.impacto_sugar",
+    "sounds": [
+      {
+        "name": "hand_of_god:impacto_sugar",
+        "attenuation_distance": 512
+      }
+    ]
+  },
+  "impacto_queda": {
+    "subtitle": "subtitles.hand_of_god.impacto_queda",
+    "sounds": [
+      {
+        "name": "hand_of_god:impacto_queda",
+        "attenuation_distance": 512
+      }
+    ]
+  },
+  "impacto_corpo": {
+    "subtitle": "subtitles.hand_of_god.impacto_corpo",
+    "sounds": [
+      {
+        "name": "hand_of_god:impacto_corpo",
+        "attenuation_distance": 512
+      }
+    ]
+  },
+  "impacto_ronco": {
+    "subtitle": "subtitles.hand_of_god.impacto_ronco",
+    "sounds": [
+      {
+        "name": "hand_of_god:impacto_ronco",
+        "attenuation_distance": 512
+      }
+    ]
+  },
+  "zumbido_ouvido": {
+    "subtitle": "subtitles.hand_of_god.zumbido_ouvido",
+    "sounds": [
+      {
+        "name": "hand_of_god:zumbido_ouvido",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "impacto_longe": {
+    "subtitle": "subtitles.hand_of_god.impacto_longe",
+    "sounds": [
+      {
+        "name": "hand_of_god:impacto_longe",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "onda_choque": {
+    "subtitle": "subtitles.hand_of_god.onda_choque",
+    "sounds": [
+      {
+        "name": "hand_of_god:onda_choque",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "lua_carga": {
+    "subtitle": "subtitles.hand_of_god.lua_carga",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_carga",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "lua_soltar": {
+    "subtitle": "subtitles.hand_of_god.lua_soltar",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_soltar",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "lua_chegada": {
+    "subtitle": "subtitles.hand_of_god.lua_chegada",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_chegada",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "lua_zumbido": {
+    "subtitle": "subtitles.hand_of_god.lua_zumbido",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_zumbido",
+        "attenuation_distance": 32
+      }
+    ]
+  },
+  "lua_arremesso": {
+    "subtitle": "subtitles.hand_of_god.lua_arremesso",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_arremesso",
+        "attenuation_distance": 64
+      }
+    ]
+  },
+  "lua_voo": {
+    "subtitle": "subtitles.hand_of_god.lua_voo",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_voo",
+        "attenuation_distance": 96
+      }
+    ]
+  },
+  "lua_impacto_sugar": {
+    "subtitle": "subtitles.hand_of_god.lua_impacto_sugar",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_impacto_sugar",
+        "attenuation_distance": 512
+      }
+    ]
+  },
+  "lua_impacto_estalo": {
+    "subtitle": "subtitles.hand_of_god.lua_impacto_estalo",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_impacto_estalo",
+        "attenuation_distance": 512
+      }
+    ]
+  },
+  "lua_impacto_queda": {
+    "subtitle": "subtitles.hand_of_god.lua_impacto_queda",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_impacto_queda",
+        "attenuation_distance": 512
+      }
+    ]
+  },
+  "lua_impacto_corpo": {
+    "subtitle": "subtitles.hand_of_god.lua_impacto_corpo",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_impacto_corpo",
+        "attenuation_distance": 512
+      }
+    ]
+  },
+  "lua_impacto_ronco": {
+    "subtitle": "subtitles.hand_of_god.lua_impacto_ronco",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_impacto_ronco",
+        "attenuation_distance": 512
+      }
+    ]
+  },
+  "lua_impacto_longe": {
+    "subtitle": "subtitles.hand_of_god.lua_impacto_longe",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_impacto_longe",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "lua_volta": {
+    "subtitle": "subtitles.hand_of_god.lua_volta",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_volta",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "lua_falha": {
+    "subtitle": "subtitles.hand_of_god.lua_falha",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_falha",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "energia_descida": {
+    "subtitle": "subtitles.hand_of_god.energia_descida",
+    "sounds": [
+      {
+        "name": "hand_of_god:energia_descida",
+        "attenuation_distance": 64
+      }
+    ]
+  },
+  "energia_pulso": {
+    "subtitle": "subtitles.hand_of_god.energia_pulso",
+    "sounds": [
+      {
+        "name": "hand_of_god:energia_pulso",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "energia_chiado": {
+    "subtitle": "subtitles.hand_of_god.energia_chiado",
+    "sounds": [
+      {
+        "name": "hand_of_god:energia_chiado",
+        "attenuation_distance": 32
+      }
+    ]
+  },
+  "energia_impacto": {
+    "subtitle": "subtitles.hand_of_god.energia_impacto",
+    "sounds": [
+      {
+        "name": "hand_of_god:energia_impacto",
+        "attenuation_distance": 96
+      }
+    ]
+  },
+  "lua_despedacar": {
+    "subtitle": "subtitles.hand_of_god.lua_despedacar",
+    "sounds": [
+      {
+        "name": "hand_of_god:lua_despedacar",
+        "attenuation_distance": 160
+      }
+    ]
+  },
+  "fragmento_impacto": {
+    "subtitle": "subtitles.hand_of_god.fragmento_impacto",
+    "sounds": [
+      {
+        "name": "hand_of_god:fragmento_impacto",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "realidade_carga": {
+    "subtitle": "subtitles.hand_of_god.realidade_carga",
+    "sounds": [
+      {
+        "name": "hand_of_god:realidade_carga",
+        "stream": false
+      }
+    ]
+  },
+  "realidade_onda": {
+    "subtitle": "subtitles.hand_of_god.realidade_onda",
+    "sounds": [
+      {
+        "name": "hand_of_god:realidade_onda",
+        "stream": false
+      }
+    ]
+  },
+  "realidade_desfeita": {
+    "subtitle": "subtitles.hand_of_god.realidade_desfeita",
+    "sounds": [
+      {
+        "name": "hand_of_god:realidade_desfeita",
+        "stream": false
+      }
+    ]
+  },
+  "tempo_acelera": {
+    "subtitle": "subtitles.hand_of_god.tempo_acelera",
+    "sounds": [
+      {
+        "name": "hand_of_god:tempo_acelera",
+        "stream": false
+      }
+    ]
+  },
+  "tempo_tique": {
+    "subtitle": "subtitles.hand_of_god.tempo_tique",
+    "sounds": [
+      {
+        "name": "hand_of_god:tempo_tique",
+        "stream": false
+      }
+    ]
+  },
+  "tempo_taque": {
+    "subtitle": "subtitles.hand_of_god.tempo_taque",
+    "sounds": [
+      {
+        "name": "hand_of_god:tempo_taque",
+        "stream": false
+      }
+    ]
+  },
+  "tempo_tique_reverso": {
+    "subtitle": "subtitles.hand_of_god.tempo_tique_reverso",
+    "sounds": [
+      {
+        "name": "hand_of_god:tempo_tique_reverso",
+        "stream": false
+      }
+    ]
+  },
+  "tempo_taque_reverso": {
+    "subtitle": "subtitles.hand_of_god.tempo_taque_reverso",
+    "sounds": [
+      {
+        "name": "hand_of_god:tempo_taque_reverso",
+        "stream": false
+      }
+    ]
+  },
+  "tempo_marcar": {
+    "subtitle": "subtitles.hand_of_god.tempo_marcar",
+    "sounds": [
+      {
+        "name": "hand_of_god:tempo_marcar",
+        "stream": false
+      }
+    ]
+  },
+  "tempo_volta_inicio": {
+    "subtitle": "subtitles.hand_of_god.tempo_volta_inicio",
+    "sounds": [
+      {
+        "name": "hand_of_god:tempo_volta_inicio",
+        "stream": false
+      }
+    ]
+  },
+  "tempo_volta": {
+    "subtitle": "subtitles.hand_of_god.tempo_volta",
+    "sounds": [
+      {
+        "name": "hand_of_god:tempo_volta",
+        "stream": false
+      }
+    ]
+  },
+  "tempo_volta_fim": {
+    "subtitle": "subtitles.hand_of_god.tempo_volta_fim",
+    "sounds": [
+      {
+        "name": "hand_of_god:tempo_volta_fim",
+        "stream": false
+      }
+    ]
+  },
+  "estalo": {
+    "subtitle": "subtitles.hand_of_god.estalo",
+    "sounds": [
+      {
+        "name": "hand_of_god:estalo",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "poeira": {
+    "subtitle": "subtitles.hand_of_god.poeira",
+    "sounds": [
+      {
+        "name": "hand_of_god:poeira",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "poeira_volta": {
+    "subtitle": "subtitles.hand_of_god.poeira_volta",
+    "sounds": [
+      {
+        "name": "hand_of_god:poeira_volta",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "lenta_ligar": {
+    "subtitle": "subtitles.hand_of_god.lenta_ligar",
+    "sounds": [
+      {
+        "name": "hand_of_god:lenta_ligar"
+      }
+    ]
+  },
+  "lenta_coracao": {
+    "subtitle": "subtitles.hand_of_god.lenta_coracao",
+    "sounds": [
+      {
+        "name": "hand_of_god:lenta_coracao"
+      }
+    ]
+  },
+  "lenta_desligar": {
+    "subtitle": "subtitles.hand_of_god.lenta_desligar",
+    "sounds": [
+      {
+        "name": "hand_of_god:lenta_desligar"
+      }
+    ]
+  },
+  "lenta_golpe": {
+    "subtitle": "subtitles.hand_of_god.lenta_golpe",
+    "sounds": [
+      {
+        "name": "hand_of_god:lenta_golpe",
+        "attenuation_distance": 20
+      }
+    ]
+  },
+  "lenta_impacto": {
+    "subtitle": "subtitles.hand_of_god.lenta_impacto",
+    "sounds": [
+      {
+        "name": "hand_of_god:lenta_impacto",
+        "attenuation_distance": 32
+      }
+    ]
+  },
+  "lenta_explosao": {
+    "subtitle": "subtitles.hand_of_god.lenta_explosao",
+    "sounds": [
+      {
+        "name": "hand_of_god:lenta_explosao",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "lenta_estrondo": {
+    "subtitle": "subtitles.hand_of_god.lenta_estrondo",
+    "sounds": [
+      {
+        "name": "hand_of_god:lenta_estrondo",
+        "attenuation_distance": 64
+      }
+    ]
+  },
+  "telecinese_agarrar": {
+    "subtitle": "subtitles.hand_of_god.telecinese_agarrar",
+    "sounds": [
+      {
+        "name": "hand_of_god:telecinese_agarrar",
+        "attenuation_distance": 32
+      }
+    ]
+  },
+  "telecinese_segurar": {
+    "subtitle": "subtitles.hand_of_god.telecinese_segurar",
+    "sounds": [
+      {
+        "name": "hand_of_god:telecinese_segurar",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "telecinese_arremesso": {
+    "subtitle": "subtitles.hand_of_god.telecinese_arremesso",
+    "sounds": [
+      {
+        "name": "hand_of_god:telecinese_arremesso",
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "telecinese_tensao": {
+    "subtitle": "subtitles.hand_of_god.telecinese_tensao",
+    "sounds": [
+      {
+        "name": "hand_of_god:telecinese_tensao",
+        "attenuation_distance": 32
+      }
+    ]
+  },
+  "telecinese_estouro": {
+    "subtitle": "subtitles.hand_of_god.telecinese_estouro",
+    "sounds": [
+      {
+        "name": "hand_of_god:telecinese_estouro",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "telecinese_rasgo": {
+    "subtitle": "subtitles.hand_of_god.telecinese_rasgo",
+    "sounds": [
+      {
+        "name": "hand_of_god:telecinese_rasgo",
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "telecinese_cauda": {
+    "subtitle": "subtitles.hand_of_god.telecinese_cauda",
+    "sounds": [
+      {
+        "name": "hand_of_god:telecinese_cauda",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "laser_carga": {
+    "subtitle": "subtitles.hand_of_god.laser_carga",
+    "sounds": [
+      {
+        "name": "hand_of_god:laser_carga",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "laser_feixe": {
+    "subtitle": "subtitles.hand_of_god.laser_feixe",
+    "sounds": [
+      {
+        "name": "hand_of_god:laser_feixe",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "laser_fritura": {
+    "subtitle": "subtitles.hand_of_god.laser_fritura",
+    "sounds": [
+      {
+        "name": "hand_of_god:laser_fritura",
+        "attenuation_distance": 20
+      }
+    ]
+  },
+  "laser_estalo": {
+    "subtitle": "subtitles.hand_of_god.laser_estalo",
+    "sounds": [
+      {
+        "name": "hand_of_god:laser_estalo",
+        "attenuation_distance": 20
+      }
+    ]
+  },
+  "laser_corte": {
+    "subtitle": "subtitles.hand_of_god.laser_corte",
+    "sounds": [
+      {
+        "name": "hand_of_god:laser_corte",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "arvore_rangido": {
+    "subtitle": "subtitles.hand_of_god.arvore_rangido",
+    "sounds": [
+      {
+        "name": "hand_of_god:arvore_rangido",
+        "attenuation_distance": 32
+      }
+    ]
+  },
+  "arvore_estalo": {
+    "subtitle": "subtitles.hand_of_god.arvore_estalo",
+    "sounds": [
+      {
+        "name": "hand_of_god:arvore_estalo",
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "arvore_queda": {
+    "subtitle": "subtitles.hand_of_god.arvore_queda",
+    "sounds": [
+      {
+        "name": "hand_of_god:arvore_queda",
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "arvore_baque": {
+    "subtitle": "subtitles.hand_of_god.arvore_baque",
+    "sounds": [
+      {
+        "name": "hand_of_god:arvore_baque",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "sombra_golpe": {
+    "subtitle": "subtitles.hand_of_god.sombra_golpe",
+    "sounds": [
+      {
+        "name": "hand_of_god:sombra_golpe",
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "sombra_golpe2": {
+    "subtitle": "subtitles.hand_of_god.sombra_golpe",
+    "sounds": [
+      {
+        "name": "hand_of_god:sombra_golpe2",
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "eletro_carga": {
+    "subtitle": "subtitles.hand_of_god.eletro_carga",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_carga",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "eletro_descida": {
+    "subtitle": "subtitles.hand_of_god.eletro_descida",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_descida",
+        "attenuation_distance": 96
+      }
+    ]
+  },
+  "eletro_zumbido": {
+    "subtitle": "subtitles.hand_of_god.eletro_zumbido",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_zumbido",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "eletro_estalo": {
+    "subtitle": "subtitles.hand_of_god.eletro_estalo",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_estalo",
+        "attenuation_distance": 64
+      }
+    ]
+  },
+  "eletro_trovao": {
+    "subtitle": "subtitles.hand_of_god.eletro_trovao",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_trovao",
+        "attenuation_distance": 64
+      }
+    ]
+  },
+  "eletro_longe": {
+    "subtitle": "subtitles.hand_of_god.eletro_trovao",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_longe",
+        "attenuation_distance": 64
+      }
+    ]
+  },
+  "eletro_brasa": {
+    "subtitle": "subtitles.hand_of_god.eletro_brasa",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_brasa",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "eletro_desmoronar": {
+    "subtitle": "subtitles.hand_of_god.eletro_desmoronar",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_desmoronar",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "eletro_campo": {
+    "subtitle": "subtitles.hand_of_god.eletro_campo",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_campo",
+        "attenuation_distance": 16
+      }
+    ]
+  },
+  "eletro_arco": {
+    "subtitle": "subtitles.hand_of_god.eletro_arco",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_arco",
+        "attenuation_distance": 32
+      }
+    ]
+  },
+  "eletro_golpe": {
+    "subtitle": "subtitles.hand_of_god.eletro_golpe",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_golpe",
+        "attenuation_distance": 96
+      }
+    ]
+  },
+  "eletro_mergulho": {
+    "subtitle": "subtitles.hand_of_god.eletro_mergulho",
+    "sounds": [
+      {
+        "name": "hand_of_god:eletro_mergulho",
+        "attenuation_distance": 24
+      }
+    ]
+  }
+}

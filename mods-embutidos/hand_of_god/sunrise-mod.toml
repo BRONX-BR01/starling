@@ -1,0 +1,31 @@
+id = "hand_of_god"
+name = "Hand of God"
+version = "0.1.0-starling.13"
+description = "Mão de Deus de @onikoox, portado para o Starling. Menu, progressão, Manipulação Celeste, Manipulação da Matéria, Telecinese e Visão Térmica (B: dois feixes de calor que derretem blocos e cortam mobs ao meio)."
+authors = ["onikoox (mod original)", "port Starling"]
+side = "both"
+
+[native]
+game = "26.3"
+sunrise = "6b88e52b2be956e32007f632923a1cdabd07679b"
+
+[[native.mixin]]
+id = "corpos_do_ceu"
+target = "sunrise_client::game::frame_geometry::celestial_bodies"
+kind = "RETURN"
+helper = "src/mixins/corpos_do_ceu.rs"
+bindings = [{ name = "v", ty = "(Vec<Vertex>, Vec<CelestialBody>)", value = "$value" }]
+
+[[native.mixin]]
+id = "horario"
+target = "sunrise_client::game::pvp::Game<'_>::view_day_time"
+kind = "RETURN"
+helper = "src/mixins/horario.rs"
+bindings = [{ name = "dia", ty = "i64", value = "$value" }]
+
+[[native.mixin]]
+id = "ceu_escuro"
+target = "sunrise_client::game::end::Game<'_>::end_flash_sky"
+kind = "HEAD"
+helper = "src/mixins/ceu_escuro.rs"
+bindings = [{ name = "sky", ty = "&mut sunrise_client::environment::Sky", value = "&mut *sky" }]

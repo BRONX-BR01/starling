@@ -51,6 +51,10 @@ on:
         description: Starling Mão de Deus (io.github.juanluci.starling.maodedeus, build_apk.py --maodedeus), installed beside the Preview
         type: boolean
         default: false
+      embutidos:
+        description: Starling Mão de Deus - os mods de mods-embutidos/ compilados com este jogo e postos dentro do APK (arm64)
+        type: boolean
+        default: false
       online:
         description: The online-only Starling (the release under Sunrise; build_apk.py --online), APKs named starling[-preview]-online-...; off, Starling's own, which plays offline too
         type: boolean
@@ -186,6 +190,37 @@ jobs:
           for apk in "$RUNNER_TEMP"/native/starling-*.apk; do
             cp "$apk" "target/android/$(basename "${apk%.apk}")-$(echo $MODS | tr ' ' '-').apk"
           done
+      # Starling Mão de Deus: os mods de mods-embutidos/ (cada pasta, um .smod) compilados contra a
+      # API e os dylibs deste mesmo build, como o store-base e o mod.yml da loja fazem, e o APK feito
+      # de novo com eles em assets/embutidos.zip (native_builds.rs `instalar_embutidos`).
+      - name: Os mods embutidos
+        if: inputs.embutidos && matrix.abi == 'arm64-v8a' && !inputs.native_mods
+        env:
+          RUSTFLAGS: -C prefer-dynamic
+          ABI: ${{ matrix.abi }}
+          SUNRISE_ANDROID_KEY_ALIAS: horizon-debug
+          PROFILE: ${{ (env.RELEASE_BUILD == 'true' || inputs.fast_profile) && 'fast' || 'quick' }}
+          VARIANT: ${{ env.PREVIEW == 'true' && (inputs.mao_de_deus && '--maodedeus' || '--preview') || '' }}
+        run: |
+          set -euo pipefail
+          ls -d mods-embutidos/*/
+          CARGO_TARGET_DIR=target/host-tools cargo build -q --release -p sunrise-native-build --bin sunrise-android-patch
+          export SUNRISE_ANDROID_PATCH_HOME="$PWD/.android-patch-home"
+          target/host-tools/release/sunrise-android-patch --tool
+          export SUNRISE_ANDROID_PATCH="$PWD/target/host-tools/release/sunrise-android-patch"
+          export SUNRISE_UNSTAGED_SOURCE="$RUNNER_TEMP/staging/stage-in"
+          ls "$SUNRISE_UNSTAGED_SOURCE" > /dev/null
+          pacotes=()
+          for d in mods-embutidos/*/; do
+            id=$(basename "$d")
+            (cd "$d" && zip -qr -X "$RUNNER_TEMP/$id.smod" .)
+            pacotes+=("$RUNNER_TEMP/$id.smod")
+          done
+          python3 tools/android_native_sdk.py mods "$RUNNER_TEMP/embutidos" "${pacotes[@]}" --profile "$PROFILE" --abi "$ABI"
+          ls -la "$RUNNER_TEMP/embutidos"
+          rm -f target/android/starling-*.apk
+          STARLING_EMBUTIDOS="$RUNNER_TEMP/embutidos" python packaging/android/build_apk.py --abi "$ABI" --profile "$PROFILE" $VARIANT --no-build
+          ls -la target/android/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: starling-apk-${{ matrix.abi }}
