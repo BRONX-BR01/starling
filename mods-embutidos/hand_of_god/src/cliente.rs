@@ -22,6 +22,9 @@ struct Teclas {
     laser: Option<ModKeyMappingRef>,
     lenta: Option<ModKeyMappingRef>,
     sombra: Option<ModKeyMappingRef>,
+    acelerar: Option<ModKeyMappingRef>,
+    voltar: Option<ModKeyMappingRef>,
+    voltar_antes: bool,
     agachar: Option<VanillaKeyMappingRef>,
 }
 
@@ -76,6 +79,16 @@ pub fn registrar_teclas(r: &mut dyn Registrar) {
             .category("key.categories.hand_of_god"),
     );
     r.register_key_mapping(
+        KeyRegistration::new("acelerar", "key.keyboard.h")
+            .label("key.hand_of_god.acelerar")
+            .category("key.categories.hand_of_god"),
+    );
+    r.register_key_mapping(
+        KeyRegistration::new("voltar", "key.keyboard.g")
+            .label("key.hand_of_god.voltar")
+            .category("key.categories.hand_of_god"),
+    );
+    r.register_key_mapping(
         KeyRegistration::new("sombra", "key.keyboard.n")
             .label("key.hand_of_god.sombra")
             .category("key.categories.hand_of_god"),
@@ -101,6 +114,8 @@ pub fn resolver_teclas(host: &mut dyn ClientSetupContext) {
     c.teclas.laser = host.mod_key_mapping(MOD_ID, "visao_termica").ok();
     c.teclas.lenta = host.mod_key_mapping(MOD_ID, "camera_lenta").ok();
     c.teclas.sombra = host.mod_key_mapping(MOD_ID, "sombra").ok();
+    c.teclas.acelerar = host.mod_key_mapping(MOD_ID, "acelerar").ok();
+    c.teclas.voltar = host.mod_key_mapping(MOD_ID, "voltar").ok();
     c.teclas.agachar = host.vanilla_key_mapping("key.sneak").ok();
 }
 
@@ -304,6 +319,21 @@ pub fn tick(host: &mut dyn ClientHost) {
     let t_n = cliente().teclas.sombra;
     let n = void && livre_tela && (um || t_n.is_some_and(|k| k.is_down(host).unwrap_or(false)));
     crate::sombra_cli::tick(host, n, shift, livre);
+    // `TempoCliente.aoTick`: H (segurar, ou U) acelera; G marca / rebobina.
+    let temporal = crate::painel::escolhido(host, Poder::Temporal) && livre_tela;
+    let (t_h, t_g) = {
+        let c = cliente();
+        (c.teclas.acelerar, c.teclas.voltar)
+    };
+    let h = temporal && (um || t_h.is_some_and(|k| k.is_down(host).unwrap_or(false)));
+    let g = temporal && t_g.is_some_and(|k| k.is_down(host).unwrap_or(false));
+    let g_apertou = {
+        let mut c = cliente();
+        let a = g && !c.teclas.voltar_antes;
+        c.teclas.voltar_antes = g;
+        a
+    };
+    crate::tempo::tick_cliente(host, h, g_apertou);
     let botao = crate::painel::escolhido(host, Poder::Celeste)
         && host.mod_screen().is_none()
         && !crate::tk::ocupado()

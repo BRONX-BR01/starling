@@ -28,6 +28,8 @@ static DIRECAO: [[Flutuante; 3]; 2] = [
 ];
 static DIRECAO_VISTA: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 static DESLOCAMENTO: AtomicI64 = AtomicI64::new(0);
+/// O horário mostrado pela Manipulação Temporal (`HorarioRender.substitutoTempo`), somado.
+static DESLOCAMENTO_TEMPO: AtomicI64 = AtomicI64::new(0);
 static CORES: Flutuante = Flutuante::novo(0.0);
 
 fn i(corpo: u8) -> usize {
@@ -55,7 +57,11 @@ pub fn definir_escala(corpo: u8, e: f32) {
 
 /// Quantos ticks somar ao horário que o céu desenha.
 pub fn deslocamento_horario() -> i64 {
-    DESLOCAMENTO.load(Ordering::Relaxed)
+    DESLOCAMENTO.load(Ordering::Relaxed).saturating_add(DESLOCAMENTO_TEMPO.load(Ordering::Relaxed))
+}
+
+pub fn definir_deslocamento_tempo(ticks: i64) {
+    DESLOCAMENTO_TEMPO.store(ticks, Ordering::Relaxed);
 }
 
 pub fn definir_deslocamento(ticks: i64) {

@@ -244,6 +244,23 @@ pub struct SombraRemover {
     pub ids: Vec<i64>,
 }
 
+/// `Rede.TempoTecla`: 0 segurou H, 1 soltou, 2 a tecla G.
+#[derive(Wire, Clone, Debug)]
+pub struct TempoTecla {
+    pub acao: u8,
+}
+
+/// `Rede.TempoCeu`: o horário do servidor, quanto anda por tick e a curva.
+#[derive(Wire, Clone, Debug)]
+pub struct TempoCeu {
+    pub dia: f64,
+    pub por_tick: f32,
+    pub variacao: f32,
+    pub fracao: f32,
+    pub pico: f32,
+    pub jogador: i32,
+}
+
 pub struct Canais {
     pub gesto_inicio: ToServer<GestoInicio>,
     pub gesto_fim: ToServer<GestoFim>,
@@ -272,6 +289,8 @@ pub struct Canais {
     pub sombra_envio: ToServer<SombraEnvio>,
     pub sombra_dados: ToClient<SombraDadosPk>,
     pub sombra_remover: ToClient<SombraRemover>,
+    pub tempo_tecla: ToServer<TempoTecla>,
+    pub tempo_ceu: ToClient<TempoCeu>,
 }
 
 static CANAIS: OnceLock<Canais> = OnceLock::new();
@@ -374,6 +393,12 @@ pub fn registrar(r: &mut dyn Registrar) {
     let sombra_remover = v.play_to_client_typed::<SombraRemover>(id("sombra_remover"), |m, cx| {
         cliente(cx, |host| crate::sombra_cli::remover(host, m))
     });
+    let tempo_tecla = v.play_to_server_typed::<TempoTecla>(id("tempo_tecla"), |m, cx| {
+        servidor(cx, |host, p| crate::tempo::tecla(host, p, m.acao))
+    });
+    let tempo_ceu = v.droppable().play_to_client_typed::<TempoCeu>(id("tempo_ceu"), |m, cx| {
+        cliente(cx, |_| crate::tempo::ceu(m))
+    });
     let _ = CANAIS.set(Canais {
         gesto_inicio,
         gesto_fim,
@@ -402,6 +427,8 @@ pub fn registrar(r: &mut dyn Registrar) {
         sombra_envio,
         sombra_dados,
         sombra_remover,
+        tempo_tecla,
+        tempo_ceu,
     });
 }
 

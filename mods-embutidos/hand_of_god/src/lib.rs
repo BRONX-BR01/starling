@@ -44,6 +44,7 @@ mod sombra;
 mod sombra_cli;
 mod sombra_dados;
 mod telecinese;
+mod tempo;
 mod tk;
 mod tkv;
 mod visual;
@@ -120,6 +121,7 @@ impl Hooks for Mod {
             laser_cli::limpar(host);
             lenta::limpar();
             sombra_cli::limpar(host);
+            tempo::limpar(host);
             po::limpar();
             painel::sair_do_mundo();
             return;
@@ -128,8 +130,13 @@ impl Hooks for Mod {
         visual::tick(host);
     }
 
-    fn prepare_render_buffers(&self, _host: &dyn ClientHost, _event: &mut PrepareRenderBuffersEvent<'_>) {
+    fn prepare_render_buffers(&self, host: &dyn ClientHost, _event: &mut PrepareRenderBuffersEvent<'_>) {
         visual::quadro(cliente::pulso());
+        tempo::quadro(host);
+    }
+
+    fn compute_fov(&self, _host: &dyn ClientHost, event: &mut mod_api::ComputeFovEvent) {
+        tempo::fov(&mut event.degrees);
     }
 
     fn frame_graph_setup(&self, _host: &dyn ClientHost, event: &mut mod_api::FrameGraphSetupEvent<'_>) {
@@ -205,6 +212,7 @@ impl Hooks for Mod {
             laser::tick(host);
             lenta::tick(host);
             sombra::tick(host);
+            tempo::tick(host);
         }
     }
 
@@ -242,7 +250,8 @@ impl Hooks for Mod {
         }
     }
 
-    fn server_stopped(&self, _host: &mut dyn ServerHost, _event: &mut ServerStoppedEvent) {
+    fn server_stopped(&self, host: &mut dyn ServerHost, _event: &mut ServerStoppedEvent) {
+        tempo::parar(host);
         servidor::parar();
         telecinese::parar();
         materia::parar();

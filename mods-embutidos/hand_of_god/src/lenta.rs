@@ -68,6 +68,8 @@ pub fn pedido(host: &mut dyn ServerHost, p: PlayerRef) {
         Some(format!("recarregando ({:.1} s)", (u.recarga_ate - agora) as f64 / 20.0).replace('.', ","))
     } else if crate::servidor::sol_fora_em(level) {
         Some("um corpo celeste está fora do céu".to_string())
+    } else if crate::tempo::ativo() {
+        Some("o tempo está acelerado".to_string())
     } else {
         None
     };
@@ -303,4 +305,9 @@ pub fn hud(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext) {
 pub fn limpar() {
     let mut c = cliente();
     *c = Cliente { velocidade: 1.0, ..Default::default() };
+}
+
+/// `CameraLenta.algumAtivo`: alguém está com a Supervelocidade ligada.
+pub fn algum_ativo() -> bool {
+    servidor().usos.values().any(|(_, u)| u.ativo)
 }
