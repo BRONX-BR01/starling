@@ -93,7 +93,7 @@ def main():
     raiz = Path(tempfile.mkdtemp(prefix='hog-teste-'))
     pasta = raiz / 'jogo'
     pasta.mkdir()
-    (pasta / 'options.txt').write_text('onboardAccessibility:false\n')
+    (pasta / 'options.txt').write_text('onboardAccessibility:false\ntutorialStep:none\n')
     env = ambiente(raiz)
     socket = raiz / 'ctl.sock'
     j = Jogo(args.ctl.resolve(), socket, pasta, env, saida)
@@ -102,7 +102,7 @@ def main():
         j('launch', '--world', 'Teste', '--creative', '--seed', '1', '--offscreen', '--wait',
           '--game', args.jogo.resolve(), '--resources', args.recursos.resolve(), '--game-dir', pasta, timeout=600)
         j('wait-ready', 180, timeout=240)
-        for c in ('gamerule doDaylightCycle false', 'time set 1500', 'weather clear', 'gamerule doMobSpawning false',
+        for c in ('gamerule advance_time false', 'time set 1500', 'weather clear', 'gamerule spawn_mobs false',
                   'tp @s ~ ~ ~ 0 0', 'effect give @s minecraft:resistance infinite 255 true'):
             j('command', c, pode_falhar=True)
         j('wait', 40)
@@ -111,6 +111,13 @@ def main():
         for poder in poderes:
             print(f'=== {poder}', flush=True)
             try:
+                # Cada poder numa plataforma nova, longe das crateras do anterior.
+                x = 3000 + 400 * poderes.index(poder)
+                j('command', f'tp @s {x} 101 0 0 0', pode_falhar=True)
+                j('wait', 80)
+                j('command', f'fill {x - 15} 100 -15 {x + 15} 100 15 minecraft:grass_block', pode_falhar=True)
+                j('command', f'fill {x - 15} 101 -15 {x + 15} 120 15 minecraft:air', pode_falhar=True)
+                j('command', f'tp @s {x} 101 0 0 0', pode_falhar=True)
                 j('command', 'kill @e[type=!player]', pode_falhar=True)
                 j('command', f'hogpoder_{poder}')
                 j('look', 0, 0)
