@@ -286,6 +286,15 @@ fn parar_som(host: &mut dyn ClientHost) {
     }
 }
 
+/// A tecla está apertada neste tick: segurada, ou um toque mais curto que um tick (botão de toque
+/// do celular, `sunrise-ctl key … tap`), que `is_down` não chega a ver.
+fn tecla(host: &mut dyn ClientHost, k: Option<ModKeyMappingRef>) -> bool {
+    let Some(k) = k else { return false };
+    let segurada = k.is_down(host).unwrap_or(false);
+    let tocou = k.consume_click(host).unwrap_or(false);
+    segurada || tocou
+}
+
 /// `ClienteGesto.aoTick` e a tecla do painel.
 pub fn tick(host: &mut dyn ClientHost) {
     if host.camera_entity().is_none() {
@@ -301,46 +310,43 @@ pub fn tick(host: &mut dyn ClientHost) {
     crate::painel::tick(host, painel);
     // Um botão só: a tecla U (Usar poder) aciona o poder escolhido no painel; a tecla própria de
     // cada poder (Z, V, B) continua valendo.
-    let um = host.mod_screen().is_none() && t_celeste.is_some_and(|k| k.is_down(host).unwrap_or(false));
+    let u = tecla(host, t_celeste);
+    let um = host.mod_screen().is_none() && u;
     let livre_tela = host.mod_screen().is_none();
-    let t_tk = cliente().teclas.telecinese;
+    // Lidas todas, sempre: um toque guardado numa tecla de poder não escolhido dispararia depois.
+    let teclas = {
+        let c = &cliente().teclas;
+        [c.telecinese, c.lenta, c.materia, c.sombra, c.acelerar, c.voltar, c.realidade, c.eletro]
+    };
+    let [k_tk, k_lenta, k_v, k_n, k_h, k_g, k_y, k_j] = teclas.map(|k| tecla(host, k));
     let z = crate::painel::escolhido(host, Poder::Telecinese)
         && livre_tela
-        && (um || t_tk.is_some_and(|k| k.is_down(host).unwrap_or(false)));
+        && (um || k_tk);
     crate::tk::tick(host, z);
     // `LaserCliente.aoTick`: a tecla B da Visão Térmica.
     let b = crate::painel::escolhido(host, Poder::VisaoTermica) && livre_tela && (um || tecla_laser(host));
     crate::laser_cli::tick(host, b);
     // `CameraLentaCliente`: a tecla X da Supervelocidade (liga e desliga).
-    let t_lenta = cliente().teclas.lenta;
     let x = crate::painel::escolhido(host, Poder::Supervelocidade)
         && livre_tela
-        && (um || t_lenta.is_some_and(|k| k.is_down(host).unwrap_or(false)));
+        && (um || k_lenta);
     crate::lenta::tick_cliente(host, x);
     // `DesintegracaoCliente.aoTick`: a tecla V da Matéria (com Shift, em área).
     let materia = crate::painel::escolhido(host, Poder::Materia);
     let void = crate::painel::escolhido(host, Poder::Void);
     crate::po::definir_gravando(materia || void || crate::tk::tem_presas() || crate::laser_cli::ativo());
-    let (t_v, t_shift) = {
-        let c = cliente();
-        (c.teclas.materia, c.teclas.agachar)
-    };
-    let v = materia && livre_tela && (um || t_v.is_some_and(|k| k.is_down(host).unwrap_or(false)));
+    let t_shift = cliente().teclas.agachar;
+    let v = materia && livre_tela && (um || k_v);
     let shift = t_shift.is_some_and(|k| k.is_down(host).unwrap_or(false));
     let livre = mao_vazia(host) && !visual::ceu_ocupado() && !cliente().ativo && !crate::tk::ocupado();
     crate::po::tick(host, v, shift, livre);
     // `SombraCliente.aoTick`: a tecla N do Void (com Shift, o cone).
-    let t_n = cliente().teclas.sombra;
-    let n = void && livre_tela && (um || t_n.is_some_and(|k| k.is_down(host).unwrap_or(false)));
+    let n = void && livre_tela && (um || k_n);
     crate::sombra_cli::tick(host, n, shift, livre);
     // `TempoCliente.aoTick`: H (segurar, ou U) acelera; G marca / rebobina.
     let temporal = crate::painel::escolhido(host, Poder::Temporal) && livre_tela;
-    let (t_h, t_g) = {
-        let c = cliente();
-        (c.teclas.acelerar, c.teclas.voltar)
-    };
-    let h = temporal && (um || t_h.is_some_and(|k| k.is_down(host).unwrap_or(false)));
-    let g = temporal && t_g.is_some_and(|k| k.is_down(host).unwrap_or(false));
+    let h = temporal && (um || k_h);
+    let g = temporal && k_g;
     let g_apertou = {
         let mut c = cliente();
         let a = g && !c.teclas.voltar_antes;
@@ -349,21 +355,19 @@ pub fn tick(host: &mut dyn ClientHost) {
     };
     crate::tempo::tick_cliente(host, h, g_apertou);
     // `RealidadeCliente.aoTick`: Y (ou U) segurado olhando para o chão.
-    let t_y = cliente().teclas.realidade;
     let y = crate::painel::escolhido(host, Poder::Realidade)
         && livre_tela
-        && (um || t_y.is_some_and(|k| k.is_down(host).unwrap_or(false)));
+        && (um || k_y);
     crate::realidade::tick_cliente(host, y);
     // `EletroCliente.aoTick`: J (ou U) — segurar olhando o céu invoca; carregado, cada toque lança.
-    let t_j = cliente().teclas.eletro;
     let j = crate::painel::escolhido(host, Poder::Eletrocinese)
         && livre_tela
-        && (um || t_j.is_some_and(|k| k.is_down(host).unwrap_or(false)));
+        && (um || k_j);
     crate::eletro_cli::tick(host, j, shift, livre);
     let botao = crate::painel::escolhido(host, Poder::Celeste)
         && host.mod_screen().is_none()
         && !crate::tk::ocupado()
-        && t_celeste.is_some_and(|k| k.is_down(host).unwrap_or(false));
+        && u;
     let eu_id = host.camera_entity().map_or(-1, |e| e.id() as i32);
     let (ativo, esperar, falha) = {
         let mut c = cliente();

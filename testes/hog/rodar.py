@@ -23,7 +23,8 @@ OLHAR_ZUMBI = ('look', 0, 12)
 # Cada poder: a lista de passos. ('k', tecla, ação), ('w', ticks), ('s', nome), ('look', yaw, pitch),
 # ('c', comando), ('zumbi',).
 ROTEIRO = {
-    'celeste': [('zumbi',), ('look', -90, -45), ('k', 'u', 'down'), ('w', 30), ('s', 'puxando'), ('w', 60),
+    # Meio-dia: o sol fica bem no alto, onde a Celeste o pega.
+    'celeste': [('zumbi',), ('look', 0, -89), ('k', 'u', 'down'), ('w', 30), ('s', 'puxando'), ('w', 60),
                 ('s', 'segurando'), OLHAR_ZUMBI, ('w', 20), ('s', 'mirando'), ('k', 'u', 'up'), ('w', 20),
                 ('s', 'lancado'), ('w', 60), ('s', 'impacto')],
     'materia': [('zumbi',), OLHAR_ZUMBI, ('w', 10), ('k', 'u', 'tap'), ('w', 6), ('s', 'estalo'), ('w', 15),
@@ -93,7 +94,7 @@ def main():
     raiz = Path(tempfile.mkdtemp(prefix='hog-teste-'))
     pasta = raiz / 'jogo'
     pasta.mkdir()
-    (pasta / 'options.txt').write_text('onboardAccessibility:false\ntutorialStep:none\n')
+    (pasta / 'options.txt').write_text('onboardAccessibility:false\ntutorialStep:none\nchatVisibility:2\n')
     env = ambiente(raiz)
     socket = raiz / 'ctl.sock'
     j = Jogo(args.ctl.resolve(), socket, pasta, env, saida)
@@ -119,6 +120,8 @@ def main():
                 j('command', f'fill {x - 15} 101 -15 {x + 15} 120 15 minecraft:air', pode_falhar=True)
                 j('command', f'tp @s {x} 101 0 0 0', pode_falhar=True)
                 j('command', 'kill @e[type=!player]', pode_falhar=True)
+                j('command', 'time set 6000', pode_falhar=True)
+                j('command', 'weather clear', pode_falhar=True)
                 j('command', f'hogpoder_{poder}')
                 j('look', 0, 0)
                 j('wait', 20)
@@ -126,6 +129,9 @@ def main():
                     tipo = passo[0]
                     if tipo == 'zumbi':
                         j('command', ZUMBI, pode_falhar=True)
+                        # De dia o zumbi pegaria fogo e o fogo cobriria os efeitos.
+                        j('command', 'effect give @e[type=zombie] minecraft:fire_resistance infinite 0 true',
+                          pode_falhar=True)
                         j('wait', 10)
                     elif tipo == 'look':
                         j('look', passo[1], passo[2])
@@ -135,6 +141,7 @@ def main():
                         j('wait', passo[1])
                     elif tipo == 's':
                         j('screenshot', saida / f'{poder}_{passo[1]}.png', pode_falhar=True)
+                        j('state', pode_falhar=True)
                     elif tipo == 'c':
                         j('command', passo[1], pode_falhar=True)
                 j('key', 'u', 'up', pode_falhar=True)
