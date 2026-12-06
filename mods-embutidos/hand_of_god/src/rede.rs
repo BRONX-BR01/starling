@@ -270,6 +270,52 @@ pub struct VoltaEstado {
     pub dia: f64,
 }
 
+/// `Rede.RealidadePedido`: o gesto carregado.
+#[derive(Wire, Clone, Debug)]
+pub struct RealidadePedido {
+    pub acao: u8,
+}
+
+/// `Rede.RealidadeEstado`: onde está a onda (fase 0 acabou, 1 indo, 2 ativa, 3 voltando).
+#[derive(Wire, Clone, Debug)]
+pub struct RealidadeEstado {
+    pub centro: [f64; 3],
+    pub raio: f32,
+    pub frente: f32,
+    pub fase: u8,
+}
+
+/// `Rede.EletroPedido`: 0 invocar, 1 lançar (`cadeia` com Shift), 2 cancelar.
+#[derive(Wire, Clone, Debug)]
+pub struct EletroPedido {
+    pub acao: u8,
+    pub cadeia: bool,
+    pub alvo: i32,
+    pub dir: [f32; 3],
+}
+
+/// `Rede.EletroEstado`: 0 invocando, 1 carregado, 2 acabou, 3 recusado.
+#[derive(Wire, Clone, Debug)]
+pub struct EletroEstado {
+    pub jogador: i32,
+    pub estado: u8,
+    pub ceu: [f64; 3],
+    pub carga: f32,
+    pub raios: i32,
+    pub total: i32,
+}
+
+/// `Rede.EletroRaio`: o relâmpago de `de` pelos pontos (flags: 1 cadeia, 2 no nada, 8 do céu).
+#[derive(Wire, Clone, Debug)]
+pub struct EletroRaio {
+    pub jogador: i32,
+    pub semente: i64,
+    pub de: [f64; 3],
+    pub pontos: Vec<[f64; 3]>,
+    pub ids: Vec<i32>,
+    pub flags: u8,
+}
+
 pub struct Canais {
     pub gesto_inicio: ToServer<GestoInicio>,
     pub gesto_fim: ToServer<GestoFim>,
@@ -301,6 +347,11 @@ pub struct Canais {
     pub tempo_tecla: ToServer<TempoTecla>,
     pub tempo_ceu: ToClient<TempoCeu>,
     pub volta_estado: ToClient<VoltaEstado>,
+    pub realidade_pedido: ToServer<RealidadePedido>,
+    pub realidade_estado: ToClient<RealidadeEstado>,
+    pub eletro_pedido: ToServer<EletroPedido>,
+    pub eletro_estado: ToClient<EletroEstado>,
+    pub eletro_raio: ToClient<EletroRaio>,
 }
 
 static CANAIS: OnceLock<Canais> = OnceLock::new();
@@ -412,6 +463,21 @@ pub fn registrar(r: &mut dyn Registrar) {
     let volta_estado = v.play_to_client_typed::<VoltaEstado>(id("volta_estado"), |m, cx| {
         cliente(cx, |host| crate::volta::estado(host, m))
     });
+    let realidade_pedido = v.play_to_server_typed::<RealidadePedido>(id("realidade_pedido"), |_, cx| {
+        servidor(cx, |host, p| crate::realidade::pedido(host, p))
+    });
+    let realidade_estado = v.droppable().play_to_client_typed::<RealidadeEstado>(id("realidade_estado"), |m, cx| {
+        cliente(cx, |_| crate::realidade::estado(m))
+    });
+    let eletro_pedido = v.play_to_server_typed::<EletroPedido>(id("eletro_pedido"), |m, cx| {
+        servidor(cx, |host, p| crate::eletro::pedido(host, p, m.acao, m.cadeia, m.alvo, m.dir))
+    });
+    let eletro_estado = v.play_to_client_typed::<EletroEstado>(id("eletro_estado"), |m, cx| {
+        cliente(cx, |host| crate::eletro_cli::estado(host, m))
+    });
+    let eletro_raio = v.play_to_client_typed::<EletroRaio>(id("eletro_raio"), |m, cx| {
+        cliente(cx, |host| crate::eletro_cli::raio(host, m))
+    });
     let _ = CANAIS.set(Canais {
         gesto_inicio,
         gesto_fim,
@@ -443,6 +509,11 @@ pub fn registrar(r: &mut dyn Registrar) {
         tempo_tecla,
         tempo_ceu,
         volta_estado,
+        realidade_pedido,
+        realidade_estado,
+        eletro_pedido,
+        eletro_estado,
+        eletro_raio,
     });
 }
 

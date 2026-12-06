@@ -28,6 +28,8 @@ mod cliente;
 mod comum;
 mod config;
 mod efeitos;
+mod eletro;
+mod eletro_cli;
 mod laser;
 mod laser_cli;
 mod lenta;
@@ -38,6 +40,7 @@ mod texturas;
 mod painel;
 mod pedacos;
 mod progressao;
+mod realidade;
 mod rede;
 mod servidor;
 mod sombra;
@@ -124,6 +127,8 @@ impl Hooks for Mod {
             sombra_cli::limpar(host);
             tempo::limpar(host);
             volta::limpar(host);
+            realidade::limpar();
+            eletro_cli::limpar(host);
             po::limpar();
             painel::sair_do_mundo();
             return;
@@ -140,6 +145,14 @@ impl Hooks for Mod {
     fn block_changed(&self, _level: &dyn mod_api::LevelHost, event: &mut mod_api::BlockChangedEvent) {
         if matches!(event.dimension, mod_api::LevelDimension::Overworld) {
             volta::bloco([event.pos.x, event.pos.y, event.pos.z], event.old);
+            realidade::bloco([event.pos.x, event.pos.y, event.pos.z], event.old);
+        }
+    }
+
+    fn server_stopping(&self, host: &mut dyn ServerHost, _event: &mut mod_api::ServerStoppingEvent) {
+        let n = realidade::desfazer_tudo(host);
+        if n > 0 {
+            registro!("[Hand of God] {n} realidade(s) desfeita(s) ao fechar o mundo");
         }
     }
 
@@ -174,6 +187,7 @@ impl Hooks for Mod {
         pedacos::desenhar(event.view, &mut *event.draw);
         laser_cli::desenhar(host, event.view, &mut *event.draw);
         sombra_cli::desenhar(event.view, &mut *event.draw);
+        eletro_cli::desenhar(event.view, &mut *event.draw);
     }
 
     fn visuals(&self, _host: &dyn ClientHost, event: &mut VisualsEvent<'_>) {
@@ -234,6 +248,8 @@ impl Hooks for Mod {
             sombra::tick(host);
             tempo::tick(host);
             volta::tick(host);
+            realidade::tick(host);
+            eletro::tick(host);
         }
     }
 
@@ -250,6 +266,7 @@ impl Hooks for Mod {
             servidor::soltar_tudo(host, p);
             telecinese::soltar_tudo(host, p);
             volta::soltar(host, p);
+            eletro::soltar(host, p);
         }
     }
 
@@ -281,6 +298,7 @@ impl Hooks for Mod {
         lenta::parar();
         sombra::parar();
         volta::parar();
+        eletro::parar();
     }
 
     // O painel de habilidades é uma tela do próprio mod.

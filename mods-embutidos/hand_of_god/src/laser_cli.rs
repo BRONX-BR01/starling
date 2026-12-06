@@ -130,7 +130,7 @@ static CHAVES: LazyLock<Mutex<HashMap<String, mod_api::ParticleKey>>> = LazyLock
 /// As partículas do Minecraft que o laser usa (fumaça e cinza).
 pub fn registrar_particulas(r: &mut dyn mod_api::Registrar) {
     let mut c = CHAVES.lock().unwrap_or_else(|e| e.into_inner());
-    for nome in ["minecraft:smoke", "minecraft:large_smoke", "minecraft:white_ash"] {
+    for nome in ["minecraft:smoke", "minecraft:large_smoke", "minecraft:white_ash", "minecraft:end_rod", "minecraft:reverse_portal", "minecraft:electric_spark"] {
         c.insert(nome.to_string(), r.particle_key(nome));
     }
 }

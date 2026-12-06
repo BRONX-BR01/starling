@@ -1037,7 +1037,7 @@ pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Len
     }
     let pipe = efeitos().pipes.tela;
     let lenta = crate::lenta::forca_tela();
-    let clarao = crate::sombra_cli::clarao_tela(cam);
+    let clarao = crate::sombra_cli::clarao_tela(cam).max(crate::eletro_cli::clarao_tela(cam));
     let sepia = crate::volta::sepia();
     let (Some(pipe), true) = (pipe, onda.is_some() || lente.is_some() || lenta > 0.01 || clarao > 0.001 || sepia > 0.001) else {
         TELA_OK.store(false, Ordering::Relaxed);

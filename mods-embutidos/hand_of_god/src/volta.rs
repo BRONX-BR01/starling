@@ -106,6 +106,9 @@ fn marcar(host: &mut dyn ServerHost, p: PlayerRef) -> Option<&'static str> {
     if level.dimension() != mod_api::DimensionKey::OVERWORLD {
         return Some("overworld");
     }
+    if crate::realidade::alterada() {
+        return Some("realidade_alterada");
+    }
     let centro = p.entity().position(host)?;
     let mut m = Marcador { dono: p, level, centro, quadros: Vec::new(), blocos: Vec::new(), mortos: Vec::new(), nascidos: Vec::new() };
     gravar_quadro(host, &mut m);

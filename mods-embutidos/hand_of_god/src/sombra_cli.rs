@@ -1214,3 +1214,141 @@ pub fn limpar(host: &mut dyn ClientHost) {
 pub fn quantas() -> usize {
     estado().impressas.len()
 }
+
+// ---- As marcas da Eletrocinese (`Lichtenberg`) ------------------------------------------------
+
+const RAIO_MARCA: f32 = 3.5;
+const MAX_MARCAS: usize = 40;
+
+/// `Lichtenberg.galho`: um caminho que se abre em galhos cada vez mais finos.
+#[allow(clippy::too_many_arguments)]
+fn galho(m: &mut [u8], n: usize, mut x: f32, mut y: f32, mut ang: f32, comp: f32, esp: f32, r: &mut u64, prof: u32) {
+    let rnd = |r: &mut u64| {
+        *r ^= *r << 13;
+        *r ^= *r >> 7;
+        *r ^= *r << 17;
+        (*r >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let passo = 1.2f32;
+    let mut s = 0.0;
+    while s < comp {
+        let k = 1.0 - s / comp;
+        let raio = (esp * (0.35 + 0.65 * k)).max(0.6);
+        let val = (150.0 + 105.0 * k) as u8;
+        let ri = raio.ceil() as i32;
+        for dy in -ri..=ri {
+            for dx in -ri..=ri {
+                if (dx * dx + dy * dy) as f32 > raio * raio {
+                    continue;
+                }
+                let (px, py) = (x as i32 + dx, y as i32 + dy);
+                if px >= 0 && py >= 0 && (px as usize) < n && (py as usize) < n {
+                    let c = &mut m[py as usize * n + px as usize];
+                    *c = (*c).max(val);
+                }
+            }
+        }
+        ang += (rnd(r) - 0.5) * 0.7;
+        x += ang.cos() * passo;
+        y += ang.sin() * passo;
+        s += passo;
+        if prof < 4 && rnd(r) < 0.09 {
+            let lado = if rnd(r) < 0.5 { -1.0 } else { 1.0 };
+            galho(m, n, x, y, ang + lado * (0.4 + 0.5 * rnd(r)), (comp - s) * (0.45 + 0.3 * rnd(r)), esp * 0.6, r, prof + 1);
+        }
+    }
+}
+
+/// `Lichtenberg.marcar`: a figura de Lichtenberg queimada em volta de onde o raio caiu.
+pub fn marca_lichtenberg(host: &mut dyn ClientHost, ponto: V3, id: i64, semente: u64) {
+    let Some(level) = host.camera().and_then(|c| host.level(&c.dimension)) else { return };
+    let n = 96usize;
+    let cel = 2.0 * RAIO_MARCA / n as f32;
+    let mut mascara = vec![0u8; n * n];
+    let mut r = semente | 1;
+    let meio = n as f32 * 0.5;
+    let galhos = 5 + (semente % 3) as usize;
+    for i in 0..galhos {
+        let ang = i as f32 / galhos as f32 * std::f32::consts::TAU + ((semente >> (i * 5)) % 100) as f32 / 100.0 * 0.8;
+        let comp = meio * (0.6 + 0.35 * ((semente >> (i * 3 + 1)) % 100) as f32 / 100.0);
+        galho(&mut mascara, n, meio, meio, ang, comp, 2.6, &mut r, 0);
+    }
+    let perto = dilatar(&mascara, n, n, 2);
+    let o = [ponto[0], ponto[1] + 1.0, ponto[2]];
+    let d = [0.0, -1.0, 0.0];
+    let (u, v) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let a0 = -RAIO_MARCA;
+    let b0 = -RAIO_MARCA;
+    let mut cache = HashMap::new();
+    let mut grade = vec![-1i16; n * n];
+    let mut faces: Vec<Face> = Vec::new();
+    let mut indice: HashMap<([i32; 3], u8, [u8; 6]), usize> = HashMap::new();
+    for y in 0..n {
+        for x in 0..n {
+            if !perto[y * n + x] {
+                continue;
+            }
+            let a = a0 as f64 + (x as f64 + 0.5) * cel as f64;
+            let b = b0 as f64 + (y as f64 + 0.5) * cel as f64;
+            let alvo = add(add(o, d), add(mul(u, a), mul(v, b)));
+            let dir = norm(sub(alvo, o));
+            let Some(Batida::Face(f)) = raio(host, level, o, dir, 4.5, &mut cache) else { continue };
+            let chave = (f.pos, f.lado, f.caixa);
+            let fi = match indice.get(&chave) {
+                Some(i) => *i,
+                None => {
+                    if faces.len() >= sd::MAX_FACES {
+                        continue;
+                    }
+                    indice.insert(chave, faces.len());
+                    faces.push(f);
+                    faces.len() - 1
+                }
+            };
+            grade[y * n + x] = fi as i16;
+        }
+    }
+    if faces.is_empty() {
+        return;
+    }
+    let s = SombraDados {
+        id,
+        tick: 0,
+        modo: sd_modo_lichtenberg(),
+        o,
+        d: [0.0, -1.0, 0.0],
+        u: [1.0, 0.0, 0.0],
+        v: [0.0, 0.0, 1.0],
+        a0,
+        b0,
+        celula: cel,
+        w: n,
+        h: n,
+        mascara,
+        grade,
+        faces,
+    };
+    let velhas: Vec<Identifier> = {
+        let mut e = estado();
+        let mut locais: Vec<i64> = e.impressas.keys().copied().filter(|k| *k < 0).collect();
+        let mut v = Vec::new();
+        // As mais antigas (ids mais perto de zero, pois descem) saem primeiro.
+        locais.sort_by(|a, b| b.cmp(a));
+        while locais.len() >= MAX_MARCAS {
+            let k = locais.remove(0);
+            if let Some(t) = e.impressas.remove(&k).and_then(|i| i.tex) {
+                v.push(t);
+            }
+        }
+        v
+    };
+    for t in velhas {
+        let _ = host.release_dynamic_texture(&t);
+    }
+    let (sil, halo) = processar_mascara(&s);
+    estado().impressas.insert(
+        s.id,
+        Impressa { s, sil, halo, tex: None, tex_tam: [0, 0], face: Vec::new(), cantos: Vec::new(), uvs: Vec::new(), ok: Vec::new(), caixa: [0.0; 6], assada: false },
+    );
+    assar_pendentes(host);
+}

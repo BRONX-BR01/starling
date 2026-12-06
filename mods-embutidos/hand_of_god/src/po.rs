@@ -44,6 +44,8 @@ pub struct Estilo {
     pub empurrao: f32,
     /// O corpo vira uma silhueta preta antes de se soltar.
     pub preto: bool,
+    /// Segundos parado (a estátua carbonizada da Eletrocinese) antes de a frente começar.
+    pub atraso: f32,
 }
 
 /// `Poeira.DESINTEGRACAO`.
@@ -58,6 +60,7 @@ const DESINTEGRACAO: Estilo = Estilo {
     gravidade: 0.32,
     empurrao: 0.35,
     preto: false,
+    atraso: 0.0,
 };
 const DT: f32 = 0.05;
 const ARRASTO: f32 = 1.4;
@@ -542,7 +545,7 @@ fn criar(quads: &[Quad], origem: [f64; 3], textura: Option<Identifier>, orcament
     for i in 0..n {
         let f = (mx - (cx[i] * vento[0] + cy[i] * vento[1] + cz[i] * vento[2])) / faixa;
         let ru = ruido(cx[i] * 2.6, cy[i] * 2.6, cz[i] * 2.6, sal) * 0.7 + ruido(cx[i] * 7.0, cy[i] * 7.0, cz[i] * 7.0, sal.wrapping_add(17)) * 0.3;
-        t_solta[i] = m.duracao_frente * (f * 0.8 + 0.1 + 0.17 * ru).clamp(0.0, 1.0);
+        t_solta[i] = estilo.atraso + m.duracao_frente * (f * 0.8 + 0.1 + 0.17 * ru).clamp(0.0, 1.0);
         vida[i] = v_min + rnd(&mut r) * (v_max - v_min);
         ultimo = ultimo.max(t_solta[i] + vida[i]);
         let e = [rnd(&mut r) * 2.0 - 1.0, rnd(&mut r) * 2.0 - 1.0, rnd(&mut r) * 2.0 - 1.0];
@@ -850,6 +853,7 @@ pub fn fumaca(host: &dyn ClientHost, id: u32, dir: [f64; 3], semente: u64) -> bo
         gravidade: 0.04,
         empurrao: 0.12,
         preto: true,
+        atraso: 0.0,
     };
     let m = Desintegrar {
         entidade: id as i32,
@@ -858,6 +862,42 @@ pub fn fumaca(host: &dyn ClientHost, id: u32, dir: [f64; 3], semente: u64) -> bo
         vento_z: d[2] as f32,
         vento_forca: 1.8,
         duracao_frente: 0.28,
+        grupo: 1,
+    };
+    let Some(po) = criar(&quads, pose.pos, textura_de(&pose.camada), 900, &m, estilo) else { return false };
+    estado().ativas.push(po);
+    true
+}
+
+/// `EstatuaCliente`, simplificada: o mob atingido pelo raio vira carvão parado por `segundos` e
+/// depois desmorona em cinza, de cima para baixo.
+pub fn estatua(host: &dyn ClientHost, id: u32, segundos: f32, semente: u64) -> bool {
+    estado().escondidas.insert(id as i32, Instant::now());
+    let Some(pose) = estado().poses.remove(&id) else { return false };
+    let quads = capturar(host, &pose);
+    if quads.is_empty() {
+        return false;
+    }
+    let estilo = Estilo {
+        cor_po: [0.24, 0.23, 0.22],
+        brilho: 0.0,
+        crescer: 0.6,
+        vento_y: -1.0,
+        vida_min: 0.9,
+        vida_max: 1.8,
+        subida: 0.0,
+        gravidade: 0.45,
+        empurrao: 0.25,
+        preto: true,
+        atraso: segundos,
+    };
+    let m = Desintegrar {
+        entidade: id as i32,
+        semente,
+        vento_x: 0.0,
+        vento_z: 0.0,
+        vento_forca: 0.6,
+        duracao_frente: 1.2,
         grupo: 1,
     };
     let Some(po) = criar(&quads, pose.pos, textura_de(&pose.camada), 900, &m, estilo) else { return false };

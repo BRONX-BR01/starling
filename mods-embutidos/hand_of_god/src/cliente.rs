@@ -25,6 +25,8 @@ struct Teclas {
     acelerar: Option<ModKeyMappingRef>,
     voltar: Option<ModKeyMappingRef>,
     voltar_antes: bool,
+    realidade: Option<ModKeyMappingRef>,
+    eletro: Option<ModKeyMappingRef>,
     agachar: Option<VanillaKeyMappingRef>,
 }
 
@@ -79,6 +81,16 @@ pub fn registrar_teclas(r: &mut dyn Registrar) {
             .category("key.categories.hand_of_god"),
     );
     r.register_key_mapping(
+        KeyRegistration::new("eletrocinese", "key.keyboard.j")
+            .label("key.hand_of_god.eletrocinese")
+            .category("key.categories.hand_of_god"),
+    );
+    r.register_key_mapping(
+        KeyRegistration::new("realidade", "key.keyboard.y")
+            .label("key.hand_of_god.realidade")
+            .category("key.categories.hand_of_god"),
+    );
+    r.register_key_mapping(
         KeyRegistration::new("acelerar", "key.keyboard.h")
             .label("key.hand_of_god.acelerar")
             .category("key.categories.hand_of_god"),
@@ -116,6 +128,8 @@ pub fn resolver_teclas(host: &mut dyn ClientSetupContext) {
     c.teclas.sombra = host.mod_key_mapping(MOD_ID, "sombra").ok();
     c.teclas.acelerar = host.mod_key_mapping(MOD_ID, "acelerar").ok();
     c.teclas.voltar = host.mod_key_mapping(MOD_ID, "voltar").ok();
+    c.teclas.realidade = host.mod_key_mapping(MOD_ID, "realidade").ok();
+    c.teclas.eletro = host.mod_key_mapping(MOD_ID, "eletrocinese").ok();
     c.teclas.agachar = host.vanilla_key_mapping("key.sneak").ok();
 }
 
@@ -334,6 +348,18 @@ pub fn tick(host: &mut dyn ClientHost) {
         a
     };
     crate::tempo::tick_cliente(host, h, g_apertou);
+    // `RealidadeCliente.aoTick`: Y (ou U) segurado olhando para o chão.
+    let t_y = cliente().teclas.realidade;
+    let y = crate::painel::escolhido(host, Poder::Realidade)
+        && livre_tela
+        && (um || t_y.is_some_and(|k| k.is_down(host).unwrap_or(false)));
+    crate::realidade::tick_cliente(host, y);
+    // `EletroCliente.aoTick`: J (ou U) — segurar olhando o céu invoca; carregado, cada toque lança.
+    let t_j = cliente().teclas.eletro;
+    let j = crate::painel::escolhido(host, Poder::Eletrocinese)
+        && livre_tela
+        && (um || t_j.is_some_and(|k| k.is_down(host).unwrap_or(false)));
+    crate::eletro_cli::tick(host, j, shift, livre);
     let botao = crate::painel::escolhido(host, Poder::Celeste)
         && host.mod_screen().is_none()
         && !crate::tk::ocupado()
@@ -396,6 +422,7 @@ pub fn hud(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext) {
     let (na_mao, noite) = visual::na_mao_e_noite();
     crate::efeitos::hud(draw, na_mao, noite);
     crate::lenta::hud(host, draw);
+    crate::eletro_cli::hud(draw);
 }
 
 /// A tecla da Telecinese está apertada (para o fim local quando o servidor solta).
