@@ -63,7 +63,8 @@ struct Devices {
 }
 
 impl Pad {
-    /// GoyControl's whole pad at once (game/starling/mobile_controls).
+    /// GoyControl's whole pad at once (game/starling/mobile_controls, Android only).
+    #[cfg(target_os = "android")]
     pub(in crate::game) fn set_touch_state(&mut self, state: PadState) {
         self.touch = state;
     }

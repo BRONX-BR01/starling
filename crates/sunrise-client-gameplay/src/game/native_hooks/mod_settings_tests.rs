@@ -481,7 +481,6 @@ fn start_mods_lists_builtin_mod_row_with_settings_and_config_screen() {
     mod_platform::testing::with_mods(mods.clone(), || {
         mod_platform::__private::part_tests::install_parts_fixture(&mods).unwrap();
         with_client_game(|game| {
-            use sunrise_gameplay_common::game::mods::ModGameExt1 as _;
             game.common.mods.native = runtime.clone();
             game.start_mods();
             assert_eq!(game.client.settings.mods.title_count(), 0);

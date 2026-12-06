@@ -61,11 +61,24 @@ fn configure_test_allocator() {
 }
 
 /// Whether `exe` is a cargo test harness binary: those, and only those, are built into `deps`
-/// (examples go to `examples`, the package's own binaries beside `deps`).
+/// (examples go to `examples`, the package's own binaries beside `deps`), or with cargo's newer
+/// build-dir layout into `build/<package>/<hash>/out` (Rust 1.100's stable cargo runs them there).
 fn is_test_binary(exe: &std::path::Path) -> bool {
-    exe.parent()
-        .and_then(|folder| folder.file_name())
-        .is_some_and(|name| name == "deps")
+    let named = |folder: Option<&std::path::Path>, name: &str| {
+        folder
+            .and_then(|f| f.file_name())
+            .is_some_and(|n| n == name)
+    };
+    let folder = exe.parent();
+    named(folder, "deps")
+        || (named(folder, "out")
+            && named(
+                folder
+                    .and_then(std::path::Path::parent)
+                    .and_then(std::path::Path::parent)
+                    .and_then(std::path::Path::parent),
+                "build",
+            ))
 }
 
 fn move_into_own_folder() -> std::io::Result<()> {
@@ -110,9 +123,16 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn only_a_binary_in_a_deps_folder_is_a_test_binary() {
+    fn only_a_binary_where_cargo_builds_tests_is_a_test_binary() {
         assert!(is_test_binary(Path::new(
             "/work/target/debug/deps/sunrise_client-79655a9fd47b6a15"
+        )));
+        // Cargo's build-dir layout.
+        assert!(is_test_binary(Path::new(
+            "/work/target/debug/build/sunrise-gameplay/1765b8e9e4b2375c/out/sunrise_gameplay-1765b8e9e4b2375c"
+        )));
+        assert!(!is_test_binary(Path::new(
+            "/work/target/debug/sunrise-client/out/sunrise_client"
         )));
         assert!(!is_test_binary(Path::new(
             "/work/target/debug/examples/old_world_fixture"

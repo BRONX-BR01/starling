@@ -16,7 +16,7 @@ pub(in crate::game) use sunrise_gameplay_common::game::pick_entity_common::{
 impl ClientGame<'_> {
     pub(in crate::game::client_side) fn client_has_pick_result(&self, id: i32) -> bool {
         let uid = id as u32;
-        if self
+        !(self
             .common
             .entities
             .projectiles
@@ -53,11 +53,7 @@ impl ClientGame<'_> {
                 .general
                 .rows
                 .iter()
-                .any(|r| r.core.id == uid)
-        {
-            return false;
-        }
-        true
+                .any(|r| r.core.id == uid))
     }
 
     pub(in crate::game) fn client_pick_knot_fence(&self, id: u32) -> Option<[i32; 3]> {
