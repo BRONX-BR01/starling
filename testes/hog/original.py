@@ -78,12 +78,12 @@ def main():
     (trabalho / 'options.txt').write_text('onboardAccessibility:false\ntutorialStep:none\npauseOnLostFocus:false\n'
                                           'renderDistance:8\nsimulationDistance:8\nsoundCategory_master:0.0\n')
 
-    base = ['portablemc', '--main-dir', str(pasta / 'mc'), '--mc-dir', str(trabalho), 'start', f'forge:{MC}']
-    subprocess.run(base + ['--dry'], check=True)
+    base = ['portablemc', '--main-dir', str(pasta / 'mc'), 'start', '--mc-dir', str(trabalho)]
+    subprocess.run(base + ['--dry', f'forge:{MC}'], check=True)
     gerar_mundo(pasta, shutil.which('java'), trabalho / 'saves')
 
     props = ','.join(['-Dhand_of_god.autoteste=true', '-Xmx3G'] + [f'-D{d}' for d in a.D])
-    cmd = base + ['-u', 'Teste', '--join-world', 'Teste', '--resolution', '1280x720', f'--jvm-arg={props}']
+    cmd = base + ['-u', 'Teste', '--join-world', 'Teste', '--resolution', '1280x720', f'--jvm-arg={props}', f'forge:{MC}']
     print('comando:', ' '.join(cmd), flush=True)
     saida_jogo = open(saida / 'cliente.log', 'w')
     p = subprocess.Popen(cmd, stdout=saida_jogo, stderr=subprocess.STDOUT)
