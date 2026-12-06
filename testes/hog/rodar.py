@@ -107,6 +107,27 @@ class Jogo:
         print(r.stdout[-60000:], flush=True)
 
 
+def medir(saida: Path):
+    """Uma medida de cada print no log (não se baixa o artefato daqui): a fração de pixels de brilho
+    elétrico (branco-azulado) no quadrante da mão e na tela, e o brilho médio."""
+    try:
+        from PIL import Image
+    except ImportError:
+        print('medir: sem Pillow', flush=True)
+        return
+    for f in sorted(saida.glob('*.png')):
+        im = Image.open(f).convert('RGB').resize((160, 90))
+        px = list(im.getdata())
+        def eletrico(p):
+            r, g, b = p
+            return b > 200 and g > 170 and b >= r and (r + g + b) > 600
+        mao = [im.getpixel((x, y)) for x in range(100, 160) for y in range(45, 90)]
+        tela = sum(map(eletrico, px)) / len(px)
+        na_mao = sum(map(eletrico, mao)) / len(mao)
+        media = sum(sum(p) for p in px) / (3 * len(px))
+        print(f'MEDIDA {f.name}: elétrico tela {tela:.4f} mão {na_mao:.4f} brilho {media:.0f}', flush=True)
+
+
 def ambiente(pasta: Path):
     env = dict(os.environ)
     for k, nome in (('SUNRISE_HOME', 'home'), ('SUNRISE_LAUNCHER_HOME', 'launcher'), ('XDG_DATA_HOME', 'xdg-data'),
@@ -192,6 +213,7 @@ def main():
                 if j('state', pode_falhar=True).returncode:
                     break
         j('quit', pode_falhar=True, timeout=120)
+        medir(saida)
     except Exception as e:  # noqa: BLE001
         falhas.append(f'geral: {e}')
         print(f'FALHA: {e}', flush=True)

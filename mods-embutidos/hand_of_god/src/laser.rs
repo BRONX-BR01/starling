@@ -50,23 +50,20 @@ struct Estado {
     feixes: HashMap<u128, Feixe>,
     calor: HashMap<[i32; 3], Calor>,
     proximo_id: i32,
-    rnd: u64,
 }
 
 static ESTADO: LazyLock<Mutex<Estado>> = LazyLock::new(|| {
-    Mutex::new(Estado { feixes: HashMap::new(), calor: HashMap::new(), proximo_id: -700_000, rnd: 0x2545_F491_4F6C_DD1D })
+    Mutex::new(Estado { feixes: HashMap::new(), calor: HashMap::new(), proximo_id: -700_000 })
 });
 
 fn estado() -> std::sync::MutexGuard<'static, Estado> {
     ESTADO.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+static SORTE: Sorte = Sorte::nova(0x2545_F491_4F6C_DD1D);
+
 fn aleatorio() -> f64 {
-    let mut e = estado();
-    e.rnd ^= e.rnd << 13;
-    e.rnd ^= e.rnd >> 7;
-    e.rnd ^= e.rnd << 17;
-    (e.rnd >> 11) as f64 / (1u64 << 53) as f64
+    SORTE.f()
 }
 
 /// `Rede.LaserPedido`: 0 ligar, 1 desligar.

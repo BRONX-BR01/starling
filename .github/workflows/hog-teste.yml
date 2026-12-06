@@ -96,6 +96,7 @@ jobs:
       - name: Rodar os poderes
         run: |
           vulkaninfo --summary 2>&1 | head -30 || true
+          pip install -q pillow || true
           extra=()
           [ -n "${{ inputs.poder }}" ] && extra=(--poder "${{ inputs.poder }}")
           # referencia-hog/poderes-teste.txt (um poder por linha) restringe o teste de um push.

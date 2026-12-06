@@ -59,21 +59,18 @@ struct Servidor {
     estados: HashMap<u128, Estado>,
     imunes: HashMap<u128, (PlayerRef, i64)>,
     clima: Option<(LevelRef, bool, bool)>,
-    rnd: u64,
 }
 
-static SERVIDOR: LazyLock<Mutex<Servidor>> = LazyLock::new(|| Mutex::new(Servidor { rnd: 0x9E37_79B9_7F4A_7C15, ..Default::default() }));
+static SERVIDOR: LazyLock<Mutex<Servidor>> = LazyLock::new(|| Mutex::new(Servidor::default()));
 
 fn servidor() -> std::sync::MutexGuard<'static, Servidor> {
     SERVIDOR.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+static SORTE: Sorte = Sorte::nova(0x9E37_79B9_7F4A_7C15);
+
 fn rnd() -> u64 {
-    let mut s = servidor();
-    s.rnd ^= s.rnd << 13;
-    s.rnd ^= s.rnd >> 7;
-    s.rnd ^= s.rnd << 17;
-    s.rnd
+    SORTE.proximo()
 }
 
 fn rndf() -> f64 {
@@ -681,5 +678,5 @@ pub fn soltar(host: &mut dyn ServerHost, p: PlayerRef) {
 }
 
 pub fn parar() {
-    *servidor() = Servidor { rnd: 0x9E37_79B9_7F4A_7C15, ..Default::default() };
+    *servidor() = Servidor::default();
 }

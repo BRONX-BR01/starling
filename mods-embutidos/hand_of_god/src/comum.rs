@@ -238,3 +238,31 @@ pub fn parece_mob(host: &dyn mod_api::ClientHost, e: mod_api::EntityRef) -> bool
     ];
     !(FORA.contains(&nome) || nome.contains("boat") || nome.contains("raft") || nome.contains("minecart") || nome.contains("display"))
 }
+
+/// Um xorshift atômico, sem trava: pode ser sorteado com o estado de um módulo travado (sortear
+/// dentro de um `servidor()` aberto travava o servidor para sempre).
+pub struct Sorte(std::sync::atomic::AtomicU64);
+
+impl Sorte {
+    pub const fn nova(semente: u64) -> Self {
+        Sorte(std::sync::atomic::AtomicU64::new(semente))
+    }
+    pub fn proximo(&self) -> u64 {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut x = self.0.load(Relaxed);
+        loop {
+            let mut y = x;
+            y ^= y << 13;
+            y ^= y >> 7;
+            y ^= y << 17;
+            match self.0.compare_exchange_weak(x, y, Relaxed, Relaxed) {
+                Ok(_) => return y,
+                Err(v) => x = v,
+            }
+        }
+    }
+    /// 0..1.
+    pub fn f(&self) -> f64 {
+        (self.proximo() >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
