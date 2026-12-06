@@ -118,6 +118,17 @@ def main():
     for f in (trabalho / 'logs').glob('*.log'):
         shutil.copy2(f, saida / f.name)
     print('fim do autoteste:', fim, flush=True)
+    # As fotos, pequenas, no próprio log (o artefato não é alcançável de onde se compara).
+    try:
+        import base64
+        import io
+        from PIL import Image
+        for f in sorted((saida / 'screenshots').rglob('*.png')):
+            b = io.BytesIO()
+            Image.open(f).convert('RGB').resize((640, 360)).save(b, 'JPEG', quality=72)
+            print(f'IMAGEM {f.parent.name}__{f.name} {base64.b64encode(b.getvalue()).decode()}', flush=True)
+    except Exception as e:  # noqa: BLE001
+        print('sem imagens no log:', e, flush=True)
     return 0
 
 

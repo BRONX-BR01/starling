@@ -27,9 +27,9 @@ Every power uses your **empty main hand**: put nothing in the selected hotbar sl
 
 ## Controls
 
-**U** uses whatever power is chosen. Each power also has a key of its own.
+Each power has its own key, as in the original mod. Choose the power on the wheel, then use its key.
 
-| Power | Own key | How to use |
+| Power | Key | How to use |
 |---|---|---|
 | Celestial Manipulation | U | Look at the Sun (day) or the Moon (night), hold U to pull it into your hand. Aim and release to throw it. Sneak while releasing to put it back. |
 | Telekinesis | Z | Look at a mob and hold: it floats in red energy and follows your aim. Release to throw. While holding: attack (left click) implodes it, use (right click) tears it apart. |
@@ -43,8 +43,8 @@ Every power uses your **empty main hand**: put nothing in the selected hotbar sl
 
 ### On the phone (touch buttons)
 
-Starling's on-screen controls can carry any key. Add buttons for **U** (and the power keys you use, such
-as J, Y, B) and for the **middle mouse button** (the wheel). Short taps work: a tap is enough for
+Starling's on-screen controls can carry any key. Add a button for each power key you use (U, Z, V, B, X,
+N, H, G, Y, J) and one for the **middle mouse button** (the wheel). Short taps work: a tap is enough for
 Matter, Void, Super Speed and Electrokinesis bolts.
 
 ## Commands

@@ -1,8 +1,16 @@
 # Cenas do autoteste do jar (prop=valor; "celeste" = a sequência do sol), uma por linha.
-celeste
-hand_of_god.eletro=invocar
-hand_of_god.eletro=carregado
-hand_of_god.eletro=voo
-hand_of_god.eletro=cadeia
-hand_of_god.eletro=golpe
-hand_of_god.eletro=mergulho
+hand_of_god.telecinese=mao
+hand_of_god.telecinese=mobs
+hand_of_god.telecinese=arremesso
+hand_of_god.laser=mobs
+hand_of_god.laser=blocos
+hand_of_god.sombra=mobs
+hand_of_god.sombra=area
+hand_of_god.sombra=parede
+hand_of_god.lenta=carga
+hand_of_god.lenta=flechas
+hand_of_god.desint=um
+hand_of_god.desint=area
+hand_of_god.tempo=r0a
+hand_of_god.tempo=queda
+hand_of_god.realidade=onda

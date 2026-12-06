@@ -58,7 +58,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libxrandr2 libxcursor1 libxi6
-          pip install -q portablemc nbtlib
+          pip install -q portablemc nbtlib pillow
       - name: Jar
         env:
           CHAVE: ${{ secrets.HOG_JAR_CHAVE }}

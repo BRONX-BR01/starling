@@ -22,6 +22,9 @@ OLHAR_ZUMBI = ('look', 0, 12)
 
 # Cada poder: a lista de passos. ('k', tecla, ação), ('w', ticks), ('s', nome), ('look', yaw, pitch),
 # ('c', comando), ('zumbi',).
+TECLA = {'celeste': 'u', 'materia': 'v', 'telecinese': 'z', 'visao_termica': 'b', 'supervelocidade': 'x',
+         'void': 'n', 'temporal': 'h', 'realidade': 'y', 'eletrocinese': 'j'}
+
 ROTEIRO = {
     # Meio-dia: o sol fica bem no alto, onde a Celeste o pega.
     'celeste': [('zumbi',), ('look', 0, -89), ('k', 'u', 'down'), ('w', 30), ('s', 'puxando'), ('w', 60),
@@ -193,6 +196,7 @@ def main():
                 j('command', f'hogpoder_{poder}')
                 j('look', 0, 0)
                 j('wait', 20)
+                atual = poder
                 for passo in ROTEIRO[poder]:
                     tipo = passo[0]
                     if tipo == 'zumbi':
@@ -204,7 +208,8 @@ def main():
                     elif tipo == 'look':
                         j('look', passo[1], passo[2])
                     elif tipo == 'k':
-                        j('key', passo[1], passo[2])
+                        # 'u' no roteiro é a tecla do poder do momento (cada poder na sua, como no jar).
+                        j('key', TECLA[atual] if passo[1] == 'u' else passo[1], passo[2])
                     elif tipo == 'w':
                         j('wait', passo[1])
                     elif tipo == 's':
@@ -213,7 +218,9 @@ def main():
                         (saida / f'{poder}_{passo[1]}.state.json').write_text(r.stdout)
                     elif tipo == 'c':
                         j('command', passo[1], pode_falhar=True)
-                j('key', 'u', 'up', pode_falhar=True)
+                        if passo[1].startswith('hogpoder_'):
+                            atual = passo[1].removeprefix('hogpoder_')
+                j('key', TECLA[atual], 'up', pode_falhar=True)
                 j('wait', 60)
             except Exception as e:  # noqa: BLE001
                 falhas.append(f'{poder}: {e}')
