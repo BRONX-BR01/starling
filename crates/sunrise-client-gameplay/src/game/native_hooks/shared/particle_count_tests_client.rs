@@ -304,7 +304,8 @@ color = [0.0, 1.0, 0.0]
         .unwrap();
         let report = sunrise_shader_api::check(&pack).unwrap();
         game.client
-            .renderer.0
+            .renderer
+            .0
             .as_mut()
             .unwrap()
             .set_native_shader_pack(Some((
