@@ -44,7 +44,7 @@ The first start prepares the game files again, because this Sunrise reads new da
 - **Free Direction on servers** moves the player where the stick points.
 - **GoyControl:** on the touchpad, a finger held still keeps the right button down until it lifts, so sliding drags with it; **two fingers scroll** the screen under the cursor; PRI or SEC held in an inventory drags a stack across the slots; PRI held drags scrollbars and sliders; Scroll Wheel buttons scroll the open screen; buttons bound to 1-9 move the stack under the cursor into that hotbar slot; and a screen opens with the cursor in the middle.
 - **Menus no longer jump or lag under a custom button:** an action button presses its key in an inventory only, so the settings' list stays where it is.
-- **A custom button at 0% opacity still takes touches,** and touch reaches Replay Studio's bars.
+- **A custom button at 0% opacity still takes touches.**
 
 ### Launcher
 
