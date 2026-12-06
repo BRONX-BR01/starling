@@ -111,6 +111,10 @@ impl Loading {
         // Follow the new generation after the failed startup's result was delivered.
         self.follow_loader(receiver, handle);
         self.failure = None;
+        // A sound output opened before the load failed read its sound events from the empty
+        // resources, and the handoff keeps it as is (no reload for the same folder): the game
+        // stayed silent. Without one the handoff opens it on the resources just loaded.
+        self.audio = None;
         log::info!("Sunrise: resources imported, loading again");
         Ok(())
     }
