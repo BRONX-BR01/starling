@@ -91,12 +91,18 @@ impl Renderer {
                 .overlay_hand_glint
                 .as_ref()
                 .unwrap_or(&self.glint_only_pipeline);
+            let energy_hand = self
+                .overlay_hand_energy
+                .as_ref()
+                .unwrap_or(&self.energy_swirl_pipeline);
             pass.set_bind_group(0, &self.hand_group, &[]);
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
             let hand_kind = |layer: u32| match layer & 0xffff {
                 BANNER_PATTERN_OVERLAY => 1u8,
                 GLINT_ONLY_OVERLAY => 2u8,
+                // Starling Mão de Deus: o brilho somado de um mod na mão.
+                ENERGY_SWIRL_OVERLAY => 3u8,
                 _ => 0u8,
             };
             let mut at = 0;
@@ -107,6 +113,7 @@ impl Renderer {
                 pass.set_pipeline(match hand_kind(run[0][0].layer) {
                     1 => banner_hand,
                     2 => glint_hand,
+                    3 => energy_hand,
                     _ => base_hand,
                 });
                 pass.draw_indexed(at * 6..end * 6, overlay.first_hand_vertex, 0..1);

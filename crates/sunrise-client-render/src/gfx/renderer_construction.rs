@@ -1643,6 +1643,22 @@ impl Renderer {
                     write_mask: wgpu::ColorWrites::ALL,
                 })
             });
+        // Starling Mão de Deus: o brilho somado de um mod na mão (`energy_model_part`, `energy_quad`)
+        // quando a mão tem o passe próprio.
+        let overlay_hand_energy = (overlay_format != frame_format || linear_light).then(|| {
+            entity_pipeline_factory(
+                &kept,
+                &entity_layout,
+                &cloud_layout,
+                &entity_shader,
+                &entity_vertex,
+                overlay_format,
+                false,
+            )(EntityPipelineOptions {
+                label: "First-person hand energy swirl",
+                ..energy_swirl_options(false)
+            })
+        });
         let overlay_hand_glint = (overlay_format != frame_format || linear_light).then(|| {
             entity_pipeline_factory(
                 &kept,
@@ -2587,6 +2603,7 @@ impl Renderer {
             overlay_hand,
             overlay_hand_banner_pattern,
             overlay_hand_glint,
+            overlay_hand_energy,
             debug_line_buffer,
             debug_line_capacity: 4096,
             crosshair_group,
