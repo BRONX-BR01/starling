@@ -56,7 +56,7 @@ ROTEIRO = {
                      ('look', 0, -70), ('k', 'u', 'down'), ('w', 12), ('s', '1_carga'), ('w', 8), ('s', '1_rajada'),
                      ('w', 20), ('s', '1_2_carga'), ('k', 'u', 'up'), ('w', 8), ('s', '1_3_mao_ceu'),
                      ('k', 'f5', 'tap'), ('k', 'f5', 'tap'), ('look', 180, 8), ('w', 20), ('s', '2_arcos_frente_a'),
-                     ('w', 4), ('s', '2_arcos_frente_b'), ('k', 'f5', 'tap'), ('k', 'f5', 'tap'), ('k', 'f5', 'tap'),
+                     ('w', 4), ('s', '2_arcos_frente_b'), ('k', 'f5', 'tap'), ('k', 'f5', 'tap'),
                      ('look', 0, 20), ('w', 10), ('s', '3_arcos_costas_a'), ('w', 4), ('s', '3_arcos_costas_b'),
                      ('k', 'f5', 'tap'), ('k', 'f5', 'tap'), ('look', 0, 25), ('w', 5), ('s', '4_primeira_pessoa_a'),
                      ('w', 3), ('s', '4_primeira_pessoa_b'), ('w', 3), ('s', '4_primeira_pessoa_c'),

@@ -213,17 +213,6 @@ pub fn tick(host: &mut dyn ClientHost, tecla: bool, shift: bool, livre: bool) {
     if soltou && fase == 1 {
         pedir(host, 2, false, -1, [0.0; 3]);
     }
-    // A mão faísca enquanto carregado (`MaoEletrica`, simplificada).
-    if fase == 2
-        && let Some(eu) = host.camera_entity()
-        && let (Some(olho), Some(d)) = (eu.eye_position(host), eu.view_vector(host))
-    {
-        let lado = norm([-d[2], 0.0, d[0]]);
-        let m = add(add(olho, mul(d, 0.6)), add(mul(lado, -0.35), [0.0, -0.3, 0.0]));
-        let mut r = Rnd(Instant::now().elapsed().as_nanos() as u64 | 1);
-        let v = [r.s() * 0.02, r.s() * 0.02, r.s() * 0.02];
-        crate::laser_cli::particula_vanilla(host, "minecraft:electric_spark", m, v);
-    }
 }
 
 /// `Rede.EletroEstado`: 0 invocando, 1 carregado, 2 acabou, 3 recusado.
