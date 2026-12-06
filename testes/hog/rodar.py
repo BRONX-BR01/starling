@@ -61,7 +61,14 @@ ROTEIRO = {
                      ('k', 'f5', 'tap'), ('k', 'f5', 'tap'), ('look', 0, 25), ('w', 5), ('s', '4_primeira_pessoa_a'),
                      ('w', 3), ('s', '4_primeira_pessoa_b'), ('w', 3), ('s', '4_primeira_pessoa_c'),
                      ('look', 30, 20), ('k', 'u', 'tap'), ('w', 2), ('s', '5_raio_a'), ('w', 3), ('s', '5_raio_b'),
-                     ('w', 25), ('s', '6_depois'), ('look', 0, 60), ('w', 5), ('s', '7_marca')],
+                     ('w', 25), ('s', '6_depois'), ('look', 0, 60), ('w', 5), ('s', '7_marca'),
+                     # Com a tempestade ainda ativa, os outros poderes têm de continuar funcionando.
+                     ('c', 'hogpoder_materia'), ('zumbi',), ('look', 0, 12), ('w', 10), ('k', 'u', 'tap'), ('w', 20),
+                     ('s', '8_materia_depois'), ('c', 'hogpoder_telecinese'), ('zumbi',), ('look', 0, 12), ('w', 10),
+                     ('k', 'u', 'down'), ('w', 20), ('s', '8_telecinese_depois'), ('k', 'u', 'up'), ('w', 30),
+                     ('c', 'hogpoder_supervelocidade'), ('k', 'u', 'tap'), ('w', 20), ('s', '8_lenta_depois'),
+                     ('k', 'u', 'tap'), ('w', 20), ('c', 'hogpoder_visao_termica'), ('zumbi',), ('look', 0, 12),
+                     ('k', 'u', 'down'), ('w', 40), ('s', '8_laser_depois'), ('k', 'u', 'up'), ('w', 20)],
 }
 
 

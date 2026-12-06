@@ -171,7 +171,7 @@ fn ramificar(pr: &Linha, r: &mut JavaRandom, escala: f64, len: f32, vazio: bool)
     let n = ((2.0 + len as f64 * 0.22) * escala).round() as i32;
     let n = n.clamp(if escala > 0.01 { 1 } else { 0 }, 28);
     for _ in 0..n {
-        let i = ((pr.n() as f64 * (0.04 + r.next_float() as f64 * 0.82)) as i32).clamp(1, pr.n() as i32 - 2) as usize;
+        let i = ((pr.n() as f64 * (0.04 + r.next_float() as f64 * 0.82)) as i32).clamp(1, (pr.n() as i32 - 2).max(1)) as usize;
         let comp = ((0.06 + r.next_float() * 0.22) * len).clamp(0.8, 14.0) * (1.0 - 0.45 * i as f32 / pr.n() as f32);
         let l = ramo(pr.x[i], pr.y[i], pr.z[i], pr.s[i], dir(pr, i), comp, r, 0.55, 1);
         let mais = r.next_float() < 0.55 && l.n() > 4;
