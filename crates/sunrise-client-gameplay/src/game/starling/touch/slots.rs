@@ -198,7 +198,9 @@ impl crate::game::ClientGame<'_> {
             && finger == t.id
         {
             let scale = f64::from(self.touch_gui_batch().scale);
-            self.client.touch.slots.spin += ((t.location.x - last) / scale) as f32 * TURN;
+            // A rightward drag lowers the yaw (`mob_preview` adds the spin to the body's yaw), so
+            // the model's front follows the finger, as the cursor turns it on desktop.
+            self.client.touch.slots.spin -= ((t.location.x - last) / scale) as f32 * TURN;
             self.client.touch.slots.turning = match t.phase {
                 TouchPhase::Ended | TouchPhase::Cancelled => None,
                 _ => Some((finger, t.location.x)),
