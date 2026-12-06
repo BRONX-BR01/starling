@@ -99,6 +99,9 @@ jobs:
           [ -n "${{ inputs.poder }}" ] && extra=(--poder "${{ inputs.poder }}")
           timeout 70m python3 testes/hog/rodar.py --jogo .local/jogo-hog/sunrise-client --ctl target/fast/sunrise-ctl \
             --recursos ".local/sunrise-client/$MCV" --saida saida "${extra[@]}"
+      - name: Registros do mod
+        if: always()
+        run: grep -h "Hand of God\|panicked\|panic" saida/log_*ctl.log saida/log_logs_latest.log 2>/dev/null | head -400 || true
       - name: Subir prints e logs
         if: always()
         uses: actions/upload-artifact@v4
