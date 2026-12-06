@@ -1,0 +1,46 @@
+name: Mão de Deus - release
+# Publica o APK do último build android bem-sucedido do branch hog-tela como um release do GitHub, com o
+# tutorial em inglês (HAND_OF_GOD.md) como texto. Roda quando referencia-hog/release.txt muda: a primeira
+# linha é a versão (ex.: 0.1.0-starling.30), a segunda "publico" ou "rascunho" (rascunho só o dono vê).
+on:
+  push:
+    branches: [hog-tela]
+    paths:
+      - 'referencia-hog/release.txt'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            referencia-hog
+            HAND_OF_GOD.md
+          sparse-checkout-cone-mode: false
+      - name: APK do último build android
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow android.yml --branch hog-tela --status success -L 1 --json databaseId --jq '.[0].databaseId')
+          echo "build android: $run"
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n starling-apk-arm64-v8a -D apk
+          ls -la apk
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          versao=$(sed -n 1p referencia-hog/release.txt | tr -d '[:space:]')
+          tipo=$(sed -n 2p referencia-hog/release.txt | tr -d '[:space:]')
+          apk=$(ls apk/*.apk | head -1)
+          nome="Starling-HandOfGod-${versao}-arm64.apk"
+          cp "$apk" "$nome"
+          flags=()
+          [ "$tipo" = publico ] || flags=(--draft)
+          tag="hand-of-god-v${versao}"
+          gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" "$nome" -R "$GITHUB_REPOSITORY" --target hog-tela \
+            --title "Hand of God for Starling ${versao}" --notes-file HAND_OF_GOD.md "${flags[@]}"
