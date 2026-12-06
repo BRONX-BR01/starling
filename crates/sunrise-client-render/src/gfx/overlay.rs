@@ -96,7 +96,7 @@ impl Renderer {
                 .unwrap_or(&self.glint_only_pipeline);
             pass.set_bind_group(0, &self.hand_group, &[]);
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
+            let base_vertex = self.bind_hand_vertices(&mut pass, overlay.first_hand_vertex);
             let hand_kind = |layer: u32| match layer & 0xffff {
                 BANNER_PATTERN_OVERLAY => 1u8,
                 GLINT_ONLY_OVERLAY => 2u8,
@@ -112,7 +112,7 @@ impl Renderer {
                     2 => glint_hand,
                     _ => base_hand,
                 });
-                pass.draw_indexed(at * 6..end * 6, overlay.first_hand_vertex, 0..1);
+                pass.draw_indexed(at * 6..end * 6, base_vertex, 0..1);
                 at = end;
             }
             drop(pass);
@@ -151,12 +151,12 @@ impl Renderer {
                     });
                     pass.set_bind_group(0, &self.hand_group, &[]);
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
+                    let base_vertex = self.bind_hand_vertices(&mut pass, overlay.first_hand_vertex);
                     let quads = 0..overlay.hand_quads * 6;
                     pass.set_pipeline(&self.hdr_hand_unmark_pipeline);
-                    pass.draw_indexed(quads.clone(), overlay.first_hand_vertex, 0..1);
+                    pass.draw_indexed(quads.clone(), base_vertex, 0..1);
                     pass.set_pipeline(&self.hdr_entity_mark_pipeline);
-                    pass.draw_indexed(quads, overlay.first_hand_vertex, 0..1);
+                    pass.draw_indexed(quads, base_vertex, 0..1);
                 }
             }
         }

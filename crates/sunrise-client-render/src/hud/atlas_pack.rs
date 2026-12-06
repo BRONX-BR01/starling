@@ -483,7 +483,13 @@ impl HudAtlas {
         let mut full_sizes = HashMap::new();
         #[cfg(target_os = "android")]
         if max_atlas_size < MAX_ATLAS_SIZE {
-            Self::fit_mobile_atlas(&mut base_images, &mut full_sizes, &flags, max_atlas_size)?;
+            Self::fit_mobile_atlas(
+                &mut base_images,
+                &mut full_sizes,
+                &gui_sizes,
+                &flags,
+                max_atlas_size,
+            )?;
         }
         let (blur_bordered, clamp_bordered, sprite_borders) =
             pad_sprite_borders(&mut base_images, &flags, u32::MAX)?;
