@@ -1,0 +1,80 @@
+name: Mão de Deus - fotos do original
+# O mod original (Forge 1.20.1) com o autoteste dele, numa tela virtual: as fotos de referência de cada
+# cena, para comparar com o port (testes/hog/original.py). O jar fica cifrado no repositório; a chave é o
+# segredo HOG_JAR_CHAVE.
+on:
+  workflow_dispatch:
+    inputs:
+      cenas:
+        description: 'Cenas, separadas por espaço (prop=valor; "celeste" = a sequência do sol)'
+        required: false
+        default: 'celeste hand_of_god.eletro=invocar hand_of_god.eletro=carregado hand_of_god.eletro=voo hand_of_god.eletro=cadeia hand_of_god.eletro=golpe hand_of_god.eletro=mergulho'
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+jobs:
+  cenas:
+    runs-on: ubuntu-latest
+    outputs:
+      lista: ${{ steps.l.outputs.lista }}
+    steps:
+      - id: l
+        run: |
+          python3 -c "import json,sys; print('lista=' + json.dumps(sys.argv[1].split()))" "${{ inputs.cenas }}" >> "$GITHUB_OUTPUT"
+  foto:
+    needs: cenas
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        cena: ${{ fromJson(needs.cenas.outputs.lista) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: testes/hog
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Pacotes
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb libgl1-mesa-dri libglx-mesa0 mesa-utils libxrandr2 libxcursor1 libxi6
+          pip install -q portablemc nbtlib
+      - name: Jar
+        env:
+          CHAVE: ${{ secrets.HOG_JAR_CHAVE }}
+        run: openssl enc -d -aes-256-cbc -pbkdf2 -in testes/hog/original/hog.jar.enc -out "$RUNNER_TEMP/hog.jar" -pass env:CHAVE
+      - name: Autoteste
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          cena='${{ matrix.cena }}'
+          extra=()
+          [ "$cena" != celeste ] && extra=(-D "$cena")
+          xvfb-run -a -s '-screen 0 1280x720x24' timeout 35m python3 testes/hog/original.py --jar "$RUNNER_TEMP/hog.jar" \
+            --pasta "$RUNNER_TEMP/mc" --saida saida "${extra[@]}" --tempo 1200
+      - name: Nome do artefato
+        if: always()
+        run: echo "NOME=original-$(echo '${{ matrix.cena }}' | tr -c 'a-z0-9\n' '_')" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.NOME }}
+          path: saida/
+          retention-days: 7
+  juntar:
+    needs: foto
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/upload-artifact/merge@v4
+        with:
+          name: hog-original
+          pattern: original-*
+          separate-directories: true
+          delete-merged: true
