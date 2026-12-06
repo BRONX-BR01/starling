@@ -37,7 +37,7 @@ ROTEIRO = {
                         ('c', 'summon minecraft:arrow ~ ~3 ~3 {Motion:[0.0,0.2,0.6]}'), ('w', 20), ('s', 'flecha'),
                         ('k', 'u', 'tap'), ('w', 30), ('s', 'fim')],
     'void': [('zumbi',), OLHAR_ZUMBI, ('w', 10), ('k', 'u', 'tap'), ('w', 3), ('s', 'clarao'), ('w', 10),
-             ('s', 'fumaca'), ('w', 50), ('s', 'sombra'), ('look', 0, 40), ('w', 5), ('s', 'sombra_chao')],
+             ('s', 'fumaca'), ('w', 50), ('s', 'sombra'), ('look', 0, 15), ('w', 5), ('s', 'sombra_chao')],
     'temporal': [('k', 'u', 'down'), ('w', 40), ('s', 'acelerando'), ('w', 60), ('s', 'rapido'),
                  ('k', 'u', 'up'), ('w', 40), ('s', 'parou'), ('k', 'g', 'tap'), ('w', 20), ('s', 'marcador'),
                  ('c', 'setblock ~2 ~ ~2 minecraft:gold_block'), ('w', 40), ('k', 'g', 'tap'), ('w', 10),
@@ -112,13 +112,13 @@ def main():
         for poder in poderes:
             print(f'=== {poder}', flush=True)
             try:
-                # Cada poder numa plataforma nova, longe das crateras do anterior.
+                # Cada poder numa plataforma nova no alto (acima dos morros), longe das crateras do anterior.
                 x = 3000 + 400 * poderes.index(poder)
-                j('command', f'tp @s {x} 101 0 0 0', pode_falhar=True)
+                j('command', f'tp @s {x} 231 0 0 0', pode_falhar=True)
                 j('wait', 80)
-                j('command', f'fill {x - 15} 100 -15 {x + 15} 100 15 minecraft:grass_block', pode_falhar=True)
-                j('command', f'fill {x - 15} 101 -15 {x + 15} 120 15 minecraft:air', pode_falhar=True)
-                j('command', f'tp @s {x} 101 0 0 0', pode_falhar=True)
+                j('command', f'fill {x - 15} 230 -15 {x + 15} 230 15 minecraft:grass_block', pode_falhar=True)
+                j('command', f'fill {x - 15} 231 -15 {x + 15} 250 15 minecraft:air', pode_falhar=True)
+                j('command', f'tp @s {x} 231 0 0 0', pode_falhar=True)
                 j('command', 'kill @e[type=!player]', pode_falhar=True)
                 j('command', 'time set 6000', pode_falhar=True)
                 j('command', 'weather clear', pode_falhar=True)
@@ -141,7 +141,8 @@ def main():
                         j('wait', passo[1])
                     elif tipo == 's':
                         j('screenshot', saida / f'{poder}_{passo[1]}.png', pode_falhar=True)
-                        j('state', pode_falhar=True)
+                        r = j('state', pode_falhar=True)
+                        (saida / f'{poder}_{passo[1]}.state.json').write_text(r.stdout)
                     elif tipo == 'c':
                         j('command', passo[1], pode_falhar=True)
                 j('key', 'u', 'up', pode_falhar=True)

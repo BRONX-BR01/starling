@@ -658,10 +658,14 @@ pub fn uniformes(cam: V3) -> Option<[[f32; 4]; 3]> {
         return None;
     }
     let cor = c.cor;
+    // A neblina esconde a borda da área para quem está dentro dela; quem saiu (voando, teleportado)
+    // veria o mundo inteiro coberto na cor do bioma novo.
+    let fora = ((cam[0] - centro[0]).powi(2) + (cam[2] - centro[2]).powi(2)).sqrt() as f32 - raio;
+    let dentro = 1.0 - ((fora / 24.0).clamp(0.0, 1.0));
     Some([
         [(centro[0] - cam[0]) as f32, (centro[1] - cam[1]) as f32, (centro[2] - cam[2]) as f32, frente],
         [cor[0], cor[1], cor[2], c.costura],
-        [raio, c.nevoa, (centro[1] - cam[1]) as f32, if fase == 3 { 1.0 } else { 0.0 }],
+        [raio, c.nevoa * dentro, (centro[1] - cam[1]) as f32, if fase == 3 { 1.0 } else { 0.0 }],
     ])
 }
 
