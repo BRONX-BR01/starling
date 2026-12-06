@@ -128,6 +128,12 @@ def medir(saida: Path):
         na_mao = sum(1 for p in mao if min(p) > 200 and p[2] >= p[0]) / len(mao)
         media = sum(sum(p) for p in px) / (3 * len(px))
         print(f'MEDIDA {f.name}: elétrico tela {tela:.4f} branco na mão {na_mao:.5f} brilho {media:.0f}', flush=True)
+        # O print, pequeno, no próprio log (o artefato não é alcançável de onde se analisa).
+        import base64
+        import io
+        b = io.BytesIO()
+        cheia.resize((640, 360)).save(b, 'JPEG', quality=72)
+        print(f'IMAGEM {f.name} {base64.b64encode(b.getvalue()).decode()}', flush=True)
 
 
 def ambiente(pasta: Path):

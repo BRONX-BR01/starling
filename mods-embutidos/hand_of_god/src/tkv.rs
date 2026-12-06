@@ -399,6 +399,7 @@ pub fn mao_3p(host: &dyn ClientHost, event: &mut mod_api::RenderPlayerPostEvent<
 const POSE_ELETRO_1P: [f32; 4] = [-0.12, 0.22, 12.0, 0.0];
 const SPRITE_RAIO: &str = "hand_of_god:entity/eletro_raio";
 const SPRITE_BRILHO_EL: &str = "hand_of_god:entity/eletro_brilho";
+const SPRITE_BRANCO: &str = "hand_of_god:entity/branco";
 
 struct Rnd(u64);
 
@@ -433,13 +434,22 @@ fn segmento(d: &mut dyn BlockEntityDrawContext, sprite: &str, a: [f32; 3], b: [f
             [b[0] + o[0], b[1] + o[1], b[2] + o[2]],
             [b[0] - o[0], b[1] - o[1], b[2] - o[2]],
         ];
-        if !d.energy_quad(sprite, c, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], Some(tinta)) {
-            static AVISOU: std::sync::Once = std::sync::Once::new();
-            AVISOU.call_once(|| registro!("[Hand of God] arco da mão: o motor recusou o quad do sprite {sprite}"));
-        }
+        quad_aceso(d, c, tinta);
     }
-    static DESENHOU: std::sync::Once = std::sync::Once::new();
-    DESENHOU.call_once(|| registro!("[Hand of God] arco da mão desenhado (sprite {sprite})"));
+    let _ = sprite;
+}
+
+/// Um quad aceso (sem luz nem sombra de face) do branco vezes `tinta`, dos dois lados. O
+/// `energySwirl` do jar (somado) não aparece na mão nem no corpo neste motor; o quad comum aceso
+/// dá a linha branca e o contorno azul dos arcos.
+fn quad_aceso(d: &mut dyn BlockEntityDrawContext, c: [[f32; 3]; 4], tinta: u32) {
+    d.unlit(true);
+    let ok = d.quad(SPRITE_BRANCO, c, [0.0, 0.0, 16.0, 16.0], tinta) && d.quad(SPRITE_BRANCO, [c[3], c[2], c[1], c[0]], [0.0, 0.0, 16.0, 16.0], tinta);
+    d.unlit(false);
+    if !ok {
+        static AVISOU: std::sync::Once = std::sync::Once::new();
+        AVISOU.call_once(|| registro!("[Hand of God] arco: o motor recusou o quad de {SPRITE_BRANCO}"));
+    }
 }
 
 /// `0xRRGGBB` de uma cor 0..1 (cada canal limitado a 1, como `Math.min(1, r)` do jar).
@@ -463,8 +473,9 @@ fn arco(d: &mut dyn BlockEntityDrawContext, r: &mut Rnd, p0: [f32; 3], p1: [f32;
             ]
         })
         .collect();
-    let wg = if primeira { 0.03 } else { 0.05 };
+    // O halo somado do jar (0,03 / 0,05) vira um contorno azul sólido: mais estreito.
     let wc = if primeira { 0.008 } else { 0.014 };
+    let wg = wc * 2.4;
     for w in pts.windows(2) {
         segmento(d, SPRITE_BRILHO_EL, w[0], w[1], wg, [0.35 * b, 0.45 * b, b]);
         segmento(d, SPRITE_RAIO, w[0], w[1], wc, [b, b, b]);
@@ -593,7 +604,8 @@ fn olhos(d: &mut dyn BlockEntityDrawContext, k: f32, seg: f32) {
                 [cx + w * 0.5, cy + h * 0.5, zz],
                 [cx - w * 0.5, cy + h * 0.5, zz],
             ];
-            d.energy_quad(sprite, c, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], Some(rgb(cor)));
+            let _ = sprite;
+            quad_aceso(d, c, rgb(cor));
         }
     }
 }
