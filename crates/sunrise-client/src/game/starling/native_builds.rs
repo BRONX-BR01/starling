@@ -1281,19 +1281,45 @@ const EMBUTIDOS_MARCA: &str = ".embutidos";
 /// deles mudou (um APK novo). Sem `build.json`, a pasta não é refeita pelo Compile da loja
 /// (`native_libs_mods`), e cada start abre os mods embutidos.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+/// O hash dos embutidos que fecharam o app ou foram recusados: não são instalados de novo
+/// (senão cada abertura instalava, fechava, e o app nunca abria).
+const EMBUTIDOS_RECUSADOS: &str = "embutidos-recusados";
+/// Aberturas seguidas que não chegaram a 25 s com os embutidos.
+#[allow(dead_code)]
+const EMBUTIDOS_TENTATIVAS: &str = "embutidos-tentativas";
+
+fn embutidos_recusar(motivo: &str) {
+    if let Ok(h) = std::fs::read_to_string(native_libs().join(EMBUTIDOS_MARCA)) {
+        let _ = std::fs::create_dir_all(dir());
+        let _ = std::fs::write(dir().join(EMBUTIDOS_RECUSADOS), h.trim());
+        log::error!("Starling Mão de Deus: mods embutidos recusados ({motivo})");
+    }
+}
+
 pub(crate) fn instalar_embutidos(zip: &[u8]) -> Result<(), String> {
-    let hash: String = Sha256::digest(zip).iter().map(|b| format!("{b:02x}")).collect();
+    let hash: String = Sha256::digest(zip)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     let pasta = native_libs();
     if std::fs::read_to_string(pasta.join(EMBUTIDOS_MARCA)).is_ok_and(|h| h.trim() == hash) {
         return Ok(());
     }
+    if std::fs::read_to_string(dir().join(EMBUTIDOS_RECUSADOS)).is_ok_and(|h| h.trim() == hash) {
+        return Err(
+            "estes mods embutidos fecharam o app numa abertura anterior; ficam de fora".into(),
+        );
+    }
+    let _ = std::fs::remove_file(dir().join(EMBUTIDOS_TENTATIVAS));
     let nova = pasta.with_extension("embutidos-novos");
     let _ = std::fs::remove_dir_all(&nova);
     std::fs::create_dir_all(&nova).map_err(|e| e.to_string())?;
     let mut arquivo = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| e.to_string())?;
     for i in 0..arquivo.len() {
         let mut entrada = arquivo.by_index(i).map_err(|e| e.to_string())?;
-        let Some(nome) = entrada.enclosed_name() else { continue };
+        let Some(nome) = entrada.enclosed_name() else {
+            continue;
+        };
         let destino = nova.join(nome);
         if entrada.is_dir() {
             std::fs::create_dir_all(&destino).map_err(|e| e.to_string())?;
@@ -1317,7 +1343,10 @@ pub(crate) fn instalar_embutidos(zip: &[u8]) -> Result<(), String> {
     }
     std::fs::rename(&nova, &pasta).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&velha);
-    log::info!("Starling Mão de Deus: mods embutidos instalados em {}", pasta.display());
+    log::info!(
+        "Starling Mão de Deus: mods embutidos instalados em {}",
+        pasta.display()
+    );
     Ok(())
 }
 
@@ -1332,6 +1361,29 @@ pub(crate) fn native_libs_at_start() {
     if let Some(zip) = crate::android::asset_bytes(EMBUTIDOS_ZIP) {
         if let Err(e) = instalar_embutidos(&zip) {
             log::warn!("Starling Mão de Deus: os mods embutidos não foram instalados: {e}");
+        }
+        // Se as últimas aberturas com eles morreram antes de 25 s, esta vai sem eles.
+        if native_libs().join(EMBUTIDOS_MARCA).is_file() {
+            let arquivo = dir().join(EMBUTIDOS_TENTATIVAS);
+            let n: u32 = std::fs::read_to_string(&arquivo)
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(0);
+            if n >= 3 {
+                embutidos_recusar("o app fechou nas últimas aberturas");
+                let _ = std::fs::remove_file(&arquivo);
+                native_libs_set_aside(
+                    "Os mods embutidos (Mão de Deus) fecharam o app nas últimas aberturas, então esta \
+                     abriu sem eles. Mande o logs/latest.log para quem fez o build.",
+                );
+                return;
+            }
+            let _ = std::fs::create_dir_all(dir());
+            let _ = std::fs::write(&arquivo, (n + 1).to_string());
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(25));
+                let _ = std::fs::remove_file(&arquivo);
+            });
         }
     }
     let Some(opens) = native_libs_mods() else {
@@ -1370,6 +1422,7 @@ pub(crate) fn native_libs_refused(refusals: &[String], code: i32) -> ! {
                 .to_owned()
         })
         .unwrap_or_default();
+    embutidos_recusar(&first);
     native_libs_set_aside(&format!(
         "Your native mods didn't open, so this start went without them ({first}). Compile them \
          again."
