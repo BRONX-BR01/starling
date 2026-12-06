@@ -1,0 +1,8 @@
+# Cenas do autoteste do jar (prop=valor; "celeste" = a sequência do sol), uma por linha.
+celeste
+hand_of_god.eletro=invocar
+hand_of_god.eletro=carregado
+hand_of_god.eletro=voo
+hand_of_god.eletro=cadeia
+hand_of_god.eletro=golpe
+hand_of_god.eletro=mergulho

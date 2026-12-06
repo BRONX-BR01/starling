@@ -3,6 +3,12 @@ name: Mão de Deus - fotos do original
 # cena, para comparar com o port (testes/hog/original.py). O jar fica cifrado no repositório; a chave é o
 # segredo HOG_JAR_CHAVE.
 on:
+  push:
+    branches: [hog-tela]
+    paths:
+      - '.github/workflows/hog-original.yml'
+      - 'testes/hog/original.py'
+      - 'referencia-hog/cenas.txt'
   workflow_dispatch:
     inputs:
       cenas:
@@ -20,9 +26,15 @@ jobs:
     outputs:
       lista: ${{ steps.l.outputs.lista }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: referencia-hog
       - id: l
         run: |
-          python3 -c "import json,sys; print('lista=' + json.dumps(sys.argv[1].split()))" "${{ inputs.cenas }}" >> "$GITHUB_OUTPUT"
+          cenas="${{ inputs.cenas }}"
+          [ -n "$cenas" ] || cenas=$(grep -v '^#' referencia-hog/cenas.txt | tr '\n' ' ')
+          python3 -c "import json,sys; print('lista=' + json.dumps(sys.argv[1].split()))" "$cenas" >> "$GITHUB_OUTPUT"
   foto:
     needs: cenas
     runs-on: ubuntu-latest
