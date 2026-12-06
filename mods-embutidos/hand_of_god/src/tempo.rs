@@ -284,6 +284,12 @@ struct Cliente {
     fracao_suave: f32,
     velocidade: f32,
     som: Option<mod_api::SoundRef>,
+    /// O relógio no chão (`TempoCliente.relogio`), quem acelera e onde estão os pés dele.
+    relogio: f32,
+    jogador: i32,
+    pes: Option<V3>,
+    eu: Option<V3>,
+    ritmo_sinal: f32,
 }
 
 static CLIENTE: LazyLock<Mutex<Cliente>> = LazyLock::new(|| {
@@ -304,6 +310,11 @@ static CLIENTE: LazyLock<Mutex<Cliente>> = LazyLock::new(|| {
         fracao_suave: 0.0,
         velocidade: 0.0,
         som: None,
+        relogio: 0.0,
+        jogador: -1,
+        pes: None,
+        eu: None,
+        ritmo_sinal: 1.0,
     })
 });
 
@@ -323,6 +334,7 @@ pub fn ceu(m: TempoCeu) {
         c.pkt_pico = m.pico;
     }
     c.pkt = Some(agora);
+    c.jogador = m.jogador;
     if !c.ceu_ativo {
         c.ceu_ativo = true;
         c.mostrado = m.dia;
@@ -412,6 +424,15 @@ pub fn quadro(host: &dyn ClientHost) {
     if c.fracao_suave < 5.0e-4 {
         c.fracao_suave = 0.0;
     }
+    // O relógio no chão segue a curva de quem acelera.
+    let alvo_rel = if c.ceu_ativo { c.pkt_fracao } else { 0.0 };
+    c.relogio += (alvo_rel - c.relogio) * (dt as f32 * 6.0).min(1.0);
+    if c.relogio < 0.003 {
+        c.relogio = 0.0;
+    }
+    c.ritmo_sinal = if c.ritmo < 0.0 { -1.0 } else { 1.0 };
+    c.pes = if c.jogador >= 0 { host.entity(c.jogador as u32).and_then(|e| e.position(host)) } else { None };
+    c.eu = host.camera_entity().and_then(|e| e.position(host));
     // O mixin `horario` soma a diferença ao horário do cliente.
     if !c.mostrado.is_nan() {
         let real = host.camera().and_then(|cam| host.level(&cam.dimension)).and_then(|l| l.day_time(host));
@@ -419,6 +440,30 @@ pub fn quadro(host: &dyn ClientHost) {
             crate::ceu::definir_deslocamento_tempo(c.mostrado.floor() as i64 - real);
         }
     }
+}
+
+/// `TempoCliente.capturar`: os uniformes Tempo1..4 da tela (relógio, rastro do céu, sépia e
+/// ondas da volta, câmera lenta).
+pub fn uniformes(cam: V3, sepia: f32, lenta: f32) -> [[f32; 4]; 4] {
+    let c = cliente();
+    let mut t1 = [0.0f32; 4];
+    if c.relogio > 0.003
+        && let Some(p) = c.pes
+    {
+        t1 = [(p[0] - cam[0]) as f32, (p[1] + 0.02 - cam[1]) as f32, (p[2] - cam[2]) as f32, c.relogio * 0.6];
+    }
+    let omega_pico = c.pkt_pico as f64 / 24000.0 * std::f64::consts::TAU * 20.0;
+    let ang_pico = (omega_pico * 0.06).clamp(6f64.to_radians(), 12f64.to_radians());
+    let ang = ang_pico * c.velocidade as f64 * c.ritmo_sinal as f64;
+    let t2 = [0.0, 0.0, 1.0, ang as f32];
+    let dia = if c.mostrado.is_nan() { 6000.0 } else { c.mostrado };
+    let ponteiro = ((dia / 24000.0).rem_euclid(1.0) * std::f64::consts::TAU - std::f64::consts::PI) as f32;
+    let t3 = [sepia, sepia, ponteiro, crate::efeitos::tempo() as f32];
+    let t4 = match c.eu {
+        Some(p) => [(p[0] - cam[0]) as f32, (p[1] - cam[1]) as f32, (p[2] - cam[2]) as f32, lenta],
+        None => [0.0, 0.0, 0.0, lenta],
+    };
+    [t1, t2, t3, t4]
 }
 
 /// `TempoCliente.fov`: o campo de visão abre um pouco com a velocidade.

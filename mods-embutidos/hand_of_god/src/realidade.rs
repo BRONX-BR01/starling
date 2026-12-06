@@ -102,6 +102,20 @@ fn paleta(bioma: &str) -> Paleta {
     }
 }
 
+/// A cor dominante do bioma novo (`RealidadeCliente.cor`): a costura e a neblina.
+fn cor_bioma(b: &str) -> [f32; 3] {
+    match b {
+        "minecraft:desert" => [0.86, 0.78, 0.52],
+        "minecraft:badlands" => [0.82, 0.45, 0.24],
+        "minecraft:snowy_plains" => [0.88, 0.93, 1.0],
+        "minecraft:ice_spikes" => [0.66, 0.84, 1.0],
+        "minecraft:mushroom_fields" => [0.66, 0.52, 0.68],
+        "minecraft:jungle" => [0.32, 0.72, 0.26],
+        "minecraft:swamp" => [0.42, 0.50, 0.32],
+        _ => [0.96, 0.66, 0.82],
+    }
+}
+
 /// `Planejador.superficieNatural` e `camadaDeBioma`.
 fn chao_natural(nome: &str) -> bool {
     matches!(
@@ -545,6 +559,7 @@ fn estado_aos_jogadores(host: &mut dyn ServerHost, t: &Transformacao, viva: bool
             (_, Fase::Ativa) => 2,
             (_, Fase::Desfazendo) => 3,
         },
+        cor: cor_bioma(&t.bioma),
     };
     if let Some(c) = rede::canais() {
         for p in alvos {
@@ -581,6 +596,13 @@ struct Cliente {
     enviado: bool,
     som: Option<mod_api::SoundRef>,
     onda: Option<(V3, f32, f32, u8)>,
+    /// Para a tela: cor, quando chegou o pacote, a neblina e a costura suaves.
+    cor: [f32; 3],
+    pacote: Option<Instant>,
+    nevoa: f32,
+    costura: f32,
+    quadro: Option<Instant>,
+    fim: Option<(V3, f32)>,
 }
 
 static CLIENTE: LazyLock<Mutex<Cliente>> = LazyLock::new(|| Mutex::new(Cliente::default()));
@@ -591,7 +613,56 @@ fn cliente() -> std::sync::MutexGuard<'static, Cliente> {
 
 /// `Rede.RealidadeEstado`.
 pub fn estado(m: RealidadeEstado) {
-    cliente().onda = if m.fase == 0 { None } else { Some((m.centro, m.raio, m.frente, m.fase)) };
+    let mut c = cliente();
+    if m.fase == 0 {
+        if let Some((centro, raio, _, _)) = c.onda {
+            c.fim = Some((centro, raio));
+        }
+        c.onda = None;
+    } else {
+        c.onda = Some((m.centro, m.raio, m.frente, m.fase));
+        c.cor = m.cor;
+        c.pacote = Some(Instant::now());
+    }
+}
+
+/// `RealidadeCliente.capturar`: (centro - câmera, frente), (cor, costura), (raio, neblina, chão - câmera.y, desfeita).
+pub fn uniformes(cam: V3) -> Option<[[f32; 4]; 3]> {
+    let mut c = cliente();
+    let agora = Instant::now();
+    let dt = c.quadro.map_or(0.0, |q| (agora - q).as_secs_f32().min(0.1));
+    c.quadro = Some(agora);
+    let (centro, raio, frente, fase) = match c.onda {
+        Some((centro, raio, frente, fase)) => {
+            let el = c.pacote.map_or(0.0, |p| p.elapsed().as_secs_f32().min(0.2));
+            let f = if fase == 1 || fase == 3 { (frente + el * VELOCIDADE).min(raio + 2.0) } else { frente };
+            (centro, raio, f, fase)
+        }
+        None => match c.fim {
+            Some((centro, raio)) => (centro, raio, raio, 4),
+            None => return None,
+        },
+    };
+    let alvo_nevoa = match fase {
+        1 | 3 => (frente / raio.max(1.0)).clamp(0.0, 1.0),
+        2 => 1.0,
+        _ => 0.0,
+    };
+    let k = if fase == 4 { 3.0 } else { 6.0 };
+    c.nevoa += (alvo_nevoa - c.nevoa) * (dt * k).min(1.0);
+    let alvo_costura = if fase == 1 || fase == 3 { 1.0 } else { 0.0 };
+    c.costura += (alvo_costura - c.costura) * (dt * 4.0).min(1.0);
+    if fase == 4 && c.nevoa < 0.01 {
+        c.fim = None;
+        c.nevoa = 0.0;
+        return None;
+    }
+    let cor = c.cor;
+    Some([
+        [(centro[0] - cam[0]) as f32, (centro[1] - cam[1]) as f32, (centro[2] - cam[2]) as f32, frente],
+        [cor[0], cor[1], cor[2], c.costura],
+        [raio, c.nevoa, (centro[1] - cam[1]) as f32, if fase == 3 { 1.0 } else { 0.0 }],
+    ])
 }
 
 /// `RealidadeCliente.aoTick`: segurar Y olhando para o chão carrega; cheio, pede a onda.

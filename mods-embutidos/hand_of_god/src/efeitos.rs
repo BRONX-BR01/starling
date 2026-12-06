@@ -169,7 +169,7 @@ pub fn registrar_pipelines(event: &mut mod_api::RegisterRenderPipelinesEvent<'_>
     );
 }
 
-const TAMANHO_TELA: usize = 6 * 16 + 64;
+const TAMANHO_TELA: usize = 6 * 16 + 64 + 7 * 16 + 64;
 
 pub fn definir_pipelines(pega: impl Fn(&Identifier) -> Option<RenderPipelineRef>) {
     let pega = |id: &str| Identifier::parse(id).ok().and_then(|i| pega(&i));
@@ -1039,7 +1039,10 @@ pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Len
     let lenta = crate::lenta::forca_tela();
     let clarao = crate::sombra_cli::clarao_tela(cam).max(crate::eletro_cli::clarao_tela(cam));
     let sepia = crate::volta::sepia();
-    let (Some(pipe), true) = (pipe, onda.is_some() || lente.is_some() || lenta > 0.01 || clarao > 0.001 || sepia > 0.001) else {
+    let real = crate::realidade::uniformes(cam);
+    let tempo_u = crate::tempo::uniformes(cam, sepia, lenta);
+    let tempo_ativo = tempo_u[0][3] > 0.0 || tempo_u[1][3].abs() > 1e-4 || tempo_u[2][0] > 0.0 || tempo_u[2][1] > 0.0 || tempo_u[3][3] > 0.0;
+    let (Some(pipe), true) = (pipe, onda.is_some() || lente.is_some() || real.is_some() || tempo_ativo || clarao > 0.001) else {
         TELA_OK.store(false, Ordering::Relaxed);
         return;
     };
@@ -1063,6 +1066,13 @@ pub fn passada_tela(event: &mut mod_api::FrameGraphSetupEvent<'_>, corpos: &[Len
     }
     u.extend_from_slice(&[tempo() as f32, lenta, clarao, sepia]);
     u.extend(inv.iter().map(|v| *v as f32));
+    for v in real.unwrap_or([[0.0; 4]; 3]) {
+        u.extend_from_slice(&v);
+    }
+    for v in tempo_u {
+        u.extend_from_slice(&v);
+    }
+    u.extend(mat_mul(&p64, &v64).iter().map(|v| *v as f32));
     let bytes: Vec<u8> = u.iter().flat_map(|v| v.to_le_bytes()).collect();
     // O triângulo que cobre a tela (posição, uv, cor: o formato `position_tex_color`).
     let mut vtx = Vec::with_capacity(3 * 24);

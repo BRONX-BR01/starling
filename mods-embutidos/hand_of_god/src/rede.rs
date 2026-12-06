@@ -283,6 +283,7 @@ pub struct RealidadeEstado {
     pub raio: f32,
     pub frente: f32,
     pub fase: u8,
+    pub cor: [f32; 3],
 }
 
 /// `Rede.EletroPedido`: 0 invocar, 1 lançar (`cadeia` com Shift), 2 cancelar.
