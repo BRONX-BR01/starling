@@ -232,6 +232,19 @@ pub fn collect(home: &Path) {
         let report = result.unwrap_or_else(|e|json!({"schema":2,"collection_status":"failed","error":e.to_string(),"exits":[]}));
         let _ = super::atomic_json(&dir.join("android-exits.json"), &report);
         prune(&dir);
+        // Starling Mão de Deus: uma cópia onde o jogador alcança (Starling/diagnostico), para mandar.
+        if let Some(shared) = crate::android::shared_folder() {
+            let destino = shared.join("diagnostico");
+            if std::fs::create_dir_all(&destino).is_ok()
+                && let Ok(lista) = std::fs::read_dir(&dir)
+            {
+                for f in lista.flatten() {
+                    if f.path().is_file() {
+                        let _ = std::fs::copy(f.path(), destino.join(f.file_name()));
+                    }
+                }
+            }
+        }
     });
     if let Err(error) = spawn {
         let _ = std::fs::write(

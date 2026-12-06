@@ -22,6 +22,11 @@ static ARGS: OnceLock<Vec<String>> = OnceLock::new();
 static SHARED_FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
 /// `StarlingActivity.onStorage`, called on the UI thread before the game's thread starts.
+/// Starling Mão de Deus: a pasta compartilhada (onde o jogador vê os arquivos), se houver.
+pub fn shared_folder() -> Option<&'static std::path::Path> {
+    SHARED_FOLDER.get().map(PathBuf::as_path)
+}
+
 pub fn set_shared_folder(folder: PathBuf) {
     let _ = SHARED_FOLDER.set(folder);
 }

@@ -92,6 +92,12 @@ fn native_libraries() -> (
     let Some(private) = std::env::var_os("SUNRISE_PRIVATE") else {
         return Default::default();
     };
+    // Starling Mão de Deus: antes de o jogo ter os arquivos (a tela de baixar os dados), os mods
+    // nativos ficam de fora; eles abrem na primeira partida depois da preparação.
+    if !std::path::Path::new(&private).join("resources/sunrise-resources.json").is_file() {
+        sunrise_client::android::warn("native mods wait for the game's setup to finish");
+        return Default::default();
+    }
     // Starling: a mod deleted or turned off since they were made stays shut.
     sunrise_client::android::follow_native_libs();
     let folder = std::path::PathBuf::from(private).join(NATIVE_LIBRARIES);
