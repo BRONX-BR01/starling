@@ -205,6 +205,11 @@ impl Hooks for Mod {
     }
 
     fn render_hand(&self, host: &dyn ClientHost, event: &mut mod_api::RenderHandEvent<'_, '_>) -> mod_api::Flow {
+        // Só a mão da primeira pessoa (`GameRenderer.renderItemInHand` não roda com a câmera
+        // de fora): o brilho somado da mão apareceria solto na tela.
+        if host.camera_type() != mod_api::CameraType::FirstPerson {
+            return mod_api::Flow::Continue;
+        }
         if let Some(f) = tkv::mao_1p(host, event) {
             return f;
         }

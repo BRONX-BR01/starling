@@ -214,6 +214,8 @@ def main():
                         # De dia o zumbi pegaria fogo e o fogo cobriria os efeitos.
                         j('command', 'effect give @e[type=zombie] minecraft:fire_resistance infinite 0 true',
                           pode_falhar=True)
+                        j('command', 'item replace entity @e[type=zombie] armor.head with minecraft:leather_helmet',
+                          pode_falhar=True)
                         j('wait', 10)
                     elif tipo == 'look':
                         j('look', passo[1], passo[2])
