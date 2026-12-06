@@ -68,6 +68,9 @@ struct Estado {
     proxima_textura: u32,
     ticks: u32,
     dimensao: String,
+    /// As marcas de raio por montar (`ponto`, `id`, `semente`): uma por tick, para a rajada da
+    /// Eletrocinese não travar o quadro montando todas de uma vez.
+    marcas: std::collections::VecDeque<(V3, i64, u64)>,
 }
 
 static ESTADO: LazyLock<Mutex<Estado>> = LazyLock::new(|| Mutex::new(Estado::default()));
@@ -149,6 +152,7 @@ fn sol_desenhado(host: &dyn ClientHost) -> V3 {
 
 /// `SombraCliente.aoTick`: a tecla N (com Shift, o cone).
 pub fn tick(host: &mut dyn ClientHost, tecla: bool, shift: bool, livre: bool) {
+    montar_marca_pendente(host);
     let apertou = {
         let mut e = estado();
         let a = tecla && !e.tecla_antes;
@@ -1214,6 +1218,7 @@ pub fn limpar(host: &mut dyn ClientHost) {
         e.gestos.clear();
         e.apagando.clear();
         e.dimensao.clear();
+        e.marcas.clear();
         let v = e.impressas.values_mut().filter_map(|i| i.tex.take()).collect();
         e.impressas.clear();
         v
@@ -1273,8 +1278,23 @@ fn galho(m: &mut [u8], n: usize, mut x: f32, mut y: f32, mut ang: f32, comp: f32
     }
 }
 
+/// `Lichtenberg.marcar`: guarda a marca para montar num tick seguinte (uma por tick).
+pub fn marca_lichtenberg(_host: &mut dyn ClientHost, ponto: V3, id: i64, semente: u64) {
+    estado().marcas.push_back((ponto, id, semente));
+}
+
+fn montar_marca_pendente(host: &mut dyn ClientHost) {
+    let Some((ponto, id, semente)) = estado().marcas.pop_front() else { return };
+    let t0 = Instant::now();
+    montar_lichtenberg(host, ponto, id, semente);
+    let ms = t0.elapsed().as_secs_f32() * 1000.0;
+    if ms > 8.0 {
+        registro!("[Hand of God] marca de raio {id} montada em {ms:.1} ms");
+    }
+}
+
 /// `Lichtenberg.marcar`: a figura de Lichtenberg queimada em volta de onde o raio caiu.
-pub fn marca_lichtenberg(host: &mut dyn ClientHost, ponto: V3, id: i64, semente: u64) {
+fn montar_lichtenberg(host: &mut dyn ClientHost, ponto: V3, id: i64, semente: u64) {
     let Some(level) = host.camera().and_then(|c| host.level(&c.dimension)) else { return };
     let n = 96usize;
     let cel = 2.0 * RAIO_MARCA / n as f32;
