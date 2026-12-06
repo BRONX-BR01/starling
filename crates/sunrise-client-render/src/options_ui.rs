@@ -3626,7 +3626,8 @@ impl OptionsUi {
                         0.,
                         0.,
                         150.,
-                        Text::literal("Bedrock Inventory: ").append(on_off(s.bedrock_inventory)),
+                        Text::literal("Bedrock Inventory: ")
+                            .append(on_off(s.extras.bedrock_inventory())),
                         Act::BedrockInventory,
                     ),
                     Some(if android {
@@ -4703,7 +4704,10 @@ impl OptionsUi {
                         Act::CanvasPlate => self.painter.plate(atlas),
                         Act::CanvasImport(id) => events.push(Event::ImportButtonImage(*id)),
                         Act::TouchLayout => events.push(Event::TouchLayout),
-                        Act::BedrockInventory => s.bedrock_inventory = !s.bedrock_inventory,
+                        Act::BedrockInventory => {
+                            let on = !s.extras.bedrock_inventory();
+                            s.extras.set_bedrock_inventory(on);
+                        }
                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
                         Act::Credits => events.push(Event::Credits),
                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),

@@ -95,7 +95,7 @@ impl crate::game::ClientGame<'_> {
         let screen = &mut self.client.creative_screen.0;
         let items = self.client.bedrock_items.unwrap_or(screen.selected_index());
         let inventory = screen.tabs.iter().position(|t| t.inventory);
-        let both = self.client.settings.bedrock_inventory
+        let both = self.client.settings.extras.bedrock_inventory()
             && self.client.screen == Screen::Creative
             && width >= BEDROCK_SHIFT * 2.0 + Creative::WIDTH
             && screen.tabs.get(items).is_some_and(|t| !t.inventory);

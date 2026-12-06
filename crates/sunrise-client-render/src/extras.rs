@@ -5,6 +5,8 @@
 //! default unless its own doc says otherwise; see `docs/extras.md`. Sunrise's own switches outside the Gameplay page
 //! (No AI, Agent Control) are kept here too.
 use std::path::Path;
+#[path = "extras/starling.rs"]
+mod starling;
 
 pub const FILE: &str = "sunrise-extras.txt";
 /// The name the options screen uses while the shader pack key waits for a key.
