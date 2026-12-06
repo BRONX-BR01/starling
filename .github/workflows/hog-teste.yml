@@ -15,6 +15,7 @@ on:
       - 'testes/hog/**'
       - 'crates/starling-hog-teste/**'
       - 'mods-embutidos/hand_of_god/**'
+      - 'referencia-hog/poderes-teste.txt'
 concurrency:
   group: hog-teste-${{ github.ref }}
   cancel-in-progress: true
@@ -44,7 +45,7 @@ jobs:
       - name: Pacotes do sistema
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q xvfb mesa-vulkan-drivers libvulkan1 vulkan-tools libasound2-dev libudev-dev \
+          sudo apt-get install -y -q gdb xvfb mesa-vulkan-drivers libvulkan1 vulkan-tools libasound2-dev libudev-dev \
             pkg-config libx11-dev libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libwayland-client0 clang
       - name: Rust
         run: |
@@ -97,6 +98,10 @@ jobs:
           vulkaninfo --summary 2>&1 | head -30 || true
           extra=()
           [ -n "${{ inputs.poder }}" ] && extra=(--poder "${{ inputs.poder }}")
+          # referencia-hog/poderes-teste.txt (um poder por linha) restringe o teste de um push.
+          if [ -z "${{ inputs.poder }}" ] && [ -s referencia-hog/poderes-teste.txt ]; then
+            while read -r p; do [ -n "$p" ] && extra+=(--poder "$p"); done < referencia-hog/poderes-teste.txt
+          fi
           timeout 70m python3 testes/hog/rodar.py --jogo .local/jogo-hog/sunrise-client --ctl target/fast/sunrise-ctl \
             --recursos ".local/sunrise-client/$MCV" --saida saida "${extra[@]}"
       - name: Registros do mod

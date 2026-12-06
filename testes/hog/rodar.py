@@ -84,9 +84,27 @@ class Jogo:
         linha = f'$ {" ".join(map(str, palavras))} -> {r.returncode} {r.stdout.strip()[-300:]} {r.stderr.strip()[-300:]}'
         print(linha, flush=True)
         self.registro.append(linha)
+        if 'did not answer' in r.stdout + r.stderr:
+            self.pilhas()
         if r.returncode and not pode_falhar:
             raise RuntimeError(linha)
         return r
+
+
+    def pilhas(self):
+        """O servidor integrado parou de responder: as pilhas de todas as threads do jogo (uma vez)."""
+        if getattr(self, '_pilhas', False):
+            return
+        self._pilhas = True
+        pid = subprocess.run(['pgrep', '-x', 'sunrise-client'], capture_output=True, text=True).stdout.split()
+        if not pid:
+            print('pilhas: processo do jogo não encontrado', flush=True)
+            return
+        r = subprocess.run(['sudo', 'gdb', '-p', pid[0], '-batch', '-ex', 'set pagination off',
+                            '-ex', 'thread apply all bt 60'], capture_output=True, text=True, timeout=300)
+        (self.saida / 'pilhas.txt').write_text(r.stdout + r.stderr)
+        print('=== PILHAS (gdb)', flush=True)
+        print(r.stdout[-60000:], flush=True)
 
 
 def ambiente(pasta: Path):
