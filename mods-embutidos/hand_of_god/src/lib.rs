@@ -231,6 +231,17 @@ impl Hooks for Mod {
         cliente::braco(host, event);
     }
 
+    fn register_client_commands(&self, _host: &mut dyn ClientHost, event: &mut mod_api::RegisterClientCommandsEvent<'_>) {
+        // O teste automático escolhe cada poder por comando (`/hogpoder_<poder>`).
+        for p in comum::Poder::TODOS {
+            let nome = format!("hogpoder_{}", p.chave());
+            event.commands.push(mod_api::Command::new(&nome).executes_client(move |host, _| {
+                painel::forcar(host, p);
+                Some(1)
+            }));
+        }
+    }
+
     fn register_commands(&self, _host: &mut dyn ServerHost, event: &mut mod_api::RegisterCommandsEvent<'_>) {
         servidor::comandos(event);
     }

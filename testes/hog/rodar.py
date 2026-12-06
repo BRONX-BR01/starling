@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""O teste automático do Mão de Deus: abre um mundo criativo no jogo de PC com o mod embutido
+(testes/hog/montar.py), escolhe cada poder com `/hogpoder_<poder>`, põe um zumbi parado na frente,
+aperta U como o jogador faria e tira prints em vários momentos. Os prints e o log do jogo vão para
+SAIDA (o workflow os sobe como artefato).
+
+    python3 testes/hog/rodar.py --jogo jogo/sunrise-client --ctl target/fast/sunrise-ctl \
+        --recursos .local/sunrise-client/26.3 --saida saida [--poder void]
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ZUMBI = 'summon minecraft:zombie ~ ~ ~6 {NoAI:1b,PersistenceRequired:1b,Silent:1b}'
+OLHAR_ZUMBI = ('look', 0, 12)
+
+# Cada poder: a lista de passos. ('k', tecla, ação), ('w', ticks), ('s', nome), ('look', yaw, pitch),
+# ('c', comando), ('zumbi',).
+ROTEIRO = {
+    'celeste': [('zumbi',), ('look', -90, -45), ('k', 'u', 'down'), ('w', 30), ('s', 'puxando'), ('w', 60),
+                ('s', 'segurando'), OLHAR_ZUMBI, ('w', 20), ('s', 'mirando'), ('k', 'u', 'up'), ('w', 20),
+                ('s', 'lancado'), ('w', 60), ('s', 'impacto')],
+    'materia': [('zumbi',), OLHAR_ZUMBI, ('w', 10), ('k', 'u', 'tap'), ('w', 6), ('s', 'estalo'), ('w', 15),
+                ('s', 'po'), ('w', 40), ('s', 'fim')],
+    'telecinese': [('zumbi',), OLHAR_ZUMBI, ('w', 10), ('k', 'u', 'down'), ('w', 20), ('s', 'pegou'),
+                   ('look', 0, -20), ('w', 30), ('s', 'levantou'), ('k', 'u', 'up'), ('w', 20), ('s', 'soltou')],
+    'visao_termica': [('zumbi',), OLHAR_ZUMBI, ('w', 10), ('k', 'u', 'down'), ('w', 30), ('s', 'olhos'),
+                      ('w', 40), ('s', 'laser'), ('k', 'u', 'up'), ('w', 30), ('s', 'fim')],
+    'supervelocidade': [('zumbi',), OLHAR_ZUMBI, ('k', 'u', 'tap'), ('w', 30), ('s', 'lenta'),
+                        ('c', 'summon minecraft:arrow ~ ~3 ~3 {Motion:[0.0,0.2,0.6]}'), ('w', 20), ('s', 'flecha'),
+                        ('k', 'u', 'tap'), ('w', 30), ('s', 'fim')],
+    'void': [('zumbi',), OLHAR_ZUMBI, ('w', 10), ('k', 'u', 'tap'), ('w', 3), ('s', 'clarao'), ('w', 10),
+             ('s', 'fumaca'), ('w', 50), ('s', 'sombra'), ('look', 0, 40), ('w', 5), ('s', 'sombra_chao')],
+    'temporal': [('k', 'u', 'down'), ('w', 40), ('s', 'acelerando'), ('w', 60), ('s', 'rapido'),
+                 ('k', 'u', 'up'), ('w', 40), ('s', 'parou'), ('k', 'g', 'tap'), ('w', 20), ('s', 'marcador'),
+                 ('c', 'setblock ~2 ~ ~2 minecraft:gold_block'), ('w', 40), ('k', 'g', 'tap'), ('w', 10),
+                 ('s', 'voltando'), ('w', 60), ('s', 'voltou')],
+    'realidade': [('look', 0, 70), ('k', 'u', 'down'), ('w', 30), ('s', 'carga'), ('k', 'u', 'up'),
+                  ('look', 0, 10), ('w', 15), ('s', 'onda'), ('w', 40), ('s', 'reescrita'), ('w', 60),
+                  ('s', 'ativa')],
+    'eletrocinese': [('zumbi',), ('look', 0, -70), ('k', 'u', 'down'), ('w', 20), ('s', 'invocando'), ('w', 25),
+                     ('s', 'carregou'), ('k', 'u', 'up'), OLHAR_ZUMBI, ('w', 20), ('s', 'voando'),
+                     ('k', 'u', 'tap'), ('w', 3), ('s', 'raio'), ('w', 25), ('s', 'estatua'), ('look', 0, 50),
+                     ('w', 5), ('s', 'marca')],
+}
+
+
+class Jogo:
+    def __init__(self, ctl, socket, pasta, env, saida):
+        self.base = [str(ctl), '--socket', str(socket)]
+        self.pasta, self.env, self.saida = pasta, env, saida
+        self.registro = []
+
+    def __call__(self, *palavras, timeout=120, pode_falhar=False):
+        r = subprocess.run(self.base + [str(p) for p in palavras], cwd=self.pasta, env=self.env,
+                           capture_output=True, text=True, timeout=timeout)
+        linha = f'$ {" ".join(map(str, palavras))} -> {r.returncode} {r.stdout.strip()[-300:]} {r.stderr.strip()[-300:]}'
+        print(linha, flush=True)
+        self.registro.append(linha)
+        if r.returncode and not pode_falhar:
+            raise RuntimeError(linha)
+        return r
+
+
+def ambiente(pasta: Path):
+    env = dict(os.environ)
+    for k, nome in (('SUNRISE_HOME', 'home'), ('SUNRISE_LAUNCHER_HOME', 'launcher'), ('XDG_DATA_HOME', 'xdg-data'),
+                    ('XDG_CONFIG_HOME', 'xdg-config')):
+        (pasta / nome).mkdir(parents=True, exist_ok=True)
+        env[k] = str(pasta / nome)
+    env['SUNRISE_NO_AUDIO'] = '1'
+    env['SUNRISE_LAUNCHER_NO_SELF_UPDATE'] = '1'
+    env['SUNRISE_TELEMETRY_URL'] = 'off'
+    return env
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument('--jogo', type=Path, required=True)
+    a.add_argument('--ctl', type=Path, required=True)
+    a.add_argument('--recursos', type=Path, required=True)
+    a.add_argument('--saida', type=Path, required=True)
+    a.add_argument('--poder', action='append')
+    args = a.parse_args()
+    saida = args.saida.resolve()
+    saida.mkdir(parents=True, exist_ok=True)
+    raiz = Path(tempfile.mkdtemp(prefix='hog-teste-'))
+    pasta = raiz / 'jogo'
+    pasta.mkdir()
+    (pasta / 'options.txt').write_text('onboardAccessibility:false\n')
+    env = ambiente(raiz)
+    socket = raiz / 'ctl.sock'
+    j = Jogo(args.ctl.resolve(), socket, pasta, env, saida)
+    falhas = []
+    try:
+        j('launch', '--world', 'Teste', '--creative', '--seed', '1', '--offscreen', '--wait',
+          '--game', args.jogo.resolve(), '--resources', args.recursos.resolve(), '--game-dir', pasta, timeout=600)
+        j('wait-ready', 180, timeout=240)
+        for c in ('gamerule doDaylightCycle false', 'time set 1500', 'weather clear', 'gamerule doMobSpawning false',
+                  'tp @s ~ ~ ~ 0 0', 'effect give @s minecraft:resistance infinite 255 true'):
+            j('command', c, pode_falhar=True)
+        j('wait', 40)
+        j('screenshot', saida / '00_mundo.png', pode_falhar=True)
+        poderes = args.poder or list(ROTEIRO)
+        for poder in poderes:
+            print(f'=== {poder}', flush=True)
+            try:
+                j('command', 'kill @e[type=!player]', pode_falhar=True)
+                j('command', f'hogpoder_{poder}')
+                j('look', 0, 0)
+                j('wait', 20)
+                for passo in ROTEIRO[poder]:
+                    tipo = passo[0]
+                    if tipo == 'zumbi':
+                        j('command', ZUMBI, pode_falhar=True)
+                        j('wait', 10)
+                    elif tipo == 'look':
+                        j('look', passo[1], passo[2])
+                    elif tipo == 'k':
+                        j('key', passo[1], passo[2])
+                    elif tipo == 'w':
+                        j('wait', passo[1])
+                    elif tipo == 's':
+                        j('screenshot', saida / f'{poder}_{passo[1]}.png', pode_falhar=True)
+                    elif tipo == 'c':
+                        j('command', passo[1], pode_falhar=True)
+                j('key', 'u', 'up', pode_falhar=True)
+                j('wait', 60)
+            except Exception as e:  # noqa: BLE001
+                falhas.append(f'{poder}: {e}')
+                print(f'FALHA {poder}: {e}', flush=True)
+                if j('state', pode_falhar=True).returncode:
+                    break
+        j('quit', pode_falhar=True, timeout=120)
+    except Exception as e:  # noqa: BLE001
+        falhas.append(f'geral: {e}')
+        print(f'FALHA: {e}', flush=True)
+    finally:
+        (saida / 'comandos.txt').write_text('\n'.join(j.registro) + '\n')
+        for log in list(raiz.rglob('*.log')) + list(raiz.rglob('crash-reports/*')):
+            try:
+                shutil.copy2(log, saida / f'log_{log.parent.name}_{log.name}')
+            except OSError:
+                pass
+        (saida / 'falhas.json').write_text(json.dumps(falhas, ensure_ascii=False, indent=1))
+    print(json.dumps(falhas, ensure_ascii=False))
+    return 1 if falhas else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,109 @@
+name: Mão de Deus - teste automático
+# O jogo de PC com o Mão de Deus embutido, numa tela virtual: abre um mundo criativo, usa cada poder
+# (testes/hog/rodar.py) e sobe os prints e os logs como artefato "hog-teste".
+on:
+  workflow_dispatch:
+    inputs:
+      poder:
+        description: 'Um poder só (ex.: void); vazio testa todos'
+        required: false
+        default: ''
+  push:
+    branches: [hog-tela]
+    paths:
+      - '.github/workflows/hog-teste.yml'
+      - 'testes/hog/**'
+      - 'crates/starling-hog-teste/**'
+      - 'mods-embutidos/hand_of_god/**'
+concurrency:
+  group: hog-teste-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+jobs:
+  teste:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      SUNRISE_TELEMETRY_URL: 'off'
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_FAST_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_FAST_DEBUG: '0'
+    steps:
+      - name: Liberar disco
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          df -h /
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Pacotes do sistema
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb mesa-vulkan-drivers libvulkan1 vulkan-tools libasound2-dev libudev-dev \
+            pkg-config libx11-dev libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libwayland-client0 clang
+      - name: Rust
+        run: |
+          rustup toolchain install "$(cat tools/ci/rust-version)" --profile minimal
+          rustup default "$(cat tools/ci/rust-version)"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: hog-teste-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'tools/ci/rust-version') }}
+          restore-keys: hog-teste-${{ runner.os }}-
+      - uses: actions/cache@v4
+        with:
+          path: .local/mc-baixado
+          key: hog-mc-${{ hashFiles('research-lock.json') }}
+      - name: Montar os crates do teste
+        run: python3 testes/hog/montar.py
+      - name: Compilar o jogo com o mod, o sunrise-ctl e o sunrise-prepare
+        run: |
+          cargo build --profile fast -p starling-hog-teste -p sunrise-prepare -p sunrise-client-lib --bin starling-hog-teste --bin sunrise-ctl --bin sunrise-prepare 2>&1 | tail -n 300
+          test -x target/fast/starling-hog-teste
+          df -h /
+      - name: Baixar o Minecraft fixado
+        run: python3 testes/hog/baixar_minecraft.py .local/mc-baixado
+      - name: Preparar os recursos do jogo
+        run: |
+          v=$(python3 -c "import json;print(json.load(open('research-lock.json'))['minecraft']['version'])")
+          echo "MCV=$v" >> "$GITHUB_ENV"
+          target/fast/sunrise-prepare --prepare --minecraft-dir "$PWD/.local/mc-baixado" \
+            --server-jar "$PWD/.local/mc-baixado/versions/$v/$v-server.jar" \
+            --root "$PWD" --output "$PWD/.local/sunrise-client/$v" 2>&1 | tail -n 200
+          ls .local/sunrise-client/$v | head
+      - name: Montar a pasta do jogo
+        run: python3 testes/hog/montar.py --pacote target/fast/starling-hog-teste "$PWD/.local/jogo-hog"
+      - name: Tela virtual
+        run: |
+          Xvfb -displayfd 3 -screen 0 1280x720x24 -nolisten tcp 3> "$RUNNER_TEMP/xvfb-display" > /dev/null 2>&1 &
+          for _ in $(seq 60); do [ -s "$RUNNER_TEMP/xvfb-display" ] && break; sleep 0.5; done
+          echo "DISPLAY=:$(tr -d '[:space:]' < "$RUNNER_TEMP/xvfb-display")" >> "$GITHUB_ENV"
+          echo 'WAYLAND_DISPLAY=' >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)" >> "$GITHUB_ENV"
+      - name: Rodar os poderes
+        run: |
+          vulkaninfo --summary 2>&1 | head -30 || true
+          extra=()
+          [ -n "${{ inputs.poder }}" ] && extra=(--poder "${{ inputs.poder }}")
+          timeout 70m python3 testes/hog/rodar.py --jogo .local/jogo-hog/sunrise-client --ctl target/fast/sunrise-ctl \
+            --recursos ".local/sunrise-client/$MCV" --saida saida "${extra[@]}"
+      - name: Subir prints e logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hog-teste
+          path: saida/
+          if-no-files-found: warn
+          retention-days: 7

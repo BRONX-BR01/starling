@@ -817,6 +817,18 @@ pub fn tick(host: &mut dyn ClientHost, tecla_painel: bool) {
     }
 }
 
+/// Para o teste automático (`/hogpoder_<poder>`): escolhe o poder sem abrir o painel.
+pub fn forcar(host: &mut dyn ClientHost, p: Poder) {
+    {
+        let mut e = estado();
+        carregar(host, &mut e);
+        e.combinacao = None;
+        e.poder = p;
+        salvar(host, &e);
+    }
+    avisar_servidor(host);
+}
+
 pub fn avisar_servidor(host: &mut dyn ClientHost) {
     let (a, b) = escolha(host);
     if let Some(c) = rede::canais() {
