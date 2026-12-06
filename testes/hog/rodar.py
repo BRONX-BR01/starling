@@ -23,9 +23,15 @@ OLHAR_ZUMBI = ('look', 0, 12)
 # Cada poder: a lista de passos. ('k', tecla, ação), ('w', ticks), ('s', nome), ('look', yaw, pitch),
 # ('c', comando), ('zumbi',).
 TECLA = {'celeste': 'u', 'materia': 'v', 'telecinese': 'z', 'visao_termica': 'b', 'supervelocidade': 'x',
-         'void': 'n', 'temporal': 'h', 'realidade': 'y', 'eletrocinese': 'j'}
+         'void': 'n', 'temporal': 'h', 'realidade': 'y', 'eletrocinese': 'j', 'diagnostico': 'z'}
 
 ROTEIRO = {
+    # O brilho somado (energySwirl) do motor: o creeper carregado vanilla e a mão da Telecinese.
+    'diagnostico': [('c', 'summon minecraft:creeper ~ ~ ~4 {NoAI:1b,powered:1b,Silent:1b}'), ('look', 0, 10),
+                    ('w', 20), ('s', 'creeper_carregado'), ('c', 'kill @e[type=creeper]'),
+                    ('c', 'hogpoder_telecinese'), ('zumbi',), ('look', 0, 12), ('w', 10), ('k', 'u', 'down'),
+                    ('w', 30), ('s', 'tk_mao'), ('k', 'f5', 'tap'), ('k', 'f5', 'tap'), ('look', 180, 8), ('w', 10),
+                    ('s', 'tk_terceira_frente'), ('k', 'f5', 'tap'), ('k', 'u', 'up')],
     # Meio-dia: o sol fica bem no alto, onde a Celeste o pega.
     'celeste': [('zumbi',), ('look', 0, -89), ('k', 'u', 'down'), ('w', 30), ('s', 'puxando'), ('w', 60),
                 ('s', 'segurando'), OLHAR_ZUMBI, ('w', 20), ('s', 'mirando'), ('k', 'u', 'up'), ('w', 20),
@@ -151,6 +157,9 @@ def ambiente(pasta: Path):
     return env
 
 
+PODERES_MOD = set(ROTEIRO) - {'diagnostico'}
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument('--jogo', type=Path, required=True)
@@ -193,7 +202,8 @@ def main():
                 j('command', 'kill @e[type=!player]', pode_falhar=True)
                 j('command', 'time set 6000', pode_falhar=True)
                 j('command', 'weather clear', pode_falhar=True)
-                j('command', f'hogpoder_{poder}')
+                if poder in PODERES_MOD:
+                    j('command', f'hogpoder_{poder}')
                 j('look', 0, 0)
                 j('wait', 20)
                 atual = poder
