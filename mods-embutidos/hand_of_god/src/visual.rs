@@ -589,6 +589,9 @@ pub fn cor_neblina(host: &dyn ClientHost, event: &mut mod_api::ComputeFogColorEv
     if event.fog_type != mod_api::client::fog::FogType::Atmospheric {
         return;
     }
+    if let Some(cam) = host.camera().map(|c| c.position) {
+        crate::eletro_cli::cor_neblina(cam, &mut event.rgb);
+    }
     let a = ceu::cores();
     if a <= 0.0 {
         return;

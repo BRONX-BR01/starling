@@ -444,39 +444,76 @@ pub fn arco_mob(host: &mut dyn ClientHost, m: EletroArco) {
     }
 }
 
-/// `EletroCliente.desenharNuvens`: o teto de nuvens escuras sobre quem invoca ou está carregado.
-fn nuvens(cam: V3, out: &mut Vec<u8>) {
+/// A força de cada nuvem (sobe com a carga, desce em 3 s) e o centro dela.
+fn forcas_nuvem() -> Vec<(V3, f32)> {
     let e = estados();
+    e.values()
+        .filter_map(|m| {
+            let k = if m.fase == 2 { (m.inicio.elapsed().as_secs_f32() / crate::eletro::CARGA.max(0.2)).min(1.0) } else { 1.0 };
+            let k = m.fim.map_or(k, |f| k * (1.0 - f.elapsed().as_secs_f32() / 3.0).max(0.0));
+            (k > 0.005).then_some((m.ceu, k))
+        })
+        .collect()
+}
+
+/// `EletroCliente.nuvem`: um disco de 44 blocos (10 anéis × 48 fatias, duas camadas) girando em
+/// redemoinho, escuro, mais claro no clarão, sumindo na borda.
+fn nuvens(cam: V3, out: &mut Vec<u8>) {
     let seg = crate::efeitos::tempo() as f32;
-    for m in e.values() {
-        let k = if m.fase == 2 { (m.inicio.elapsed().as_secs_f32() / crate::eletro::CARGA).min(1.0) } else { 1.0 };
-        let k = sumir(m, k, 1.5);
-        if k <= 0.01 {
-            continue;
-        }
-        let n = 5;
-        let tam = 9.0f64;
-        for i in 0..n {
-            for j in 0..n {
-                let dx = (i as f64 - (n - 1) as f64 * 0.5) * tam * 0.8;
-                let dz = (j as f64 - (n - 1) as f64 * 0.5) * tam * 0.8;
-                let r = (dx * dx + dz * dz).sqrt() / (tam * n as f64 * 0.45);
-                let a = k * (1.0 - r as f32).clamp(0.0, 1.0);
-                if a <= 0.02 {
-                    continue;
-                }
-                let deriva = seg as f64 * 0.4;
-                let c = [m.ceu[0] + dx + (deriva + i as f64).sin(), m.ceu[1] + ((i * 7 + j * 3) % 5) as f64 * 0.4, m.ceu[2] + dz + (deriva * 0.7 + j as f64).cos()];
-                let h = tam * 0.6;
-                let g = (a * 255.0) as u8;
-                let cor = [70, 72, 86, g];
-                for (q, uv) in [([-h, 0.0, -h], [0.0, 0.0]), ([h, 0.0, -h], [1.0, 0.0]), ([h, 0.0, h], [1.0, 1.0]), ([-h, 0.0, h], [0.0, 1.0])] {
-                    let p = [(c[0] + q[0] - cam[0]) as f32, (c[1] - cam[1]) as f32, (c[2] + q[2] - cam[2]) as f32];
-                    crate::tkv::vertice(out, p, uv, cor);
+    let luz = clarao_tela(cam).min(1.0);
+    for (centro, k) in forcas_nuvem() {
+        let raio = 44.0f32;
+        for camada in 0..2 {
+            let y = (centro[1] - cam[1]) as f32 + camada as f32 * 3.5;
+            let giro = seg * if camada == 0 { 0.32 } else { 0.2 };
+            let escuro = if camada == 0 { 0.075 } else { 0.12 };
+            let cor = [escuro + luz * 0.55, escuro + luz * 0.6, escuro + 0.02 + luz * 0.8];
+            let vert = |out: &mut Vec<u8>, r: f32, th: f32| {
+                let x = (centro[0] - cam[0]) as f32 + th.cos() * r;
+                let z = (centro[2] - cam[2]) as f32 + th.sin() * r;
+                let w = r / raio;
+                let fi = th + giro * (0.5 + 1.6 * (1.0 - w)) + 2.4 * (1.0 - w) * (1.0 - w);
+                let esc = 0.92 * if camada == 0 { 1.0 } else { 0.8 };
+                let u = 0.5 + w * esc * 0.5 * fi.cos();
+                let v = 0.5 + w * esc * 0.5 * fi.sin();
+                let mut borda = 1.0 - ((w - 0.62) / 0.38).clamp(0.0, 1.0);
+                borda = borda * borda * (3.0 - 2.0 * borda);
+                let a = (k * borda * if camada == 0 { 1.25 } else { 0.9 }).min(1.0);
+                let miolo = 1.0 - 0.35 * (1.0 - w / 0.25).max(0.0);
+                let g = |c: f32| ((c * miolo).clamp(0.0, 1.0) * 255.0) as u8;
+                crate::tkv::vertice(out, [x, y, z], [u, v], [g(cor[0]), g(cor[1]), g(cor[2]), (a * 255.0) as u8]);
+            };
+            for an in 0..10 {
+                let r0 = raio * (an as f32 / 10.0).powf(0.85);
+                let r1 = raio * ((an + 1) as f32 / 10.0).powf(0.85);
+                for f in 0..48 {
+                    let t0 = f as f32 * std::f32::consts::TAU / 48.0;
+                    let t1 = (f + 1) as f32 * std::f32::consts::TAU / 48.0;
+                    vert(out, r0, t0);
+                    vert(out, r0, t1);
+                    vert(out, r1, t1);
+                    vert(out, r1, t0);
                 }
             }
         }
     }
+}
+
+/// `EletroCliente.corNeblina`: a neblina escurece sob a nuvem e clareia no clarão.
+pub fn cor_neblina(cam: V3, rgb: &mut [f32; 3]) {
+    let mut n = 0.0f32;
+    for (centro, k) in forcas_nuvem() {
+        let d = ((cam[0] - centro[0]).powi(2) + (cam[2] - centro[2]).powi(2)).sqrt();
+        n = n.max(k * (1.3 - d / 60.0).clamp(0.0, 1.0) as f32);
+    }
+    let f = clarao_tela(cam);
+    if n <= 0.001 && f <= 0.001 {
+        return;
+    }
+    let k = 1.0 - 0.7 * n;
+    rgb[0] = (rgb[0] * k + f * 0.5).min(1.0);
+    rgb[1] = (rgb[1] * k + f * 0.55).min(1.0);
+    rgb[2] = (rgb[2] * (k + 0.05 * n) + f * 0.7).min(1.0);
 }
 
 /// O clarão branco na tela, de 0 a 1.
