@@ -30,6 +30,7 @@ mod config;
 mod efeitos;
 mod eletro;
 mod eletro_cli;
+mod relampago;
 mod laser;
 mod laser_cli;
 mod lenta;

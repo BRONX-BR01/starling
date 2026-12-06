@@ -8,14 +8,22 @@ use mod_api::{ClientHost, Identifier, SoundPlay, SoundSource};
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
-const TEX_BRILHO: &str = "hand_of_god:textures/entity/sombra_brilho.png";
-const DURACAO_RAIO: f32 = 0.42;
+/// `EletroCliente.TIPO_RAIO`: a textura das fitas dos relâmpagos (u atravessa a fita).
+const TEX_RAIO: &str = "hand_of_god:textures/entity/eletro_raio.png";
 
+/// `EletroCliente.Ativo`: um relâmpago no ar, contado a partir de `inicio`.
 struct Raio {
-    /// Segmentos (de, até, espessura).
-    segs: Vec<(V3, V3, f32)>,
+    r: crate::relampago::Relampago,
     inicio: Instant,
-    semente: u64,
+}
+
+impl Raio {
+    fn novo(r: crate::relampago::Relampago) -> Self {
+        Raio { r, inicio: Instant::now() }
+    }
+    fn tempo(&self) -> f32 {
+        self.inicio.elapsed().as_secs_f32()
+    }
 }
 
 #[derive(Default)]
@@ -168,7 +176,7 @@ pub fn tick(host: &mut dyn ClientHost, tecla: bool, shift: bool, livre: bool) {
         let a = tecla && !c.tecla_antes;
         let s = !tecla && c.tecla_antes;
         c.tecla_antes = tecla;
-        c.relampagos.retain(|r| r.inicio.elapsed().as_secs_f32() < DURACAO_RAIO);
+        c.relampagos.retain(|r| !r.r.acabou(r.tempo()));
         c.flashes.retain(|f| f.1.elapsed().as_secs_f32() < 0.3);
         (a, s, c.fase)
     };
@@ -177,19 +185,15 @@ pub fn tick(host: &mut dyn ClientHost, tecla: bool, shift: bool, livre: bool) {
         let _ = canais.eletro_pedido.send(host, &rede::EletroPedido { acao, cadeia, alvo, dir });
     };
     // A rajada da invocação: cada raio cai na hora dele.
-    let prontos: Vec<(V3, V3, u64)> = {
+    // (o relâmpago já desce desde `rajada`; aqui, quando o líder chega, o impacto)
+    let prontos: Vec<(V3, u64)> = {
         let mut c = cliente();
         let agora = Instant::now();
         let (sim, nao): (Vec<_>, Vec<_>) = c.pendentes.drain(..).partition(|p| p.0 <= agora);
         c.pendentes = nao;
-        sim.into_iter().map(|p| (p.1, p.2, p.3)).collect()
+        sim.into_iter().map(|p| (p.2, p.3)).collect()
     };
-    for (ceu, ponto, semente) in prontos {
-        let mut r = Rnd(semente | 1);
-        let origem = [ponto[0] + r.s() * 6.0, ceu[1], ponto[2] + r.s() * 6.0];
-        let mut segs = Vec::new();
-        caminho(origem, ponto, &mut r, 0.3, true, &mut segs);
-        cliente().relampagos.push(Raio { segs, inicio: Instant::now(), semente });
+    for (ponto, semente) in prontos {
         impacto(host, ponto, semente, true);
     }
     let olhando_baixo = host.camera_entity().and_then(|e| e.rotation(host)).is_some_and(|r| r[1] >= 40.0);
@@ -301,54 +305,47 @@ pub fn estado(host: &mut dyn ClientHost, m: EletroEstado) {
     }
 }
 
-/// `Relampago.gerar`: o caminho fractal de `a` até `b`, com galhos.
-fn caminho(a: V3, b: V3, r: &mut Rnd, espessura: f32, galhos: bool, out: &mut Vec<(V3, V3, f32)>) {
-    let l = dist(a, b);
-    let mut pts = vec![a, b];
-    let mut desvio = l * 0.18;
-    while pts.len() < 65 && desvio > 0.08 {
-        let mut novo = Vec::with_capacity(pts.len() * 2);
-        for w in pts.windows(2) {
-            novo.push(w[0]);
-            let m = mul(add(w[0], w[1]), 0.5);
-            novo.push(add(m, [r.s() * desvio, r.s() * desvio, r.s() * desvio]));
-        }
-        novo.push(*pts.last().expect("ponto"));
-        pts = novo;
-        desvio *= 0.55;
-    }
-    for (i, w) in pts.windows(2).enumerate() {
-        let k = 1.0 - 0.35 * (i as f32 / pts.len() as f32);
-        out.push((w[0], w[1], espessura * k));
-        if galhos && i > 2 && i + 3 < pts.len() && r.f() < 0.07 {
-            let dir = norm(sub(w[1], w[0]));
-            let comp = l * (0.08 + 0.15 * r.f());
-            let fim = add(w[1], mul(norm(add(dir, [r.s() * 0.9, r.s() * 0.6 - 0.2, r.s() * 0.9])), comp));
-            caminho(w[1], fim, r, espessura * 0.45, false, out);
-        }
-    }
-}
-
 /// `Rede.EletroRaio`: os relâmpagos, as estátuas, as marcas, o clarão e o trovão.
 pub fn raio(host: &mut dyn ClientHost, m: EletroRaio) {
     if let Some(x) = estados().get_mut(&m.jogador) {
         x.ultimo_raio = Some(Instant::now());
     }
     let mut r = Rnd(m.semente as u64 | 1);
-    let mut segs = Vec::new();
     let do_ceu = m.flags & 8 != 0;
-    let mut de = m.de;
-    for p in &m.pontos {
-        let origem = if do_ceu { [p[0] + r.s() * 6.0, m.de[1], p[2] + r.s() * 6.0] } else { de };
-        caminho(origem, *p, &mut r, if do_ceu { 0.32 } else { 0.22 }, true, &mut segs);
-        if !do_ceu {
-            de = *p;
+    let vazio = m.flags & 2 != 0;
+    let mut novos = Vec::new();
+    if do_ceu {
+        // `EletroCliente.golpe`: um raio do céu em cada ponto, quase juntos.
+        let t0 = 0.1 * 0.85;
+        for (i, b) in m.pontos.iter().enumerate() {
+            let mut rr = crate::relampago::JavaRandom::new(m.semente.wrapping_add(i as i64 * 31));
+            let a = [
+                b[0] + rr.next_gaussian() * 5.0,
+                b[1] + (44.0 + rr.next_float() * 8.0) as f64,
+                b[2] + rr.next_gaussian() * 5.0,
+            ];
+            let lider = 0.05 + rr.next_float() * 0.03;
+            let atraso = t0 + rr.next_float() * 0.04;
+            let s = m.semente.wrapping_add((i as i64 + 1) * 104_729);
+            novos.push(crate::relampago::Relampago::criar(a, *b, s, 1.0, lider, false, atraso));
+        }
+    } else {
+        // `EletroCliente.raio`: da mão ao primeiro ponto, e de cada ponto ao seguinte (a cadeia).
+        let mut a = m.de;
+        let mut atraso = 0.0f32;
+        let n = m.pontos.len();
+        for (i, b) in m.pontos.iter().enumerate() {
+            let lider = if i == 0 { 0.1 } else { 0.05 };
+            let s = m.semente.wrapping_add(i as i64 * 104_729);
+            novos.push(crate::relampago::Relampago::criar(a, *b, s, 1.0, lider, vazio && i == n - 1, atraso));
+            a = *b;
+            atraso += if i == 0 { lider } else { 0.05 } + 0.03;
         }
     }
     let cam = host.camera().map_or(m.de, |c| c.position);
     {
         let mut c = cliente();
-        c.relampagos.push(Raio { segs, inicio: Instant::now(), semente: m.semente as u64 });
+        c.relampagos.extend(novos.into_iter().map(Raio::novo));
         for p in &m.pontos {
             c.flashes.push((*p, Instant::now()));
         }
@@ -420,9 +417,19 @@ fn impacto(host: &mut dyn ClientHost, p: V3, semente: u64, marca: bool) {
 pub fn rajada(m: EletroRajada) {
     let agora = Instant::now();
     let mut c = cliente();
-    for (i, p) in m.pontos.iter().enumerate() {
+    for (i, b) in m.pontos.iter().enumerate() {
         let t = m.tempos.get(i).copied().unwrap_or(0.0).max(0.0);
-        c.pendentes.push((agora + std::time::Duration::from_secs_f32(t), m.ceu, *p, (m.semente as u64).wrapping_add(i as u64 * 7919)));
+        let mut r = crate::relampago::JavaRandom::new(m.semente.wrapping_add(i as i64 * 31));
+        let a = [
+            m.ceu[0] + (b[0] - m.ceu[0]) * 0.35 + r.next_gaussian() * 4.0,
+            m.ceu[1] + r.next_gaussian() * 2.0,
+            m.ceu[2] + (b[2] - m.ceu[2]) * 0.35 + r.next_gaussian() * 4.0,
+        ];
+        let s = m.semente.wrapping_add(i as i64 * 104_729);
+        let rl = crate::relampago::Relampago::criar(a, *b, s, 1.0, 0.09, false, t);
+        let chega = std::time::Duration::from_secs_f32(t + rl.lider);
+        c.relampagos.push(Raio { r: rl, inicio: agora });
+        c.pendentes.push((agora + chega, m.ceu, *b, (m.semente as u64).wrapping_add(i as u64 * 7919)));
     }
 }
 
@@ -435,9 +442,8 @@ pub fn arco_mob(host: &mut dyn ClientHost, m: EletroArco) {
     let alvo = mul(add(b[0], b[1]), 0.5);
     let semente = (m.alvo as u64) << 20 ^ Instant::now().elapsed().as_nanos() as u64 ^ 0x5DEECE66D;
     let mut r = Rnd(semente | 1);
-    let mut segs = Vec::new();
-    caminho(mao, alvo, &mut r, 0.08, false, &mut segs);
-    cliente().relampagos.push(Raio { segs, inicio: Instant::now(), semente });
+    let rl = crate::relampago::Relampago::arco(mao, alvo, semente as i64, 1.0, 0.0);
+    cliente().relampagos.push(Raio::novo(rl));
     let _ = tocar(host, "hand_of_god:eletro_arco", Some(alvo), 1.0, 0.9 + 0.3 * r.f() as f32);
     for _ in 0..4 {
         crate::laser_cli::particula_vanilla(host, "minecraft:electric_spark", alvo, [r.s() * 0.2, r.f() * 0.2, r.s() * 0.2]);
@@ -545,38 +551,14 @@ pub fn desenhar(view: &mod_api::WorldRenderView<'_>, draw: &mut dyn mod_api::Wor
     }
     let mut out = Vec::new();
     for r in &c.relampagos {
-        let t = r.inicio.elapsed().as_secs_f32();
-        let base = (1.0 - t / DURACAO_RAIO).max(0.0);
-        // Pisca: três batidas fortes no começo.
-        let pisca = if t < 0.06 || (0.11..0.16).contains(&t) || (0.22..0.26).contains(&t) { 1.0 } else { 0.45 };
-        let k = base * pisca * (0.85 + 0.15 * ((r.semente >> 7) % 7) as f32 / 7.0);
-        for (a, b, esp) in &r.segs {
-            for (larg, cor) in [(*esp * 5.0, [0.35 * k, 0.45 * k, 0.95 * k]), (*esp, [0.95 * k, 0.97 * k, 1.0 * k])] {
-                let eixo = sub(*b, *a);
-                let meio = mul(add(*a, *b), 0.5);
-                let lado = cross(eixo, sub(meio, cam));
-                if dot(lado, lado) < 1e-10 {
-                    continue;
-                }
-                let lado = mul(norm(lado), larg as f64 * 0.5);
-                let g = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-                let cc = [g(cor[0]), g(cor[1]), g(cor[2]), 255];
-                for (q, u) in [(sub(*a, lado), 0.0), (add(*a, lado), 1.0), (add(*b, lado), 1.0), (sub(*b, lado), 0.0)] {
-                    let p = [(q[0] - cam[0]) as f32, (q[1] - cam[1]) as f32, (q[2] - cam[2]) as f32];
-                    crate::tkv::vertice(&mut out, p, [u, 0.5], cc);
-                }
-            }
-        }
+        r.r.desenhar(r.tempo(), cam, &mut out);
     }
     drop(c);
-    if let Ok(t) = Identifier::parse(TEX_BRILHO) {
+    if let Ok(t) = Identifier::parse(TEX_RAIO) {
         crate::tkv::aditivo(draw, &t, &out);
     }
 }
 
-fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
 
 /// `EletroCliente.contador`: os raios que restam, embaixo da mira.
 pub fn hud(draw: &mut dyn mod_api::DrawContext) {
