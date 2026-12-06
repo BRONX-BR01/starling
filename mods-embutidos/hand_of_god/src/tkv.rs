@@ -394,6 +394,217 @@ pub fn mao_3p(host: &dyn ClientHost, event: &mut mod_api::RenderPlayerPostEvent<
     d.pop();
 }
 
+// ---- A mão elétrica (`MaoEletrica`) ---------------------------------------------------------
+
+const POSE_ELETRO_1P: [f32; 4] = [-0.12, 0.22, 12.0, 0.0];
+const SPRITE_RAIO: &str = "hand_of_god:entity/eletro_raio";
+const SPRITE_BRILHO_EL: &str = "hand_of_god:entity/eletro_brilho";
+
+struct Rnd(u64);
+
+impl Rnd {
+    fn f(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn i(&mut self, n: u32) -> u32 {
+        ((self.f() * n as f32) as u32).min(n - 1)
+    }
+}
+
+/// `MaoEletrica.segmento`: duas fitas cruzadas de `a` a `b`.
+fn segmento(d: &mut dyn BlockEntityDrawContext, sprite: &str, a: [f32; 3], b: [f32; 3], w: f32) {
+    let (dx, dy, dz) = (b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    let l = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-5);
+    let (mut ux, mut uy, mut uz) = if (dy / l).abs() < 0.9 { (dz, 0.0, -dx) } else { (0.0, -dz, dy) };
+    let ul = (ux * ux + uy * uy + uz * uz).sqrt().max(1e-5);
+    ux /= ul;
+    uy /= ul;
+    uz /= ul;
+    let v = [(dy * uz - dz * uy) / l, (dz * ux - dx * uz) / l, (dx * uy - dy * ux) / l];
+    for s in [[ux, uy, uz], v] {
+        let o = [s[0] * w * 0.5, s[1] * w * 0.5, s[2] * w * 0.5];
+        let c = [
+            [a[0] - o[0], a[1] - o[1], a[2] - o[2]],
+            [a[0] + o[0], a[1] + o[1], a[2] + o[2]],
+            [b[0] + o[0], b[1] + o[1], b[2] + o[2]],
+            [b[0] - o[0], b[1] - o[1], b[2] - o[2]],
+        ];
+        d.energy_quad(sprite, c, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    }
+}
+
+/// `MaoEletrica.arco`: um arco quebrado (halo azul e núcleo branco).
+fn arco(d: &mut dyn BlockEntityDrawContext, r: &mut Rnd, p0: [f32; 3], p1: [f32; 3], b: f32, primeira: bool) {
+    let n = 5 + r.i(3) as usize;
+    let len = ((p1[0] - p0[0]).powi(2) + (p1[1] - p0[1]).powi(2) + (p1[2] - p0[2]).powi(2)).sqrt();
+    let pts: Vec<[f32; 3]> = (0..n)
+        .map(|i| {
+            let t = i as f32 / (n - 1) as f32;
+            let j = if i == 0 || i == n - 1 { 0.0 } else { len * 0.22 };
+            [
+                p0[0] + (p1[0] - p0[0]) * t + (r.f() - 0.5) * j,
+                p0[1] + (p1[1] - p0[1]) * t + (r.f() - 0.5) * j,
+                p0[2] + (p1[2] - p0[2]) * t + (r.f() - 0.5) * j,
+            ]
+        })
+        .collect();
+    let wg = if primeira { 0.03 } else { 0.05 } * b.clamp(0.4, 1.4);
+    let wc = wg * 0.3;
+    for w in pts.windows(2) {
+        segmento(d, SPRITE_BRILHO_EL, w[0], w[1], wg);
+        segmento(d, SPRITE_RAIO, w[0], w[1], wc);
+    }
+}
+
+fn superficie(r: &mut Rnd, x0: f32, x1: f32, y: f32) -> [f32; 3] {
+    let e = 0.012;
+    match r.i(4) {
+        0 => [x0 - e, y, (r.f() - 0.5) * 0.25],
+        1 => [x1 + e, y, (r.f() - 0.5) * 0.25],
+        2 => [x0 + (x1 - x0) * r.f(), y, -0.125 - e],
+        _ => [x0 + (x1 - x0) * r.f(), y, 0.125 + e],
+    }
+}
+
+/// `MaoEletrica.desenharArcos`: os arcos correndo pelo braço (no espaço do braço).
+fn arcos_braco(d: &mut dyn BlockEntityDrawContext, k: f32, seg: f32, sal: i32, direito: bool, primeira: bool) {
+    let quadro = (seg * 22.0).floor() as i64;
+    let mut r = Rnd((quadro as u64).wrapping_mul(7919) ^ (sal as u64).wrapping_mul(104_729) | 1);
+    let (x0, x1) = if direito { (-0.1875, 0.0625) } else { (-0.0625, 0.1875) };
+    let n = ((3 + r.i(4)) as f32 * k.clamp(0.5, 1.6)).round() as usize;
+    for _ in 0..n {
+        let y0 = 0.05 + r.f() * 0.6;
+        let p0 = superficie(&mut r, x0, x1, y0);
+        let p1 = if r.f() < 0.45 {
+            [(x0 + x1) * 0.5 + (r.f() - 0.5) * 0.5, 0.62 + r.f() * 0.3, (r.f() - 0.5) * 0.5]
+        } else {
+            let y = (p0[1] + (r.f() - 0.5) * 0.5).clamp(0.0, 0.68);
+            superficie(&mut r, x0, x1, y)
+        };
+        let b = k * (0.6 + 0.4 * r.f());
+        arco(d, &mut r, p0, p1, b, primeira);
+    }
+    let (cx, cy) = ((x0 + x1) * 0.5, 0.64);
+    for _ in 0..4 {
+        let ang = r.f() * std::f32::consts::TAU;
+        let el = (r.f() - 0.3) * 1.2;
+        let comp = 0.06 + r.f() * 0.1;
+        let p1 = [cx + ang.cos() * comp, cy + el.sin() * comp + comp * 0.5, ang.sin() * comp];
+        let b = k * (0.5 + 0.5 * r.f());
+        arco(d, &mut r, [cx, cy, 0.0], p1, b, primeira);
+    }
+}
+
+/// `MaoEletrica.primeiraPessoa`: o braço à vista com os arcos.
+pub fn mao_eletrica_1p(host: &dyn ClientHost, event: &mut mod_api::RenderHandEvent<'_, '_>, k: f32, arcos: f32) -> mod_api::Flow {
+    let eu = event.render.player_entity_id;
+    let direito = host
+        .entity(eu.max(0) as u32)
+        .and_then(|e| e.main_arm(host))
+        .is_none_or(|m| m == mod_api::MainHand::Right);
+    let f = if direito { 1.0 } else { -1.0 };
+    let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    let (_, fino) = pele(host, Some(event.render.player), None);
+    let seg = crate::efeitos::tempo() as f32;
+    let d = &mut *event.draw;
+    d.push();
+    let pb = POSE_ELETRO_1P;
+    d.translate([f * pb[0] * k, pb[1] * k, 0.0]);
+    d.rotate_about(x, pb[2] * k, [0.0; 3]);
+    d.rotate_about(y, f * pb[3] * k, [0.0; 3]);
+    d.translate([f * 0.64000005, -0.6, -0.71999997]);
+    d.rotate_about(y, f * 45.0, [0.0; 3]);
+    d.translate([f * -1.0, 3.6, 3.5]);
+    d.rotate_about(z, f * 120.0, [0.0; 3]);
+    d.rotate_about(x, 200.0, [0.0; 3]);
+    d.rotate_about(y, f * -135.0, [0.0; 3]);
+    d.translate([f * 5.6, 0.0, 0.0]);
+    d.render_arm(if direito { mod_api::MainHand::Right } else { mod_api::MainHand::Left });
+    if arcos > 0.0 {
+        d.push();
+        no_braco(d, direito, fino);
+        arcos_braco(d, arcos, seg, eu, direito, true);
+        d.pop();
+    }
+    d.pop();
+    mod_api::Flow::Cancel
+}
+
+/// O caminho da raiz do modelo até `parte`, aplicado (para desenhar no espaço dela em 3ª pessoa).
+fn ate_parte(d: &mut dyn BlockEntityDrawContext, modelo: &dyn mod_api::FrameModel, parte: &str) -> bool {
+    let Some(p) = modelo.part(parte) else { return false };
+    let mut cadeia = vec![*p.local_pose];
+    let mut pai = p.parent;
+    while let Some(i) = pai {
+        let Some(q) = modelo.part_at(i) else { break };
+        cadeia.push(*q.local_pose);
+        pai = q.parent;
+    }
+    d.scale([1.0, -1.0, -1.0]);
+    d.translate([0.0, -1.501, 0.0]);
+    for l in cadeia.iter().rev() {
+        d.translate([l[0] / 16.0, l[1] / 16.0, l[2] / 16.0]);
+        if l[5] != 0.0 {
+            d.rotate_about([0.0, 0.0, 1.0], l[5].to_degrees(), [0.0; 3]);
+        }
+        if l[4] != 0.0 {
+            d.rotate_about([0.0, 1.0, 0.0], l[4].to_degrees(), [0.0; 3]);
+        }
+        if l[3] != 0.0 {
+            d.rotate_about([1.0, 0.0, 0.0], l[3].to_degrees(), [0.0; 3]);
+        }
+        if l[6] != 1.0 || l[7] != 1.0 || l[8] != 1.0 {
+            d.scale([l[6], l[7], l[8]]);
+        }
+    }
+    true
+}
+
+/// `MaoEletrica.desenharOlhos`: os olhos acesos (na cabeça).
+fn olhos(d: &mut dyn BlockEntityDrawContext, k: f32, seg: f32) {
+    let pulso = 0.85 + 0.15 * (seg * 9.0).sin() + 0.1 * (seg * 31.0).sin();
+    let b = k.min(1.0) * pulso;
+    let z = -0.255;
+    for lado in [-1.0f32, 1.0] {
+        let cx = lado * 2.0 / 16.0;
+        let cy = -0.21875;
+        for (zz, w, h, sprite) in [(z - 0.004, 0.16 * b, 0.09 * b, SPRITE_BRILHO_EL), (z - 0.008, 0.075 * b, 0.04 * b, SPRITE_RAIO)] {
+            let c = [
+                [cx - w * 0.5, cy - h * 0.5, zz],
+                [cx + w * 0.5, cy - h * 0.5, zz],
+                [cx + w * 0.5, cy + h * 0.5, zz],
+                [cx - w * 0.5, cy + h * 0.5, zz],
+            ];
+            d.energy_quad(sprite, c, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        }
+    }
+}
+
+/// `MaoEletrica.Camada`: em terceira pessoa, os arcos no braço e os olhos acesos.
+pub fn eletro_3p(_host: &dyn ClientHost, event: &mut mod_api::RenderPlayerPostEvent<'_>) {
+    let id = event.player.id as i32;
+    let k = crate::eletro_cli::arcos(id);
+    if k <= 0.0 {
+        return;
+    }
+    let Some(modelo) = event.model else { return };
+    let seg = crate::efeitos::tempo() as f32;
+    let d = &mut *event.draw;
+    d.push();
+    if ate_parte(d, modelo, "right_arm") {
+        arcos_braco(d, k, seg, id, true, false);
+    }
+    d.pop();
+    d.push();
+    if ate_parte(d, modelo, "head") {
+        olhos(d, k, seg);
+    }
+    d.pop();
+}
+
 // ---- O mob preso (`PeleEnergia`) -----------------------------------------------------------
 
 type M4 = [f32; 16];

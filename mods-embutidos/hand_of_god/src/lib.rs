@@ -220,6 +220,7 @@ impl Hooks for Mod {
 
     fn render_player_post(&self, host: &dyn ClientHost, event: &mut mod_api::RenderPlayerPostEvent<'_>) {
         tkv::mao_3p(host, event);
+        tkv::eletro_3p(host, event);
     }
 
     fn compute_fog_color(&self, host: &dyn ClientHost, event: &mut mod_api::ComputeFogColorEvent<'_>) {

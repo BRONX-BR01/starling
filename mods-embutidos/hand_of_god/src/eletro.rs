@@ -6,7 +6,7 @@
 //! Diferente do jar: a estátua é um efeito do cliente (o mob some no servidor e não volta), sem o
 //! mergulho, e o céu escurece pela chuva com trovões do jogo.
 use crate::comum::*;
-use crate::rede::{self, EletroEstado, EletroRaio};
+use crate::rede::{self, EletroArco, EletroEstado, EletroRaio, EletroRajada};
 use mod_api::{EntityRef, HostBlockStates, LevelRef, PlayerAbilities, PlayerRef, ServerHost, Text};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -28,11 +28,15 @@ const DANO_JOGADORES: f32 = 12.0;
 const FOGO: u64 = 33;
 const RAIO_AGUA: f64 = 5.0;
 const DANO_AGUA: f32 = 8.0;
+const DANO_ARCO: f32 = 2.0;
+const RAIO_MERGULHO: f64 = 12.0;
+const VELOCIDADE_MERGULHO: f64 = 1.8;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Fase {
     Invocando,
     Carregado,
+    Mergulho,
 }
 
 struct Estado {
@@ -45,6 +49,9 @@ struct Estado {
     proximo: i64,
     ceu: V3,
     habilidades: Option<PlayerAbilities>,
+    proximo_arco: i64,
+    dir_mergulho: V3,
+    mergulho_inicio: i64,
 }
 
 #[derive(Default)]
@@ -133,6 +140,7 @@ fn altura_chao(host: &dyn ServerHost, level: LevelRef, x: f64, z: f64) -> Option
 pub fn pedido(host: &mut dyn ServerHost, p: PlayerRef, acao: u8, cadeia: bool, alvo: i32, dir: [f32; 3]) {
     match acao {
         0 => invocar(host, p),
+        3 => mergulhar(host, p, [dir[0] as f64, dir[1] as f64, dir[2] as f64]),
         1 => {
             let pronto = {
                 let s = servidor();
@@ -184,8 +192,34 @@ fn invocar(host: &mut dyn ServerHost, p: PlayerRef) {
         proximo: 0,
         ceu,
         habilidades: None,
+        proximo_arco: 0,
+        dir_mergulho: [0.0, -1.0, 0.0],
+        mergulho_inicio: 0,
     };
     estado_perto(host, &e, 0, CARGA);
+    // A rajada: de 5 a 8 raios caindo em volta, cada vez mais perto, durante a carga.
+    let n = 5 + (rnd() % 4) as usize;
+    let semente = rnd() as i64;
+    let frente = (rot[0] as f64).to_radians() + std::f64::consts::FRAC_PI_2;
+    let pos = p.entity().position(host).unwrap_or(olho);
+    let mut pontos = Vec::with_capacity(n);
+    let mut tempos = Vec::with_capacity(n);
+    for i in 0..n {
+        let f = if n == 1 { 1.0 } else { i as f64 / (n - 1) as f64 };
+        let dist = 14.0 + (2.2 - 14.0) * f + rndf() * 1.5;
+        let ang = frente + if i % 4 == 3 { std::f64::consts::PI } else { 0.0 } + (rndf() - 0.5) * 2.0;
+        let x = pos[0] + ang.cos() * dist;
+        let z = pos[2] + ang.sin() * dist;
+        let y = altura_chao(host, level, x, z).map_or(pos[1], |h| if (h as f64 - pos[1]).abs() <= 16.0 { h as f64 } else { pos[1] });
+        pontos.push([x, y, z]);
+        tempos.push(CARGA * (0.06 + 0.8 * f.powf(0.9)) as f32);
+    }
+    let msg = EletroRajada { jogador: p.entity().id() as i32, semente, ceu, pontos, tempos };
+    for q in perto(host, level, pos, 192.0) {
+        if let Some(c) = rede::canais() {
+            let _ = c.eletro_rajada.send(host, q, &msg);
+        }
+    }
     servidor().estados.insert(p.uuid(), e);
     // `Clima.comecar`: a tempestade (guarda o tempo de antes).
     let antes = (level.is_raining(host).unwrap_or(false), level.is_thundering(host).unwrap_or(false));
@@ -204,6 +238,7 @@ fn carregar(host: &mut dyn ServerHost, k: u128) {
     let Some(mut e) = servidor().estados.remove(&k) else { return };
     let agora = e.level.game_time(host).unwrap_or(0);
     e.fase = Fase::Carregado;
+    e.proximo_arco = agora + 4;
     e.fim = agora + (DURACAO * 20.0) as i64;
     e.raios = RAIOS;
     if let Some(h) = e.p.abilities(host) {
@@ -255,7 +290,15 @@ pub fn tick(host: &mut dyn ServerHost) {
             Fase::Carregado if agora >= fim => terminar(host, p, "o tempo acabou"),
             Fase::Carregado => {
                 let _ = p.entity().reset_fall_distance(host);
+                let arco = servidor().estados.get(&k).is_some_and(|e| agora >= e.proximo_arco);
+                if arco {
+                    if let Some(e) = servidor().estados.get_mut(&k) {
+                        e.proximo_arco = agora + 3 + (rnd() % 4) as i64;
+                    }
+                    arco_mob(host, p, level);
+                }
             }
+            Fase::Mergulho => mergulho(host, k, p, level, agora),
             _ => {}
         }
     }
@@ -267,6 +310,123 @@ pub fn tick(host: &mut dyn ServerHost) {
         } else {
             let _ = p.entity().reset_fall_distance(host);
         }
+    }
+}
+
+/// `Eletrocinese.arcoMob`: um arco fraco num mob perto, de vez em quando.
+fn arco_mob(host: &mut dyn ServerHost, p: PlayerRef, level: LevelRef) {
+    if rndf() > 0.55 {
+        return;
+    }
+    let Some(pos) = p.entity().position(host) else { return };
+    let mut v = Vec::new();
+    let _ = level.visit_entities_in(host, sub(pos, [7.0; 3]), add(pos, [7.0; 3]), &mut |e| {
+        v.push(e);
+        std::ops::ControlFlow::Continue(())
+    });
+    let ve = |host: &dyn ServerHost, e: EntityRef| host.living(p.entity()).and_then(|l| l.has_line_of_sight(host, e)).unwrap_or(true);
+    let perto: Vec<EntityRef> = v
+        .into_iter()
+        .filter(|e| host.mob(*e).is_some() && alvo_valido(host, p, *e) && e.position(host).is_some_and(|q| dist(q, pos) <= 7.5) && ve(host, *e))
+        .collect();
+    if perto.is_empty() {
+        return;
+    }
+    let alvo = perto[(rnd() % perto.len() as u64) as usize];
+    let _ = alvo.hurt(host, "minecraft:lightning_bolt", DANO_ARCO, None, Some(p.entity()));
+    let msg = EletroArco { jogador: p.entity().id() as i32, alvo: alvo.id() as i32 };
+    for q in perto_de(host, level, pos) {
+        if let Some(c) = rede::canais() {
+            let _ = c.eletro_arco.send(host, q, &msg);
+        }
+    }
+}
+
+fn perto_de(host: &mut dyn ServerHost, level: LevelRef, pos: V3) -> Vec<PlayerRef> {
+    perto(host, level, pos, 128.0)
+}
+
+/// `Eletrocinese.mergulhar`: voando e olhando para baixo, o jogador desce como um raio.
+fn mergulhar(host: &mut dyn ServerHost, p: PlayerRef, dir_cliente: V3) {
+    let mut dir = p.entity().view_vector(host).unwrap_or([0.0, -1.0, 0.0]);
+    if dir_cliente.iter().all(|x| x.is_finite()) && dot(dir_cliente, dir_cliente) > 0.5 && dot(norm(dir_cliente), dir) > 0.8 {
+        dir = norm(dir_cliente);
+    }
+    let voando = p.abilities(host).is_some_and(|a| a.flying);
+    if !voando || dir[1] > -0.6 {
+        return;
+    }
+    let h = [dir[0] * 0.45, 0.0, dir[2] * 0.45];
+    let d = norm(add([0.0, -1.0, 0.0], h));
+    let agora = p.entity().level(host).and_then(|l| l.game_time(host)).unwrap_or(0);
+    let ok = {
+        let mut s = servidor();
+        match s.estados.get_mut(&p.uuid()) {
+            Some(e) if e.fase == Fase::Carregado => {
+                e.fase = Fase::Mergulho;
+                e.dir_mergulho = d;
+                e.mergulho_inicio = agora;
+                true
+            }
+            _ => false,
+        }
+    };
+    if !ok {
+        return;
+    }
+    if let Some(mut a) = p.abilities(host) {
+        a.flying = false;
+        let _ = p.set_abilities(host, a);
+    }
+    let (ceu, raios) = servidor().estados.get(&p.uuid()).map_or(([0.0; 3], 0), |e| (e.ceu, e.raios));
+    let m = EletroEstado { jogador: p.entity().id() as i32, estado: 4, ceu: mul(d, VELOCIDADE_MERGULHO), carga: 0.0, raios, total: RAIOS };
+    let _ = ceu;
+    let pos = p.entity().position(host).unwrap_or([0.0; 3]);
+    if let Some(level) = p.entity().level(host) {
+        for q in perto(host, level, pos, 192.0) {
+            enviar_a(host, q, &m);
+        }
+    }
+}
+
+/// O mergulho em andamento: desce reto; ao tocar o chão, o golpe do céu em volta.
+fn mergulho(host: &mut dyn ServerHost, k: u128, p: PlayerRef, level: LevelRef, agora: i64) {
+    let Some((d, inicio)) = servidor().estados.get(&k).map(|e| (e.dir_mergulho, e.mergulho_inicio)) else { return };
+    let chao = p.entity().on_ground(host).unwrap_or(false) || p.entity().is_in_water(host).unwrap_or(false);
+    if !chao && agora - inicio < 200 {
+        let _ = p.entity().set_velocity(host, mul(d, VELOCIDADE_MERGULHO));
+        let _ = p.entity().reset_fall_distance(host);
+        return;
+    }
+    let pos = p.entity().position(host).unwrap_or([0.0; 3]);
+    let (de, pontos, ids, flags) = golpe_ceu_raio(host, p, level, pos, RAIO_MERGULHO);
+    let semente = rnd() as i64;
+    let msg = EletroRaio { jogador: p.entity().id() as i32, semente, de, pontos, ids, flags: flags | 16 };
+    for q in perto(host, level, pos, 320.0) {
+        if let Some(c) = rede::canais() {
+            let _ = c.eletro_raio.send(host, q, &msg);
+        }
+    }
+    let _ = p.entity().reset_fall_distance(host);
+    servidor().imunes.insert(p.uuid(), (p, agora + IMUNIDADE_QUEDA));
+    let mut acabou = false;
+    if let Some(e) = servidor().estados.get_mut(&k) {
+        e.fase = Fase::Carregado;
+        e.raios -= 1;
+        acabou = e.raios <= 0;
+    }
+    if acabou {
+        terminar(host, p, "a carga foi gasta");
+        return;
+    }
+    if let Some(h) = servidor().estados.get(&k).and_then(|e| e.habilidades) {
+        let mut n = h;
+        n.may_fly = true;
+        n.fly_speed = VELOCIDADE_VOO;
+        let _ = p.set_abilities(host, n);
+    }
+    if let Some(e) = servidor().estados.get(&k).map(|e| EletroEstado { jogador: p.entity().id() as i32, estado: 1, ceu: e.ceu, carga: 0.0, raios: e.raios, total: RAIOS }) {
+        enviar_a(host, p, &e);
     }
 }
 
@@ -438,22 +598,26 @@ fn lancar(host: &mut dyn ServerHost, p: PlayerRef, cadeia: bool, alvo_cliente: i
 
 /// `Eletrocinese.golpeCeu`: raios do céu em volta do ponto, em todo mob da área.
 fn golpe_ceu(host: &mut dyn ServerHost, p: PlayerRef, level: LevelRef, centro_g: V3) -> (V3, Vec<V3>, Vec<i32>, u8) {
+    golpe_ceu_raio(host, p, level, centro_g, RAIO_GOLPE)
+}
+
+fn golpe_ceu_raio(host: &mut dyn ServerHost, p: PlayerRef, level: LevelRef, centro_g: V3, raio_golpe: f64) -> (V3, Vec<V3>, Vec<i32>, u8) {
     let n = 4 + (rnd() % 3) as usize;
     let mut pontos = Vec::new();
     let mut ids = Vec::new();
     let mut ang = rndf() * std::f64::consts::TAU;
     for _ in 0..n {
         ang += std::f64::consts::TAU / n as f64 + (rndf() - 0.5) * 0.7;
-        let d = RAIO_GOLPE * (0.35 + 0.45 * rndf());
+        let d = raio_golpe * (0.35 + 0.45 * rndf());
         let x = centro_g[0] + ang.cos() * d;
         let z = centro_g[2] + ang.sin() * d;
         let y = altura_chao(host, level, x, z).map_or(centro_g[1], |h| if (h as f64 - centro_g[1]).abs() <= 16.0 { h as f64 } else { centro_g[1] });
         pontos.push([x, y, z]);
         ids.push(-1);
     }
-    let alt = RAIO_GOLPE * 0.6 + 2.0;
+    let alt = raio_golpe * 0.6 + 2.0;
     let mut area = Vec::new();
-    let _ = level.visit_entities_in(host, sub(centro_g, [RAIO_GOLPE, alt, RAIO_GOLPE]), add(centro_g, [RAIO_GOLPE, alt, RAIO_GOLPE]), &mut |e| {
+    let _ = level.visit_entities_in(host, sub(centro_g, [raio_golpe, alt, raio_golpe]), add(centro_g, [raio_golpe, alt, raio_golpe]), &mut |e| {
         area.push(e);
         std::ops::ControlFlow::Continue(())
     });
@@ -462,7 +626,7 @@ fn golpe_ceu(host: &mut dyn ServerHost, p: PlayerRef, level: LevelRef, centro_g:
             continue;
         }
         let Some(c) = centro(host, e) else { continue };
-        if ((c[0] - centro_g[0]).powi(2) + (c[2] - centro_g[2]).powi(2)).sqrt() > RAIO_GOLPE {
+        if ((c[0] - centro_g[0]).powi(2) + (c[2] - centro_g[2]).powi(2)).sqrt() > raio_golpe {
             continue;
         }
         pontos.push(c);

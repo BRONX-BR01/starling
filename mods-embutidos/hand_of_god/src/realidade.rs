@@ -575,6 +575,8 @@ pub fn desfazer_tudo(host: &mut dyn ServerHost) -> usize {
 
 #[derive(Default)]
 struct Cliente {
+    /// Desde quando o gesto está carregando (`BracoCliente.extensao` com `carregando`).
+    gesto: Option<Instant>,
     carga: f32,
     enviado: bool,
     som: Option<mod_api::SoundRef>,
@@ -608,6 +610,11 @@ pub fn tick_cliente(host: &mut dyn ClientHost, tecla: bool) {
         }
         if !tecla {
             c.enviado = false;
+        }
+        if c.carga > 0.0 {
+            c.gesto.get_or_insert_with(Instant::now);
+        } else {
+            c.gesto = None;
         }
         let pedir = c.carga >= 1.0 && !c.enviado;
         if pedir {
@@ -647,6 +654,13 @@ pub fn tick_cliente(host: &mut dyn ClientHost, tecla: bool) {
             }
         }
     }
+}
+
+/// `BracoCliente.extensao`: o braço sobe em 0,25 s enquanto o gesto carrega.
+pub fn extensao() -> f32 {
+    let Some(g) = cliente().gesto else { return 0.0 };
+    let p = (g.elapsed().as_secs_f32() / 0.25).clamp(0.0, 1.0);
+    p * p * (3.0 - 2.0 * p)
 }
 
 /// O quanto a carga encheu (para o HUD), de 0 a 1.

@@ -3,7 +3,7 @@
 //! fractal com galhos, aditivo e piscando), o clarão, os sons, as estátuas de carvão e as marcas
 //! de Lichtenberg queimadas no chão (a sombra assada do Void no modo 3).
 use crate::comum::*;
-use crate::rede::{self, EletroEstado, EletroRaio};
+use crate::rede::{self, EletroArco, EletroEstado, EletroRaio, EletroRajada};
 use mod_api::{ClientHost, Identifier, SoundPlay, SoundSource};
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
@@ -30,6 +30,71 @@ struct Cliente {
     flashes: Vec<(V3, Instant)>,
     zumbido: Option<mod_api::SoundRef>,
     marcas: i64,
+    /// Os raios da rajada ainda por cair: (quando, céu, ponto, semente).
+    pendentes: Vec<(Instant, V3, V3, u64)>,
+}
+
+/// `EletroCliente.Est`: o braço de cada jogador (2 invocando, 3 carregado).
+struct Est {
+    fase: u8,
+    inicio: Instant,
+    carregou: Instant,
+    fim: Option<Instant>,
+    ultimo_raio: Option<Instant>,
+    ceu: V3,
+}
+
+static ESTADOS: LazyLock<Mutex<std::collections::HashMap<i32, Est>>> = LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+fn estados() -> std::sync::MutexGuard<'static, std::collections::HashMap<i32, Est>> {
+    ESTADOS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `EletroCliente.bracoRaio`: o tranco do braço depois de cada raio.
+fn braco_raio(m: &Est) -> f32 {
+    let Some(u) = m.ultimo_raio else { return 0.0 };
+    let s = u.elapsed().as_secs_f32();
+    if s < 0.25 { 1.0 } else { (1.0 - (s - 0.25) / 0.3).max(0.0) }
+}
+
+fn sumir(m: &Est, k: f32, dur: f32) -> f32 {
+    m.fim.map_or(k, |f| k * (1.0 - f.elapsed().as_secs_f32() / dur).max(0.0))
+}
+
+/// `EletroCliente.maoPose`: o braço em terceira pessoa (para o céu invocando; tranco ao lançar).
+pub fn mao_pose(id: i32) -> Option<f32> {
+    let e = estados();
+    let m = e.get(&id)?;
+    let k = if m.fase == 2 { (m.inicio.elapsed().as_secs_f32() / 0.22).min(1.0) } else { braco_raio(m) };
+    let k = sumir(m, k, 0.25);
+    (k > 0.0).then_some(k)
+}
+
+/// `EletroCliente.maoPose1P`: em primeira pessoa o braço fica à vista enquanto carregado.
+pub fn mao_pose_1p(id: i32) -> Option<f32> {
+    let e = estados();
+    let m = e.get(&id)?;
+    let mut k = if m.fase == 2 { (m.inicio.elapsed().as_secs_f32() / 0.22).min(1.0) } else { braco_raio(m).max(0.35) };
+    if m.fase != 2 {
+        k *= (m.carregou.elapsed().as_secs_f32() / 0.2 + 0.35).min(1.0);
+    }
+    let k = sumir(m, k, 1.0);
+    (k > 0.01).then_some(k)
+}
+
+/// `EletroCliente.alvoBraco`: invocando, o braço aponta para as nuvens.
+pub fn alvo_braco(id: i32) -> Option<V3> {
+    estados().get(&id).filter(|m| m.fase == 2).map(|m| m.ceu)
+}
+
+/// `EletroCliente.arcos`: a força dos arcos elétricos no braço.
+pub fn arcos(id: i32) -> f32 {
+    let e = estados();
+    let Some(m) = e.get(&id) else { return 0.0 };
+    if m.fase == 2 {
+        return 0.0;
+    }
+    sumir(m, (m.carregou.elapsed().as_secs_f32() / 0.08).min(1.0), 1.0)
 }
 
 static CLIENTE: LazyLock<Mutex<Cliente>> = LazyLock::new(|| Mutex::new(Cliente::default()));
@@ -111,8 +176,29 @@ pub fn tick(host: &mut dyn ClientHost, tecla: bool, shift: bool, livre: bool) {
     let pedir = |host: &mut dyn ClientHost, acao: u8, cadeia: bool, alvo: i32, dir: [f32; 3]| {
         let _ = canais.eletro_pedido.send(host, &rede::EletroPedido { acao, cadeia, alvo, dir });
     };
+    // A rajada da invocação: cada raio cai na hora dele.
+    let prontos: Vec<(V3, V3, u64)> = {
+        let mut c = cliente();
+        let agora = Instant::now();
+        let (sim, nao): (Vec<_>, Vec<_>) = c.pendentes.drain(..).partition(|p| p.0 <= agora);
+        c.pendentes = nao;
+        sim.into_iter().map(|p| (p.1, p.2, p.3)).collect()
+    };
+    for (ceu, ponto, semente) in prontos {
+        let mut r = Rnd(semente | 1);
+        let origem = [ponto[0] + r.s() * 6.0, ceu[1], ponto[2] + r.s() * 6.0];
+        let mut segs = Vec::new();
+        caminho(origem, ponto, &mut r, 0.3, true, &mut segs);
+        cliente().relampagos.push(Raio { segs, inicio: Instant::now(), semente });
+        impacto(host, ponto, semente, true);
+    }
+    let olhando_baixo = host.camera_entity().and_then(|e| e.rotation(host)).is_some_and(|r| r[1] >= 40.0);
     if apertou && livre {
-        if fase == 2 {
+        if fase == 2 && shift && olhando_baixo {
+            // `EletroCliente.podeMergulhar`: voando e olhando para baixo, Shift + J mergulha.
+            let d = host.camera_entity().and_then(|e| e.view_vector(host)).unwrap_or([0.0, -1.0, 0.0]);
+            pedir(host, 3, false, -1, [d[0] as f32, d[1] as f32, d[2] as f32]);
+        } else if fase == 2 {
             let alvo = mira(host).map_or(-1, |e| e.id() as i32);
             let d = host.camera_entity().and_then(|e| e.view_vector(host)).unwrap_or([0.0, 0.0, 1.0]);
             pedir(host, 1, shift, alvo, [d[0] as f32, d[1] as f32, d[2] as f32]);
@@ -138,6 +224,35 @@ pub fn tick(host: &mut dyn ClientHost, tecla: bool, shift: bool, livre: bool) {
 
 /// `Rede.EletroEstado`: 0 invocando, 1 carregado, 2 acabou, 3 recusado.
 pub fn estado(host: &mut dyn ClientHost, m: EletroEstado) {
+    {
+        let mut e = estados();
+        let agora = Instant::now();
+        match m.estado {
+            0 => {
+                e.insert(m.jogador, Est { fase: 2, inicio: agora, carregou: agora, fim: None, ultimo_raio: None, ceu: m.ceu });
+            }
+            4 => {
+                if let Some(x) = e.get_mut(&m.jogador) {
+                    x.ultimo_raio = Some(agora);
+                }
+            }
+            1 => {
+                let x = e.entry(m.jogador).or_insert(Est { fase: 3, inicio: agora, carregou: agora, fim: None, ultimo_raio: None, ceu: m.ceu });
+                if x.fase != 3 {
+                    x.fase = 3;
+                    x.carregou = agora;
+                }
+            }
+            _ => {
+                if let Some(x) = e.get_mut(&m.jogador)
+                    && x.fim.is_none()
+                {
+                    x.fim = Some(agora);
+                }
+            }
+        }
+        e.retain(|_, x| x.fim.is_none_or(|f| f.elapsed().as_secs_f32() < 1.5));
+    }
     let eu = host.camera_entity().map_or(-1, |e| e.id() as i32);
     if m.jogador != eu {
         if m.estado == 0 {
@@ -150,7 +265,7 @@ pub fn estado(host: &mut dyn ClientHost, m: EletroEstado) {
         let a = c.fase;
         c.fase = match m.estado {
             0 => 1,
-            1 => 2,
+            1 | 4 => 2,
             _ => 0,
         };
         c.raios = m.raios;
@@ -163,6 +278,9 @@ pub fn estado(host: &mut dyn ClientHost, m: EletroEstado) {
     match m.estado {
         0 => {
             let _ = tocar(host, "hand_of_god:eletro_carga", None, 1.0, 1.0);
+        }
+        4 => {
+            let _ = tocar(host, "hand_of_god:eletro_mergulho", None, 1.0, 1.0);
         }
         1 if antes != 2 => {
             let _ = tocar(host, "hand_of_god:eletro_trovao", None, 0.8, 1.0);
@@ -213,6 +331,9 @@ fn caminho(a: V3, b: V3, r: &mut Rnd, espessura: f32, galhos: bool, out: &mut Ve
 
 /// `Rede.EletroRaio`: os relâmpagos, as estátuas, as marcas, o clarão e o trovão.
 pub fn raio(host: &mut dyn ClientHost, m: EletroRaio) {
+    if let Some(x) = estados().get_mut(&m.jogador) {
+        x.ultimo_raio = Some(Instant::now());
+    }
     let mut r = Rnd(m.semente as u64 | 1);
     let mut segs = Vec::new();
     let do_ceu = m.flags & 8 != 0;
@@ -269,6 +390,95 @@ pub fn raio(host: &mut dyn ClientHost, m: EletroRaio) {
     }
 }
 
+/// Um raio que tocou o chão: clarão, faíscas, fumaça, som e a marca de Lichtenberg.
+fn impacto(host: &mut dyn ClientHost, p: V3, semente: u64, marca: bool) {
+    let mut r = Rnd(semente | 1);
+    cliente().flashes.push((p, Instant::now()));
+    let cam = host.camera().map_or(p, |c| c.position);
+    let d = dist(cam, p);
+    if d < 24.0 {
+        let _ = tocar(host, "hand_of_god:eletro_golpe", Some(p), 2.5, 0.9 + 0.2 * r.f() as f32);
+    } else {
+        let _ = tocar(host, "hand_of_god:eletro_longe", Some(p), 4.0, 1.0);
+    }
+    let _ = tocar(host, "hand_of_god:eletro_trovao", Some(p), 6.0, 0.85 + 0.2 * r.f() as f32);
+    for _ in 0..8 {
+        crate::laser_cli::particula_vanilla(host, "minecraft:electric_spark", p, [r.s() * 0.3, r.f() * 0.3, r.s() * 0.3]);
+    }
+    crate::laser_cli::particula_vanilla(host, "minecraft:large_smoke", p, [0.0, 0.05, 0.0]);
+    if marca {
+        let id = {
+            let mut c = cliente();
+            c.marcas += 1;
+            -(c.marcas + 1_000_000)
+        };
+        crate::sombra_cli::marca_lichtenberg(host, p, id, semente);
+    }
+}
+
+/// `Rede.EletroRajada`: os raios caem em volta, um a um, durante a carga.
+pub fn rajada(m: EletroRajada) {
+    let agora = Instant::now();
+    let mut c = cliente();
+    for (i, p) in m.pontos.iter().enumerate() {
+        let t = m.tempos.get(i).copied().unwrap_or(0.0).max(0.0);
+        c.pendentes.push((agora + std::time::Duration::from_secs_f32(t), m.ceu, *p, (m.semente as u64).wrapping_add(i as u64 * 7919)));
+    }
+}
+
+/// `Rede.EletroArco`: um arco curto da mão até o mob.
+pub fn arco_mob(host: &mut dyn ClientHost, m: EletroArco) {
+    let (Some(j), Some(a)) = (host.entity(m.jogador.max(0) as u32), host.entity(m.alvo.max(0) as u32)) else { return };
+    let (Some(olho), Some(d), Some(b)) = (j.eye_position(host), j.view_vector(host), a.bounding_box(host)) else { return };
+    let lado = norm([-d[2], 0.0, d[0]]);
+    let mao = add(add(olho, mul(d, 0.45)), add(mul(lado, -0.36), [0.0, -0.32, 0.0]));
+    let alvo = mul(add(b[0], b[1]), 0.5);
+    let semente = (m.alvo as u64) << 20 ^ Instant::now().elapsed().as_nanos() as u64 ^ 0x5DEECE66D;
+    let mut r = Rnd(semente | 1);
+    let mut segs = Vec::new();
+    caminho(mao, alvo, &mut r, 0.08, false, &mut segs);
+    cliente().relampagos.push(Raio { segs, inicio: Instant::now(), semente });
+    let _ = tocar(host, "hand_of_god:eletro_arco", Some(alvo), 1.0, 0.9 + 0.3 * r.f() as f32);
+    for _ in 0..4 {
+        crate::laser_cli::particula_vanilla(host, "minecraft:electric_spark", alvo, [r.s() * 0.2, r.f() * 0.2, r.s() * 0.2]);
+    }
+}
+
+/// `EletroCliente.desenharNuvens`: o teto de nuvens escuras sobre quem invoca ou está carregado.
+fn nuvens(cam: V3, out: &mut Vec<u8>) {
+    let e = estados();
+    let seg = crate::efeitos::tempo() as f32;
+    for m in e.values() {
+        let k = if m.fase == 2 { (m.inicio.elapsed().as_secs_f32() / crate::eletro::CARGA).min(1.0) } else { 1.0 };
+        let k = sumir(m, k, 1.5);
+        if k <= 0.01 {
+            continue;
+        }
+        let n = 5;
+        let tam = 9.0f64;
+        for i in 0..n {
+            for j in 0..n {
+                let dx = (i as f64 - (n - 1) as f64 * 0.5) * tam * 0.8;
+                let dz = (j as f64 - (n - 1) as f64 * 0.5) * tam * 0.8;
+                let r = (dx * dx + dz * dz).sqrt() / (tam * n as f64 * 0.45);
+                let a = k * (1.0 - r as f32).clamp(0.0, 1.0);
+                if a <= 0.02 {
+                    continue;
+                }
+                let deriva = seg as f64 * 0.4;
+                let c = [m.ceu[0] + dx + (deriva + i as f64).sin(), m.ceu[1] + ((i * 7 + j * 3) % 5) as f64 * 0.4, m.ceu[2] + dz + (deriva * 0.7 + j as f64).cos()];
+                let h = tam * 0.6;
+                let g = (a * 255.0) as u8;
+                let cor = [70, 72, 86, g];
+                for (q, uv) in [([-h, 0.0, -h], [0.0, 0.0]), ([h, 0.0, -h], [1.0, 0.0]), ([h, 0.0, h], [1.0, 1.0]), ([-h, 0.0, h], [0.0, 1.0])] {
+                    let p = [(c[0] + q[0] - cam[0]) as f32, (c[1] - cam[1]) as f32, (c[2] + q[2] - cam[2]) as f32];
+                    crate::tkv::vertice(out, p, uv, cor);
+                }
+            }
+        }
+    }
+}
+
 /// O clarão branco na tela, de 0 a 1.
 pub fn clarao_tela(cam: V3) -> f32 {
     let c = cliente();
@@ -284,11 +494,18 @@ pub fn clarao_tela(cam: V3) -> f32 {
 
 /// `Relampago.desenhar`: fitas viradas para a câmera, núcleo e halo, piscando.
 pub fn desenhar(view: &mod_api::WorldRenderView<'_>, draw: &mut dyn mod_api::WorldDrawContext) {
+    let cam = view.camera_position();
+    let mut nuvem = Vec::new();
+    nuvens(cam, &mut nuvem);
+    if !nuvem.is_empty()
+        && let Ok(t) = Identifier::parse("hand_of_god:textures/entity/eletro_nuvem.png")
+    {
+        crate::tkv::translucido(draw, &t, &nuvem);
+    }
     let c = cliente();
     if c.relampagos.is_empty() {
         return;
     }
-    let cam = view.camera_position();
     let mut out = Vec::new();
     for r in &c.relampagos {
         let t = r.inicio.elapsed().as_secs_f32();
@@ -350,6 +567,7 @@ pub fn limpar(host: &mut dyn ClientHost) {
         *c = Cliente::default();
         z
     };
+    estados().clear();
     if let Some(z) = z {
         z.stop(host);
     }

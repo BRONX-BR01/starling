@@ -316,6 +316,23 @@ pub struct EletroRaio {
     pub flags: u8,
 }
 
+/// `Rede.EletroRajada`: os raios que caem em volta enquanto a tempestade se forma.
+#[derive(Wire, Clone, Debug)]
+pub struct EletroRajada {
+    pub jogador: i32,
+    pub semente: i64,
+    pub ceu: [f64; 3],
+    pub pontos: Vec<[f64; 3]>,
+    pub tempos: Vec<f32>,
+}
+
+/// `Rede.EletroArco`: um arco da mão do jogador até um mob perto.
+#[derive(Wire, Clone, Debug)]
+pub struct EletroArco {
+    pub jogador: i32,
+    pub alvo: i32,
+}
+
 pub struct Canais {
     pub gesto_inicio: ToServer<GestoInicio>,
     pub gesto_fim: ToServer<GestoFim>,
@@ -352,6 +369,8 @@ pub struct Canais {
     pub eletro_pedido: ToServer<EletroPedido>,
     pub eletro_estado: ToClient<EletroEstado>,
     pub eletro_raio: ToClient<EletroRaio>,
+    pub eletro_rajada: ToClient<EletroRajada>,
+    pub eletro_arco: ToClient<EletroArco>,
 }
 
 static CANAIS: OnceLock<Canais> = OnceLock::new();
@@ -478,6 +497,12 @@ pub fn registrar(r: &mut dyn Registrar) {
     let eletro_raio = v.play_to_client_typed::<EletroRaio>(id("eletro_raio"), |m, cx| {
         cliente(cx, |host| crate::eletro_cli::raio(host, m))
     });
+    let eletro_rajada = v.play_to_client_typed::<EletroRajada>(id("eletro_rajada"), |m, cx| {
+        cliente(cx, |_| crate::eletro_cli::rajada(m))
+    });
+    let eletro_arco = v.droppable().play_to_client_typed::<EletroArco>(id("eletro_arco"), |m, cx| {
+        cliente(cx, |host| crate::eletro_cli::arco_mob(host, m))
+    });
     let _ = CANAIS.set(Canais {
         gesto_inicio,
         gesto_fim,
@@ -514,6 +539,8 @@ pub fn registrar(r: &mut dyn Registrar) {
         eletro_pedido,
         eletro_estado,
         eletro_raio,
+        eletro_rajada,
+        eletro_arco,
     });
 }
 

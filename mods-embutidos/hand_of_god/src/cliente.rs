@@ -461,8 +461,20 @@ pub fn braco(host: &dyn ClientHost, event: &mut mod_api::HumanoidSetupAnimEvent<
         event.parts.set_rotation(HumanoidPart::RightArm, novo);
         return;
     }
+    // `HumanoidModelMixin`: a Eletrocinese (para as nuvens invocando; o tranco do raio).
+    if let Some(k) = crate::eletro_cli::mao_pose(event.entity_id as i32)
+        && let Some([_, braco]) = event.parts.get(HumanoidPart::RightArm)
+    {
+        let ang = crate::eletro_cli::alvo_braco(event.entity_id as i32).and_then(|a| angulo_para(host, event.entity_id, a));
+        let x = ang.map_or(-std::f32::consts::FRAC_PI_2 + cabeca[0], |a| a[0]);
+        let y = ang.map_or(cabeca[1] - 0.1, |a| a[1]);
+        let novo = [braco[0] + (x - braco[0]) * k, braco[1] + (y - braco[1]) * k, braco[2] * (1.0 - k)];
+        event.parts.set_rotation(HumanoidPart::RightArm, novo);
+        return;
+    }
     let k_sombra = crate::sombra_cli::extensao(event.entity_id as i32);
-    let k = visual::extensao_braco(event.entity_id as i32, eu, ativo).max(k_sombra);
+    let k_real = if event.entity_id as i32 == eu { crate::realidade::extensao() } else { 0.0 };
+    let k = visual::extensao_braco(event.entity_id as i32, eu, ativo).max(k_sombra).max(k_real);
     if k <= 0.0 {
         // `DesintegracaoCliente.pose`: o braço sobe na frente do rosto e estala.
         if let Some((l, tr)) = crate::po::pose(event.entity_id as i32)
@@ -533,7 +545,13 @@ pub fn mao_primeira_pessoa(host: &dyn ClientHost, event: &mut mod_api::RenderHan
         return Flow::Continue;
     }
     let eu = event.render.player_entity_id;
-    let k = visual::extensao_braco(eu, eu, cliente().ativo).max(crate::sombra_cli::extensao(eu));
+    // `MaoEletrica.primeiraPessoa`.
+    if let Some(k) = crate::eletro_cli::mao_pose_1p(eu) {
+        return crate::tkv::mao_eletrica_1p(host, event, k, crate::eletro_cli::arcos(eu));
+    }
+    let k = visual::extensao_braco(eu, eu, cliente().ativo)
+        .max(crate::sombra_cli::extensao(eu))
+        .max(crate::realidade::extensao());
     let estalo = if k <= 0.0 { crate::po::pose(eu) } else { None };
     if k <= 0.0 && estalo.is_none() {
         return Flow::Continue;
