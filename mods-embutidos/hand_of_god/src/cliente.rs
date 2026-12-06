@@ -339,6 +339,21 @@ pub fn tick(host: &mut dyn ClientHost) {
     let v = materia && livre_tela && (um || k_v);
     let shift = t_shift.is_some_and(|k| k.is_down(host).unwrap_or(false));
     let livre = mao_vazia(host) && !visual::ceu_ocupado() && !cliente().ativo && !crate::tk::ocupado();
+    // Diagnóstico (como `tecla sem estalo` do jar): por que um toque num poder foi recusado.
+    {
+        static ANTES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let tocou = u || k_v || k_n || k_j;
+        let antes = ANTES.swap(tocou, std::sync::atomic::Ordering::Relaxed);
+        if tocou && !antes && !livre {
+            registro!(
+                "[Hand of God] toque recusado: mão vazia {}, céu ocupado {}, gesto {}, telecinese {}",
+                mao_vazia(host),
+                visual::ceu_ocupado(),
+                cliente().ativo,
+                crate::tk::ocupado()
+            );
+        }
+    }
     crate::po::tick(host, v, shift, livre);
     // `SombraCliente.aoTick`: a tecla N do Void (com Shift, o cone).
     let n = void && livre_tela && (um || k_n);

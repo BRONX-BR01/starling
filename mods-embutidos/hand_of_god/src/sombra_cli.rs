@@ -1099,7 +1099,17 @@ fn assar(host: &mut dyn ClientHost, im: &mut Impressa) {
     }
     im.ok = vec![true; im.face.len()];
     im.caixa = [mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]];
+    let sid = im.s.id;
     conferir_uma(host, im);
+    registro!(
+        "[Hand of God] impressão de sombra {} assada: {}x{}, {} de {} faces à mostra, caixa {:?}",
+        sid,
+        largura,
+        altura,
+        im.ok.iter().filter(|o| **o).count(),
+        im.ok.len(),
+        im.caixa.map(|v| v.round())
+    );
 }
 
 fn conferir_uma(host: &dyn ClientHost, im: &mut Impressa) {
@@ -1126,6 +1136,10 @@ fn conferir_blocos(host: &dyn ClientHost) {
 pub fn desenhar(view: &mod_api::WorldRenderView<'_>, draw: &mut dyn mod_api::WorldDrawContext) {
     let cam = view.camera_position();
     let e = estado();
+    if e.pipe.is_none() && !e.impressas.is_empty() {
+        static AVISOU: std::sync::Once = std::sync::Once::new();
+        AVISOU.call_once(|| registro!("[Hand of God] impressão de sombra: sem pipeline para desenhar"));
+    }
     if let Some(pipe) = e.pipe {
         for im in e.impressas.values() {
             let Some(tex) = &im.tex else { continue };

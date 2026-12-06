@@ -540,6 +540,7 @@ fn tick_nivel(host: &mut dyn ServerHost, level: LevelRef) {
     }
     if voltar_agora {
         voltar(host, level);
+        registro!("[Hand of God] o sol saiu da cratera e sobe ao céu ({TEMPO_SUBIDA} s).");
     }
     tick_gestos(host, level, t);
     tick_sol(host, level);
@@ -642,6 +643,7 @@ fn tick_sol(host: &mut dyn ServerHost, level: LevelRef) {
             if sol.subida > 0.0 {
                 if sol.idade_estado >= (sol.subida * 20.0).round() as i64 + 20 {
                     sol.removido = true;
+                    registro!("[Hand of God] {} chegou ao céu.", sol.corpo.nome());
                 }
             } else {
                 sol.pos = add(sol.pos, mul(sol.direcao_ceu, 0.6));

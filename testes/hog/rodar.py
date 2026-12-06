@@ -26,7 +26,9 @@ ROTEIRO = {
     # Meio-dia: o sol fica bem no alto, onde a Celeste o pega.
     'celeste': [('zumbi',), ('look', 0, -89), ('k', 'u', 'down'), ('w', 30), ('s', 'puxando'), ('w', 60),
                 ('s', 'segurando'), OLHAR_ZUMBI, ('w', 20), ('s', 'mirando'), ('k', 'u', 'up'), ('w', 20),
-                ('s', 'lancado'), ('w', 60), ('s', 'impacto')],
+                ('s', 'lancado'), ('w', 60), ('s', 'impacto'),
+                # o sol renasce da cratera e sobe (2,5 s + 5 s): até lá os outros poderes esperam, como no jar
+                ('w', 200)],
     'materia': [('zumbi',), OLHAR_ZUMBI, ('w', 10), ('k', 'u', 'tap'), ('w', 6), ('s', 'estalo'), ('w', 15),
                 ('s', 'po'), ('w', 40), ('s', 'fim')],
     'telecinese': [('zumbi',), OLHAR_ZUMBI, ('w', 10), ('k', 'u', 'down'), ('w', 20), ('s', 'pegou'),
@@ -46,7 +48,7 @@ ROTEIRO = {
                   ('look', 0, 10), ('w', 15), ('s', 'onda'), ('w', 40), ('s', 'reescrita'), ('w', 60),
                   ('s', 'ativa')],
     'eletrocinese': [('zumbi',), ('look', 0, -70), ('k', 'u', 'down'), ('w', 20), ('s', 'invocando'), ('w', 25),
-                     ('s', 'carregou'), ('k', 'u', 'up'), OLHAR_ZUMBI, ('w', 20), ('s', 'voando'),
+                     ('s', 'carregou'), ('k', 'u', 'up'), ('look', 0, 25), ('w', 20), ('s', 'voando'),
                      ('k', 'u', 'tap'), ('w', 3), ('s', 'raio'), ('w', 25), ('s', 'estatua'), ('look', 0, 50),
                      ('w', 5), ('s', 'marca')],
 }
@@ -118,6 +120,7 @@ def main():
                 j('wait', 80)
                 j('command', f'fill {x - 15} 230 -15 {x + 15} 230 15 minecraft:grass_block', pode_falhar=True)
                 j('command', f'fill {x - 15} 231 -15 {x + 15} 250 15 minecraft:air', pode_falhar=True)
+                j('wait', 20)
                 j('command', f'tp @s {x} 231 0 0 0', pode_falhar=True)
                 j('command', 'kill @e[type=!player]', pode_falhar=True)
                 j('command', 'time set 6000', pode_falhar=True)
