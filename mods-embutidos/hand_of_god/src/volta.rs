@@ -100,7 +100,7 @@ fn marcar(host: &mut dyn ServerHost, p: PlayerRef) -> Option<&'static str> {
         return Some("desligado");
     }
     if p.is_spectator(host).unwrap_or(false) || !p.entity().is_alive(host).unwrap_or(false) {
-        return Some("jogador indisponível");
+        return Some("indisponivel");
     }
     let level = p.entity().level(host)?;
     if level.dimension() != mod_api::DimensionKey::OVERWORLD {
@@ -134,7 +134,7 @@ fn dentro(m: &Marcador, p: V3) -> bool {
 
 /// `Volta.rebobinar`.
 fn rebobinar(host: &mut dyn ServerHost, p: PlayerRef) -> Option<&'static str> {
-    let Some(m) = servidor().marcadores.remove(&p.uuid()) else { return Some("sem marcador") };
+    let Some(m) = servidor().marcadores.remove(&p.uuid()) else { return Some("sem_marcador") };
     let n = m.quadros.len();
     let _ = p.entity().set_no_gravity(host, true);
     registro!(

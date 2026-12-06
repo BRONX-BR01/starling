@@ -170,11 +170,11 @@ fn invocar(host: &mut dyn ServerHost, p: PlayerRef) {
     }
     let rot = p.entity().rotation(host).unwrap_or([0.0, 0.0]);
     if m.is_none() && -rot[1] < INCLINACAO - 5.0 {
-        m = Some("olhe para o céu".into());
+        m = Some("olhe_ceu".into());
     }
     let olho = p.entity().eye_position(host).unwrap_or([0.0; 3]);
     if m.is_none() && altura_chao(host, level, olho[0], olho[2]).is_some_and(|h| h > olho[1].floor() as i32 + 1) {
-        m = Some("sem céu aberto acima".into());
+        m = Some("sem_ceu".into());
     }
     if let Some(m) = m {
         recusar(host, p, &m);

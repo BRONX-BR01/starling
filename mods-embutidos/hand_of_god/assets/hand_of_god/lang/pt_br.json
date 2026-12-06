@@ -169,7 +169,7 @@
   "hand_of_god.motivo.ja_ativa": "já está ativa",
   "hand_of_god.motivo.tempo_acelerado": "o tempo está acelerado",
   "hand_of_god.motivo.ja_voltando": "já está voltando",
-  "hand_of_god.motivo.sem_marcador": "nenhum marcador",
+  "hand_of_god.motivo.sem_marcador": "sem marcador",
   "hand_of_god.motivo.nada_gravado": "nada gravado ainda",
   "hand_of_god.motivo.sem_sol": "aqui não tem sol",
   "hand_of_god.motivo.sol_fora": "o sol já está fora do céu",
@@ -282,5 +282,6 @@
   "comando.hand_of_god.criador_ajuda.4": "  Desempenho: perfil, perfil_cliente, particulas, fragmentos, orcamento, destruicao, travar_destruicao",
   "comando.hand_of_god.criador_ajuda.5": "  Progressão e controles: custo_desbloqueio, criativo_libera_tudo, pick_block_no_criativo, hud_habilidade",
   "comando.hand_of_god.criador_ajuda.6": "Testes: /hog teste_* (troca, escuro, luz, cratera, realidade), tempo, lenta, realidade, verificar, limpar_luz, limpar_sombras",
-  "comando.hand_of_god.criador_ajuda.7": "Desligar: /hog contentcreator false"
+  "comando.hand_of_god.criador_ajuda.7": "Desligar: /hog contentcreator false",
+  "hand_of_god.motivo.sem_ceu": "sem céu aberto acima"
 }

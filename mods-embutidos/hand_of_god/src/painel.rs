@@ -235,6 +235,22 @@ pub fn escolhido(host: &dyn ClientHost, p: Poder) -> bool {
     sim && liberado_em(host, &e, p)
 }
 
+/// Para o registro de toques: a escolha e o estado da progressão.
+pub fn diagnostico(host: &dyn ClientHost) -> String {
+    let e = estado();
+    let criativo = host.local_player().and_then(|p| p.is_creative(host));
+    format!(
+        "painel: poder {}, combinação {}, recebido {}, total {}, criativo libera {}, criativo {:?}, comprados {:#x}",
+        e.poder.chave(),
+        e.combinacao.is_some(),
+        e.recebido,
+        e.total,
+        e.criativo_libera,
+        criativo,
+        e.comprados
+    )
+}
+
 /// A escolha para mandar ao servidor (`Selecao.avisarServidor`).
 pub fn escolha(host: &dyn ClientHost) -> (Poder, Poder) {
     let mut e = estado();

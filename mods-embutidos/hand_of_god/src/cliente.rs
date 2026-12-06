@@ -344,13 +344,16 @@ pub fn tick(host: &mut dyn ClientHost) {
         static ANTES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let tocou = u || k_v || k_n || k_j;
         let antes = ANTES.swap(tocou, std::sync::atomic::Ordering::Relaxed);
-        if tocou && !antes && !livre {
+        if tocou && !antes {
+            let escolhidos: Vec<&str> = Poder::TODOS.iter().filter(|p| crate::painel::escolhido(host, **p)).map(|p| p.chave()).collect();
             registro!(
-                "[Hand of God] toque recusado: mão vazia {}, céu ocupado {}, gesto {}, telecinese {}",
+                "[Hand of God] toque: U {u}, tela livre {livre_tela}, livre {livre} (mão vazia {}, céu ocupado {}, gesto {}, telecinese {}), escolhidos {:?}, {}",
                 mao_vazia(host),
                 visual::ceu_ocupado(),
                 cliente().ativo,
-                crate::tk::ocupado()
+                crate::tk::ocupado(),
+                escolhidos,
+                crate::painel::diagnostico(host)
             );
         }
     }
