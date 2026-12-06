@@ -433,8 +433,13 @@ fn segmento(d: &mut dyn BlockEntityDrawContext, sprite: &str, a: [f32; 3], b: [f
             [b[0] + o[0], b[1] + o[1], b[2] + o[2]],
             [b[0] - o[0], b[1] - o[1], b[2] - o[2]],
         ];
-        d.energy_quad(sprite, c, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], Some(tinta));
+        if !d.energy_quad(sprite, c, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], Some(tinta)) {
+            static AVISOU: std::sync::Once = std::sync::Once::new();
+            AVISOU.call_once(|| registro!("[Hand of God] arco da mão: o motor recusou o quad do sprite {sprite}"));
+        }
     }
+    static DESENHOU: std::sync::Once = std::sync::Once::new();
+    DESENHOU.call_once(|| registro!("[Hand of God] arco da mão desenhado (sprite {sprite})"));
 }
 
 /// `0xRRGGBB` de uma cor 0..1 (cada canal limitado a 1, como `Math.min(1, r)` do jar).

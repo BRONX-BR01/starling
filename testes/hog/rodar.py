@@ -121,11 +121,13 @@ def medir(saida: Path):
         def eletrico(p):
             r, g, b = p
             return b > 200 and g > 170 and b >= r and (r + g + b) > 600
-        mao = [im.getpixel((x, y)) for x in range(100, 160) for y in range(45, 90)]
         tela = sum(map(eletrico, px)) / len(px)
-        na_mao = sum(map(eletrico, mao)) / len(mao)
+        cheia = Image.open(f).convert('RGB')
+        w, h = cheia.size
+        mao = list(cheia.crop((int(w * 0.6), int(h * 0.45), w, int(h * 0.92))).getdata())
+        na_mao = sum(1 for p in mao if min(p) > 200 and p[2] >= p[0]) / len(mao)
         media = sum(sum(p) for p in px) / (3 * len(px))
-        print(f'MEDIDA {f.name}: elétrico tela {tela:.4f} mão {na_mao:.4f} brilho {media:.0f}', flush=True)
+        print(f'MEDIDA {f.name}: elétrico tela {tela:.4f} branco na mão {na_mao:.5f} brilho {media:.0f}', flush=True)
 
 
 def ambiente(pasta: Path):
