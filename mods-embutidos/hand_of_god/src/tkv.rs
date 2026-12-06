@@ -132,7 +132,7 @@ fn energia(d: &mut dyn BlockEntityDrawContext, m: &ModelPart, b: f32, seg: f32) 
     let s = sprite_nivel(b);
     let off = [(seg * 0.35) % 1.0, (seg * 0.22) % 1.0];
     for _ in 0..2 {
-        d.energy_model_part(m, &s, off, 1.0);
+        d.energy_model_part(m, &s, off, 1.0, None);
     }
 }
 
@@ -415,7 +415,8 @@ impl Rnd {
 }
 
 /// `MaoEletrica.segmento`: duas fitas cruzadas de `a` a `b`.
-fn segmento(d: &mut dyn BlockEntityDrawContext, sprite: &str, a: [f32; 3], b: [f32; 3], w: f32) {
+fn segmento(d: &mut dyn BlockEntityDrawContext, sprite: &str, a: [f32; 3], b: [f32; 3], w: f32, cor: [f32; 3]) {
+    let tinta = rgb(cor);
     let (dx, dy, dz) = (b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     let l = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-5);
     let (mut ux, mut uy, mut uz) = if (dy / l).abs() < 0.9 { (dz, 0.0, -dx) } else { (0.0, -dz, dy) };
@@ -432,8 +433,14 @@ fn segmento(d: &mut dyn BlockEntityDrawContext, sprite: &str, a: [f32; 3], b: [f
             [b[0] + o[0], b[1] + o[1], b[2] + o[2]],
             [b[0] - o[0], b[1] - o[1], b[2] - o[2]],
         ];
-        d.energy_quad(sprite, c, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+        d.energy_quad(sprite, c, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], Some(tinta));
     }
+}
+
+/// `0xRRGGBB` de uma cor 0..1 (cada canal limitado a 1, como `Math.min(1, r)` do jar).
+fn rgb(c: [f32; 3]) -> u32 {
+    let g = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (g(c[0]) << 16) | (g(c[1]) << 8) | g(c[2])
 }
 
 /// `MaoEletrica.arco`: um arco quebrado (halo azul e núcleo branco).
@@ -451,11 +458,11 @@ fn arco(d: &mut dyn BlockEntityDrawContext, r: &mut Rnd, p0: [f32; 3], p1: [f32;
             ]
         })
         .collect();
-    let wg = if primeira { 0.03 } else { 0.05 } * b.clamp(0.4, 1.4);
-    let wc = wg * 0.3;
+    let wg = if primeira { 0.03 } else { 0.05 };
+    let wc = if primeira { 0.008 } else { 0.014 };
     for w in pts.windows(2) {
-        segmento(d, SPRITE_BRILHO_EL, w[0], w[1], wg);
-        segmento(d, SPRITE_RAIO, w[0], w[1], wc);
+        segmento(d, SPRITE_BRILHO_EL, w[0], w[1], wg, [0.35 * b, 0.45 * b, b]);
+        segmento(d, SPRITE_RAIO, w[0], w[1], wc, [b, b, b]);
     }
 }
 
@@ -571,14 +578,17 @@ fn olhos(d: &mut dyn BlockEntityDrawContext, k: f32, seg: f32) {
     for lado in [-1.0f32, 1.0] {
         let cx = lado * 2.0 / 16.0;
         let cy = -0.21875;
-        for (zz, w, h, sprite) in [(z - 0.004, 0.16 * b, 0.09 * b, SPRITE_BRILHO_EL), (z - 0.008, 0.075 * b, 0.04 * b, SPRITE_RAIO)] {
+        for (zz, w, h, sprite, cor) in [
+            (z - 0.004, 0.16, 0.09, SPRITE_BRILHO_EL, [0.25 * b, 0.35 * b, 0.85 * b]),
+            (z - 0.008, 0.075, 0.04, SPRITE_RAIO, [0.85 * b, 0.92 * b, b]),
+        ] {
             let c = [
                 [cx - w * 0.5, cy - h * 0.5, zz],
                 [cx + w * 0.5, cy - h * 0.5, zz],
                 [cx + w * 0.5, cy + h * 0.5, zz],
                 [cx - w * 0.5, cy + h * 0.5, zz],
             ];
-            d.energy_quad(sprite, c, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+            d.energy_quad(sprite, c, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], Some(rgb(cor)));
         }
     }
 }

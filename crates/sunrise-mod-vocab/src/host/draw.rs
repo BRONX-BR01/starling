@@ -551,15 +551,19 @@ pub trait BlockEntityDrawContext {
     /// unlit, no depth write, the atlas sprite `sprite` repeating over the model's UVs times
     /// `uv_scale` plus `offset` (scroll `offset` with time). Works in the hand (`render_hand`'s
     /// draw) as well as in the world. The colour is the sprite's own at half strength, as vanilla's:
-    /// draw it twice for full strength. False for a sprite the atlas doesn't have.
-    fn energy_model_part(&mut self, part: &ModelPart, sprite: &str, offset: [f32; 2], uv_scale: f32) -> bool {
-        let _ = (part, sprite, offset, uv_scale);
+    /// draw it twice for full strength, or pass `tint` (`0xRRGGBB`, see [`Self::energy_quad`]) for
+    /// the colour a layer gives (a moon-purple hand). False for a sprite the atlas doesn't have.
+    fn energy_model_part(&mut self, part: &ModelPart, sprite: &str, offset: [f32; 2], uv_scale: f32, tint: Option<u32>) -> bool {
+        let _ = (part, sprite, offset, uv_scale, tint);
         false
     }
     /// Starling Mão de Deus (fork): one `energySwirl` quad of `sprite` (see
-    /// [`Self::energy_model_part`]), `uv` local to the sprite and repeating beyond 0..1.
-    fn energy_quad(&mut self, sprite: &str, corners: [[f32; 3]; 4], uv: [[f32; 2]; 4]) -> bool {
-        let _ = (sprite, corners, uv);
+    /// [`Self::energy_model_part`]), `uv` local to the sprite and repeating beyond 0..1. `tint`
+    /// (`0xRRGGBB`) multiplies the sprite at full strength, the vertex colour a mod's
+    /// `RenderType.lightning`-like glow passes (a white core, a blue halo); `None` keeps vanilla's
+    /// half-strength grey.
+    fn energy_quad(&mut self, sprite: &str, corners: [[f32; 3]; 4], uv: [[f32; 2]; 4], tint: Option<u32>) -> bool {
+        let _ = (sprite, corners, uv, tint);
         false
     }
     /// Draws a retained [`InstanceGroupRef`] under `draw`'s current pose: each live copy in the

@@ -579,6 +579,13 @@ fn energy_swirl_base(in: Out) -> vec4<f32> {
     let size = vec2(bytes.x + bytes.y * 256.0, bytes.z + bytes.w * 256.0) / 65535.0;
     let color = textureSample(atlas, atlas_sampler, crumbling_uv(in.uv, in.wrap, size, textureDimensions(atlas)));
     if color.a < 0.1 { discard; }
+    // Starling Mão de Deus: a mod's tinted quad (energy_quad) carries 0xRRGGBB in glint_uv.x and 1
+    // in glint_uv.y, and draws at that colour's full strength.
+    if in.glint_uv.y > 0.5 {
+        let c = u32(in.glint_uv.x);
+        let tint = vec3(f32((c >> 16u) & 255u), f32((c >> 8u) & 255u), f32(c & 255u)) / 255.0;
+        return vec4(color.rgb * tint, color.a);
+    }
     return vec4(color.rgb * (128.0 / 255.0), color.a);
 }
 fn energy_swirl_fog(in: Out) -> f32 {

@@ -47,10 +47,21 @@ ROTEIRO = {
     'realidade': [('look', 0, 70), ('k', 'u', 'down'), ('w', 30), ('s', 'carga'), ('k', 'u', 'up'),
                   ('look', 0, 10), ('w', 15), ('s', 'onda'), ('w', 40), ('s', 'reescrita'), ('w', 60),
                   ('s', 'ativa')],
-    'eletrocinese': [('zumbi',), ('look', 0, -70), ('k', 'u', 'down'), ('w', 20), ('s', 'invocando'), ('w', 25),
-                     ('s', 'carregou'), ('k', 'u', 'up'), ('look', 0, 25), ('w', 20), ('s', 'voando'),
-                     ('k', 'u', 'tap'), ('w', 3), ('s', 'raio'), ('w', 25), ('s', 'estatua'), ('look', 0, 50),
-                     ('w', 5), ('s', 'marca')],
+    # Como as cenas `el_invocar`/`el_carregado` do autoteste do jar (referencia-hog): carga olhando o céu,
+    # a câmera de frente e de costas com zumbis perto, a primeira pessoa e um raio.
+    'eletrocinese': [('c', 'summon minecraft:zombie ~3 ~ ~3 {NoAI:1b,PersistenceRequired:1b,Silent:1b}'),
+                     ('c', 'summon minecraft:zombie ~-4 ~ ~2 {NoAI:1b,PersistenceRequired:1b,Silent:1b}'),
+                     ('c', 'summon minecraft:zombie ~1 ~ ~5 {NoAI:1b,PersistenceRequired:1b,Silent:1b}'),
+                     ('c', 'effect give @e[type=zombie] minecraft:fire_resistance infinite 0 true'),
+                     ('look', 0, -70), ('k', 'u', 'down'), ('w', 12), ('s', '1_carga'), ('w', 8), ('s', '1_rajada'),
+                     ('w', 20), ('s', '1_2_carga'), ('k', 'u', 'up'), ('w', 8), ('s', '1_3_mao_ceu'),
+                     ('k', 'f5', 'tap'), ('k', 'f5', 'tap'), ('look', 180, 8), ('w', 20), ('s', '2_arcos_frente_a'),
+                     ('w', 4), ('s', '2_arcos_frente_b'), ('k', 'f5', 'tap'), ('k', 'f5', 'tap'), ('k', 'f5', 'tap'),
+                     ('look', 0, 20), ('w', 10), ('s', '3_arcos_costas_a'), ('w', 4), ('s', '3_arcos_costas_b'),
+                     ('k', 'f5', 'tap'), ('k', 'f5', 'tap'), ('look', 0, 25), ('w', 5), ('s', '4_primeira_pessoa_a'),
+                     ('w', 3), ('s', '4_primeira_pessoa_b'), ('w', 3), ('s', '4_primeira_pessoa_c'),
+                     ('look', 30, 20), ('k', 'u', 'tap'), ('w', 2), ('s', '5_raio_a'), ('w', 3), ('s', '5_raio_b'),
+                     ('w', 25), ('s', '6_depois'), ('look', 0, 60), ('w', 5), ('s', '7_marca')],
 }
 
 

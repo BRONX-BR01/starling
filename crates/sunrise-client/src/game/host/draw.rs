@@ -500,13 +500,13 @@ impl BlockEntityDrawContext for GameBlockEntityDrawContext<'_, '_, '_> {
             .native_draw_model_part(&mut *self.surface, part, sprite, tint)
     }
     #[inline]
-    fn energy_model_part(&mut self, part: &ModelPart, sprite: &str, offset: [f32; 2], uv_scale: f32) -> bool {
+    fn energy_model_part(&mut self, part: &ModelPart, sprite: &str, offset: [f32; 2], uv_scale: f32, tint: Option<u32>) -> bool {
         self.game
-            .native_draw_energy_model_part(&mut *self.surface, part, sprite, offset, uv_scale)
+            .native_draw_energy_model_part(&mut *self.surface, part, sprite, offset, uv_scale, tint)
     }
     #[inline]
-    fn energy_quad(&mut self, sprite: &str, corners: [[f32; 3]; 4], uv: [[f32; 2]; 4]) -> bool {
-        self.game.native_draw_energy_quad(&mut *self.surface, sprite, corners, uv)
+    fn energy_quad(&mut self, sprite: &str, corners: [[f32; 3]; 4], uv: [[f32; 2]; 4], tint: Option<u32>) -> bool {
+        self.game.native_draw_energy_quad(&mut *self.surface, sprite, corners, uv, tint)
     }
     #[inline]
     fn instance_group(&mut self, group: InstanceGroupRef) -> Result<(), GroupError> {

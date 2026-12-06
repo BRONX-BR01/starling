@@ -1,0 +1,48 @@
+{
+  "sources": [
+    {
+      "type": "single",
+      "resource": "hand_of_god:entity/eletro_raio"
+    },
+    {
+      "type": "single",
+      "resource": "hand_of_god:entity/eletro_brilho"
+    },
+    {
+      "type": "single",
+      "resource": "hand_of_god:entity/energia"
+    },
+    {
+      "type": "single",
+      "resource": "hand_of_god:entity/tk_mao_0"
+    },
+    {
+      "type": "single",
+      "resource": "hand_of_god:entity/tk_mao_1"
+    },
+    {
+      "type": "single",
+      "resource": "hand_of_god:entity/tk_mao_2"
+    },
+    {
+      "type": "single",
+      "resource": "hand_of_god:entity/tk_mao_3"
+    },
+    {
+      "type": "single",
+      "resource": "hand_of_god:entity/tk_mao_4"
+    },
+    {
+      "type": "single",
+      "resource": "hand_of_god:entity/tk_mao_5"
+    },
+    {
+      "type": "single",
+      "resource": "hand_of_god:entity/tk_mao_6"
+    },
+    {
+      "type": "single",
+      "resource": "hand_of_god:entity/tk_mao_7"
+    }
+  ]
+}

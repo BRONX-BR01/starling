@@ -1259,7 +1259,9 @@ impl<'v> BlockEntityDraw<'v> {
     /// profundidade) do sprite `sprite` do atlas, com `uv` locais ao sprite que se repetem
     /// (`EnergySwirlLayer`): a cor do vértice leva o tamanho do sprite e a luz a origem dele
     /// (entity.wgsl `energy_swirl_base`), como o creeper carregado.
-    pub(super) fn energy_quad(&mut self, corners: [[f32; 3]; 4], uv: [[f32; 2]; 4], sprite: Rect) -> bool {
+    /// `tint` (`0xRRGGBB`) rides in `glint_uv` (x the colour, y 1), which entity.wgsl's
+    /// `energy_swirl_base` reads as the full-strength colour in place of the layer's grey.
+    pub(super) fn energy_quad(&mut self, corners: [[f32; 3]; 4], uv: [[f32; 2]; 4], sprite: Rect, tint: Option<u32>) -> bool {
         if !corners.iter().flatten().chain(uv.iter().flatten()).all(|c| c.is_finite()) {
             return false;
         }
@@ -1274,7 +1276,7 @@ impl<'v> BlockEntityDraw<'v> {
             color,
             light,
             normal: [0; 4],
-            glint_uv: [0.0, 0.0],
+            glint_uv: tint.map_or([0.0, 0.0], |c| [(c & 0xFF_FFFF) as f32, 1.0]),
         });
         self.quad_scope().submit_quad(quad);
         true
@@ -2501,11 +2503,12 @@ impl Game<'_> {
         sprite: &str,
         offset: [f32; 2],
         uv_scale: f32,
+        tint: Option<u32>,
     ) -> bool {
         let Some(rect) = self.gui.atlas.sprites.get(sprite).copied() else {
             return false;
         };
-        draw_energy_part(draw, part, rect, offset, uv_scale);
+        draw_energy_part(draw, part, rect, offset, uv_scale, tint);
         true
     }
 
@@ -2516,11 +2519,12 @@ impl Game<'_> {
         sprite: &str,
         corners: [[f32; 3]; 4],
         uv: [[f32; 2]; 4],
+        tint: Option<u32>,
     ) -> bool {
         let Some(rect) = self.gui.atlas.sprites.get(sprite).copied() else {
             return false;
         };
-        draw.energy_quad(corners, uv, rect)
+        draw.energy_quad(corners, uv, rect, tint)
     }
 
     /// Entity model layer `layer` baked into its `ModelPart` tree, each part
@@ -2618,7 +2622,7 @@ fn draw_model_part(draw: &mut BlockEntityDraw, part: &ModelPart, sprite: Rect, t
 }
 
 /// Starling Mão de Deus: `draw_model_part` com o `energySwirl`.
-fn draw_energy_part(draw: &mut BlockEntityDraw, part: &ModelPart, sprite: Rect, offset: [f32; 2], uv_scale: f32) {
+fn draw_energy_part(draw: &mut BlockEntityDraw, part: &ModelPart, sprite: Rect, offset: [f32; 2], uv_scale: f32, tint: Option<u32>) {
     if !part.visible || (part.is_empty() && part.children().next().is_none()) {
         return;
     }
@@ -2628,11 +2632,11 @@ fn draw_energy_part(draw: &mut BlockEntityDraw, part: &ModelPart, sprite: Rect, 
         for polygon in &part.polygons {
             let corners = polygon.vertices.map(|v| v.pos.map(|c| c / 16.0));
             let uv = polygon.vertices.map(|v| [v.u * uv_scale + offset[0], v.v * uv_scale + offset[1]]);
-            draw.energy_quad(corners, uv, sprite);
+            draw.energy_quad(corners, uv, sprite, tint);
         }
     }
     for (_, child) in part.children() {
-        draw_energy_part(draw, child, sprite, offset, uv_scale);
+        draw_energy_part(draw, child, sprite, offset, uv_scale, tint);
     }
     draw.pop();
 }
