@@ -365,7 +365,7 @@ def patched(set_id: str, mixins: list[dict], folder: Path, commit: str, abi: str
     if scratch.exists():
         shutil.rmtree(scratch)
     done = subprocess.run([str(patch_tool()), str(ROOT), source, commit, str(scratch), build_apk.TARGETS[abi][0],
-                           ",".join(GAME_FEATURES), *(str(m["work"]) for m in mixins)],
+                           ",".join(game_features()), *(str(m["work"]) for m in mixins)],
                           cwd=ROOT, capture_output=True, text=True)
     if done.returncode != 0:
         sys.exit(f"mods: {ids}: {done.stderr.strip()}")
@@ -413,7 +413,7 @@ def patched(set_id: str, mixins: list[dict], folder: Path, commit: str, abi: str
                 package = tomllib.loads((path / "Cargo.toml").read_text())["package"]["name"]
                 # No default features: the APK's own build (crates/sunrise-android) names the game's, and the
                 # defaults would bring the desktop's (controllers: hidapi, libudev).
-                features = f', features = {json.dumps(list(GAME_FEATURES))}' if package == "sunrise-client" else ""
+                features = f', features = {json.dumps(list(game_features()))}' if package == "sunrise-client" else ""
                 lines.append(f'{lib_name} = {{ path = "{path.as_posix()}", package = "{package}", '
                              f'default-features = false{features} }}')
         for package, spec in sorted(external.items()):
@@ -674,6 +674,22 @@ def game_calls(text: str) -> str:
 # The game crate's features in the APK (crates/sunrise-android's dependency on sunrise-client and its default):
 # a copied function is compiled under the same `cfg`s.
 GAME_FEATURES = ("audio", "sunrise-extras")
+
+
+def game_features() -> tuple[str, ...]:
+    """GAME_FEATURES and the game crate's features they turn on (`sunrise-extras` turns on `client` and `friends`),
+    as Cargo turns them on in the APK. The patch tool configures every copied crate's scope under these, the lower
+    crates' too: given only the two named, `client` was off, sunrise-client-gameplay's `ClientGame` was left out of
+    its mirror, and every client mixin failed on Preview 8 (Poarthy's custom capes, 2026-12-07)."""
+    table = tomllib.loads((ROOT / "crates" / "sunrise-client" / "Cargo.toml").read_text())["features"]
+    on, todo = set(), list(GAME_FEATURES)
+    while todo:
+        feature = todo.pop()
+        if feature in on or feature not in table:
+            continue
+        on.add(feature)
+        todo += [entry for entry in table[feature] if "/" not in entry and not entry.startswith("dep:")]
+    return tuple(sorted(on))
 
 
 def stage_package(path: Path, folder: Path, template: str, commit: str, release: str, abi: str,
