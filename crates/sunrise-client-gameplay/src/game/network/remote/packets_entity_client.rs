@@ -528,8 +528,18 @@ impl crate::game::ClientGame<'_> {
                 // Invisibility effect's, or a plugin's that hides
                 // the real body under a pose (#3788).
                 (0, Value::Byte(flags)) => {
+                    // Starling: not a sprint bit from before a sprint command the server
+                    // has not taken yet (#1286).
+                    let sprinting = flags & 0x08 != 0;
+                    let sprint_applies = self.client.remote.as_mut().is_none_or(|r| {
+                        r.starling
+                            .sprint_echoes
+                            .applies(sprinting, std::time::Instant::now())
+                    });
                     if let Some(pl) = self.common.player.as_mut() {
-                        pl.sprinting = flags & 0x08 != 0;
+                        if sprint_applies {
+                            pl.sprinting = sprinting;
+                        }
                         // Entity.DATA_SHARED_FLAGS_ID's fall-flying
                         // bit (0x80, `Entity.setSharedFlag(7, ...)`):
                         // `LivingEntity.updateFallFlying` clears the

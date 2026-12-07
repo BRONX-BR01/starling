@@ -636,6 +636,7 @@ impl crate::game::ClientGame<'_> {
                 r.local_entity_silent = false;
                 r.last_input = 0;
                 r.was_sprinting = false;
+                r.starling.sprint_echoes.clear();
             }
         }
         // handleRespawn compares the levels' keys: a mod's level is

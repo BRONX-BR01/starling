@@ -296,6 +296,10 @@ impl crate::game::ClientGame<'_> {
         let sprint = |r: &mut Remote, out: &mut Vec<S>| {
             if sprinting != r.was_sprinting {
                 r.was_sprinting = sprinting;
+                // Starling: the server's sprint bit is old until it echoes this (#1286).
+                r.starling
+                    .sprint_echoes
+                    .sent(sprinting, std::time::Instant::now());
                 out.push(S::PlayerCommand(play::PlayerCommand {
                     id: r.entity_id,
                     action: if sprinting { 1 } else { 2 },

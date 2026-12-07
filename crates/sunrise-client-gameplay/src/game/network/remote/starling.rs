@@ -14,6 +14,52 @@ const TRAIL: usize = 12;
 /// Free stick direction rests this long after a hit, a use or a drop: those go with the view's
 /// rotation, and turning away at once after a hit looks like an aimbot to an anticheat.
 const STEER_REST: Duration = Duration::from_secs(1);
+/// How long a sprint command waits for the server's sprint bit to echo it: one the server took
+/// without a change (it was sprinting already) gets no echo.
+const SPRINT_ECHO_WAIT: Duration = Duration::from_secs(2);
+
+/// The sprint commands (START or STOP_SPRINTING) the server has not echoed yet, oldest first.
+/// The server sends the player its own sprint bit whenever it changes, a round trip after the
+/// command: a sprint stopped and started again within one got the stop's echo after the new
+/// start, which stopped it and sent a stop, whose echo came after the start's, and so on. The
+/// sprint and its button went on and off by themselves, on servers only (#1286). A bit that
+/// comes while a command is on its way is the server's state from before it, and is left out.
+#[derive(Default)]
+pub(super) struct SprintEchoes(VecDeque<(bool, Instant)>);
+
+impl SprintEchoes {
+    /// A sprint command went (`LocalPlayer.sendIsSprintingIfNeeded`).
+    pub(super) fn sent(&mut self, sprinting: bool, now: Instant) {
+        self.0.push_back((sprinting, now));
+    }
+
+    /// The server's sprint bit for the player came: whether the player takes it. The server
+    /// takes commands in order, so a bit that is one of them says it has taken that one and those
+    /// before it; it applies once none is left on its way. With none on its way it is the
+    /// server's own change (a hit's extra knockback stops the sprint), and applies.
+    pub(super) fn applies(&mut self, sprinting: bool, now: Instant) -> bool {
+        while self
+            .0
+            .front()
+            .is_some_and(|(_, at)| now.saturating_duration_since(*at) > SPRINT_ECHO_WAIT)
+        {
+            self.0.pop_front();
+        }
+        if self.0.is_empty() {
+            return true;
+        }
+        let Some(taken) = self.0.iter().position(|(sent, _)| *sent == sprinting) else {
+            return false;
+        };
+        self.0.drain(..=taken);
+        self.0.is_empty()
+    }
+
+    /// A new player (a respawn, a login): nothing is on its way for it.
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
 
 #[derive(Default)]
 pub(in crate::game) struct State {
@@ -57,6 +103,8 @@ pub(in crate::game) struct State {
     /// While a creative screen is open: the inventory menu's crafting grid (slots 1 to 4) as
     /// last sent or received, which its clicks send when they change.
     creative_grid: Option<[Option<ItemStack>; 4]>,
+    /// The sprint commands the server's sprint bit has not echoed yet.
+    pub(super) sprint_echoes: SprintEchoes,
 }
 
 impl State {
@@ -550,7 +598,56 @@ impl crate::game::ClientGame<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Empty, S, play, waits_for_the_view};
+    use super::{Duration, Empty, Instant, S, SprintEchoes, play, waits_for_the_view};
+
+    #[test]
+    fn a_sprint_started_again_within_a_round_trip_keeps_going() {
+        // #1286: start, stop, start again before the first echo; the echoes come in order.
+        let now = Instant::now();
+        let mut echoes = SprintEchoes::default();
+        for sprinting in [true, false, true] {
+            echoes.sent(sprinting, now);
+        }
+        assert!(!echoes.applies(true, now));
+        assert!(!echoes.applies(false, now), "the stop's echo stops nothing");
+        assert!(echoes.applies(true, now));
+    }
+
+    #[test]
+    fn a_bit_from_before_a_command_waits_and_the_servers_own_change_applies() {
+        let now = Instant::now();
+        let mut echoes = SprintEchoes::default();
+        // The server's own stop (a hit's extra knockback), with nothing on its way.
+        assert!(echoes.applies(false, now));
+        echoes.sent(true, now);
+        // Another flag changed before the server took the start: its sprint bit is the old one.
+        assert!(!echoes.applies(false, now));
+        assert!(echoes.applies(true, now));
+        assert!(echoes.applies(false, now));
+    }
+
+    #[test]
+    fn an_echo_says_the_commands_before_it_were_taken() {
+        let now = Instant::now();
+        let mut echoes = SprintEchoes::default();
+        // A stop the server took while already stopped never echoes; the start after it does.
+        echoes.sent(false, now);
+        echoes.sent(true, now);
+        assert!(echoes.applies(true, now));
+        assert!(echoes.applies(false, now));
+    }
+
+    #[test]
+    fn a_command_without_an_echo_stops_waiting() {
+        let now = Instant::now();
+        let mut echoes = SprintEchoes::default();
+        echoes.sent(true, now);
+        assert!(!echoes.applies(false, now + Duration::from_secs(1)));
+        assert!(echoes.applies(false, now + Duration::from_secs(3)));
+        echoes.sent(true, now);
+        echoes.clear();
+        assert!(echoes.applies(false, now));
+    }
 
     #[test]
     fn free_direction_sends_a_break_before_the_move_that_goes_into_its_space() {

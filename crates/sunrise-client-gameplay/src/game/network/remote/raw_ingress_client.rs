@@ -478,6 +478,7 @@ impl crate::game::ClientGame<'_> {
                     r.camera = None;
                     r.last_input = 0;
                     r.was_sprinting = false;
+                    r.starling.sprint_echoes.clear();
                 }
                 self.clear_spectated_entity_post_effect();
                 self.set_screen(Screen::Playing);
