@@ -1,13 +1,13 @@
-**Starling 0.10.0: Starling on Sunrise, Sunrise's new settings and controller support, and the fixes from eight Previews.**
+**Starling 0.9.1: Starling on Sunrise, Sunrise's new settings and controller support, and the fixes from eight Previews.**
 
 ## Install
 
 - **Already have Starling:** tap **Update** inside the game.
-- **New here, or coming from Horizon Android:** download the APK for your phone below and open it. Almost every phone takes **`starling-0.10.0-arm64-v8a.apk`**. Older 32-bit phones take `armeabi-v7a`, and x86 tablets and emulators take `x86_64` or `x86`.
+- **New here, or coming from Horizon Android:** download the APK for your phone below and open it. Almost every phone takes **`starling-0.9.1-arm64-v8a.apk`**. Older 32-bit phones take `armeabi-v7a`, and x86 tablets and emulators take `x86_64` or `x86`.
 
 The first start prepares the game files again, because this Sunrise reads new data from them. It reuses the sounds, languages and other files you already have, but start it on Wi-Fi.
 
-## What's new in 0.10.0
+## What's new in 0.9.1
 
 ### New
 
@@ -39,7 +39,7 @@ The first start prepares the game files again, because this Sunrise reads new da
 - **Native mods can use Android's audio.**
 - **Native mods' settings pages have key bindings,** and settings that show only when another is on. **Mods read Fabric API's load conditions** beside NeoForge's.
 - **Horizon mods (`.hmod`) import** from the launcher's Import and from Android's Open with / Share. Horizon's WebAssembly mods, which this game doesn't run, are left out of the catalog.
-- **Guides for creators:** making mods and shader packs for Starling, and what changed in the mod API with each update, in [docs/creators](https://github.com/starling-client/starling/tree/v0.10.0/docs/creators).
+- **Guides for creators:** making mods and shader packs for Starling, and what changed in the mod API with each update, in [docs/creators](https://github.com/starling-client/starling/tree/v0.9.1/docs/creators).
 
 ### Shader packs
 
@@ -58,6 +58,7 @@ The first start prepares the game files again, because this Sunrise reads new da
 
 ### Launcher
 
+- **A Discord button** beside GitHub on the Play page opens Starling's Discord server.
 - **The Launcher button is in the H menu;** the pause menu no longer has it. "Open directly in the game" turned off opens the launcher, as it says.
 - **Play keeps Cave Culling as you set it,** and **Starling Visuals is in every profile.**
 - **Signing in from the launcher** opens Microsoft's page the way the game does, with the code copied to paste there.

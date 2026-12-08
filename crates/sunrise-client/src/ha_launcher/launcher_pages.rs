@@ -293,6 +293,7 @@ pub(super) enum Action {
     CancelLogin,
     ReviewApp,
     Repository,
+    Discord,
     SignOut,
     LoginLink,
     CloseLogin,
@@ -1938,10 +1939,15 @@ impl Launcher {
         let in_progress_dialog = (page == Page::Play && self.worker.is_some())
             || (self.catalog.downloading.is_some() && self.catalog.busy());
         if !in_progress_dialog {
+            // The project's links (Discord, GitHub) at the bottom right of Play and Settings.
+            let links = page == Page::Play
+                || (page == Page::Settings
+                    && self.catalog.settings_category == SettingsCategory::Overview);
             let status = self.error.as_deref().unwrap_or(&self.catalog.status);
             if !status.is_empty() && !page.is_catalog() {
+                let reserved = if links { 216.0 } else { 116.0 };
                 let fitted =
-                    ui.fit_text(Face::Regular, 12.5, status, (content_w - 116.0).max(60.0));
+                    ui.fit_text(Face::Regular, 12.5, status, (content_w - reserved).max(60.0));
                 ui.text(
                     Face::Regular,
                     12.5,
@@ -1951,10 +1957,15 @@ impl Launcher {
                     &fitted,
                 );
             }
-            if page == Page::Play
-                || (page == Page::Settings
-                    && self.catalog.settings_category == SettingsCategory::Overview)
-            {
+            if links {
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    [w - 218.0, h - 38.0, 92.0, 28.0],
+                    "Discord",
+                    Action::Discord,
+                    false,
+                );
                 button(
                     &mut ui,
                     &mut self.targets,
@@ -5960,6 +5971,14 @@ impl Launcher {
                     "Repository opened in browser."
                 } else {
                     "No browser available to open the repository."
+                }
+                .into();
+            }
+            Some(Action::Discord) => {
+                self.catalog.status = if crate::ha_launcher::platform::open_discord() {
+                    "Starling's Discord opened."
+                } else {
+                    "No app available to open Starling's Discord."
                 }
                 .into();
             }
