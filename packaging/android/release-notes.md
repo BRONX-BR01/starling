@@ -34,7 +34,7 @@ The first start prepares the game files again, because this Sunrise reads new da
 - **The catalog reads Sunrise's signed registry,** with Sunrise's official projects and shader packs listed with the others. Mods download from any HTTPS address, each file checked against the checksum its source lists.
 - **A native mod installs as the newest version built for your Starling,** and **Compile** builds the mixin mods you have on as one library, so they play together. Compile also adapts native mods made for an older Sunrise or for Starling 0.9.0.
 - **A mod that doesn't compile is left out:** the others build and play, and the message at the end names it. **A native mod that stops the game is named,** with **Turn off … and play** and **Start without native mods**.
-- **Turning a native mod off takes it out:** its library no longer opens at the next start.
+- **Turning a native mod off takes it out:** its library no longer opens at the next start. **Turning one back on after an update** offers Compile for this version, instead of taking the library of the version before, which the game refuses.
 - **The in-game catalog has an Update button,** and **content mods update themselves** when the game starts (the switch is at the bottom of the Mods shelf).
 - **Native mods can use Android's audio.**
 - **Native mods' settings pages have key bindings,** and settings that show only when another is on. **Mods read Fabric API's load conditions** beside NeoForge's.

@@ -1194,7 +1194,10 @@ fn native_libs_current(wanted: &BTreeSet<String>, request: Option<&str>) -> bool
 /// one is left out, and the Mods page offers Compile for it: keeping the last set instead kept a
 /// mod turned off or deleted running.
 fn native_libs_follow() {
-    if !loads_store_builds() || own_build().is_none() || !native_libs().exists() {
+    let Some(own) = own_build() else {
+        return;
+    };
+    if !loads_store_builds() || !native_libs().exists() {
         return;
     }
     let Ok(StoreWanted { mods: wanted, old }) = store_wanted() else {
@@ -1210,6 +1213,9 @@ fn native_libs_follow() {
         std::fs::read_to_string(cache.join(format!("{job}.json")))
             .ok()
             .and_then(|text| serde_json::from_str::<store::Library>(&text).ok())
+            // This build's alone: the one downloaded before an update has the same job, and the
+            // loader refuses it. Taken, it hid Compile and failed at the start (2026-12-08).
+            .filter(|library| library.is_for(own))
             .filter(|library| {
                 file_sha256(&cache.join(&library.file)).as_deref() == Some(library.sha256.as_str())
             })

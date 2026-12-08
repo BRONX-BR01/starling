@@ -232,6 +232,13 @@ impl Library {
             && self.identity.split(' ').nth(1) == Some(self.id.as_str())
     }
 
+    /// Whether this library, kept on the phone, plays in game build `build`. A job is the mod and
+    /// the ABI alone, so a library downloaded for another build (the one before an update) is kept
+    /// under the same name, and the loader refuses it at the start (its identity).
+    pub fn is_for(&self, build: &str) -> bool {
+        self.plain(build)
+    }
+
     /// A library from its own answer file, once its build said it is done.
     pub fn from_answer(about: &serde_json::Value, build: &str) -> Option<Library> {
         let mut row = about.clone();
@@ -693,6 +700,19 @@ mod tests {
         assert_eq!(read.mods.keys().cloned().collect::<Vec<_>>(), [good.job]);
         assert!(read.failed.contains_key("x"));
         assert!(index(&text, NEWER).is_err(), "another build's index");
+    }
+
+    /// A library kept on the phone has the same job in every build (the mod and the ABI), so the
+    /// one downloaded before an update is not this build's: turning its mod back on fetches the
+    /// new one instead of a library the loader refuses (Armor HUD on 0.9.1, 2026-12-08).
+    #[test]
+    fn a_kept_library_is_for_its_own_build_alone() {
+        let old = library("armorhud", &"a".repeat(64), BUILD);
+        let new = library("armorhud", &"a".repeat(64), NEWER);
+        assert_eq!(old.job, new.job, "one job in both builds");
+        assert!(old.is_for(BUILD));
+        assert!(!old.is_for(NEWER), "an update ago");
+        assert!(new.is_for(NEWER));
     }
 
     #[test]
