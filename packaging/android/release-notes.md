@@ -68,7 +68,7 @@ The first start prepares the game files again, because this Sunrise reads new da
 
 - **Going to the background no longer closes the game,** and a start closed while loading keeps Vulkan: only a crash or a freeze moves the game to OpenGL ES.
 - **Shader packs on OpenGL ES:** a pack that can't draw the terrain there stays off and says it needs Vulkan, instead of black leaves and held items. Leaves no longer show the trunk through their edges, and turning a pack on no longer fails with "block entity types changed".
-- **Shader packs with shadows** (BSL) no longer flash a black wedge across the sky, with a stutter, while the land around you loads.
+- **Shader packs with shadows** no longer flash a black wedge across the sky, with a stutter, while the land around you loads.
 - **Frame generation is off on Android,** where it crashed.
 - **Sprinting on a server** no longer turns itself on and off when you start again right after stopping.
 - **Bedrock Inventory stays off** once you turn it off.
