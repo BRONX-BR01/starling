@@ -1946,8 +1946,12 @@ impl Launcher {
             let status = self.error.as_deref().unwrap_or(&self.catalog.status);
             if !status.is_empty() && !page.is_catalog() {
                 let reserved = if links { 216.0 } else { 116.0 };
-                let fitted =
-                    ui.fit_text(Face::Regular, 12.5, status, (content_w - reserved).max(60.0));
+                let fitted = ui.fit_text(
+                    Face::Regular,
+                    12.5,
+                    status,
+                    (content_w - reserved).max(60.0),
+                );
                 ui.text(
                     Face::Regular,
                     12.5,
