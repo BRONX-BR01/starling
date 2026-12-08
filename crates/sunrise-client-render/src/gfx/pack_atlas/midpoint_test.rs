@@ -381,6 +381,99 @@ fn compact_records_feed_a_pack_the_vertices_they_hold() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A shader pack's flat terrain inputs read a far tile's compact record (`lod::packed`, past
+/// `FAR_BASE`) as the four vertices it holds, on every axis and winding, and a quad it spills
+/// (`FULL`) as its own vertices. Read as a section's record, a far record's slot fell past the
+/// page and every far quad came out as one black quad at the eye (BSL with its shadows on).
+#[test]
+#[ignore = "daily"]
+fn far_records_feed_a_pack_the_vertices_they_hold() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    use crate::lod::packed;
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+        return;
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 16,
+            height: 16,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let atlas = PackAtlas::new(&device, &mut encoder, &[texture], 1, 1, 16).unwrap();
+    queue.submit([encoder.finish()]);
+    // `lod::packed`'s words: the colour, the layer with the light, the plane, the rectangle's
+    // low corner, then the axis (0: y, 1: z, 2: x), the winding, the width and the height.
+    let mut solid = Vec::new();
+    for axis in 0..3u32 {
+        for reversed in 0..2u32 {
+            let words = [
+                0xFF_30_80_C0,
+                0x8000 | (0xF0 | 0x40 << 8) << 16,
+                70,
+                (-5i32) as u32,
+                7,
+                axis | reversed << 2 | 3 << 3 | 2 << 14,
+            ];
+            solid.extend(packed::corners(words).expect("a record names a face"));
+        }
+    }
+    // A quad whose corners differ in colour has no record: it spills as its vertices.
+    let mut uneven = solid[..4].to_vec();
+    uneven[2].color ^= 1;
+    solid.extend(uneven);
+    let records = packed::layout(&solid);
+    assert_eq!(
+        records.len(),
+        8 + 4,
+        "seven records padded to eight, then the spilled quad's vertices"
+    );
+    let page = Page::vertices(bytemuck::cast_slice(&records));
+    let far_range = packed::FAR_BASE..packed::FAR_BASE + 4 * 7;
+    let origin = f32::from_bits((1. / UV_STEPS).to_bits());
+    let mut failures = Vec::new();
+    for expression in [
+        "gl_Vertex",
+        "gl_Color",
+        "vec4(gl_MultiTexCoord0.xy, gl_MultiTexCoord1.xy)",
+        "vec4(gl_Normal, 0.0)",
+        "at_tangent",
+        "at_midBlock",
+        "vec4(mc_midTexCoord, mc_Entity.xy)",
+    ] {
+        for shadow in [false, true] {
+            let flags = [true, shadow];
+            let wide = sample_probe(&device, &queue, &atlas, &solid, origin, flags, expression);
+            let compact = sample_page(
+                &device,
+                &queue,
+                &atlas,
+                page,
+                far_range.clone(),
+                origin,
+                flags,
+                expression,
+            );
+            let bits = |v: &[[f32; 4]]| v.iter().flatten().map(|f| f.to_bits()).collect::<Vec<_>>();
+            if bits(&wide) != bits(&compact) {
+                failures.push(format!(
+                    "{expression} shadow={shadow}: {wide:?} != {compact:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 fn sample(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
