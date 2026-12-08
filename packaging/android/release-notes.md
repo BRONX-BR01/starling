@@ -1,4 +1,4 @@
-**Starling 0.10.0: Starling on Sunrise, Sunrise's new settings, and the fixes from seven Previews.**
+**Starling 0.10.0: Starling on Sunrise, Sunrise's new settings and controller support, and the fixes from eight Previews.**
 
 ## Install
 
@@ -12,7 +12,10 @@ The first start prepares the game files again, because this Sunrise reads new da
 ### New
 
 - **Starling is built on Sunrise** (a fork of Horizon), with Starling's phone work on top: the launcher, touch controls, the Bedrock-style inventory, the wardrobe, calibration, custom GPU drivers and diagnostics.
-- **Sunrise's new settings screen:** Options > Sunrise Settings… has tabs for General, Display, Quality, Performance, Shaders, Resource Pack Options, Advanced, HDR, Gameplay, Tools and Extras. Shader packs are on the **Shaders** tab, and Sunrise's WGSL packs and Starling's ray tracing run beside them.
+- **Sunrise's new settings screen:** Options > Sunrise Settings… has tabs for General, Quality, Performance, Shaders, Resource Pack Options, Advanced, HDR, Gameplay and Tools. Shader packs are on the **Shaders** tab, and Sunrise's WGSL packs and Starling's ray tracing run beside them.
+- **Controllers play through Sunrise's controller mod,** built into the app: its Controller Settings page (Options > Controls > Controller Settings…), the radial menu, the gameplay guide, the on-screen keyboard, button prompts on the screens' buttons, and rumble.
+- **JEI (Just Enough Items) and Sunrise Inventory are built in:** recipes and item lookup, and Mouse Tweaks-style dragging, scroll transfers and sorting. Turn them on on the Mods page.
+- **Português (Brasil):** the game's own text is translated.
 - **Turn Off Heavy Packs**, at the top of the Shaders page: the safeguard that turns a shader pack off when the GPU gives up with it on is now a switch.
 - **Present Mode drives VSync:** Mailbox or Immediate turn it off, Fifo turns it on. The performance overlay is back in the Advanced settings.
 - **Play with Friends:** the Friends icon on the title screen joins a friend's world with an invite code. **Auto-reconnect** after a disconnect, from Sunrise.
@@ -33,15 +36,22 @@ The first start prepares the game files again, because this Sunrise reads new da
 - **A mod that doesn't compile is left out:** the others build and play, and the message at the end names it. **A native mod that stops the game is named,** with **Turn off … and play** and **Start without native mods**.
 - **Turning a native mod off takes it out:** its library no longer opens at the next start.
 - **The in-game catalog has an Update button,** and **content mods update themselves** when the game starts (the switch is at the bottom of the Mods shelf).
-- **Native mods that use Android's audio work,** such as Earshot's voice chat.
+- **Native mods can use Android's audio.**
+- **Native mods' settings pages have key bindings,** and settings that show only when another is on. **Mods read Fabric API's load conditions** beside NeoForge's.
 - **Horizon mods (`.hmod`) import** from the launcher's Import and from Android's Open with / Share. Horizon's WebAssembly mods, which this game doesn't run, are left out of the catalog.
+- **Guides for creators:** making mods and shader packs for Starling, and what changed in the mod API with each update, in [docs/creators](https://github.com/starling-client/starling/tree/v0.10.0/docs/creators).
+
+### Shader packs
+
+- **Custom lightmaps** (`optifine/lightmap`), the `bossBattle` uniform, `%tag` entries in a pack's ID files, compute passes a pack dispatches itself, and `IS_IRIS` for packs that check for it.
+- **A shader pack made for phones can say it is light** with `starling.light = true` in its `shaders.properties`: Auto then runs it like Starling Visuals instead of at a third of the resolution.
 
 ### Touch controls and GoyControl
 
 - **The touch keys reach the game:** Q (drop), F (swap hands), E (inventory), the hotbar numbers, the chat bar's arrows and Tab, and buttons that press a key. A button's key and mouse buttons also reach the mods' key bindings (Zoom, Supercam, Earshot's push to talk).
 - **The sneak and sprint buttons show what the player is doing,** and the Sneak button holds with Sneak: Hold.
 - **Holding on a block breaks it** with a shield or food in the offhand, and holding on the screen never raises a shield: it goes up with its own button, or by crouching when Separate Shield Button is off.
-- **Free Direction on servers** moves the player where the stick points.
+- **The player in the inventory turns toward the finger** that drags it.
 - **GoyControl:** on the touchpad, a finger held still keeps the right button down until it lifts, so sliding drags with it; **two fingers scroll** the screen under the cursor; PRI or SEC held in an inventory drags a stack across the slots; PRI held drags scrollbars and sliders; Scroll Wheel buttons scroll the open screen; buttons bound to 1-9 move the stack under the cursor into that hotbar slot; and a screen opens with the cursor in the middle.
 - **Menus no longer jump or lag under a custom button:** an action button presses its key in an inventory only, so the settings' list stays where it is.
 - **A custom button at 0% opacity still takes touches.**
@@ -58,6 +68,10 @@ The first start prepares the game files again, because this Sunrise reads new da
 - **Going to the background no longer closes the game,** and a start closed while loading keeps Vulkan: only a crash or a freeze moves the game to OpenGL ES.
 - **Shader packs on OpenGL ES:** a pack that can't draw the terrain there stays off and says it needs Vulkan, instead of black leaves and held items. Leaves no longer show the trunk through their edges, and turning a pack on no longer fails with "block entity types changed".
 - **Frame generation is off on Android,** where it crashed.
+- **Sprinting on a server** no longer turns itself on and off when you start again right after stopping.
+- **Bedrock Inventory stays off** once you turn it off.
+- **Sounds play after importing the game files,** without restarting.
+- **Phones whose GPU takes only small textures** keep the items' and blocks' detail: maps get pages of their own, and the menus' pictures stay out of the game's texture atlas.
 - **Skin Customization:** Import Cape and Import Skin work in the game.
 - **Resource packs and shaders you already had** stay installed, and zipped packs show in the list on 32-bit phones.
 - **Importing a zip of the game's files** (from Starling 0.8.0) works, and importing a file no longer fails with "Cross-device link".
