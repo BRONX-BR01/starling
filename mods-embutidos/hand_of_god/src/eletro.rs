@@ -59,6 +59,8 @@ struct Servidor {
     estados: HashMap<u128, Estado>,
     imunes: HashMap<u128, (PlayerRef, i64)>,
     clima: Option<(LevelRef, bool, bool)>,
+    /// `Clima.subida`: ticks em que a chuva e o trovão sobem 0,05 por tick.
+    subida: i32,
 }
 
 static SERVIDOR: LazyLock<Mutex<Servidor>> = LazyLock::new(|| Mutex::new(Servidor::default()));
@@ -227,6 +229,7 @@ fn invocar(host: &mut dyn ServerHost, p: PlayerRef) {
         }
     }
     let _ = level.set_weather(host, 0, (DURACAO * 20.0) as i32 + 200, true, true);
+    servidor().subida = ((CARGA * 20.0).round() as i32).max(1);
     registro!("[Hand of God] eletrocinese: invocando a tempestade");
 }
 
@@ -271,6 +274,22 @@ fn terminar(host: &mut dyn ServerHost, p: PlayerRef, motivo: &str) {
 
 /// `Eletrocinese.aoTick`.
 pub fn tick(host: &mut dyn ServerHost) {
+    // `Clima.tick`: durante a carga a chuva e o trovão chegam ao máximo em 1 s, não em 5.
+    let subida = {
+        let mut s = servidor();
+        let c = s.clima;
+        if s.subida > 0 {
+            s.subida -= 1;
+            c.map(|(l, _, _)| l)
+        } else {
+            None
+        }
+    };
+    if let Some(level) = subida
+        && let Some((r, t)) = level.weather(host)
+    {
+        let _ = level.set_weather_levels(host, (r + 0.05).min(1.0), (t + 0.05).min(1.0));
+    }
     let ks: Vec<u128> = servidor().estados.keys().copied().collect();
     for k in ks {
         let Some((p, level, fase, carrega_em, fim)) = servidor().estados.get(&k).map(|e| (e.p, e.level, e.fase, e.carrega_em, e.fim)) else {

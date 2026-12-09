@@ -248,6 +248,12 @@ pub fn estado(host: &mut dyn ClientHost, m: EletroEstado) {
         }
         e.retain(|_, x| x.fim.is_none_or(|f| f.elapsed().as_secs_f32() < 1.5));
     }
+    // `Clima.comecar` / `terminar` → `EletroCliente.clima`.
+    match m.estado {
+        0 => crate::visual::escurecer_eletro(host, true),
+        2 | 3 if !estados().values().any(|x| x.fim.is_none()) => crate::visual::escurecer_eletro(host, false),
+        _ => {}
+    }
     let eu = host.camera_entity().map_or(-1, |e| e.id() as i32);
     if m.jogador != eu {
         if m.estado == 0 {

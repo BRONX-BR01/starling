@@ -241,6 +241,8 @@ struct Visual {
     subindo_limite: Option<Instant>,
     corpo_fora: u8,
     escuro: Escuro,
+    /// O escurecimento é o da Eletrocinese (`Escurecimento.de("eletro")`).
+    escuro_eletro: bool,
     abalos: Vec<Abalo>,
     agendados: Vec<Agendado>,
     bracos: HashMap<i32, Instant>,
@@ -470,6 +472,23 @@ fn visibilidade_ceu(v: &Visual, corpo: u8) -> f32 {
 }
 
 /// Para o gesto: o céu está sem o corpo, ou ainda há um corpo no cliente.
+/// `EletroCliente.clima`: o céu escurece (`escurecerCeu` 0,55 em 1,5 s) enquanto a tempestade
+/// durar, se outro poder já não o escureceu, e clareia em 3 s no fim.
+pub fn escurecer_eletro(host: &dyn ClientHost, ligado: bool) {
+    let dia = host.clock().map_or(6000.0, |c| c.day_time as f64);
+    let mut v = visual();
+    if ligado {
+        if v.escuro.ativo && !v.escuro_eletro {
+            return;
+        }
+        v.escuro.escurecer(dia, 1.5, 0.55);
+        v.escuro_eletro = true;
+    } else if v.escuro_eletro {
+        v.escuro.clarear(3.0);
+        v.escuro_eletro = false;
+    }
+}
+
 pub fn ceu_ocupado() -> bool {
     let v = visual();
     ceu_escondido(&v) || v.corpos.values().any(|c| c.vivo)
