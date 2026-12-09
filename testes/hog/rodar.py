@@ -46,6 +46,9 @@ ROTEIRO = {
                       ('w', 40), ('s', 'laser'), ('k', 'u', 'up'), ('w', 30), ('s', 'fim')],
     'supervelocidade': [('zumbi',), OLHAR_ZUMBI, ('k', 'u', 'tap'), ('w', 30), ('s', 'lenta'),
                         ('c', 'summon minecraft:arrow ~ ~3 ~3 {Motion:[0.0,0.2,0.6]}'), ('w', 20), ('s', 'flecha'),
+                        # os fantasmas de quem corre na bolha (em terceira pessoa, de costas)
+                        ('k', 'f5', 'tap'), ('look', 0, 20), ('k', 'w', 'down'), ('w', 12), ('s', 'fantasmas'),
+                        ('k', 'w', 'up'), ('k', 'f5', 'tap'), ('k', 'f5', 'tap'),
                         ('k', 'u', 'tap'), ('w', 30), ('s', 'fim')],
     'void': [('zumbi',), OLHAR_ZUMBI, ('w', 10), ('k', 'u', 'tap'), ('w', 3), ('s', 'clarao'), ('w', 10),
              ('s', 'fumaca'), ('w', 50), ('s', 'sombra'), ('look', 0, 15), ('w', 5), ('s', 'sombra_chao')],
@@ -197,6 +200,11 @@ def main():
                 j('wait', 80)
                 j('command', f'fill {x - 15} 230 -15 {x + 15} 230 15 minecraft:grass_block', pode_falhar=True)
                 j('command', f'fill {x - 15} 231 -15 {x + 15} 250 15 minecraft:air', pode_falhar=True)
+                # Planície, como o mundo do teste do jar: chove (a Tempestade) e a grama é verde.
+                # (`fillbiome` aceita até 32768 blocos por vez: em cubos de 32.)
+                for bx in (-48, -16, 16):
+                    for bz in (-48, -16, 16):
+                        j('command', f'fillbiome {x + bx} 224 {bz} {x + bx + 31} 255 {bz + 31} minecraft:plains', pode_falhar=True)
                 j('wait', 20)
                 j('command', f'tp @s {x} 231 0 0 0', pode_falhar=True)
                 j('command', 'kill @e[type=!player]', pode_falhar=True)

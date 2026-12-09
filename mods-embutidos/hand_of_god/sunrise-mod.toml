@@ -1,6 +1,6 @@
 id = "hand_of_god"
 name = "Hand of God"
-version = "0.1.0-starling.37"
+version = "0.1.0-starling.38"
 description = "Mão de Deus de @onikoox, portado para o Starling: Manipulação Celeste, Matéria, Telecinese, Visão Térmica, Supervelocidade, Void, Manipulação Temporal, Manipulação da Realidade e Eletrocinese. U usa o poder escolhido no painel."
 authors = ["onikoox (mod original)", "port Starling"]
 side = "both"

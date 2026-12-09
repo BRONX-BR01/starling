@@ -332,7 +332,7 @@ pub fn tick(host: &mut dyn ClientHost) {
     // `DesintegracaoCliente.aoTick`: a tecla V da Matéria (com Shift, em área).
     let materia = crate::painel::escolhido(host, Poder::Materia);
     let void = crate::painel::escolhido(host, Poder::Void);
-    crate::po::definir_gravando(materia || void || crate::tk::tem_presas() || crate::laser_cli::ativo());
+    crate::po::definir_gravando(materia || void || crate::tk::tem_presas() || crate::laser_cli::ativo() || crate::lenta::tem_centros());
     let t_shift = cliente().teclas.agachar;
     let v = materia && livre_tela && k_v;
     let shift = t_shift.is_some_and(|k| k.is_down(host).unwrap_or(false));
@@ -442,7 +442,46 @@ pub fn hud(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext) {
     let (na_mao, noite) = visual::na_mao_e_noite();
     crate::efeitos::hud(draw, na_mao, noite);
     crate::lenta::hud(host, draw);
-    crate::eletro_cli::hud(draw);
+    hud_topo(host, draw);
+}
+
+/// `TempoCliente.num`: uma casa, com vírgula em português.
+fn num(host: &dyn ClientHost, v: f32) -> String {
+    let s = format!("{v:.1}");
+    let pt = host.translate("hud.hand_of_god.voltando").is_some_and(|t| t.contains("voltando"));
+    if pt { s.replace('.', ",") } else { s }
+}
+
+/// `TempoCliente.hud`: as linhas no topo da tela (marcador / volta, Supervelocidade,
+/// Eletrocinese), centradas, com a faixa escura atrás.
+fn hud_topo(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext) {
+    let mut linhas: Vec<String> = Vec::new();
+    let traduz = |chave: &str, args: &[String]| -> String {
+        let mut t = host.translate(chave).unwrap_or_else(|| chave.to_string());
+        for a in args {
+            t = t.replacen("%s", a, 1);
+        }
+        t
+    };
+    if let Some((chave, v)) = crate::volta::texto_hud() {
+        let args: Vec<String> = if chave.ends_with("janela") { vec![format!("{:.0}", v[0])] } else { v.iter().map(|x| num(host, *x)).collect() };
+        linhas.push(traduz(chave, &args));
+    }
+    if let Some((chave, s)) = crate::lenta::texto_hud() {
+        linhas.push(traduz(chave, &[num(host, s)]));
+    }
+    if let Some((s, raios, total)) = crate::eletro_cli::texto_hud() {
+        linhas.push(traduz("hud.hand_of_god.eletrocinese", &[num(host, s), raios.to_string(), total.to_string()]));
+    }
+    let [w, _] = draw.size();
+    let mut y = 6.0;
+    for l in linhas {
+        let tw = draw.text_width(&l);
+        let x = ((w - tw) / 2.0).floor();
+        draw.fill([x - 5.0, y - 3.0, tw + 10.0, 14.0], 0x55000000);
+        draw.text(&l, [x, y], 0xFFE8D7B0, false);
+        y += 17.0;
+    }
 }
 
 /// A tecla da Telecinese está apertada (para o fim local quando o servidor solta).

@@ -280,26 +280,24 @@ pub fn forca_tela() -> f32 {
 }
 
 /// A HUD: o tempo que falta, ou a recarga (`hud.hand_of_god.supervelocidade`).
-pub fn hud(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext) {
-    let (meu, fracao, tela) = {
-        let c = cliente();
-        (c.meu, c.fracao, c.tela)
-    };
+pub fn hud(_host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext) {
+    let tela = cliente().tela;
     let [w, h] = draw.size();
     // Sem a passada da tela (o Starling oficial), um véu azul leve.
     if tela > 0.01 && !crate::efeitos::tela_ativa() {
         let a = (tela * 60.0) as u32;
         draw.fill([0.0, 0.0, w, h], (a << 24) | 0x002A4060);
     }
-    let chave = match meu {
-        1 => "hud.hand_of_god.supervelocidade",
-        2 if fracao > 0.05 => "hud.hand_of_god.supervelocidade_recarga",
-        _ => return,
-    };
-    let num = format!("{fracao:.1}").replace('.', ",");
-    let texto = host.translate(chave).map_or_else(|| format!("◴ {num} s"), |t| t.replacen("%s", &num, 1));
-    let tw = draw.text_width(&texto);
-    draw.text(&texto, [(w - tw) / 2.0, h - 70.0], 0xFF9FC8FF, true);
+}
+
+/// `CameraLentaCliente.textoHud`: a linha do topo da HUD.
+pub fn texto_hud() -> Option<(&'static str, f32)> {
+    let c = cliente();
+    match c.meu {
+        1 => Some(("hud.hand_of_god.supervelocidade", c.fracao.max(0.0))),
+        2 if c.fracao > 0.05 => Some(("hud.hand_of_god.supervelocidade_recarga", c.fracao)),
+        _ => None,
+    }
 }
 
 pub fn limpar() {
@@ -310,4 +308,114 @@ pub fn limpar() {
 /// `CameraLenta.algumAtivo`: alguém está com a Supervelocidade ligada.
 pub fn algum_ativo() -> bool {
     servidor().usos.values().any(|(_, u)| u.ativo)
+}
+
+// ---- Os fantasmas (`CameraLentaCliente.fantasmas`) ------------------------------------------
+
+/// Um corpo capturado do jogador rápido, que esmaece em `VIDA_FANTASMA`.
+struct Fantasma {
+    origem: [f64; 3],
+    quads: Vec<crate::po::QuadMundo>,
+    textura: Option<mod_api::Identifier>,
+    quando: std::time::Instant,
+}
+
+#[derive(Default)]
+struct Rastro {
+    fantasmas: Vec<Fantasma>,
+    ultima_pos: Option<[f64; 3]>,
+    ultima: Option<std::time::Instant>,
+    ultimo_fantasma: Option<std::time::Instant>,
+    velocidade: f64,
+}
+
+const VIDA_FANTASMA: f32 = 0.48;
+
+static RASTROS: LazyLock<Mutex<HashMap<i32, Rastro>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Há jogadores no centro de uma bolha: as poses deles precisam ser gravadas.
+pub fn tem_centros() -> bool {
+    !cliente().centros.is_empty() || !RASTROS.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+/// `CameraLentaCliente.fantasmas`: a cada quadro, quem está no centro de uma bolha e anda a mais
+/// de 1,2 m/s deixa um corpo para trás, mais seguido quanto mais rápido.
+pub fn fantasmas(host: &dyn ClientHost) {
+    let centros = cliente().centros.clone();
+    let agora = std::time::Instant::now();
+    let primeira = host.camera_type() == mod_api::CameraType::FirstPerson;
+    let eu = host.camera_entity().map(|e| e.id() as i32);
+    let mut rastros = RASTROS.lock().unwrap_or_else(|e| e.into_inner());
+    for id in &centros {
+        let Some(e) = host.entity((*id).max(0) as u32) else { continue };
+        let Some(pos) = e.position(host) else { continue };
+        let r = rastros.entry(*id).or_default();
+        if let (Some(up), Some(u)) = (r.ultima_pos, r.ultima)
+            && agora > u
+        {
+            let dt = (agora - u).as_secs_f64();
+            let v = dist(pos, up) / dt.max(0.001);
+            r.velocidade += (v.min(40.0) - r.velocidade) * (dt * 6.0).min(1.0);
+        }
+        r.ultima_pos = Some(pos);
+        r.ultima = Some(agora);
+        let intervalo = (0.55 / r.velocidade.max(0.01)).clamp(0.045, 0.3);
+        if r.velocidade < 1.2 || r.ultimo_fantasma.is_some_and(|u| (agora - u).as_secs_f64() < intervalo) || (Some(*id) == eu && primeira) {
+            continue;
+        }
+        let Some((origem, quads)) = crate::po::corpo(host, *id as u32) else { continue };
+        r.ultimo_fantasma = Some(agora);
+        r.fantasmas.push(Fantasma { origem, quads, textura: crate::po::textura(*id as u32), quando: agora });
+        if r.fantasmas.len() > 14 {
+            r.fantasmas.remove(0);
+        }
+    }
+    rastros.retain(|id, r| {
+        r.fantasmas.retain(|f| f.quando.elapsed().as_secs_f32() < VIDA_FANTASMA);
+        !r.fantasmas.is_empty() || (centros.contains(id) && r.ultima.is_some_and(|u| u.elapsed().as_secs_f32() <= 2.0))
+    });
+}
+
+/// `CameraLentaCliente.desenharFantasma`: o corpo translúcido, puxado para o azul, sem luz.
+pub fn desenhar_fantasmas(host: &dyn ClientHost, view: &mod_api::WorldRenderView<'_>, draw: &mut dyn mod_api::WorldDrawContext) {
+    let rastros = RASTROS.lock().unwrap_or_else(|e| e.into_inner());
+    if rastros.is_empty() {
+        return;
+    }
+    let (_, Some(pipe)) = crate::po::pipes() else { return };
+    let cam = view.camera_position();
+    let primeira = host.camera_type() == mod_api::CameraType::FirstPerson;
+    let eu = host.camera_entity().map(|e| e.id() as i32);
+    for (id, r) in rastros.iter() {
+        if Some(*id) == eu && primeira {
+            continue;
+        }
+        for f in &r.fantasmas {
+            let idade = f.quando.elapsed().as_secs_f32() / VIDA_FANTASMA;
+            if idade >= 1.0 {
+                continue;
+            }
+            let Some(tex) = &f.textura else { continue };
+            let a = (0.5 * (1.0 - idade).powf(1.4) * 255.0).round() as u8;
+            let o = [(f.origem[0] - cam[0]) as f32, (f.origem[1] - cam[1]) as f32, (f.origem[2] - cam[2]) as f32];
+            let mut v: Vec<u8> = Vec::with_capacity(f.quads.len() * 4 * 28);
+            for q in &f.quads {
+                for k in 0..4 {
+                    for c in 0..3 {
+                        v.extend_from_slice(&(q.p[k][c] + o[c]).to_le_bytes());
+                    }
+                    v.extend_from_slice(&q.u[k][0].to_le_bytes());
+                    v.extend_from_slice(&q.u[k][1].to_le_bytes());
+                    // mix(textura, (0.2, 0.32, 1.0), 0.25) ≈ (r·0.62+0.05, g·0.8+0.08, b·0.9+0.25) do jar.
+                    v.extend_from_slice(&[51, 82, 255, a]);
+                    v.extend_from_slice(&[64, 0, 255, 255]);
+                }
+            }
+            if v.is_empty() {
+                continue;
+            }
+            let b = mod_api::DrawBindings::new().texture("Pele", mod_api::TextureSource::StandaloneTexture(tex));
+            let _ = draw.draw_vertices(pipe, &[&v], None, mod_api::MeshDraw::vertices(0..(v.len() / 28) as u32), &b);
+        }
+    }
 }

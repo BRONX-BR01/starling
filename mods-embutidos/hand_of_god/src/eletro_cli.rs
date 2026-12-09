@@ -40,6 +40,8 @@ struct Cliente {
     marcas: i64,
     /// Os raios da rajada ainda por cair: (quando, céu, ponto, semente).
     pendentes: Vec<(Instant, V3, V3, u64)>,
+    /// `carregadoAteNs`: quando a tempestade acaba.
+    carregado_ate: Option<Instant>,
 }
 
 /// `EletroCliente.Est`: o braço de cada jogador (2 invocando, 3 carregado).
@@ -265,6 +267,12 @@ pub fn estado(host: &mut dyn ClientHost, m: EletroEstado) {
         c.total = m.total;
         if m.estado == 0 {
             c.invoca = Some(Instant::now());
+        }
+        if m.estado == 1 && a != 2 {
+            c.carregado_ate = Some(Instant::now() + std::time::Duration::from_secs_f64(crate::eletro::DURACAO));
+        }
+        if c.fase == 0 {
+            c.carregado_ate = None;
         }
         a
     };
@@ -549,23 +557,14 @@ pub fn desenhar(view: &mod_api::WorldRenderView<'_>, draw: &mut dyn mod_api::Wor
 }
 
 
-/// `EletroCliente.contador`: os raios que restam, embaixo da mira.
-pub fn hud(draw: &mut dyn mod_api::DrawContext) {
-    let (fase, raios, total, invoca) = {
-        let c = cliente();
-        (c.fase, c.raios, c.total, c.invoca)
-    };
-    let [w, h] = draw.size();
-    let texto = match fase {
-        2 => format!("⚡ {raios}/{total}"),
-        1 => {
-            let t = invoca.map_or(0.0, |i| i.elapsed().as_secs_f32() / crate::eletro::CARGA).min(1.0);
-            format!("⚡ {:.0}%", t * 100.0)
-        }
-        _ => return,
-    };
-    let tw = draw.text_width(&texto);
-    draw.text(&texto, [(w - tw) / 2.0, h - 84.0], 0xFFB8D8FF, true);
+/// `EletroCliente.textoHud`: os segundos e os raios que restam, na linha do topo da HUD.
+pub fn texto_hud() -> Option<(f32, i32, i32)> {
+    let c = cliente();
+    if c.fase != 2 {
+        return None;
+    }
+    let s = c.carregado_ate?.saturating_duration_since(Instant::now()).as_secs_f32();
+    (s > 0.0).then_some((s, c.raios, c.total))
 }
 
 pub fn limpar(host: &mut dyn ClientHost) {

@@ -192,6 +192,10 @@ pub fn gravar(event: &mut mod_api::LivingModelPosedEvent<'_>) {
         return;
     }
     let Some(viva) = &event.entity.living else { return };
+    // Só o corpo (`<mob>#main`): a armadura e as camadas de cima também posam e tomariam o lugar dele.
+    if !event.layer.ends_with("#main") {
+        return;
+    }
     let modelo = &*event.model;
     let mut partes = HashMap::new();
     fn andar(modelo: &dyn mod_api::FrameModel, i: usize, caminho: String, partes: &mut HashMap<String, ([f32; 9], bool)>) {

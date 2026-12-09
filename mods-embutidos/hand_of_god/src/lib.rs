@@ -184,6 +184,8 @@ impl Hooks for Mod {
         visual::desenhar(host, event);
         po::quadro(host);
         po::desenhar(event.view, &mut *event.draw);
+        lenta::fantasmas(host);
+        lenta::desenhar_fantasmas(host, event.view, &mut *event.draw);
         tkv::desenhar(host, event.view, &mut *event.draw);
         pedacos::desenhar(event.view, &mut *event.draw);
         laser_cli::desenhar(host, event.view, &mut *event.draw);

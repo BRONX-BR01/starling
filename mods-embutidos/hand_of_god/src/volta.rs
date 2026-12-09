@@ -341,6 +341,10 @@ pub fn soltar(host: &mut dyn ServerHost, p: PlayerRef) {
 #[derive(Default)]
 struct Cliente {
     estado: u8,
+    /// Quando o marcador foi posto (para contar os segundos gravados) e o cursor da volta.
+    marcado: Option<std::time::Instant>,
+    cursor: i32,
+    limite: i32,
     sepia: f32,
     quadro: Option<std::time::Instant>,
     som: Option<mod_api::SoundRef>,
@@ -354,7 +358,19 @@ fn cliente() -> std::sync::MutexGuard<'static, Cliente> {
 
 /// `Rede.VoltaEstado`: 0 nada, 1 gravando, 2 voltando, 3 terminou.
 pub fn estado(host: &mut dyn ClientHost, m: VoltaEstado) {
-    let antes = std::mem::replace(&mut cliente().estado, m.estado);
+    let antes = {
+        let mut c = cliente();
+        if m.estado == 1 && c.estado != 1 {
+            c.marcado = Some(std::time::Instant::now());
+        }
+        if m.estado == 2 {
+            c.cursor = m.gravados;
+        }
+        if m.limite > 0 {
+            c.limite = m.limite;
+        }
+        std::mem::replace(&mut c.estado, m.estado)
+    };
     if m.estado == 2 && m.dia > 0.0 {
         let real = host.camera().and_then(|c| host.level(&c.dimension)).and_then(|l| l.day_time(host));
         if let Some(real) = real {
@@ -415,5 +431,21 @@ pub fn limpar(host: &mut dyn ClientHost) {
     };
     if let Some(s) = s {
         s.stop(host);
+    }
+}
+
+/// `TempoCliente.hud`: a linha do marcador (segundos gravados e o que falta) ou da volta.
+pub fn texto_hud() -> Option<(&'static str, Vec<f32>)> {
+    let c = cliente();
+    match c.estado {
+        1 => {
+            let gravados = c.marcado.map_or(0, |m| (m.elapsed().as_secs_f32() * 20.0) as i32);
+            let limite = if c.limite > 0 { c.limite } else { (SEGUNDOS * 20.0) as i32 };
+            let gs = gravados.min(limite.max(gravados)) as f32 / 20.0;
+            let rs = (limite - gravados).max(0) as f32 / 20.0;
+            if rs > 0.05 { Some(("hud.hand_of_god.marcador", vec![gs, rs])) } else { Some(("hud.hand_of_god.marcador_janela", vec![(gs).min(limite as f32 / 20.0)])) }
+        }
+        2 => Some(("hud.hand_of_god.voltando", vec![c.cursor.max(0) as f32 / VELOCIDADE as f32 / 20.0])),
+        _ => None,
     }
 }
