@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- **Native mods imported from the launcher** (Import Mod, or by link) go to the native mods folder, where Compile finds them, instead of the content mods' one.
 - **Skins on servers** load at once, without opening Options first, and your own skin's outer layers show (the Skin Customization toggles work again).
 - **The screen's refresh rate follows the game's frame rate** on phones that ignored it (a 60 Hz screen with over 200 FPS).
 - **Controllers:** Controller Settings is back on Options > Controls, and a controller no longer rumbles with Vibrate off.
