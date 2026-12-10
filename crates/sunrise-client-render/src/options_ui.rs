@@ -1882,6 +1882,9 @@ pub(crate) enum Act {
     ToggleRecording,
     /// AI Agent: write the repro bundle now.
     ExportRepro,
+    /// Starling: Controls' Controller Settings, the controllers mod's own screen (its Config on the
+    /// Mods page) while it plays the phone's controllers.
+    ControllerSettings,
     /// The Music page: play this track of this event now.
     PlayMusicTrack(String, String),
     /// The Music page: turn this track off, or back on.
@@ -2403,6 +2406,17 @@ enum Row {
     /// A line of red text: what was refused.
     Warning(String),
 }
+/// Controls' Controller Settings: the controllers mod's screen, as its Config on the Mods page
+/// opens it; nothing while the mod is off (the button is not there then).
+fn controller_settings(s: &Settings) -> Option<Event> {
+    let i = s
+        .mods
+        .installed
+        .iter()
+        .position(|m| m.id == "sunrise_controllers")?;
+    s.mods.is_on(i).then_some(Event::ModConfigScreen(i))
+}
+
 /// A GPU Drivers page pick: that driver for the next start, or the system's when it was the
 /// pick already (or `id` is empty).
 fn pick_gpu_driver(id: &str) {
@@ -3596,6 +3610,19 @@ impl OptionsUi {
                     rows.extend(pairs(&[Opt::ServerStick, Opt::StickPrompt]));
                     if !starling_pad_bridge::claimed() {
                         rows.extend(pairs(&[Opt::PadVibration]));
+                    } else {
+                        // The button the mod puts on this page (its `mount_controls_button`) was
+                        // not there on phones (#1345), so the page has its own.
+                        rows.push(Row::Buttons(
+                            button(
+                                0.,
+                                0.,
+                                310.,
+                                Text::literal("Controller Settings..."),
+                                Act::ControllerSettings,
+                            ),
+                            None,
+                        ));
                     }
                 }
                 rows.push(Row::Buttons(
@@ -4745,6 +4772,7 @@ impl OptionsUi {
                         Act::ImportGpuDriver => events.push(Event::ImportGpuDriver),
                         Act::RestartGame => events.push(Event::RestartGame),
                         Act::ExportRepro => events.push(Event::ExportRepro),
+                        Act::ControllerSettings => events.extend(controller_settings(s)),
                         Act::None => {}
                     }
                 }
@@ -6100,6 +6128,7 @@ impl OptionsUi {
                         Act::ImportGpuDriver => events.push(Event::ImportGpuDriver),
                         Act::RestartGame => events.push(Event::RestartGame),
                         Act::ExportRepro => events.push(Event::ExportRepro),
+                        Act::ControllerSettings => events.extend(controller_settings(s)),
                         Act::SelectSkin(file) => self.select_skin(file),
                         Act::WardrobeTab(capes) => self.select_wardrobe_tab(capes),
                         Act::AutoRotateWardrobe => self.toggle_wardrobe_auto_rotate(),
