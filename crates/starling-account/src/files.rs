@@ -7,8 +7,8 @@ use serde_json::Value;
 use sha1::{Digest, Sha1};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// What `research-lock.json` pins about the game files.
@@ -213,37 +213,100 @@ pub(crate) fn retrying<T>(mut attempt: impl FnMut() -> Result<T, Failure>) -> Re
     attempt().map_err(|(Failure::Again(e) | Failure::Final(e))| e)
 }
 
+/// `url`'s response, to read its body from; the error names the file, never more of the URL.
+fn request(url: &str, name: &str) -> Result<Box<dyn Read + Send + Sync + 'static>, Failure> {
+    let response = agent().get(url).call().map_err(|e| match e {
+        ureq::Error::Status(code, _) => {
+            if may_pass(code) {
+                Failure::Again(format!(
+                    "Mojang's server refused {name} ({code}). Try again in a few minutes."
+                ))
+            } else {
+                Failure::Final(format!("Mojang's server refused {name} ({code})."))
+            }
+        }
+        ureq::Error::Transport(t) => Failure::Again(format!(
+            "Could not download {name} ({}). Check your internet connection.",
+            crate::transport_detail(&t)
+        )),
+    })?;
+    Ok(response.into_reader())
+}
+
+fn cut_off(name: &str) -> Failure {
+    Failure::Again(format!("The download of {name} was cut off."))
+}
+
+fn hash_differs(name: &str) -> String {
+    format!("{name} is not the file Mojang lists (its hash differs).")
+}
+
 /// `url`'s body, which must hash to `sha1`; the error names the file, never more of the URL.
 fn fetch_checked(url: &str, sha1: &str, name: &str) -> Result<Vec<u8>, String> {
     let body = retrying(|| {
-        let response = agent().get(url).call().map_err(|e| match e {
-            ureq::Error::Status(code, _) => {
-                if may_pass(code) {
-                    Failure::Again(format!(
-                        "Mojang's server refused {name} ({code}). Try again in a few minutes."
-                    ))
-                } else {
-                    Failure::Final(format!("Mojang's server refused {name} ({code})."))
-                }
-            }
-            ureq::Error::Transport(t) => Failure::Again(format!(
-                "Could not download {name} ({}). Check your internet connection.",
-                crate::transport_detail(&t)
-            )),
-        })?;
         let mut body = Vec::new();
-        response
-            .into_reader()
+        request(url, name)?
             .read_to_end(&mut body)
-            .map_err(|_| Failure::Again(format!("The download of {name} was cut off.")))?;
+            .map_err(|_| cut_off(name))?;
         Ok(body)
     })?;
     match sha1_hex(&body) {
         actual if actual == sha1 => Ok(body),
-        _ => Err(format!(
-            "{name} is not the file Mojang lists (its hash differs)."
-        )),
+        _ => Err(hash_differs(name)),
     }
+}
+
+/// `url`'s body written to `path` as it comes, hashed on the way, through a `.part` file that
+/// becomes `path` only once it hashes to `sha1`. A jar never sits whole in memory, so every
+/// download worker may be fetching one.
+fn fetch_to(url: &str, sha1: &str, name: &str, path: &Path) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let part = part_path(path);
+    let disk = |e: std::io::Error| Failure::Final(format!("{}: {e}", part.display()));
+    let hashed = retrying(|| {
+        let mut body = request(url, name)?;
+        let mut file = std::fs::File::create(&part).map_err(disk)?;
+        let mut hasher = Sha1::new();
+        let mut buf = vec![0; 1 << 16];
+        loop {
+            let n = match body.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return Err(cut_off(name)),
+            };
+            hasher.update(&buf[..n]);
+            file.write_all(&buf[..n]).map_err(disk)?;
+        }
+        file.sync_all().map_err(disk)?;
+        Ok(hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>())
+    });
+    match hashed {
+        Ok(actual) if actual == sha1 => {
+            std::fs::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))
+        }
+        Ok(_) => {
+            let _ = std::fs::remove_file(&part);
+            Err(hash_differs(name))
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            Err(e)
+        }
+    }
+}
+
+/// `path` with `.part` after it: where a file is written until it is whole.
+fn part_path(path: &Path) -> PathBuf {
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    PathBuf::from(part)
 }
 
 /// Whether the version file under `root` is one `pins` accept: files an earlier download left
@@ -260,9 +323,7 @@ fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let mut part = path.as_os_str().to_owned();
-    part.push(".part");
-    let part = PathBuf::from(part);
+    let part = part_path(path);
     let mut file = std::fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
     file.write_all(data)
         .and_then(|()| file.sync_all())
@@ -441,12 +502,9 @@ pub fn download_reusing(
 }
 
 /// The downloads at once. The game's ~5,200 asset files are small, so their time is each one's
-/// round trip, not the bandwidth: four at a time held a phone's first start for minutes.
+/// round trip, not the bandwidth: four at a time held a phone's first start for minutes. The big
+/// ones (the jars) go to disk as they come ([`fetch_to`]), so they share the same sixteen.
 const WORKERS: usize = 16;
-/// A file this big (the game's jars, some libraries) is held whole before its hash is checked, so
-/// only [`BIG_AT_ONCE`] of them come at a time, whatever the workers.
-const BIG: u64 = 4 << 20;
-const BIG_AT_ONCE: usize = 3;
 
 /// Every item, a few at a time; what is already there with its hash counts as done.
 fn fetch_all(
@@ -475,27 +533,6 @@ fn fetch_all(
     let queue = Mutex::new(items);
     let failed: Mutex<Option<String>> = Mutex::new(None);
     let stop = AtomicBool::new(false);
-    let big = (Mutex::new(0usize), Condvar::new());
-    // A big file's turn: false when the run stopped meanwhile.
-    let big_turn = || {
-        let mut held = big.0.lock().unwrap();
-        while *held >= BIG_AT_ONCE {
-            if stop.load(Ordering::Relaxed) || cancelled() {
-                return false;
-            }
-            held = big
-                .1
-                .wait_timeout(held, Duration::from_millis(200))
-                .unwrap()
-                .0;
-        }
-        *held += 1;
-        true
-    };
-    let big_done = || {
-        *big.0.lock().unwrap() -= 1;
-        big.1.notify_one();
-    };
     std::thread::scope(|scope| {
         for _ in 0..WORKERS {
             scope.spawn(|| {
@@ -521,18 +558,7 @@ fn fetch_all(
                                 progress(*done);
                             }
                         }
-                        let is_big = item.size >= BIG;
-                        if is_big && !big_turn() {
-                            stop.store(true, Ordering::Relaxed);
-                            return;
-                        }
-                        let fetched = fetch_checked(&item.url, &item.sha1, &name)
-                            .and_then(|data| write_file(&item.path, &data))
-                            .map(|()| true);
-                        if is_big {
-                            big_done();
-                        }
-                        fetched
+                        fetch_to(&item.url, &item.sha1, &name, &item.path).map(|()| true)
                     };
                     match result {
                         Ok(fetched) => report(item.size, fetched),
