@@ -363,7 +363,7 @@ def version_name(variant):
     its variant and commit after it. Compile asks the native-mod build service for the game of this
     version, and the service has the released versions' code only: a test build numbered as the
     release got that release's game in place of its own (NativeMods.chosen loaded it)."""
-    if not variant:
+    if variant != "dev":
         return VERSION_NAME
     try:
         commit = subprocess.check_output(

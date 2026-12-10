@@ -20,7 +20,7 @@ pub const APK_PREFIX: &str = if starling_account::OFFLINE {
 };
 
 /// The repositories, as GitHub's API names them, the organisation's first.
-pub const REPOSITORIES: [&str; 2] = ["starling-client/starling", "JuanLuci/starling"];
+pub const REPOSITORIES: [&str; 2] = ["BRONX-BR01/starling", "BRONX-BR01/starling"];
 
 /// A repository's latest release, as GitHub's API serves it.
 pub fn latest_url(repository: &str) -> String {
@@ -121,7 +121,7 @@ pub fn newest(updates: impl IntoIterator<Item = Update>) -> Option<Update> {
 
 /// Where Starling's own build service is: a file on the organisation's protected branch, so the
 /// service can move without an update.
-pub const BUILD_SERVER_URL: &str = "https://raw.githubusercontent.com/starling-client/starling/starling/packaging/android/build-server.txt";
+pub const BUILD_SERVER_URL: &str = "https://raw.githubusercontent.com/BRONX-BR01/starling/v092-mod/packaging/android/build-server.txt";
 
 /// `text` as a build server's address, when it is one: HTTPS to a host, maybe with a port, and
 /// nothing else (no account, path or query to hide where it really goes).
