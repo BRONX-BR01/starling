@@ -266,6 +266,41 @@ fn a_zalith_layout_keeps_its_styles_and_leaves_out_what_has_no_match() {
 }
 
 #[test]
+fn mojos_bundled_layout_shape_shows_every_button_by_its_key() {
+    // As the default it ships: version 4 (GLFW keys), whole numbers, no visibility flags, no
+    // joysticks, arrows for labels.
+    let layout = r#"{"version": 4, "scaledAt": 100,
+      "mControlDataList": [
+        {"name": "▲", "keycodes": [87, 0, 0, 0], "dynamicX": "${margin} * 2 + ${width}",
+         "dynamicY": "${bottom} - ${margin} * 3 - ${height} * 2", "width": 50, "height": 50,
+         "opacity": 1, "bgColor": 1291845632, "strokeColor": -1, "strokeWidth": 0,
+         "cornerRadius": 0, "isDynamicBtn": false, "isHideable": true},
+        {"name": "GUI", "keycodes": [-2, 0, 0, 0], "dynamicX": "${margin}",
+         "dynamicY": "${margin}", "width": 50, "height": 50}],
+      "mDrawerDataList": []}"#;
+    let converted = convert(layout.as_bytes(), "default").unwrap();
+    assert_eq!(converted.source, Source::Pojav);
+    assert_eq!(converted.left_out, 1);
+    let up = &converted.settings.custom_buttons[0];
+    assert_eq!(up.key, "key.keyboard.w");
+    assert_eq!(up.custom_label, "", "the arrow gives way to the key's name");
+    assert!(up.layouts[0].visible_in_game && up.layouts[0].visible_in_menu);
+    assert_eq!(readable(" ⬛ "), "");
+    assert_eq!(readable("□"), "");
+    assert_eq!(readable("Jump ▲"), "Jump ▲");
+}
+
+#[test]
+fn a_zalith_style_with_corners_of_its_own_rounds_them_alike() {
+    let corners =
+        serde_json::json!({"topStart": 40, "topEnd": 0, "bottomEnd": 0, "bottomStart": 0});
+    assert!(near(zalith_radius(&corners), 10.0));
+    let even = serde_json::json!({"topStart": 40.0, "topEnd": 40.0, "bottomEnd": 40.0, "bottomStart": 40.0});
+    assert!(near(zalith_radius(&even), 40.0));
+    assert!(near(zalith_radius(&serde_json::json!({})), 0.0));
+}
+
+#[test]
 fn older_zalith_colours_are_in_the_upper_half() {
     let style = serde_json::json!({"old": 0x8000_0000u64 << 32, "new": 0x8000_0000u64});
     assert_eq!(zalith_color(&style, "old"), Some(0x8000_0000));

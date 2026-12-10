@@ -253,11 +253,22 @@ impl Widget {
             key: keys.next()?,
             second_key: keys.next().unwrap_or_default(),
             third_key: keys.next().unwrap_or_default(),
-            custom_label: self.label.trim().chars().take(24).collect(),
+            custom_label: readable(&self.label),
             always_visible: self.in_menu,
             layouts: [place; 3],
         })
     }
+}
+
+/// A button's label as the game shows it: none for one of shapes and arrows only (Mojo's
+/// ▲ ◀ ▼ ▶ ◇ ⬛, Zalith's □), which the game's font does not draw, so the key's name shows.
+fn readable(label: &str) -> String {
+    let shape = |c: char| matches!(c, '\u{2190}'..='\u{21FF}' | '\u{25A0}'..='\u{25FF}' | '\u{2B00}'..='\u{2BFF}');
+    let label = label.trim();
+    if label.chars().filter(|c| !c.is_whitespace()).all(shape) {
+        return String::new();
+    }
+    label.chars().take(24).collect()
 }
 
 /// The keys a button presses, each once, the first three (what a custom button holds).
@@ -585,9 +596,7 @@ fn zalith_widget(button: &Value, styles: &[Value], tenths: f32) -> Option<Widget
                 fill,
                 stroke,
                 num(s, "borderWidth").unwrap_or(0.0),
-                s.get("borderRadius")
-                    .and_then(|r| num(r, "topStart"))
-                    .unwrap_or(0.0),
+                s.get("borderRadius").map_or(0.0, zalith_radius),
                 zalith_color(s, "pressedBackgroundColor").unwrap_or_else(|| pressed(fill)),
                 zalith_color(s, "pressedBorderColor").unwrap_or(stroke),
             )
@@ -656,6 +665,20 @@ fn zalith_stick(stick: &Value, tenths: f32) -> Option<[f32; 4]> {
     };
     let [x, y] = zalith_position(stick.get("position")?, [side, side], tenths)?;
     Some([x / sw, y / sh, side / sw, side / sh])
+}
+
+/// A style's corners as one radius, in dp: each corner may have its own there (the default
+/// layout's D-pad rounds only its outer ones), a custom button one for all.
+fn zalith_radius(radius: &Value) -> f32 {
+    let corners: Vec<f32> = ["topStart", "topEnd", "bottomEnd", "bottomStart"]
+        .into_iter()
+        .filter_map(|corner| num(radius, corner))
+        .collect();
+    if corners.is_empty() {
+        0.0
+    } else {
+        corners.iter().sum::<f32>() / corners.len() as f32
+    }
 }
 
 /// ARGB as an unsigned number; older files kept it in the upper 32 bits.
