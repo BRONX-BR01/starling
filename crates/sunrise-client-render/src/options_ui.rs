@@ -8054,8 +8054,10 @@ mod tests {
                 ..Default::default()
             }),
         });
-        let mut ui = OptionsUi::default();
-        ui.key_picker = true;
+        let mut ui = OptionsUi {
+            key_picker: true,
+            ..OptionsUi::default()
+        };
         ui.show(Page::NativeMod(0));
         let press = |ui: &mut OptionsUi, settings: &mut Settings, act: Act| {
             let (widgets, ..) = ui.layout(settings, 480.0, 270.0);
@@ -8122,8 +8124,10 @@ mod tests {
     fn without_the_key_list_a_click_still_binds_the_mouse() {
         let atlas = atlas();
         let mut settings = Settings::default();
-        let mut ui = OptionsUi::default();
-        ui.key_picker = false;
+        let mut ui = OptionsUi {
+            key_picker: false,
+            ..OptionsUi::default()
+        };
         ui.show(Page::KeyBinds);
         ui.selected_key = Some("key.jump");
         ui.click(
