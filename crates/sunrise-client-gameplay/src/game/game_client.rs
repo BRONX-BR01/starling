@@ -5363,7 +5363,7 @@ impl crate::game::ClientGame<'_> {
             return Ok(false);
         }
         if self.client.screen == Screen::Options {
-            return if self.options_waiting_for_key() && pressed {
+            return if self.options_waiting_for_mouse() && pressed {
                 self.options_bind_mouse(button)?;
                 Ok(true)
             } else if matches!(button, MouseButton::Left | MouseButton::Right) {

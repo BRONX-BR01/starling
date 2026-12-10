@@ -1406,7 +1406,7 @@ impl crate::game::ClientGame<'_> {
                 self.client.drag_button = None;
             }
         }
-        if self.client.screen == Screen::Options && self.options_waiting_for_key() {
+        if self.client.screen == Screen::Options && self.options_waiting_for_mouse() {
             if down {
                 return self.options_bind_mouse(button);
             }

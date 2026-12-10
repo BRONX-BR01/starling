@@ -5568,6 +5568,11 @@ impl OptionsUi {
         }
         vec![Event::Changed]
     }
+    /// A mouse button pressed now binds the waiting key ([`OptionsUi::bind_mouse`]): not on the
+    /// key list, whose rows a press picks (a finger's tap is the left button).
+    pub fn waiting_for_mouse(&self) -> bool {
+        self.selected_key.is_some() && self.page() != Page::KeyPick
+    }
     /// Mouse bindings use the same settings and persistence as keyboard bindings.
     pub fn bind_mouse(
         &mut self,
@@ -8088,6 +8093,8 @@ mod tests {
         press(&mut ui, &mut settings, Act::ModKey(0, 0));
         assert_eq!(ui.page(), Page::KeyPick);
         assert_eq!(bound(&settings), "key.keyboard.z");
+        // The game hands the list its presses instead of binding the button pressed.
+        assert!(!ui.waiting_for_mouse());
 
         // A row's tap binds its key, not the left button it was, and closes the list.
         let events = press(&mut ui, &mut settings, Act::PickKey("key.keyboard.f1"));
