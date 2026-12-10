@@ -7,8 +7,8 @@ use serde_json::Value;
 use sha1::{Digest, Sha1};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// What `research-lock.json` pins about the game files.
@@ -114,8 +114,8 @@ pub(crate) fn agent() -> ureq::Agent {
             ureq::AgentBuilder::new()
                 .timeout_connect(Duration::from_secs(20))
                 .timeout_read(Duration::from_secs(60))
-                // A connection kept for each download worker, and some to spare.
-                .max_idle_connections_per_host(8)
+                // A connection kept for each download worker.
+                .max_idle_connections_per_host(WORKERS)
                 .user_agent(&format!("starling/{}", env!("CARGO_PKG_VERSION")))
                 .build()
         })
@@ -440,6 +440,14 @@ pub fn download_reusing(
     })
 }
 
+/// The downloads at once. The game's ~5,200 asset files are small, so their time is each one's
+/// round trip, not the bandwidth: four at a time held a phone's first start for minutes.
+const WORKERS: usize = 16;
+/// A file this big (the game's jars, some libraries) is held whole before its hash is checked, so
+/// only [`BIG_AT_ONCE`] of them come at a time, whatever the workers.
+const BIG: u64 = 4 << 20;
+const BIG_AT_ONCE: usize = 3;
+
 /// Every item, a few at a time; what is already there with its hash counts as done.
 fn fetch_all(
     items: Vec<Item>,
@@ -467,8 +475,29 @@ fn fetch_all(
     let queue = Mutex::new(items);
     let failed: Mutex<Option<String>> = Mutex::new(None);
     let stop = AtomicBool::new(false);
+    let big = (Mutex::new(0usize), Condvar::new());
+    // A big file's turn: false when the run stopped meanwhile.
+    let big_turn = || {
+        let mut held = big.0.lock().unwrap();
+        while *held >= BIG_AT_ONCE {
+            if stop.load(Ordering::Relaxed) || cancelled() {
+                return false;
+            }
+            held = big
+                .1
+                .wait_timeout(held, Duration::from_millis(200))
+                .unwrap()
+                .0;
+        }
+        *held += 1;
+        true
+    };
+    let big_done = || {
+        *big.0.lock().unwrap() -= 1;
+        big.1.notify_one();
+    };
     std::thread::scope(|scope| {
-        for _ in 0..4 {
+        for _ in 0..WORKERS {
             scope.spawn(|| {
                 loop {
                     if stop.load(Ordering::Relaxed) || cancelled() {
@@ -492,9 +521,18 @@ fn fetch_all(
                                 progress(*done);
                             }
                         }
-                        fetch_checked(&item.url, &item.sha1, &name)
+                        let is_big = item.size >= BIG;
+                        if is_big && !big_turn() {
+                            stop.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                        let fetched = fetch_checked(&item.url, &item.sha1, &name)
                             .and_then(|data| write_file(&item.path, &data))
-                            .map(|()| true)
+                            .map(|()| true);
+                        if is_big {
+                            big_done();
+                        }
+                        fetched
                     };
                     match result {
                         Ok(fetched) => report(item.size, fetched),
