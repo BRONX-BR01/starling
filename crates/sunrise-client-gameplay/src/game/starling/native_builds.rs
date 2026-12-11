@@ -43,7 +43,7 @@ const CAME_FROM: &str = "server";
 /// The button that compiles on GitHub's machines (`Act::CompileOnGithub`).
 const USE_GITHUB: &str = "Use GitHub (slower)";
 /// What the service takes in one request (`MAX_BODY`).
-const LARGEST_REQUEST: usize = 32 << 20;
+const LARGEST_REQUEST: usize = 100 << 20;
 /// A build's folder here starts with this, and a new one takes the place of the last.
 const COMPILED: &str = "compiled-";
 /// The service's waits: between looks at the job, and how long it may go on at all.
