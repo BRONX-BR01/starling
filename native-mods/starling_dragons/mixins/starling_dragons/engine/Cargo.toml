@@ -1,0 +1,10 @@
+[package]
+name = "starling-dragons-engine"
+version = "0.1.0"
+edition = "2024"
+description = "Starling Dragons: the mod's game-independent logic (egg timer, flight math, the dragon's procedural model)."
+license = "MIT"
+
+# No dependencies: a native mod's crate may only use crates and versions already in Starling's
+# Cargo.lock, and this one needs none. `cargo test` in this folder runs its tests on its own.
+[dependencies]

@@ -1,0 +1,8 @@
+id = "starling_dragons"
+name = "Starling Dragons"
+version = "0.1.0"
+description = "A aba do criativo e os nomes do mod Starling Dragons (o código vem no .hnmod)."
+authors = []
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
