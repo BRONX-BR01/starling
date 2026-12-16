@@ -352,10 +352,10 @@ pub mod model {
 
         // Wings: a bone along the front and a thin membrane, hinged at the shoulders.
         let wing = wing_angle(f);
-        let left = vec![turn(Z, -wing, [16.0, 54.0, 0.0])];
+        let left = vec![turn(Z, wing, [16.0, 54.0, 0.0])];
         parts.push(part([16.0, 54.0, 12.0], [58.0, 57.0, 15.0], SCALES, left.clone()));
         parts.push(part([16.0, 54.5, -18.0], [56.0, 55.5, 12.0], WING, left));
-        let right = vec![turn(Z, wing, [-16.0, 54.0, 0.0])];
+        let right = vec![turn(Z, -wing, [-16.0, 54.0, 0.0])];
         parts.push(part([-58.0, 54.0, 12.0], [-16.0, 57.0, 15.0], SCALES, right.clone()));
         parts.push(part([-56.0, 54.5, -18.0], [-16.0, 55.5, 12.0], WING, right));
 
