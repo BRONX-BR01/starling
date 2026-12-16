@@ -1,0 +1,172 @@
+# Starling Dragons: a dragon egg that hatches, and a dragon you ride, fly and breathe fire from.
+# A horizon-mixins bundle (docs/native-mods.md, docs/starling-native-mods.md).
+[mod]
+id = "starling_dragons"
+version = "0.1.0"
+priority = 100
+
+# No pin, as wrench: Starling's mod build sets the commit it builds on. The hooks below are all named hook
+# points (native-hooks.json), but glue.rs also reads the game's own mobs (`Game::mobs`, `Mob::extra`, the
+# age), so a Starling commit that renames those fails the build with the compiler's error.
+
+[[crate]]
+id = "engine"
+path = "engine"
+
+[[module]]
+id = "glue"
+file = "crates/horizon-client/src/game.rs"
+name = "starling_dragons"
+source = "glue.rs"
+
+# native_blocks: the dragon egg block and its item, declared in code.
+[[injection]]
+id = "blocks"
+hook = "blocks"
+hook_version = 1
+kind = "HEAD"
+helper = "blocks.rs"
+bindings = [
+  { name = "blocks", ty = "&mut Vec<horizon_mods::content::Block>", value = "&mut *blocks" },
+]
+
+# Server: a placed egg starts its countdown.
+[[injection]]
+id = "place_block"
+hook = "place_block"
+hook_version = 1
+kind = "HEAD"
+helper = "place_block.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "stack", ty = "&horizon_client::items::ItemStack", value = "stack" },
+  { name = "pos", ty = "[i32; 3]", value = "pos" },
+]
+
+# Server: tapping the egg doesn't teleport it (and restarts an egg from an earlier session).
+[[injection]]
+id = "right_click_block"
+hook = "right_click_block"
+hook_version = 1
+kind = "HEAD"
+helper = "right_click_block.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "pos", ty = "[i32; 3]", value = "pos" },
+  { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
+]
+
+# Server: hitting the egg in survival doesn't teleport it.
+[[injection]]
+id = "left_click_block"
+hook = "left_click_block"
+hook_version = 1
+kind = "HEAD"
+helper = "left_click_block.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "pos", ty = "[i32; 3]", value = "pos" },
+  { name = "canceled", ty = "&mut bool", value = "&mut *canceled" },
+]
+
+# Server: meat or fish grows a young dragon up.
+[[injection]]
+id = "interact_entity"
+hook = "interact_entity"
+hook_version = 1
+kind = "HEAD"
+helper = "interact_entity.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "entity", ty = "i32", value = "entity" },
+  { name = "stack", ty = "Option<&horizon_client::items::ItemStack>", value = "stack" },
+  { name = "claimed", ty = "&mut bool", value = "&mut *claimed" },
+]
+
+# Server: a rider's fire request.
+[[injection]]
+id = "net_from_client"
+hook = "net_from_client"
+hook_version = 1
+kind = "HEAD"
+helper = "net_from_client.rs"
+bindings = [
+  { name = "player", ty = "u128", value = "player" },
+  { name = "channel", ty = "&str", value = "channel" },
+  { name = "data", ty = "&[u8]", value = "data" },
+]
+
+# Server: eggs, hatching, harnesses and fireballs, in the level just ticked.
+[[injection]]
+id = "level_tick_post"
+hook = "level_tick_post"
+hook_version = 1
+kind = "HEAD"
+helper = "level_tick_post.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "dimension", ty = "&str", value = "dimension" },
+]
+
+# The row in Options > Mods, with the rebindable fire key.
+[[injection]]
+id = "mods"
+hook = "mods"
+hook_version = 1
+kind = "HEAD"
+helper = "mods.rs"
+bindings = [
+  { name = "mods", ty = "&mut Vec<crate::game::native_hooks::NativeMod>", value = "&mut *mods" },
+]
+
+# Client: the fire key.
+[[injection]]
+id = "key"
+hook = "key"
+hook_version = 1
+kind = "HEAD"
+helper = "key.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "key", ty = "&str", value = "key" },
+  { name = "pressed", ty = "bool", value = "pressed" },
+]
+
+# Client: Sneak sinks a flying dragon instead of getting off.
+[[injection]]
+id = "movement_input"
+hook = "movement_input"
+hook_version = 1
+kind = "HEAD"
+helper = "movement_input.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "forward", ty = "f32", value = "*forward" },
+  { name = "strafe", ty = "f32", value = "*strafe" },
+  { name = "sneak", ty = "&mut bool", value = "&mut *sneak" },
+]
+
+# Client: fire requests, sinking and the speed boost while riding.
+[[injection]]
+id = "tick"
+hook = "tick"
+hook_version = 1
+kind = "HEAD"
+helper = "tick.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]
+
+# Client: the dragon drawn with its own model.
+[[injection]]
+id = "mob_submit"
+hook = "mob_submit"
+hook_version = 1
+kind = "HEAD"
+helper = "mob_submit.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "self" },
+  { name = "mob", ty = "&crate::game::NativeMobRender<'_>", value = "mob" },
+  { name = "draw", ty = "&mut crate::game::native_block_entity_draw::BlockEntityDraw", value = "&mut *draw" },
+  { name = "drawn", ty = "&mut bool", value = "&mut *drawn" },
+]
